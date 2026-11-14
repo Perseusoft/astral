@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Local pre-push checks: only what the push changes, in parallel, failing fast.
 #
-# Installed as git's pre-push hook by husky (`pnpm install` runs `husky`, which
-# points core.hooksPath at .husky/, whose pre-push calls this script). Skip it
-# with the standard `git push --no-verify`; there is no other bypass.
+# Installed as git's pre-push hook: `pnpm install` runs the `prepare` script,
+# which sets core.hooksPath to .githooks/, whose pre-push calls this script.
+# Skip it with the standard `git push --no-verify`; there is no other bypass.
 #
 # Usage:
 #   scripts/prepush.sh                      as the hook: ref updates arrive on stdin
@@ -34,41 +34,55 @@ warn() { printf 'prepush: warning: %s\n' "$*" >&2; }
 info() { printf 'prepush: %s\n' "$*"; }
 
 # --- ranges to check -------------------------------------------------------
-fallback_base() { # the commit to diff a new or unknown remote tip against
-  local up
-  up="$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null || true)"
+# The commit to diff a new or unknown remote tip against: the upstream of the
+# pushed local branch ($2, a ref name, optional), else HEAD's upstream, else
+# origin/main. Prints nothing when none of them exists.
+fallback_base() {
+  local up="" br="${2:-}"
+  br="${br#refs/heads/}"
+  [ -z "$br" ] || up="$(git rev-parse --abbrev-ref --symbolic-full-name "${br}@{u}" 2>/dev/null || true)"
+  [ -n "$up" ] || up="$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null || true)"
   [ -n "$up" ] || up=origin/main
-  git rev-parse --verify -q "$up" >/dev/null || return 1
-  git merge-base "$up" "$1" 2>/dev/null
+  git rev-parse --verify -q "$up" >/dev/null || return 0
+  git merge-base "$up" "$1" 2>/dev/null || true
 }
 
-RANGES=() # "base head" pairs
+RANGES=() # "base head" pairs; an empty base means "the whole history of head"
 BASE_ARG="" HEAD_ARG=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --base) BASE_ARG="${2:-}"; shift 2 ;;
-    --head) HEAD_ARG="${2:-}"; shift 2 ;;
+    --base|--head)
+      if [ $# -lt 2 ]; then echo "prepush: $1 needs a value" >&2; exit 2; fi
+      if [ "$1" = --base ]; then BASE_ARG="$2"; else HEAD_ARG="$2"; fi
+      shift 2 ;;
     *) shift ;; # the hook's <remote> <url> arguments
   esac
 done
 
 if [ -n "$BASE_ARG" ] || [ -n "$HEAD_ARG" ]; then
   RANGES+=("${BASE_ARG:-$(fallback_base "${HEAD_ARG:-HEAD}")} ${HEAD_ARG:-HEAD}")
-elif [ ! -t 0 ]; then
-  while read -r _lref lsha rref rsha; do
-    [ -n "${lsha:-}" ] || continue
-    [ "$lsha" = "$ZERO" ] && continue            # deleting a ref
-    case "${rref:-}" in refs/tags/*) continue ;; esac  # tags point at commits already checked
-    base=""
-    if [ "$rsha" != "$ZERO" ] && git cat-file -e "${rsha}^{commit}" 2>/dev/null; then
-      base="$rsha"
-    else
-      base="$(fallback_base "$lsha")" || base=""
-    fi
-    RANGES+=("${base} ${lsha}")
-  done
 else
-  RANGES+=("$(fallback_base HEAD) HEAD")
+  saw_update=false
+  if [ ! -t 0 ]; then
+    while read -r lref lsha rref rsha; do
+      [ -n "${lsha:-}" ] || continue
+      saw_update=true
+      [ "$lsha" = "$ZERO" ] && continue            # deleting a ref
+      case "${rref:-}" in refs/tags/*) continue ;; esac  # tags point at commits already checked
+      base=""
+      if [ "$rsha" != "$ZERO" ] && git cat-file -e "${rsha}^{commit}" 2>/dev/null; then
+        base="$rsha"
+      else
+        base="$(fallback_base "$lsha" "${lref:-}")"
+      fi
+      RANGES+=("${base} ${lsha}")
+    done
+  fi
+  # A terminal, or stdin with no ref updates at all (not a real hook call):
+  # check HEAD against its upstream.
+  if [ "$saw_update" = false ]; then
+    RANGES+=("$(fallback_base HEAD) HEAD")
+  fi
 fi
 
 if [ "${#RANGES[@]}" -eq 0 ]; then
@@ -81,13 +95,20 @@ FILES=""
 LOG_RANGES=()
 for r in "${RANGES[@]}"; do
   base="${r%% *}"; head="${r##* }"
-  if [ -z "$base" ]; then
-    warn "no base to compare ${head} with (no upstream, no origin/main): checking its last commit only"
-    base="${head}~1"
+  if [ -n "$base" ] && ! git rev-parse --verify -q "${base}^{commit}" >/dev/null; then
+    warn "base ${base} is not a commit here: checking the whole history of ${head}"
+    base=""
   fi
-  git rev-parse --verify -q "${base}^{commit}" >/dev/null || base="$(git hash-object -t tree /dev/null)"
-  FILES="${FILES}$(git diff --no-renames --name-only "$base" "$head")"$'\n'
-  LOG_RANGES+=("${base}..${head}")
+  if [ -z "$base" ]; then
+    # No base (root push, no upstream and no origin/main): everything in the
+    # pushed ref is new to the remote.
+    warn "no base to compare ${head} with (no upstream, no origin/main): checking its whole history"
+    FILES="${FILES}$(git ls-tree -r --name-only "$head")"$'\n'
+    LOG_RANGES+=("${head}")
+  else
+    FILES="${FILES}$(git diff --no-renames --name-only "$base" "$head")"$'\n'
+    LOG_RANGES+=("${base}..${head}")
+  fi
 done
 FILES="$(printf '%s' "$FILES" | sed '/^$/d' | sort -u)"
 

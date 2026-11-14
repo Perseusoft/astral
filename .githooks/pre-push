@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Installed by `pnpm install` (the `prepare` script sets core.hooksPath to .githooks).
+# Skip with `git push --no-verify`.
+exec bash "$(git rev-parse --show-toplevel)/scripts/prepush.sh" "$@"

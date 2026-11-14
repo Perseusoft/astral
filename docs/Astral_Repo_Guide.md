@@ -619,14 +619,16 @@ Grupos de rutas:
 
 | Grupo | Rutas | Activa |
 | --- | --- | --- |
-| `rust` | `crates/**`, `apps/*/src-tauri/**`, `Cargo.*`, `xtask/**`, `rust-toolchain*` | `test-rust` (Linux), `check-rust` (macOS, solo en PR) |
-| `ts` | `apps/desktop/src/**`, `packages/**` salvo gateway y sentinel, configuración TS de la raíz | `test-ts` |
-| `gateway` | `packages/astral-gateway/**`, `packages/astral-sentinel/**` | `test-gateway`, y el paso de interop de `test-rust` |
+| `rust` | `crates/**`, `apps/*/src-tauri/**`, `Cargo.*`, `xtask/**`, `rust-toolchain*`, `integrations/agents-md/**` (lo embebe y prueba astral-mcp), `tools/devlab/**`, `tools/mock-plugins/**`, `.github/release-manifest.example.json` | `test-rust` (Linux), `check-rust` (macOS, solo en PR) |
+| `ts` | `apps/desktop/src/**`, `packages/**` salvo gateway y sentinel, `integrations/**`, `scripts/**/*.mjs`, configuración TS de la raíz (vitest raíz los recoge) | `test-ts` |
+| `gateway` | `packages/astral-gateway/**`, `packages/astral-sentinel/**`, `packages/uadp-core/**` (el gateway depende de él) | `test-gateway`, y el paso de interop de `test-rust` |
 | `landing` | `apps/landing/**`, `packages/astral-ui/**` | `build-landing` (y `test-ts`, por el type-check) |
-| `e2e` | `crates/astral-mcp/**`, `crates/astral-test/**`, `crates/identity-broker/**`, `devmcp/**`, `examples/**`, `tools/devlab/**`, `scripts/ci/**` | `e2e-runner` y `desktop-e2e` (Linux; macOS solo en PR) |
-| `win` | `*cdp*` de astral-mcp, `devmcp/engine/cdp.rs`, `astral-test/src/engine/**`, `src-tauri/windows/**`, `tauri.conf.json`, `Cargo.lock`, los dos scripts e2e | los tres tramos de Windows |
+| `e2e` | `crates/astral-mcp/**`, `crates/astral-test/**`, `crates/identity-broker/**`, `apps/desktop/src-tauri/src/**`, `capabilities/**`, `examples/**`, `tools/devlab/**`, `scripts/ci/**` | `e2e-runner` y `desktop-e2e` (Linux; macOS solo en PR) |
+| `win` | una lista de rutas (`*cdp*` de astral-mcp, `devmcp/engine/cdp.rs`, `astral-test/src/engine/**`, `src-tauri/windows/**`, `tauri.conf.json`, `tauri.sidecar.conf.json`, `Cargo.lock`, los dos scripts e2e) **y** cualquier `.rs` modificado cuyo contenido tenga `cfg(windows)`, `cfg_attr(... windows ...)`, `target_os = "windows"`, `windows_sys` o `winreg` (el código de Windows está repartido por muchos archivos, no solo en esas rutas) | los tres tramos de Windows |
 
-Un cambio en `.github/workflows/**` o en `Cargo.lock` activa todos los grupos (Windows solo por su lista). Un cambio solo de documentación (`docs/**`, `*.md`) o de archivos fuera de todo grupo ejecuta únicamente `gitleaks`.
+Un cambio en `.github/workflows/**`, `Cargo.lock`, `scripts/ci/plan.sh` o `scripts/prepush.sh` activa todos los grupos (Windows solo por sus reglas). Solo `docs/**` y los `*.md` de la raíz cuentan como documentación: un `.md` bajo `crates/`, `apps/`, `integrations/`, `packages/`, `tools/` o `scripts/` nunca es «solo docs». Un cambio solo de documentación, o de archivos fuera de todo grupo, ejecuta únicamente `gitleaks`.
+
+El job agregado `ci-ok` (`if: always()`, depende de todos los demás) falla si algún job falló o se canceló (también si falla `changes`) y pasa si solo hubo jobs saltados. Es el check que habría que exigir si algún día se activa la protección de rama; hoy `main` no tiene ninguna.
 
 | Evento | Qué corre |
 | --- | --- |
@@ -635,13 +637,13 @@ Un cambio en `.github/workflows/**` o en `Cargo.lock` activa todos los grupos (W
 | Programado (lunes 04:17 UTC) | solo los tramos de Windows |
 | `workflow_dispatch` | todo en Linux y macOS; Windows con `windows: true` |
 
-Los tramos de Windows siguen siendo informativos (`continue-on-error`, #34). Ejecutarlos a mano:
+Los tramos de Windows siguen siendo informativos (`continue-on-error`, #34). La comprobación de instaladores de Windows (MSI y NSIS en `windows-latest`) es otro workflow, `windows-bundle-check.yml`, que añade la rama `feat/default-browser`; `release-dry-run.yml` no construye Windows. Ejecutar los tramos de Windows de `ci.yml` a mano:
 
 ```bash
 gh workflow run ci.yml -f windows=true
 ```
 
-`release-dry-run.yml` corre solo en PR que tocan archivos de release (manifiestos, `Cargo.lock`, `tauri*.conf.json`, `xtask/**`, `CHANGELOG.md`, `release*.yml` y los scripts que comparte con `release.yml`) y a demanda; ya no corre en cada push a `main`. Los `deploy-*.yml` usan un grupo de concurrencia por workflow con `cancel-in-progress: false`: un despliegue por SSH nunca se cancela a medias, los siguientes esperan en cola. En `ci.yml` solo se cancelan las ejecuciones de PR superadas; las de `main` no, para que cada rango se escanee con gitleaks.
+`release-dry-run.yml` corre solo en PR que tocan archivos de release (manifiestos y `**/package.json` de los paquetes que dependen de `@tauri-apps/*`, `Cargo.lock`, `tauri*.conf.json`, `xtask/**`, `CHANGELOG.md`, `release*.yml` y los scripts que comparte con `release.yml`) y a demanda; ya no corre en cada push a `main`. Los `deploy-*.yml` usan un grupo de concurrencia por workflow con `cancel-in-progress: false`: un despliegue por SSH nunca se cancela a medias, los siguientes esperan en cola. En `ci.yml` solo se cancelan las ejecuciones de PR superadas: el resto de eventos usa el id de ejecución como grupo, así que las de `main` nunca se cancelan y cada rango se escanea con gitleaks.
 
 La caché de Rust (`Swatinem/rust-cache`) solo se guarda desde `main` en los jobs Linux y Windows: cada PR guardaría su propia copia, ilegible para otras ramas, y desalojaría la de `main` del límite de 10 GB. macOS no corre en `main`, así que sigue guardando desde los PR.
 
@@ -657,7 +659,7 @@ La caché de Rust (`Swatinem/rust-cache`) solo se guarda desde `main` en los job
 
 Nunca lee secretos ni ejecuta los e2e de escritorio (necesitan un `HOME` temporal y pantalla). Una sola vía para saltarlo: `git push --no-verify`.
 
-Se instala solo con `pnpm install`: el script `prepare` ejecuta `husky`, que apunta `core.hooksPath` a `.husky/`. Se eligió husky y no lefthook porque el repo ya usa pnpm y husky es un shim de shell sin binario aparte; la lógica vive en el script, no en la herramienta. Para probarlo sin empujar: `scripts/prepush.sh` (rango upstream..HEAD) o `scripts/prepush.sh --base <sha> --head <sha>`.
+Se instala solo con `pnpm install`: el script `prepare` ejecuta `git config core.hooksPath .githooks`, y `.githooks/pre-push` (versionado) llama al script. Sin dependencias ni binarios aparte; la lógica vive en el script. Ojo: `core.hooksPath` queda en la configuración compartida del clon, así que afecta a todos sus worktrees; un checkout de un commit anterior a este cambio simplemente no tiene hook. Para probarlo sin empujar: `scripts/prepush.sh` (rango upstream..HEAD) o `scripts/prepush.sh --base <sha> --head <sha>`.
 
 Tests by layer:
 

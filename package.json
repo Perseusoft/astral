@@ -8,11 +8,10 @@
     "test": "vitest run",
     "test:components": "vitest run --config apps/desktop/vitest.solid.config.ts",
     "test:all": "pnpm test && pnpm test:components",
-    "prepare": "husky",
+    "prepare": "git rev-parse --git-dir >/dev/null 2>&1 && git config core.hooksPath .githooks || true",
     "type-check": "tsc --noEmit -p apps/desktop && tsc --noEmit -p apps/landing && tsc --noEmit -p packages/astral-gateway && tsc --noEmit -p packages/astral-sentinel && tsc --noEmit -p packages/astral-mind && tsc --noEmit -p packages/astral-ui && tsc --noEmit -p packages/uadp-core && tsc --noEmit -p packages/uadp-anime-guide && tsc --noEmit -p packages/uadp-renderer"
   },
   "devDependencies": {
-    "husky": "^9.1.7",
     "jsdom": "^26.1.0",
     "typescript": "^5.7.0",
     "vitest": "^2.1.0"

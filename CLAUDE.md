@@ -155,7 +155,7 @@ node --test tools/mock-plugins/test/*.test.mjs   # plugin mock conformance
 
 ### Local pre-push hook
 
-`pnpm install` installs a husky pre-push hook that runs `scripts/prepush.sh`: gitleaks on the pushed commits plus only the checks the push needs (clippy and `cargo test -p <changed crates>`, `pnpm type-check` and `vitest related`, gateway `bun test`, landing build). It never runs the desktop e2e. Skip it only with `git push --no-verify`. CI picks its jobs with the same classifier (`scripts/ci/plan.sh`); see `docs/Astral_Repo_Guide.md` section 12.
+`pnpm install` sets `core.hooksPath` to `.githooks` (shared config: every worktree of the clone), whose pre-push hook runs `scripts/prepush.sh`: gitleaks on the pushed commits plus only the checks the push needs (clippy and `cargo test -p <changed crates>`, `pnpm type-check` and `vitest related`, gateway `bun test`, landing build). It never runs the desktop e2e. Skip it only with `git push --no-verify`. CI picks its jobs with the same classifier (`scripts/ci/plan.sh`); see `docs/Astral_Repo_Guide.md` section 12.
 
 ### Saved tests and end-to-end
 

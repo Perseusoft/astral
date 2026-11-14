@@ -19,10 +19,11 @@ on:
 
 # A newer push to the same pull request supersedes the run in flight: the
 # results of the older commit are no longer the ones anybody is waiting for.
-# Pushes to main are never cancelled: each one scans its own range with
-# gitleaks, and a cancelled run would leave that range unscanned.
+# Every other event (push to main, schedule, dispatch) gets its own group, the
+# run id, so it is never cancelled and never cancels anything: each push to main
+# scans its own range with gitleaks, and a cancelled run would leave it unscanned.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -36,6 +37,30 @@ permissions:
 # Jobs are skipped with a job-level `if`, never with a workflow-level `paths:`
 # filter, so a skipped job reports "skipped" (a pass for a required check).
 jobs:
+  # The one check to require in branch protection, if it is ever set up: it
+  # fails when any job it needs failed or was cancelled (including `changes`,
+  # whose failure makes every other job skip) and passes when jobs were only
+  # skipped by the path filter. Windows legs are continue-on-error, so they
+  # never fail it.
+  ci-ok:
+    if: always()
+    needs:
+      - changes
+      - gitleaks
+      - test-rust
+      - check-rust-platforms
+      - test-ts
+      - test-gateway
+      - build-landing
+      - e2e-runner
+      - desktop-e2e
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail if a needed job failed or was cancelled
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1
+
   # Which jobs this change needs. The logic is scripts/ci/plan.sh, the same
   # classifier the local pre-push hook uses. Plain git, no third-party action.
   changes:
@@ -126,7 +151,9 @@ jobs:
                && git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
             RANGE="${PUSH_BEFORE}..${SHA}"
           else
-            RANGE="-1 ${SHA}"
+            # No trustworthy `before` (new branch, force-push): scan the whole
+            # history reachable from this commit, not just its tip.
+            RANGE="${SHA}"
           fi
           echo "Scanning ${RANGE}"
           gitleaks git --no-banner --redact --verbose --exit-code 1 \
