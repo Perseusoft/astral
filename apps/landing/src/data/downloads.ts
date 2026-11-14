@@ -37,14 +37,15 @@
  * is optional in the manifest (#34); if a release lacks it, leave it out of
  * the list and the Windows row stays "Coming soon".
  *
- * The VS Code extension and the Claude Code plugin have no publishing pipeline
- * yet; their `url` is `null`.
+ * The VS Code extension and the Claude Code plugin are not published (no
+ * workflow publishes them); their `url` is `null`.
  *
  * ## Rules
  *
  * - `available: true` only for what a visitor can actually download or install
- *   today. Checked 2026-11-09: the desktop manifest is live (v0.1.10) and its
- *   five installers answer 200; nothing else listed here is published.
+ *   today. Checked 2026-11-14: the desktop manifest is live (v0.2.3) with its
+ *   five installers and astral-test v0.2.3 is published for four targets;
+ *   the extension and the plugin are not.
  * - `available: false` renders as a disabled "Coming soon" with no link, and the
  *   type forbids giving such an item a URL that would be clicked.
  * - Lightpanda is a third-party project (AGPL-3.0) that `astral-test` starts as a
@@ -66,8 +67,8 @@ export const ASTRAL_TEST_LATEST_BASE = `${RELEASE_HOST}/astral-test/latest`;
 /** Keys of `assets` in astral-test's `latest.json`. */
 export type AstralTestAssetKey = "macos_arm" | "macos_intel" | "linux_x64" | "windows_x64";
 
-// After the v0.2.1 release uploads astral-test to R2, list here the keys its astral-test/latest.json `assets` has (Windows is optional).
-export const ASTRAL_TEST_PUBLISHED: readonly AstralTestAssetKey[] = [];
+// The keys of astral-test/latest.json `assets` (Windows is optional). Checked 2026-11-14: v0.2.3 lists all four.
+export const ASTRAL_TEST_PUBLISHED: readonly AstralTestAssetKey[] = ["macos_arm", "macos_intel", "linux_x64", "windows_x64"];
 
 /** Keys of `assets` in `latest.json` (see `.github/release-manifest.example.json`). */
 export type ReleaseAssetKey =
@@ -156,9 +157,9 @@ function astralTest(
 
 export const DOWNLOADS: readonly DownloadItem[] = [
   // ── Astral desktop ───────────────────────────────────────────────────────
-  // Live on R2 (v0.1.10 on 2026-11-09). The developer tools on this page are
-  // macOS first: Windows support (WebView2 over CDP) is in progress and Linux
-  // has no page engine for them yet, so the notes say so.
+  // Live on R2 (v0.2.3 on 2026-11-14). Developer mode has an engine on every OS
+  // (docs/Astral_Developer.md, platform matrix): verified on macOS and Linux,
+  // implemented but not verified on Windows. The notes say so.
   {
     id: "desktop-macos-arm64",
     group: "desktop",
@@ -193,7 +194,7 @@ export const DOWNLOADS: readonly DownloadItem[] = [
     assetKey: "windows",
     format: "MSI",
     fileSuffix: "windows.msi",
-    note: "Agent and test tools are coming to Windows: WebView2 support is in progress.",
+    note: "Developer tools are implemented on Windows (WebView2) but not yet verified on a real machine.",
   },
   {
     id: "desktop-linux-appimage",
@@ -205,7 +206,7 @@ export const DOWNLOADS: readonly DownloadItem[] = [
     assetKey: "linux_appimage",
     format: "APPIMAGE",
     fileSuffix: "linux.AppImage",
-    note: "Agent and test tools are not available on Linux yet.",
+    note: "Developer tools need WebKitGTK 2.40 or later; verified on X11, Wayland not verified.",
   },
   {
     id: "desktop-linux-deb",
@@ -217,7 +218,7 @@ export const DOWNLOADS: readonly DownloadItem[] = [
     assetKey: "linux_deb",
     format: "DEB",
     fileSuffix: "linux.deb",
-    note: "Agent and test tools are not available on Linux yet.",
+    note: "Developer tools need WebKitGTK 2.40 or later; verified on X11, Wayland not verified.",
   },
 
   // ── astral-test (headless runner, crates/astral-test) ────────────────────
@@ -263,7 +264,7 @@ export const DOWNLOADS: readonly DownloadItem[] = [
     platform: "any",
     available: false,
     url: null,
-    note: "No separate download: it ships inside the Astral desktop installer, starting with the release that brings the MCP server.",
+    note: "No separate download: it ships inside every Astral desktop installer.",
   },
 
   // ── Editors (integrations/vscode, publisher perseusoft) ──────────────────

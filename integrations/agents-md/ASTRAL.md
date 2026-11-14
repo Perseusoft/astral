@@ -75,6 +75,13 @@ client must be set up (`astral-mcp setup --client <name>`).
 - `.astral/config.json` `collections` group tests; `collections_list()` and
   `collection_run({id, env?})` run a group; `test_history({id})` shows a
   test's past runs.
+- Task sessions tie a ticket to a project, env, acceptance criteria, saved
+  tests and runs: `task_create({title, ticket?, env?, criteria?})`,
+  `task_update({id, setCriterion: {id: "c1", state, evidence: [runId]}, linkTests, ...})`,
+  `task_get({id})`, `task_list()`, `task_delete({id})` (not callable from
+  `run_script`). A criterion is `passed` only with a passing run of a linked
+  test; `task_get` shows `verified` (current|outdated|none) per criterion from
+  the run's git commit. Commit before running tests, or the run is not current.
 - `guide_export({runIds, format: "azure-devops-wiki" | "docx" | "html", outDir?, wikiPath?, title?})`
   writes guide-mode runs as an Azure DevOps Wiki folder, one Word document
   (SharePoint, OneDrive, Teams) or one self-contained HTML page to paste into

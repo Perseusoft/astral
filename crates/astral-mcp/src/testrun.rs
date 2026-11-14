@@ -426,6 +426,15 @@ pub struct Report {
     /// Set when the run was asked for a user guide (guide mode).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guide: Option<GuideInfo>,
+    /// The project's git commit and whether its tree had uncommitted
+    /// changes when the run started (`gitstate.rs`); absent for a run with
+    /// no project, outside a repository, or recorded before this existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git: Option<crate::gitstate::GitState>,
+    /// [`crate::project::root_id`] of the project the run belonged to, so
+    /// evidence is never compared across repositories (`tasks.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_root_id: Option<String>,
 }
 
 impl Report {
@@ -460,6 +469,8 @@ impl Report {
             viewport: None,
             layout: Vec::new(),
             guide: None,
+            git: None,
+            project_root_id: None,
         }
     }
 

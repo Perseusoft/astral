@@ -237,6 +237,13 @@ pub trait Host: Send + Sync + 'static {
     fn test_runs_dir(&self) -> Option<std::path::PathBuf> {
         None
     }
+    /// Where task sessions are kept (`<data_dir>/astral/tasks` in the app,
+    /// next to the test runs). Hosts that have no data folder of their own
+    /// (the headless runner, whose runs go to a folder the user chose) return
+    /// `None`: the task tools are then unavailable.
+    fn tasks_dir(&self) -> Option<std::path::PathBuf> {
+        self.test_runs_dir().map(|r| crate::tasks::tasks_dir(&r))
+    }
     /// Encode a test run's frames (PNG files, in order, each with its time
     /// in ms from the first) into an H.264 `.mp4` at `out`. Hosts without a
     /// native encoder keep the default (an error); the run still has its

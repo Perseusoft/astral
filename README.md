@@ -19,7 +19,7 @@ Astral is a browser built for AI agents as much as for people. Agents read and a
 - **DevTools shared with agents** -- Problems, Network, Console and Performance in a drawer under each tab, readable by agents through the same MCP tools.
 - **Plugins (preview)** -- pair local apps with Astral and use them from inside the browser; an SDK and conformance suite are included for plugin authors.
 
-Developer mode currently runs on macOS. See [docs/Astral_Developer.md](docs/Astral_Developer.md).
+Developer mode has an engine on macOS, Linux and Windows. It is verified on macOS and Linux and implemented but not yet verified on Windows; the video recording is macOS-only. The editor extension and the Claude Code plugin are not published yet. What is implemented, verified and distributed on each system is in the [platform matrix](docs/Astral_Developer.md#9-matriz-de-plataformas-y-capacidades) (in Spanish).
 
 ## Quick Start
 
@@ -54,6 +54,7 @@ See `docs/` for full documentation.
 | [UADP Flexibility](docs/UADP_Flexibility.md) | Extension namespace, AI hints, graceful degradation |
 | [Render Layer](docs/Astral_RenderLayer.md) | ComponentConfig, Solid.js engine, UserProfile sync |
 | [Developer Mode & Testing](docs/Astral_Developer.md) | Connect an agent over MCP, DevTools, test runs, saved tests, performance, chat Browse mode |
+| [Developer Explorer Roadmap](docs/Astral_Dev_Explorer_Roadmap.md) | Proposed next steps for developer mode (DX-01 to DX-12) |
 | [Saved Tests](docs/Astral_Tests.md) | Reproducible tests, `.astral/config.json`, credentials, page performance |
 | [Test Runner](docs/Astral_Test_Runner.md) | `astral-test`: run saved tests headless in CI or locally, no bundled browser |
 | [Integrations](docs/Astral_Integrations.md) | `astral-mcp setup` for each MCP client, AGENTS.md section, Claude Code plugin, VS Code extension |

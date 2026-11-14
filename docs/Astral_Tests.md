@@ -382,6 +382,108 @@ Prompt MCP: `create-test-for-ticket` (`ticket`, `flow?`, `env?`). El prompt
 agente que ofrezca guardar el flujo como prueba ligada al ticket, use
 credenciales por nombre y ofrezca `test_open_in_astral`.
 
+## Sesiones de tarea (#58)
+
+Una sesión de tarea es un registro local que une el trabajo en un ticket con
+un proyecto, un entorno, criterios de aceptación, pruebas guardadas y
+ejecuciones, para poder responder «qué está verificado y si esa evidencia
+sigue siendo del código actual». Vive en
+`<data_dir>/astral/tasks/<id>.json` (`"schema": 1`, escritura atómica, 0600,
+nunca un symlink, como máximo 500 tareas de 256 KiB), fuera del repo. No guarda
+contenido de páginas, archivos ni secretos: los textos pasan por el redactor y
+se tratan siempre como datos, nunca como instrucciones.
+
+| Herramienta (grupo `tests`) | Qué hace |
+|---|---|
+| `task_create({title, ticket?, env?, criteria?, project?})` | Crea la tarea (el proyecto debe ser conocido; `env` debe existir en `.astral/config.json`) y guarda el commit actual como `baseCommit`. Los criterios (`c1`, `c2`, …) nacen `unverified` |
+| `task_list({status?, project?})` | Filas compactas: id, título, estado, criterios aprobados/total, `updatedAt` |
+| `task_get({id})` | Resumen compacto y determinista: criterios con su evidencia, `missing`, ejecuciones enlazadas y el estado de git ahora |
+| `task_update({id, status?, title?, ticket?, env?, notes?, addCriteria?, setCriterion?, linkTests?, linkRuns?, addLinks?, unlink?})` | Cambia la tarea. `setCriterion: {id, state, reason?, evidence?: [runId]}` |
+| `task_delete({id})` | Borra sólo el archivo de la tarea, nunca ejecuciones ni pruebas |
+
+Estados de la tarea: `pending`, `investigating`, `validating`,
+`ready_for_review`, `done`. Estados de un criterio: `unverified`, `passed`,
+`failed`, `not_run`, `unsupported`, `accepted_exception`.
+
+- `passed` exige al menos una ejecución en `evidence` que haya pasado, que
+  sea de este proyecto (`projectRootId` del informe) y de una prueba enlazada a
+  la tarea con `linkTests` (que debe estar guardada en ese mismo proyecto): no
+  se puede marcar verificado sólo con texto. Citar más de 10 ejecuciones por
+  criterio es un error. Los ids de criterio son `c1`…`c999`. `accepted_exception`
+  exige un `reason` (quién lo aceptó y por qué). `unlink` de ejecuciones o
+  pruebas vuelve a comprobar la evidencia restante con la misma regla: un
+  criterio `passed` sin ninguna ejecución que lo respalde vuelve a `unverified`.
+- `task_create`, `task_update` y `task_delete` no se pueden llamar desde
+  `run_script` (para que una prueba guardada que se reproduce no edite
+  tareas); `task_list` y `task_get` sí. En `astral-test` (el ejecutor sin
+  interfaz) las herramientas de tareas no están disponibles: no hay carpeta de
+  datos propia, y no se crea nada junto a `--out`.
+- Una tarea de un proyecto que la sesión no puede usar da el mismo error
+  «no task» que una que no existe, sin revelar la ruta.
+- `addLinks` guarda URLs explícitas (sólo http/https, sin credenciales ni
+  parámetros sensibles en la consulta ni en el fragmento), por ejemplo la pestaña de la app.
+
+### Git en cada ejecución
+
+Cada ejecución de un proyecto guarda en `report.json` el campo opcional
+`git: {head, dirty, changed}`: el commit (`HEAD`) y cuántas rutas tenía sin
+confirmar el árbol al empezar. Nunca nombres de archivo ni contenido (si hay
+demasiadas rutas para contarlas, `dirty` es true y no hay `changed`). El informe
+guarda además `projectRootId`, para no comparar nunca commits de repositorios
+distintos. Se obtiene con `git config --get-regexp` (sobre las claves de riesgo),
+`git status --porcelain=v1` y `git rev-parse HEAD`, sin shell y con límite de
+tiempo. Qué se garantiza y qué no: `git status` puede ejecutar programas que el
+propio repositorio nombra (filtros `filter.<driver>.clean`, el hook de
+fsmonitor, una descarga perezosa en clones parciales que abre un transporte
+como `ext::`). Por eso no se ejecuta nada si `<raíz>/.git` no existe (no se
+sube a un repositorio padre), se eliminan las variables `GIT_*` que redirigen
+git, se desactivan fsmonitor y la descarga perezosa, se ponen
+`GIT_ALLOW_PROTOCOL=none` (la variable pesa más que cualquier
+`protocol.<nombre>.allow` del repositorio y la heredan los procesos hijos) y
+`GIT_NO_LAZY_FETCH=1` (sólo existe desde git 2.45), se ignoran los submódulos,
+y si fuera de la configuración de sistema y global hay claves `filter.*`,
+`protocol.*`, `extensions.partialclone`, `remote.*.promisor`,
+`remote.*.uploadpack`, `core.sshcommand` o `include.*`/`includeif.*` (un
+fichero incluido puede definir cualquiera de ellas), el estado es
+«desconocido» sin llegar a ejecutar `status`; también si el listado es más
+grande de lo que se lee. Los filtros globales, como git-lfs, se permiten. La
+comprobación y el `status` son dos procesos: un repositorio reescrito entre
+ambos por algo que ya puede escribir en la carpeta del proyecto no queda
+cubierto (aceptado). Es una mitigación de lo que un repositorio hostil puede
+provocar, no un sandbox. Si git falla, no hay `.git` o hay una clave de
+riesgo, el campo no aparece. En Windows no se mata el árbol de procesos hijos
+del git que se pasa de tiempo (no hecho, no verificado). Los
+informes anteriores siguen leyéndose. `report.html` muestra una línea
+(«Commit abc1234, 2 uncommitted changes» o «Commit unknown») y
+`test-history.jsonl` añade `gitHead` y `gitDirty`.
+
+### Evidencia: actual o no
+
+`task_get` marca cada ejecución con `evidence`, comparando su `git` con el
+estado del repositorio ahora:
+
+| Valor | Significa |
+|---|---|
+| `current` | Mismo commit y ni la ejecución ni el repositorio tienen cambios sin confirmar |
+| `uncommitted` | Mismo commit, pero la ejecución o el repositorio tienen cambios sin confirmar |
+| `stale` | La ejecución es de otro commit |
+| `unknown` | Sin datos de git en la ejecución o en el repositorio ahora |
+| `deleted` | La carpeta de la ejecución se podó (se conservan las 50 más recientes) |
+
+Una ejecución de otro proyecto o sin `projectRootId` (informes antiguos) es
+siempre `unknown`. Cada criterio lleva además `verified`: `current` (una
+ejecución que lo respalda es `current`), `outdated` (lo respaldan ejecuciones,
+ninguna actual) o `none`. Un criterio `passed` sin evidencia `current` aparece
+en `missing` con el motivo «evidence not current», y el recuento de
+`task_list` sólo cuenta los `passed` con evidencia actual.
+
+Ojo: guardar una prueba (`test_save`) deja el árbol con cambios sin confirmar,
+así que hay que hacer commit **antes** de ejecutarla para que la evidencia sea
+`current`. Una tarea sólo debería darse por verificada con evidencia `current`;
+si no, se vuelven a ejecutar las pruebas. Las herramientas respetan el alcance de
+proyectos de la sesión: una tarea de un proyecto que el cliente no puede usar
+no se lista ni se abre.
+
 ## Exportar una guía a Azure DevOps Wiki
 
 Una ejecución en modo guía (`astral.test(nombre, fn, {guide: {lang, title, intro}})`)
