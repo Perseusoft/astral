@@ -1985,7 +1985,7 @@ export const agentBrowserReset = (chatId: string): Promise<void> => invoke('agen
 // `parseBookmarkError` (lib/bookmarks.ts) turns any rejection into that shape.
 
 export type BookmarkKind = 'bookmark' | 'folder';
-export type BookmarkSource = 'chrome' | 'edge' | 'brave' | 'arc' | 'firefox' | 'safari' | 'html' | 'astral';
+export type BookmarkSource = 'chrome' | 'edge' | 'brave' | 'arc' | 'opera' | 'opera_gx' | 'vivaldi' | 'firefox' | 'safari' | 'html' | 'astral';
 
 export interface Bookmark {
   /** UUID, stable forever. */

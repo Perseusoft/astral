@@ -1,4 +1,4 @@
-//! Chromium-family `Bookmarks` files (Chrome, Edge, Brave, Arc).
+//! Chromium-family `Bookmarks` files (Chrome, Edge, Brave, Arc, Opera, Opera GX, Vivaldi).
 //!
 //! One JSON file per profile: `{"roots": {"bookmark_bar": node, "other": node,
 //! "synced": node}}`, where a node is `{"type": "folder", "name", "children"}`

@@ -6,7 +6,7 @@
 
 - **Local primero.** Todo vive en el dispositivo: no hay red, ni cuenta, ni dominio. Nada sale de la máquina.
 - **Preparado para sync futuro.** IDs estables (UUID v4), `updatedAt` en cada cambio y borrados como *tombstones* (`deletedAt`). Cuando exista cuenta, un sync solo necesita pedir `bookmarks_list({ sinceUpdatedAt })`.
-- **Importar** desde Chrome, Edge, Brave, Arc, Firefox, Safari y archivos HTML Netscape. **Exportar** a HTML Netscape.
+- **Importar** desde Chrome, Edge, Brave, Arc, Opera, Opera GX, Vivaldi, Firefox, Safari y archivos HTML Netscape. **Exportar** a HTML Netscape.
 - La UI está descrita en §8. Pendiente: una herramienta de solo lectura para agentes.
 
 ## 2. Almacenamiento: SQLite
@@ -44,7 +44,8 @@ Una sola tabla `bookmarks` (carpetas y marcadores, tombstones incluidos) con dos
 
 | Navegador | Archivo | Cómo se lee |
 |---|---|---|
-| Chrome, Edge, Brave, Arc | `<User Data>/<Default \| Profile N>/Bookmarks` (JSON) | Directo. Nombres de perfil desde `Local State`. Arc guarda su barra lateral fuera de este archivo, así que puede traer poco. |
+| Chrome, Edge, Brave, Arc, Vivaldi | `<User Data>/<Default \| Profile N>/Bookmarks` (JSON) | Directo. Nombres de perfil desde `Local State`. Arc guarda su barra lateral fuera de este archivo, así que puede traer poco. |
+| Opera, Opera GX | `<carpeta de datos>/Bookmarks` (JSON, sin subcarpeta de perfil; id `opera:root`) y, si existen, `Default` / `Profile N` | Igual que Chromium. Opera: macOS `com.operasoftware.Opera`, Windows `%APPDATA%\Opera Software\Opera Stable` (Roaming), Linux `~/.config/opera`. GX: `com.operasoftware.OperaGX` / `Opera GX Stable`, sin Linux. Vivaldi: macOS `Vivaldi`, Windows `%LOCALAPPDATA%\Vivaldi\User Data`, Linux `~/.config/vivaldi`. El Speed Dial de Opera (`custom_root`) **no** se importa: solo las raíces normales (barra, otros, móvil). |
 | Firefox | `profiles.ini` → `<perfil>/places.sqlite` | Se copian `places.sqlite` y su `-wal` a un directorio temporal privado y **solo la copia** se abre (solo lectura); se borra al terminar. `moz_bookmarks` ⨝ `moz_places`; se omiten etiquetas y separadores. |
 | Safari | `~/Library/Safari/Bookmarks.plist` | Requiere Full Disk Access. |
 | HTML Netscape | elegido con el diálogo | Parser tolerante (DL/DT/H3/A sin cerrar, `ADD_DATE`, entidades), máximo 50 MB. |

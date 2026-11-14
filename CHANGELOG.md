@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Import bookmarks from Opera, Opera GX and Vivaldi, alongside Chrome, Edge, Brave and Arc. Opera's Speed Dial is not imported. Not verified on Windows.
+
 - Export a guide to an Azure DevOps Wiki: the new `guide_export` tool (Tests group) and `astral-test run --guide-export azure-devops-wiki --guide-export-dir <dir>` write guide-mode runs as the folder layout of a git-backed wiki (one page per guide, screenshots in `.attachments/`, a `.order` file), ready to commit to the `<project>.wiki` repo. Everything is checked before anything is written, existing files are never overwritten unless asked, symlinks are never followed, and steps in which something secret was typed are exported without screenshots. The `write-guide` prompt takes an `audience` (`end-user` or `internal`).
 
 - Export a guide to Word or to a page you can paste: `guide_export` (and `astral-test run --guide-export docx|html`, with `--guide-export-title`) now also writes one `.docx` with the screenshots embedded, for a SharePoint library, OneDrive or Teams, or one self-contained `.html` page with a Copy button to paste into Microsoft Loop, Notion or Confluence. Same safeguards as the wiki export (nothing is written until everything checks out, no overwrite unless asked, no symlinks, secrets masked). Not verified in Word on Windows, in a real SharePoint library or by pasting into Loop.
