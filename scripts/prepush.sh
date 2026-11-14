@@ -25,6 +25,15 @@
 # rustfmt-clean, so a fmt gate here would fail pushes CI accepts.
 set -uo pipefail
 
+# git exports these to hooks (GIT_DIR and GIT_INDEX_FILE point at the repository
+# being pushed). Left set, every `git` the checks run — including the ones tests
+# run in temporary directories — would read and write this repository instead:
+# a `git init` there once rewrote core.bare in the shared config. Resolve the
+# repository from the working directory instead.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR \
+  GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE \
+  GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_QUARANTINE_PATH
+
 ROOT="$(git rev-parse --show-toplevel)" || exit 1
 cd "$ROOT" || exit 1
 ZERO=0000000000000000000000000000000000000000
