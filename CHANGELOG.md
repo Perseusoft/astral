@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Export a guide to Word or to a page you can paste: `guide_export` (and `astral-test run --guide-export docx|html`, with `--guide-export-title`) now also writes one `.docx` with the screenshots embedded, for a SharePoint library, OneDrive or Teams, or one self-contained `.html` page with a Copy button to paste into Microsoft Loop, Notion or Confluence. Same safeguards as the wiki export (nothing is written until everything checks out, no overwrite unless asked, no symlinks, secrets masked). Not verified in Word on Windows, in a real SharePoint library or by pasting into Loop.
 
+- Astral can be your default browser on macOS, Windows and Linux (#83). It registers for http and https links and `.html` files; a link opened from another app opens in a new tab of the Astral that is already running. Settings, General has a "Default browser" row that shows whether Astral is the default and a button to make it so (macOS and Linux ask the system; Windows only opens its Default apps page, because Windows does not let an app choose for you). Local `.html` files handed to Astral are refused for now. Not verified on Windows or in a Linux package.
+
 ## [0.2.4] - 2026-11-12
 
 ### Added

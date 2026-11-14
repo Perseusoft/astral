@@ -11,6 +11,7 @@ mod bookmarks;
 mod changelog;
 mod commands;
 mod devmcp;
+mod default_browser;
 mod device;
 mod embed;
 mod gateway_auth;
@@ -194,7 +195,21 @@ fn main() {
     // Create the AstralMind orchestrator.
     let mind = AstralMind::new(config, sentinel);
 
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+
+    // Default browser (#83): a second launch (a link clicked while Astral is
+    // already running, on Windows and Linux where the OS starts the program
+    // again with the URL as an argument) hands its arguments to the running
+    // instance and exits. It must be the first plugin. Release builds only: a
+    // debug build is a developer's, and several of them (a worktree next to the
+    // owner's own dev app) have to be able to run side by side.
+    #[cfg(not(debug_assertions))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+        default_browser::handle_incoming(app, default_browser::urls_from_args(&argv));
+        default_browser::focus_main_window(app);
+    }));
+
+    let app = builder
         .plugin(tauri_plugin_opener::init())
         // The native folder picker for Settings → Developer → Projects. The
         // capability grants `dialog:allow-open` only; the chosen path is
@@ -206,6 +221,8 @@ fn main() {
         // is how the configuration came to be complete and the feature absent.
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AgentState { mind })
+        // Links the OS hands us before the frontend can open them wait here.
+        .manage(default_browser::LinkQueue::default())
         // Picture-in-Picture state, plus the main window's own `Destroyed`
         // hook. That hook is what makes "quitting Astral closes PiP" true:
         // Tauri keeps the process alive while any window remains, so a PiP
@@ -222,6 +239,10 @@ fn main() {
             commands::browser_profile::init(app.handle());
             // Local app plugins: registry scan and paired plugins' streams.
             commands::plugins::init(app.handle());
+            // A link on the command line (Windows and Linux first launch). The
+            // frontend takes whatever is queued when it starts listening.
+            let argv: Vec<String> = std::env::args().collect();
+            default_browser::handle_incoming(app.handle(), default_browser::urls_from_args(&argv));
 
             // The window exists now. Everything slow that a first turn would
             // otherwise wait for runs in the background: the device id (a
@@ -240,6 +261,9 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::ping::ping,
+            commands::default_browser::default_browser_status,
+            commands::default_browser::default_browser_set,
+            commands::default_browser::default_browser_take_pending,
             commands::fetch_url::fetch_url,
             commands::prism::prism_refract,
             commands::prism::prism_shareable,
@@ -416,7 +440,14 @@ fn main() {
         }
     };
 
-    app.run(|_app, event| {
+    app.run(|app, event| {
+            // macOS delivers a clicked link as an Apple Event, not an argument.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Opened { urls } = &event {
+                default_browser::handle_incoming(app, urls.iter().map(|u| u.as_str()));
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = app;
             // No socket or token may outlive the app.
             if let tauri::RunEvent::Exit = event {
                 devmcp::shutdown();

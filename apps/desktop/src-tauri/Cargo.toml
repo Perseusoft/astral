@@ -51,6 +51,9 @@ tauri-plugin-opener = "2.5.3"
 # folder…". Only `dialog:allow-open` is granted (capabilities/default.json),
 # and the path it returns still goes through `validated_folder` in Rust.
 tauri-plugin-dialog = "2"
+# Default browser (#83): a link opened by the OS while Astral runs reaches the
+# running instance instead of starting a second one (`main.rs`; release builds).
+tauri-plugin-single-instance = "2"
 # In-app updates. In Tauri 2 the updater is a plugin: a `plugins.updater` block
 # in tauri.conf.json without this dependency configures nothing, which is the
 # state this repository was in from the day the block was written. The plugin is
@@ -129,6 +132,8 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
     "NSUUID",
     # `commands/browser.rs`: open a panel's Web Inspector detached (#28).
     "NSUserDefaults",
+    # `commands/default_browser.rs`: the bundle id of the app that handles http(s).
+    "NSBundle",
 ] }
 objc2-web-kit = { version = "0.3", default-features = false, features = [
     "std",
@@ -172,7 +177,7 @@ objc2-media-player = { version = "0.3", default-features = false, features = [
 ] }
 # `NSEvent`/`NSWindow`/`NSGraphicsContext`/`NSApplication`: `devmcp/engine/mac.rs`
 # builds trusted mouse and key events and hands them to a tab's `WKWebView`.
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSImage", "NSBitmapImageRep", "NSImageRep", "NSView", "NSResponder", "NSEvent", "NSWindow", "NSGraphicsContext", "NSApplication"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "NSWorkspace", "NSImage", "NSBitmapImageRep", "NSImageRep", "NSView", "NSResponder", "NSEvent", "NSWindow", "NSGraphicsContext", "NSApplication"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes"] }
 
 # Windows Developer mode engine (`devmcp/engine/cdp.rs`): the tab's WebView2
@@ -183,6 +188,9 @@ objc2-core-foundation = { version = "0.3", default-features = false, features = 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
 windows-core = "0.62"
+# `commands/default_browser.rs`: which ProgId the user chose for http/https.
+# Already in the lockfile.
+winreg = "0.56"
 
 # Linux Developer mode engine (`devmcp/engine/gtk.rs`): the tab's
 # `WebKitWebView` reached through `with_webview`. Every crate here is already

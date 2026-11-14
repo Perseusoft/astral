@@ -1,0 +1,13 @@
+[Desktop Entry]
+Categories={{categories}}
+{{#if comment}}
+Comment={{comment}}
+{{/if}}
+Exec={{exec}} %u
+Icon={{icon}}
+Name={{name}}
+Terminal=false
+Type=Application
+# Default browser (#83): lets the desktop list Astral as a web browser and open
+# http(s) links and HTML files with it. `%u` receives the URL.
+MimeType=x-scheme-handler/http;x-scheme-handler/https;text/html;application/xhtml+xml;

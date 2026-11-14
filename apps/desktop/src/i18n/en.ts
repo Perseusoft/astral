@@ -1380,6 +1380,12 @@ export default {
   // How much of a service's declared identity the user lets through, and
   // whether anything is allowed to move. The first is taste; the second is not,
   // which is why the motion row says out loud that the system setting wins.
+  'settings.default_browser': 'Default browser',
+  'settings.default_browser.yes': 'Astral is your default browser. Links from other apps open in a new tab here.',
+  'settings.default_browser.no': 'Astral is not your default browser.',
+  'settings.default_browser.unknown': 'Astral cannot tell whether it is your default browser on this system.',
+  'settings.default_browser.make': 'Make Astral the default browser',
+  'settings.default_browser.open_settings': 'Open Windows Settings to choose Astral',
   'settings.link_open': 'When you click a link',
   'settings.link_open.hint':
     'Astral is the browser, so links stay inside it. Read turns the page into a UADP panel; Browser mode loads the real page in an Astral browser panel.',

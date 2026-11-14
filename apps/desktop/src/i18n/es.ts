@@ -1330,6 +1330,12 @@ export default {
     'Traduce automáticamente. Los servicios sensibles siguen preguntando primero y toda traducción se etiqueta.',
 
   // ── Preferencias de render (§17) ───────────────────────────────────────
+  'settings.default_browser': 'Navegador predeterminado',
+  'settings.default_browser.yes': 'Astral es tu navegador predeterminado. Los enlaces de otras apps se abren en una pestaña nueva aquí.',
+  'settings.default_browser.no': 'Astral no es tu navegador predeterminado.',
+  'settings.default_browser.unknown': 'Astral no puede saber si es tu navegador predeterminado en este sistema.',
+  'settings.default_browser.make': 'Hacer de Astral el navegador predeterminado',
+  'settings.default_browser.open_settings': 'Abrir la configuración de Windows para elegir Astral',
   'settings.link_open': 'Al hacer clic en un enlace',
   'settings.link_open.hint':
     'Astral es el explorador, así que los enlaces se quedan dentro. «Leerlo» convierte la página en un panel UADP; «Modo explorador» carga la página real en un panel explorador de Astral.',

@@ -66,11 +66,21 @@
       "wix": {
         "language": [
           "en-US"
+        ],
+        "fragmentPaths": [
+          "windows/default-browser.wxs"
+        ],
+        "componentRefs": [
+          "AstralDefaultBrowser"
         ]
+      },
+      "nsis": {
+        "installerHooks": "windows/installer-hooks.nsh"
       }
     },
     "linux": {
       "deb": {
+        "desktopTemplate": "linux/astral.desktop",
         "depends": [
           "libwebkit2gtk-4.1-0",
           "libgtk-3-0",

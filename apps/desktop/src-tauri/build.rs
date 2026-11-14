@@ -21,6 +21,10 @@ fn main() {
         tauri_build::Attributes::new().app_manifest(
             tauri_build::AppManifest::new().commands(&[
                 "ping",
+                // Default browser (#83): main window only, re-checked in Rust.
+                "default_browser_status",
+                "default_browser_set",
+                "default_browser_take_pending",
                 "fetch_url",
                 // Same refusal as `video_embed_providers` below and found by
                 // the same test: both are registered in `main.rs` and called

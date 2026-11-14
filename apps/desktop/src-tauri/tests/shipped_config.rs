@@ -1386,3 +1386,54 @@ fn the_e2e_examples_and_their_script_never_reach_the_production_gateway() {
     let lib = std::fs::read_to_string(src_tauri().join("src/gateway_auth/mod.rs")).expect("gateway_auth");
     assert!(lib.contains("pub const CLOSED_PORT: &str = \"http://127.0.0.1:9\";"));
 }
+
+/// Default browser (#83): the three commands are the main window's alone and
+/// re-check the caller, and every OS registration the feature depends on is
+/// still wired into the bundle config. An installer that stops writing the keys,
+/// or a plist that loses its schemes, makes Astral silently absent from the
+/// operating system's list of browsers.
+#[test]
+fn the_default_browser_commands_are_main_window_only_and_every_os_registration_is_wired() {
+    let default = granted_by("capabilities/default.json");
+    let commands = ["default-browser-status", "default-browser-set", "default-browser-take-pending"];
+    for cmd in commands {
+        assert!(default.contains(cmd), "default.json must grant {cmd}");
+        assert!(!granted_by("capabilities/streaming-media.json").contains(cmd), "{cmd} granted to remote pages");
+        assert!(!granted_by("capabilities/pip.json").contains(cmd), "{cmd} granted to PiP");
+    }
+    let source = std::fs::read_to_string(src_tauri().join("src/commands/default_browser.rs")).expect("commands/default_browser.rs");
+    let code = strip_comments(&source);
+    assert_eq!(code.matches("#[tauri::command]").count(), commands.len());
+    assert_eq!(code.matches("main_only(&webview)?;").count(), commands.len(), "every command re-checks the caller's label");
+
+    // macOS: both schemes and HTML.
+    let plist = std::fs::read_to_string(src_tauri().join("Info.plist")).expect("Info.plist");
+    for needle in ["CFBundleURLTypes", "<string>http</string>", "<string>https</string>", "CFBundleDocumentTypes", "public.html"] {
+        assert!(plist.contains(needle), "Info.plist must contain {needle}");
+    }
+
+    // Windows: both installers carry the registered-application keys.
+    let config = read_json("tauri.conf.json");
+    let nsis_hook = config["bundle"]["windows"]["nsis"]["installerHooks"].as_str().expect("bundle.windows.nsis.installerHooks");
+    let nsh = std::fs::read_to_string(src_tauri().join(nsis_hook)).expect("the NSIS hook file");
+    let wxs_path = config["bundle"]["windows"]["wix"]["fragmentPaths"][0].as_str().expect("bundle.windows.wix.fragmentPaths");
+    let wxs = std::fs::read_to_string(src_tauri().join(wxs_path)).expect("the WiX fragment");
+    assert_eq!(config["bundle"]["windows"]["wix"]["componentRefs"][0].as_str(), Some("AstralDefaultBrowser"));
+    assert!(wxs.contains("Id=\"AstralDefaultBrowser\""), "the WiX component ref must exist");
+    for needle in ["StartMenuInternet\\Astral", "RegisteredApplications", "URLAssociations", "FileAssociations", "AstralURL", "AstralHTML"] {
+        assert!(nsh.contains(needle), "the NSIS hook must write {needle}");
+        assert!(wxs.contains(needle), "the WiX fragment must write {needle}");
+    }
+    assert!(nsh.contains("NSIS_HOOK_POSTUNINSTALL") && nsh.contains("DeleteRegKey"), "the NSIS hook must remove its keys on uninstall");
+
+    // Linux: the desktop entry declares the handlers and passes the URL.
+    let template = config["bundle"]["linux"]["deb"]["desktopTemplate"].as_str().expect("bundle.linux.deb.desktopTemplate");
+    let desktop = std::fs::read_to_string(src_tauri().join(template)).expect("the desktop template");
+    assert!(desktop.contains("x-scheme-handler/http;x-scheme-handler/https;text/html"), "MimeType must list http, https and html");
+    assert!(desktop.contains("Exec={{exec}} %u"), "Exec must receive the URL");
+
+    // Receiving: a second launch is forwarded to the running instance.
+    let main = std::fs::read_to_string(src_tauri().join("src/main.rs")).expect("main.rs");
+    assert!(main.contains("tauri_plugin_single_instance::init"), "single-instance must be registered");
+    assert!(main.contains("RunEvent::Opened"), "macOS delivers links through RunEvent::Opened");
+}
