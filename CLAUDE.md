@@ -68,6 +68,7 @@ All project specs live in `docs/`. The release procedure is `RELEASE.md` at the 
 | `docs/Astral_RenderLayer.md` | ComponentConfig as serializable JSON, Solid.js engine, UserProfile sync |
 | `docs/Astral_Bookmarks.md` | Local-first bookmarks: SQLite store, sync-ready model, browser/HTML import, HTML export, UI |
 | `docs/Astral_Developer.md` | Developer mode entry point: connect an MCP agent, tool groups, DevTools drawer, test runs, saved tests, performance, chat Browse mode, plugins |
+| `docs/Astral_Dev_Explorer_Roadmap.md` | Developer explorer roadmap: proposals DX-01..DX-12, deliveries A-D, what already exists |
 | `docs/Astral_Tests.md` | Saved tests, `.astral/config.json` and keychain credentials, page performance |
 | `docs/Astral_Test_Runner.md` | `astral-test`: headless runner for saved tests in CI and locally (no bundled browser), NDJSON/JUnit output, engines, GitHub Actions |
 | `docs/Astral_Integrations.md` | Editor and agent integrations: `astral-mcp setup` per client, AGENTS.md section, Claude Code plugin, VS Code / Open VSX extension |

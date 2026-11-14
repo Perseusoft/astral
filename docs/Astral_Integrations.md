@@ -9,6 +9,21 @@ Fase P1 del ticket: `astral-mcp setup`, el plugin de Claude Code y la sección
 de `AGENTS.md`. Fase P2: la [extensión de VS Code / Open VSX](#extensión-de-vs-code--open-vsx-p2).
 P3 (plugin de JetBrains) vendrá después.
 
+**Estado real** (implementado, verificado y distribuido son cosas distintas; la
+tabla por sistema está en la [matriz de plataformas](Astral_Developer.md#9-matriz-de-plataformas-y-capacidades)):
+
+| Pieza | Estado |
+|---|---|
+| `astral-mcp` y `astral-mcp setup` | Distribuido: va dentro de cada instalador de escritorio. No hay descarga aparte |
+| Sección de `AGENTS.md` | Distribuida: va embebida en el binario de `astral-mcp` |
+| Plugin de Claude Code | Implementado; **no distribuido** (el marketplace es este repositorio, privado) |
+| Extensión de VS Code / Open VSX | Implementada; **no publicada** en ningún marketplace |
+| Plugin de JetBrains (P3) | No implementado |
+
+Las secciones de abajo describen cómo funcionan las piezas, no que estén
+disponibles para cualquiera: lo que no esté marcado como distribuido aquí
+sólo se puede usar desde un checkout del repositorio.
+
 ## `astral-mcp setup`
 
 ```bash
@@ -132,6 +147,9 @@ secretos). El marketplace está en la raíz del repo
 claude --plugin-dir ./integrations/claude-code     # para probarlo una sesión
 ```
 
+Mientras el repositorio sea privado, el comando `/plugin install` sólo
+funciona con acceso a él; el plugin aún no está distribuido.
+
 El plugin no registra el servidor MCP (la ruta del binario es distinta en cada
 máquina): eso lo hace `astral-mcp setup --client claude-code`. Ambos pasan
 `claude plugin validate`. Formato según
@@ -177,6 +195,10 @@ Si cambian esos nombres, hay que actualizar
 `integrations/agents-md/ASTRAL.md`, la skill y esta sección.
 
 ## Extensión de VS Code / Open VSX (P2)
+
+> **Estado: implementada, no publicada.** Ningún workflow la publica; los
+> `pnpm publish:*` de abajo son manuales. Hasta entonces se instala desde el
+> `.vsix` que genera `pnpm package`.
 
 Código: `integrations/vscode/` (paquete `astral-tests` del workspace pnpm,
 publisher `perseusoft`). Una sola extensión para VS Code y para los editores

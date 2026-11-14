@@ -310,8 +310,8 @@ describe('Menu — reference manifest (§21)', () => {
   /**
    * The SHAPE of the site's menu, read from the desktop bar — the one surface
    * where the site draws a difference: four anchors are plain text, and one (Downloads) is
-   * drawn as a button (a bordered, rounded box, `rounded-lg border …`). That
-   * border is the site's own way of saying "this is the one we want you to
+   * drawn as a button (a rounded box with a border or a filled background,
+   * `rounded-lg border …` or `rounded-lg bg-[…]`). That box is the site's own way of saying "this is the one we want you to
    * press", and it is the ground truth `emphasis` is held to (§22.8).
    */
   const siteShape = (): { label: string; button: boolean }[] => {
@@ -319,7 +319,7 @@ describe('Menu — reference manifest (§21)', () => {
     const bar = astro.slice(astro.indexOf('<!-- Desktop nav -->'), astro.indexOf('<!-- Mobile hamburger -->'));
     return [...bar.matchAll(/<a\s+href="[^"]+"\s+class=(?:"([^"]*)"|\{`([^`]*)`\})\s*>\s*([^<]+?)\s*<\/a>/gs)].map((m) => ({
       label: m[3]!,
-      button: /\bborder\b/.test(m[1] ?? m[2] ?? ''),
+      button: /\brounded-lg\b/.test(m[1] ?? m[2] ?? '') && /\b(border|bg-\[)/.test(m[1] ?? m[2] ?? ''),
     }));
   };
 
