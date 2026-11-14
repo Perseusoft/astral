@@ -431,6 +431,10 @@ pub struct Report {
     /// no project, outside a repository, or recorded before this existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git: Option<crate::gitstate::GitState>,
+    /// [`crate::project::root_id`] of the project the run belonged to, so
+    /// evidence is never compared across repositories (`tasks.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_root_id: Option<String>,
 }
 
 impl Report {
@@ -466,6 +470,7 @@ impl Report {
             layout: Vec::new(),
             guide: None,
             git: None,
+            project_root_id: None,
         }
     }
 

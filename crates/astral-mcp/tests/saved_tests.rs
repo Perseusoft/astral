@@ -626,6 +626,30 @@ async fn a_task_session_tracks_criteria_and_how_current_their_evidence_is() {
     assert!(r["isError"] == true && text(&r).contains("no test run"), "{r}");
     let r = c.call("task_update", json!({"id": id, "linkTests": ["nope"]})).await;
     assert_eq!(r["isError"], true, "{r}");
+    // A temporary test of a project the session does not know cannot be linked (R5).
+    assert_ne!(c.call("test_save", json!({"name": "Scratch", "script": script, "temporary": true})).await["isError"], true);
+    let scratch = host.tmp.join("scratch.astral.js");
+    let text_of = std::fs::read_to_string(&scratch).unwrap();
+    let foreign = root.parent().unwrap().join("elsewhere");
+    std::fs::create_dir_all(&foreign).unwrap();
+    let swapped = text_of.replace(&root.display().to_string(), &foreign.display().to_string());
+    assert_ne!(swapped, text_of, "the temporary test names its project");
+    std::fs::write(&scratch, swapped).unwrap();
+    let r = c.call("task_update", json!({"id": id, "linkTests": ["scratch"]})).await;
+    assert_eq!(r["isError"], true, "{r}");
+    // Odd ids and over-long items are refused.
+    let r = c.call("task_update", json!({"id": id, "setCriterion": {"id": "../x", "state": "failed"}})).await;
+    assert!(r["isError"] == true && text(&r).contains("criterion id"), "{r}");
+    let r = c.call("task_update", json!({"id": id, "linkRuns": ["x".repeat(200)]})).await;
+    assert_eq!(r["isError"], true, "{r}");
+    // A run needs its test linked to the task to back `passed` (R3): checked below.
+    // A script cannot edit tasks (R4).
+    for call in ["taskCreate({title: 'x'})", "taskUpdate({id: 'x', notes: 'y'})", "taskDelete({id: 'x'})"] {
+        let r = c.call("run_script", json!({"code": format!("await astral.{call};")})).await;
+        assert!(text(&r).contains("cannot run inside a script"), "{call}: {r}");
+    }
+    let r = c.call("run_script", json!({"code": "return await astral.taskList({});"})).await;
+    assert_ne!(r["isError"], true, "reading is allowed: {r}");
 
     // A real run, then it is evidence.
     let ran = body(&c.call("test_run", json!({"id": "click-one"})).await);
@@ -636,10 +660,17 @@ async fn a_task_session_tracks_criteria_and_how_current_their_evidence_is() {
     assert_eq!(report["git"]["head"].as_str().map(str::len), Some(40));
     let html = std::fs::read_to_string(host.runs.join(&run_id).join("report.html")).unwrap();
     assert!(html.contains("clean working tree"), "the report says where the repo was");
+    // The run's test is not linked yet: it does not back `passed`.
+    let r = c.call("task_update", json!({"id": id, "setCriterion": {"id": "c1", "state": "passed", "evidence": [run_id]}})).await;
+    assert!(r["isError"] == true && text(&r).contains("linked to the task"), "{r}");
+    assert_eq!(report["projectRootId"].as_str().map(str::len), Some(16), "{report}");
     let r = c.call("task_update", json!({"id": id, "status": "validating", "linkTests": ["click-one"], "setCriterion": {"id": "c1", "state": "passed", "evidence": [run_id]}, "addLinks": [{"label": "App", "url": "http://127.0.0.1:4555/"}]})).await;
     assert_ne!(r["isError"], true, "{r}");
     let t = body(&r);
     assert_eq!(t["criteria"][0]["evidence"][0]["evidence"], "current", "{t}");
+    assert_eq!(t["criteria"][0]["verified"], "current");
+    let rows = body(&c.call("task_list", json!({})).await);
+    assert_eq!(rows["tasks"][0]["criteria"], json!({"passed": 1, "total": 2}), "{rows}");
     assert_eq!(t["missing"].as_array().unwrap().len(), 1);
     assert_eq!(t["runs"][0]["id"], run_id.as_str());
 
@@ -652,10 +683,23 @@ async fn a_task_session_tracks_criteria_and_how_current_their_evidence_is() {
     git(&root, &["commit", "-q", "-m", "two"]);
     let t = body(&c.call("task_get", json!({"id": id})).await);
     assert_eq!(t["runs"][0]["evidence"], "stale", "{t}");
+    assert_eq!(t["criteria"][0]["verified"], "outdated");
+    assert_eq!(t["missing"][0]["reason"], "evidence not current", "{t}");
+    let rows = body(&c.call("task_list", json!({})).await);
+    assert_eq!(rows["tasks"][0]["criteria"]["passed"], 0, "{rows}");
     // A pruned run is reported as deleted.
     std::fs::remove_dir_all(host.runs.join(&run_id)).unwrap();
     let t = body(&c.call("task_get", json!({"id": id})).await);
     assert_eq!(t["runs"][0]["evidence"], "deleted", "{t}");
+
+    // A task of a project this session cannot use looks like a missing one (L1).
+    let saved_projects = std::mem::take(&mut *host.projects.lock().unwrap());
+    let r = c.call("task_get", json!({"id": id})).await;
+    let msg = text(&r);
+    assert!(r["isError"] == true && msg.contains(&format!("no task {id}")) && !msg.contains("repo"), "{msg}");
+    let r = c.call("task_delete", json!({"id": id})).await;
+    assert!(r["isError"] == true && !text(&r).contains("repo"), "{r}");
+    *host.projects.lock().unwrap() = saved_projects;
 
     // Delete removes only the task.
     let r = c.call("task_delete", json!({"id": id})).await;

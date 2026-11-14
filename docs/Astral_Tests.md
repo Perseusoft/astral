@@ -405,20 +405,45 @@ Estados de la tarea: `pending`, `investigating`, `validating`,
 `ready_for_review`, `done`. Estados de un criterio: `unverified`, `passed`,
 `failed`, `not_run`, `unsupported`, `accepted_exception`.
 
-- `passed` exige al menos una ejecución en `evidence` que exista y haya
-  pasado: no se puede marcar verificado sólo con texto. `accepted_exception`
-  exige un `reason` (quién lo aceptó y por qué). Quitar el último enlace a una
-  ejecución que respaldaba un criterio `passed` lo devuelve a `unverified`.
+- `passed` exige al menos una ejecución en `evidence` que haya pasado, que
+  sea de este proyecto (`projectRootId` del informe) y de una prueba enlazada a
+  la tarea con `linkTests` (que debe estar guardada en ese mismo proyecto): no
+  se puede marcar verificado sólo con texto. Citar más de 10 ejecuciones por
+  criterio es un error. Los ids de criterio son `c1`…`c999`. `accepted_exception`
+  exige un `reason` (quién lo aceptó y por qué). `unlink` de ejecuciones o
+  pruebas vuelve a comprobar la evidencia restante con la misma regla: un
+  criterio `passed` sin ninguna ejecución que lo respalde vuelve a `unverified`.
+- `task_create`, `task_update` y `task_delete` no se pueden llamar desde
+  `run_script` (para que una prueba guardada que se reproduce no edite
+  tareas); `task_list` y `task_get` sí. En `astral-test` (el ejecutor sin
+  interfaz) las herramientas de tareas no están disponibles: no hay carpeta de
+  datos propia, y no se crea nada junto a `--out`.
+- Una tarea de un proyecto que la sesión no puede usar da el mismo error
+  «no task» que una que no existe, sin revelar la ruta.
 - `addLinks` guarda URLs explícitas (sólo http/https, sin credenciales ni
-  parámetros sensibles), por ejemplo la pestaña de la app.
+  parámetros sensibles en la consulta ni en el fragmento), por ejemplo la pestaña de la app.
 
 ### Git en cada ejecución
 
 Cada ejecución de un proyecto guarda en `report.json` el campo opcional
 `git: {head, dirty, changed}`: el commit (`HEAD`) y cuántas rutas tenía sin
-confirmar el árbol al empezar. Nunca nombres de archivo ni contenido. Se obtiene
-con `git rev-parse HEAD` y `git status --porcelain=v1`, sin shell y con límite
-de tiempo; fuera de un repositorio, o sin git, el campo no aparece. Los
+confirmar el árbol al empezar. Nunca nombres de archivo ni contenido (si hay
+demasiadas rutas para contarlas, `dirty` es true y no hay `changed`). El informe
+guarda además `projectRootId`, para no comparar nunca commits de repositorios
+distintos. Se obtiene con `git config --get-regexp ^filter\.`,
+`git status --porcelain=v1` y `git rev-parse HEAD`, sin shell y con límite de
+tiempo. Qué se garantiza y qué no: `git status` puede ejecutar programas que el
+propio repositorio nombra (filtros `filter.<driver>.clean`, el hook de
+fsmonitor, una descarga perezosa en clones parciales). Por eso no se ejecuta
+nada si `<raíz>/.git` no existe (no se sube a un repositorio padre), se
+eliminan las variables `GIT_*` que redirigen git, se desactivan fsmonitor, los
+protocolos de red (`protocol.allow=never`) y la descarga perezosa, se ignoran
+los submódulos, y si la configuración **local** (o del worktree) define algún
+`filter.*` el estado es «desconocido» sin llegar a ejecutar `status` (los
+filtros globales, como git-lfs, se permiten). Es una mitigación de lo que un
+repositorio hostil puede provocar, no un sandbox. Si git falla, no hay `.git`,
+o hay un filtro local, el campo no aparece. En Windows no se mata el árbol de
+procesos hijos del git que se pasa de tiempo (no hecho, no verificado). Los
 informes anteriores siguen leyéndose. `report.html` muestra una línea
 («Commit abc1234, 2 uncommitted changes» o «Commit unknown») y
 `test-history.jsonl` añade `gitHead` y `gitDirty`.
@@ -436,8 +461,17 @@ estado del repositorio ahora:
 | `unknown` | Sin datos de git en la ejecución o en el repositorio ahora |
 | `deleted` | La carpeta de la ejecución se podó (se conservan las 50 más recientes) |
 
-Una tarea sólo debería darse por verificada con evidencia `current`; si no, se
-vuelven a ejecutar las pruebas. Las herramientas respetan el alcance de
+Una ejecución de otro proyecto o sin `projectRootId` (informes antiguos) es
+siempre `unknown`. Cada criterio lleva además `verified`: `current` (una
+ejecución que lo respalda es `current`), `outdated` (lo respaldan ejecuciones,
+ninguna actual) o `none`. Un criterio `passed` sin evidencia `current` aparece
+en `missing` con el motivo «evidence not current», y el recuento de
+`task_list` sólo cuenta los `passed` con evidencia actual.
+
+Ojo: guardar una prueba (`test_save`) deja el árbol con cambios sin confirmar,
+así que hay que hacer commit **antes** de ejecutarla para que la evidencia sea
+`current`. Una tarea sólo debería darse por verificada con evidencia `current`;
+si no, se vuelven a ejecutar las pruebas. Las herramientas respetan el alcance de
 proyectos de la sesión: una tarea de un proyecto que el cliente no puede usar
 no se lista ni se abre.
 

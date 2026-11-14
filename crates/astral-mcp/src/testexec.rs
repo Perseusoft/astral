@@ -422,6 +422,7 @@ impl<H: Host> Handler<H> {
         report.guide = guide;
         report.client = self.shared.client_name(self.session);
         if let Some(r) = s.project.as_ref().and_then(|p| p.root.clone()) {
+            report.project_root_id = Some(crate::project::root_id(&r));
             report.git = tokio::task::spawn_blocking(move || crate::gitstate::snapshot(&r)).await.ok().flatten();
         }
         if let Some(sv) = &s.saved {

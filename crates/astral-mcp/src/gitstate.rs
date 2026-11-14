@@ -3,10 +3,26 @@
 //! run (`report.json`) so a task can tell evidence for the code as it is now
 //! from evidence for code that has since changed (`tasks.rs`).
 //!
-//! Only two read-only git commands run, with no shell and a short time
-//! limit: `rev-parse HEAD` and `status --porcelain=v1`. Of the status only
-//! the **number** of changed paths is kept: never a file name or content.
-//! Not a repository, git missing, a timeout: `None`, not an error.
+//! Three read-only git commands run, with no shell and a short time limit:
+//! `config --get-regexp ^filter\.`, `status --porcelain=v1` and
+//! `rev-parse HEAD`. Of the status only the **number** of changed paths is
+//! kept: never a file name or content. Not a repository, git missing, a
+//! timeout: `None`, not an error.
+//!
+//! What is and is not guaranteed. `git status` can run programs a repository
+//! names in its own config: content filters (`filter.<driver>.clean`,
+//! selected by `.gitattributes`) and the fsmonitor hook; a partial clone can
+//! fetch lazily; submodules have configs of their own. So: nothing runs
+//! unless `<root>/.git` exists (no walking up to a parent repository); the
+//! environment variables that redirect git are removed; fsmonitor is off, the
+//! protocols are off (`protocol.allow=never`), lazy fetch is off and
+//! submodules are ignored; and when the **local** (or worktree) config
+//! defines any `filter.*` key the state is `None` without running `status`
+//! (reading the config runs nothing). Filters from the user's global or
+//! system config (git-lfs) are allowed. This is a mitigation of what a
+//! hostile repository can make git do, not a sandbox: git itself still reads
+//! the repository. The child is killed on a timeout; on Windows no job object
+//! kills grandchildren (not done, not verified).
 
 use std::io::Read as _;
 use std::path::Path;
@@ -18,8 +34,24 @@ use serde::{Deserialize, Serialize};
 
 /// How long one git command may take.
 const GIT_TIMEOUT: Duration = Duration::from_secs(4);
-/// Most bytes of git output read (a huge `status` is only counted).
-const MAX_OUTPUT: u64 = 8 * 1024 * 1024;
+/// Most bytes of git output read before giving up (the lines are counted as
+/// they stream, not kept); past it the state is "dirty, how many unknown".
+const MAX_STREAM: u64 = 64 * 1024 * 1024;
+/// Output bytes kept for the commands whose output is read.
+const KEEP: usize = 1024 * 1024;
+/// Variables that redirect git to another repository, config or program.
+const SCRUBBED_ENV: &[&str] = &[
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
+    "GIT_NAMESPACE",
+    "GIT_EXEC_PATH",
+];
 
 /// Where a project's repository was when something was recorded.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,9 +62,10 @@ pub struct GitState {
     /// Uncommitted changes (modified, staged or untracked paths).
     #[serde(default)]
     pub dirty: bool,
-    /// How many paths changed (0 when clean).
-    #[serde(default)]
-    pub changed: u32,
+    /// How many paths changed (0 when clean); `None` when there were too many
+    /// to count (then `dirty` is true).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed: Option<u32>,
 }
 
 impl GitState {
@@ -47,59 +80,124 @@ impl GitState {
     pub fn line(&self) -> String {
         let Some(h) = self.short_head() else { return "Commit unknown".into() };
         match self.changed {
-            0 if !self.dirty => format!("Commit {h}, clean working tree"),
-            0 => format!("Commit {h}, uncommitted changes"),
-            1 => format!("Commit {h}, 1 uncommitted change"),
-            n => format!("Commit {h}, {n} uncommitted changes"),
+            Some(0) if !self.dirty => format!("Commit {h}, clean working tree"),
+            Some(1) => format!("Commit {h}, 1 uncommitted change"),
+            Some(n) if n > 1 => format!("Commit {h}, {n} uncommitted changes"),
+            _ => format!("Commit {h}, uncommitted changes"),
         }
     }
 }
 
-/// Run `git -C <root> <args>` and return its stdout, or `None` when git
-/// failed, is missing or took too long.
-fn git(root: &Path, args: &[&str]) -> Option<Vec<u8>> {
+struct Run {
+    code: Option<i32>,
+    kept: Vec<u8>,
+    lines: u64,
+    /// More than [`MAX_STREAM`] bytes: the child was killed.
+    truncated: bool,
+}
+
+/// The git command for `root`: no shell, repository-redirecting variables
+/// removed, repository-run programs and the network off.
+fn command(root: &Path, args: &[&str]) -> Command {
     let mut cmd = Command::new("git");
-    // `core.fsmonitor=false`: never run a hook program named by the
-    // repository's own config. No optional locks: do not touch the index.
-    cmd.arg("-C").arg(root).args(["-c", "core.fsmonitor=false"]).args(args);
-    cmd.env("GIT_OPTIONAL_LOCKS", "0").env("GIT_TERMINAL_PROMPT", "0");
+    cmd.arg("-C").arg(root).args(["-c", "core.fsmonitor=false", "-c", "protocol.allow=never"]).args(args);
+    for v in SCRUBBED_ENV {
+        cmd.env_remove(v);
+    }
+    cmd.env("GIT_OPTIONAL_LOCKS", "0").env("GIT_TERMINAL_PROMPT", "0").env("GIT_NO_LAZY_FETCH", "1");
+    // Never look for a repository above the project folder.
+    if let Some(parent) = root.parent() {
+        cmd.env("GIT_CEILING_DIRECTORIES", parent);
+    }
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt as _;
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
-    let mut child = cmd.spawn().ok()?;
-    let stdout = child.stdout.take()?;
-    let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stdout.take(MAX_OUTPUT).read_to_end(&mut buf);
-        let _ = tx.send(buf);
-    });
-    if let Ok(buf) = rx.recv_timeout(GIT_TIMEOUT) {
-        child.wait().is_ok_and(|s| s.success()).then_some(buf)
-    } else {
-        let _ = child.kill();
-        let _ = child.wait();
-        None
-    }
+    cmd
 }
 
-/// The git state of `root`, or `None` when it is not a git repository (or
-/// git cannot answer). Blocking: call it from `spawn_blocking`.
+/// Run `git -C <root> <args>`: `None` when git is missing or took too long.
+/// Output lines are counted as they stream; only the first `keep` bytes are
+/// kept.
+fn run(root: &Path, args: &[&str], keep: usize) -> Option<Run> {
+    let mut cmd = command(root, args);
+    let mut child = cmd.spawn().ok()?;
+    let mut stdout = child.stdout.take()?;
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let (mut kept, mut lines, mut total, mut truncated) = (Vec::new(), 0u64, 0u64, false);
+        let mut buf = vec![0u8; 64 * 1024];
+        let mut last = b'\n';
+        while let Ok(n) = stdout.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            total += n as u64;
+            lines += buf[..n].split(|b| *b == b'\n').count() as u64 - 1;
+            last = buf[n - 1];
+            if kept.len() < keep {
+                kept.extend_from_slice(&buf[..n.min(keep - kept.len())]);
+            }
+            if total > MAX_STREAM {
+                truncated = true;
+                break;
+            }
+        }
+        if last != b'\n' {
+            lines += 1; // a final line with no newline
+        }
+        let _ = tx.send((kept, lines, truncated));
+    });
+    let Ok((kept, lines, truncated)) = rx.recv_timeout(GIT_TIMEOUT) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return None;
+    };
+    if truncated {
+        let _ = child.kill();
+    }
+    let code = child.wait().ok().and_then(|s| s.code());
+    Some(Run { code, kept, lines, truncated })
+}
+
+/// Does a `git config --show-scope` listing hold a key from anywhere but the
+/// user's global or system config? Unreadable lines count as unsafe.
+fn has_repo_scoped_filter(listing: &[u8]) -> bool {
+    String::from_utf8_lossy(listing).lines().filter(|l| !l.trim().is_empty()).any(|l| !matches!(l.split_whitespace().next(), Some("system" | "global")))
+}
+
+/// The git state of `root`, or `None` when it is not a git repository, git
+/// cannot answer, or reading the state could run a program the repository
+/// names (see the module comment). Blocking: call it from `spawn_blocking`.
 #[must_use]
 pub fn snapshot(root: &Path) -> Option<GitState> {
-    // The status first: it fails outside a repository, `rev-parse` also fails
-    // in a repository with no commit, which is still a state worth recording.
-    let status = git(root, &["status", "--porcelain=v1", "--untracked-files=normal"])?;
-    let changed = u32::try_from(status.split(|b| *b == b'\n').filter(|l| !l.is_empty()).count()).unwrap_or(u32::MAX);
-    let head = git(root, &["rev-parse", "HEAD"])
-        .and_then(|o| String::from_utf8(o).ok())
+    if !root.join(".git").exists() {
+        return None;
+    }
+    // Reading config runs nothing. Exit 1 = no filter at all.
+    let cfg = run(root, &["config", "--show-scope", "--get-regexp", "^filter\\."], KEEP)?;
+    match cfg.code {
+        Some(1) => {}
+        Some(0) if !cfg.truncated && !has_repo_scoped_filter(&cfg.kept) => {}
+        _ => return None,
+    }
+    let st = run(root, &["status", "--porcelain=v1", "--untracked-files=normal", "--no-renames", "--ignore-submodules=all"], 0)?;
+    let (dirty, changed) = if st.truncated {
+        (true, None)
+    } else if st.code == Some(0) {
+        (st.lines > 0, Some(u32::try_from(st.lines).unwrap_or(u32::MAX)))
+    } else {
+        return None;
+    };
+    let head = run(root, &["rev-parse", "HEAD"], 128)
+        .filter(|r| r.code == Some(0))
+        .and_then(|r| String::from_utf8(r.kept).ok())
         .map(|s| s.trim().to_owned())
         .filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()))
         .map(|s| s.to_ascii_lowercase());
-    Some(GitState { head, dirty: changed > 0, changed })
+    Some(GitState { head, dirty, changed })
 }
 
 #[cfg(test)]
@@ -140,13 +238,13 @@ mod tests {
         let s = snapshot(d.path()).expect("a repository");
         assert_eq!(s.head.as_deref().map(str::len), Some(40));
         assert!(!s.dirty);
-        assert_eq!(s.changed, 0);
+        assert_eq!(s.changed, Some(0));
         std::fs::write(d.path().join("a.txt"), "changed").unwrap();
         std::fs::write(d.path().join("new.txt"), "x").unwrap();
         let s2 = snapshot(d.path()).unwrap();
         assert_eq!(s2.head, s.head);
         assert!(s2.dirty);
-        assert_eq!(s2.changed, 2);
+        assert_eq!(s2.changed, Some(2));
         assert!(s2.line().ends_with("2 uncommitted changes"), "{}", s2.line());
     }
 
@@ -154,9 +252,88 @@ mod tests {
     fn not_a_repository_is_none() {
         let d = tempfile::tempdir().unwrap();
         // A temp dir may sit inside a repo on a dev machine: only assert when it does not.
-        if git(d.path(), &["rev-parse", "--git-dir"]).is_none() {
-            assert_eq!(snapshot(d.path()), None);
+        assert_eq!(snapshot(d.path()), None, "no .git in the folder: nothing runs");
+    }
+
+    /// `sh` script that creates `marker`.
+    #[cfg(unix)]
+    fn marker_script(dir: &Path, marker: &Path) -> std::path::PathBuf {
+        use std::os::unix::fs::PermissionsExt as _;
+        let s = dir.join("hook.sh");
+        std::fs::write(&s, format!("#!/bin/sh\ncat >/dev/null 2>&1\ntouch '{}'\n", marker.display())).unwrap();
+        std::fs::set_permissions(&s, std::fs::Permissions::from_mode(0o755)).unwrap();
+        s
+    }
+
+    fn plain_status(root: &Path) {
+        let _ = std::process::Command::new("git").arg("-C").arg(root).args(["status", "--porcelain=v1"]).output();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_repository_filter_never_runs() {
+        let d = testutil::repo();
+        let out = tempfile::tempdir().unwrap();
+        let marker = out.path().join("filter-ran");
+        let script = marker_script(out.path(), &marker);
+        testutil::git(d.path(), &["config", "filter.x.clean", &script.display().to_string()]);
+        std::fs::write(d.path().join(".gitattributes"), "* filter=x\n").unwrap();
+        // Same size, new mtime: git has to run the clean filter to compare.
+        std::fs::write(d.path().join("a.txt"), "b").unwrap();
+        plain_status(d.path());
+        assert!(marker.exists(), "control: a plain `git status` runs the filter");
+        std::fs::remove_file(&marker).unwrap();
+        std::fs::write(d.path().join("a.txt"), "c").unwrap();
+        assert_eq!(snapshot(d.path()), None, "a repository-defined filter: no state");
+        assert!(!marker.exists(), "snapshot ran the filter");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_fsmonitor_hook_never_runs() {
+        let d = testutil::repo();
+        let out = tempfile::tempdir().unwrap();
+        let marker = out.path().join("fsmonitor-ran");
+        let script = marker_script(out.path(), &marker);
+        testutil::git(d.path(), &["config", "core.fsmonitor", &script.display().to_string()]);
+        std::fs::write(d.path().join("a.txt"), "b").unwrap();
+        plain_status(d.path());
+        assert!(marker.exists(), "control: a plain `git status` runs the hook");
+        std::fs::remove_file(&marker).unwrap();
+        let s = snapshot(d.path()).expect("an fsmonitor setting alone is harmless once disabled");
+        assert!(s.dirty);
+        assert!(!marker.exists(), "snapshot ran the fsmonitor hook");
+    }
+
+    #[test]
+    fn a_parent_repository_is_not_used() {
+        let d = testutil::repo();
+        let sub = d.path().join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        assert_eq!(snapshot(&sub), None, "a folder inside a repository without its own .git");
+    }
+
+    #[test]
+    fn git_runs_with_a_scrubbed_environment_and_hardened_flags() {
+        let cmd = command(Path::new("/tmp/project"), &["status"]);
+        let envs: Vec<_> = cmd.get_envs().collect();
+        for v in SCRUBBED_ENV {
+            assert!(envs.iter().any(|(k, val)| k == v && val.is_none()), "{v} is removed");
         }
+        let get = |k: &str| envs.iter().find(|(n, _)| *n == k).and_then(|(_, v)| *v).map(|v| v.to_string_lossy().into_owned());
+        assert_eq!(get("GIT_NO_LAZY_FETCH").as_deref(), Some("1"));
+        assert_eq!(get("GIT_CEILING_DIRECTORIES").as_deref(), Some("/tmp"));
+        let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert!(args.windows(2).any(|w| w == ["-c", "protocol.allow=never"]) && args.windows(2).any(|w| w == ["-c", "core.fsmonitor=false"]), "{args:?}");
+    }
+
+    #[test]
+    fn repo_scoped_filters_are_told_from_global_ones() {
+        assert!(!has_repo_scoped_filter(b"global\tfilter.lfs.clean\tgit-lfs clean -- %f\nsystem\tfilter.lfs.smudge\tx\n"));
+        assert!(has_repo_scoped_filter(b"global\tfilter.lfs.clean\tx\nlocal\tfilter.x.clean\ty\n"));
+        assert!(has_repo_scoped_filter(b"worktree\tfilter.x.clean\ty\n"));
+        assert!(has_repo_scoped_filter(b"command\tfilter.x.clean\ty\n"));
+        assert!(has_repo_scoped_filter(b"garbage-first-token\n"));
     }
 
     #[test]

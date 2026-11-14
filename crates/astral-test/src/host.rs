@@ -381,6 +381,12 @@ impl Host for BrowserHost {
         Some(self.runs_dir.clone())
     }
 
+    /// Task sessions need a data folder of their own; `--out` is the user's
+    /// folder, so none is created next to it.
+    fn tasks_dir(&self) -> Option<PathBuf> {
+        None
+    }
+
     fn user_projects(&self) -> Vec<PathBuf> {
         vec![self.project.clone()]
     }

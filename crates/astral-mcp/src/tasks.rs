@@ -306,13 +306,17 @@ pub struct RunInfo {
     pub passed: bool,
     pub started_at: i64,
     pub git: Option<GitState>,
+    /// [`crate::project::root_id`] of the project the run belonged to.
+    pub project_root_id: Option<String>,
+    /// The saved test it replayed.
+    pub test_id: Option<String>,
 }
 
 impl RunInfo {
     #[must_use]
     pub fn of(r: &testrun::Report) -> Self {
         let status = if r.stopped { "stopped" } else { r.status.as_str() };
-        Self { status, passed: status == "passed", started_at: r.started_at, git: r.git.clone() }
+        Self { status, passed: status == "passed", started_at: r.started_at, git: r.git.clone(), project_root_id: r.project_root_id.clone(), test_id: r.test_id.clone() }
     }
 }
 
@@ -344,10 +348,15 @@ impl Currency {
     }
 }
 
-/// Classify a run (`None` = its folder is gone) against `now`.
+/// Classify a run (`None` = its folder is gone) against `now`, the state of
+/// the repository whose [`crate::project::root_id`] is `root_id`.
 #[must_use]
-pub fn currency(run: Option<&RunInfo>, now: Option<&GitState>) -> Currency {
+pub fn currency(run: Option<&RunInfo>, now: Option<&GitState>, root_id: &str) -> Currency {
     let Some(run) = run else { return Currency::Deleted };
+    // Never compare a commit of one repository with another's.
+    if run.project_root_id.as_deref() != Some(root_id) {
+        return Currency::Unknown;
+    }
     let (Some(rg), Some(ng)) = (run.git.as_ref(), now) else { return Currency::Unknown };
     let (Some(rh), Some(nh)) = (rg.head.as_deref(), ng.head.as_deref()) else { return Currency::Unknown };
     if rh != nh {
@@ -357,6 +366,19 @@ pub fn currency(run: Option<&RunInfo>, now: Option<&GitState>) -> Currency {
     } else {
         Currency::Current
     }
+}
+
+/// May this run back a `passed` criterion of the task? It passed, it ran in
+/// the task's project, and it replayed one of the task's linked tests.
+#[must_use]
+pub fn backs(t: &TaskSession, r: &RunInfo) -> bool {
+    r.passed && r.project_root_id.as_deref() == Some(t.project_root_id.as_str()) && r.test_id.as_deref().is_some_and(|id| t.tests.iter().any(|x| x == id))
+}
+
+/// A criterion id: `c1` … `c999`.
+#[must_use]
+pub fn valid_criterion_id(id: &str) -> bool {
+    id.strip_prefix('c').is_some_and(|n| (1..=3).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// What [`create`] needs.
@@ -507,7 +529,7 @@ pub fn apply(t: &mut TaskSession, u: &Update, run: &dyn Fn(&str) -> Option<RunIn
     if let Some(sc) = &u.set_criterion {
         set_criterion(&mut n, sc, run)?;
     }
-    unlink(&mut n, &u.unlink);
+    unlink(&mut n, &u.unlink, run);
     n.updated_at = now;
     *t = n;
     Ok(())
@@ -517,6 +539,9 @@ fn set_criterion(t: &mut TaskSession, sc: &SetCriterion, run: &dyn Fn(&str) -> O
     if sc.evidence.len() > MAX_EVIDENCE {
         return Err(format!("a criterion cites at most {MAX_EVIDENCE} runs"));
     }
+    if !valid_criterion_id(&sc.id) {
+        return Err("a criterion id looks like c1, c2, … (task_get lists them)".into());
+    }
     let reason = sc.reason.as_deref().map(|r| line(r, MAX_REASON)).filter(|r| !r.is_empty());
     let idx = t.criteria.iter().position(|c| c.id == sc.id).ok_or_else(|| format!("no criterion {} in this task (task_get lists them)", sc.id))?;
     let mut evidence = t.criteria[idx].evidence.clone();
@@ -525,12 +550,14 @@ fn set_criterion(t: &mut TaskSession, sc: &SetCriterion, run: &dyn Fn(&str) -> O
             evidence.push(e.clone());
         }
     }
-    evidence.truncate(MAX_EVIDENCE);
+    if evidence.len() > MAX_EVIDENCE {
+        return Err(format!("criterion {} would cite {} runs; at most {MAX_EVIDENCE}: unlink the runs it no longer needs", sc.id, evidence.len()));
+    }
     match sc.state {
         CriterionState::Passed => {
-            if !evidence.iter().any(|e| run(e).is_some_and(|r| r.passed)) {
+            if !evidence.iter().any(|e| run(e).is_some_and(|r| backs(t, &r))) {
                 return Err(format!(
-                    "criterion {} cannot be marked passed without evidence: pass evidence: [<run id>] of a test run that passed (test_runs_list, or the runId test_run returned). A claim in text is not verification; use accepted_exception with a reason if a person accepted it",
+                    "criterion {} cannot be marked passed without evidence: pass evidence: [<run id>] of a run that passed, made in this task's project, of a saved test linked to the task (linkTests; test_runs_list, or the runId test_run returned). A claim in text is not verification; use accepted_exception with a reason if a person accepted it",
                     sc.id
                 ));
             }
@@ -550,32 +577,59 @@ fn set_criterion(t: &mut TaskSession, sc: &SetCriterion, run: &dyn Fn(&str) -> O
     Ok(())
 }
 
-fn unlink(t: &mut TaskSession, u: &Unlink) {
+fn unlink(t: &mut TaskSession, u: &Unlink, run: &dyn Fn(&str) -> Option<RunInfo>) {
     t.tests.retain(|x| !u.tests.contains(x));
     t.links.retain(|l| !u.links.contains(&l.label) && !u.links.contains(&l.url));
     t.criteria.retain(|c| !u.criteria.contains(&c.id));
     if !u.runs.is_empty() {
         t.runs.retain(|x| !u.runs.contains(x));
-        // A run that is no longer linked cannot back a criterion; a criterion
-        // left with no evidence goes back to unverified.
         for c in &mut t.criteria {
-            let had = c.evidence.len();
             c.evidence.retain(|e| !u.runs.contains(e));
-            if had != c.evidence.len() && c.evidence.is_empty() && c.state == CriterionState::Passed {
+        }
+    }
+    if !u.runs.is_empty() || !u.tests.is_empty() {
+        // Same rule as `set_criterion`: a `passed` criterion must still have
+        // a run that backs it, else it goes back to unverified.
+        let snapshot = t.clone();
+        for c in &mut t.criteria {
+            if c.state == CriterionState::Passed && !c.evidence.iter().any(|e| run(e).is_some_and(|r| backs(&snapshot, &r))) {
                 c.state = CriterionState::Unverified;
             }
         }
     }
 }
 
-/// One row of `task_list`.
+/// Is a criterion backed by evidence, and is that evidence about the code as
+/// it is now? `current`: a backing run is current. `outdated`: backing runs
+/// exist, none is current. `none`: no backing run.
+fn verified(t: &TaskSession, c: &Criterion, run: &dyn Fn(&str) -> Option<RunInfo>, now: Option<&GitState>) -> &'static str {
+    let mut any = false;
+    for e in &c.evidence {
+        let r = run(e);
+        if r.as_ref().is_some_and(|r| backs(t, r)) {
+            any = true;
+            if currency(r.as_ref(), now, &t.project_root_id) == Currency::Current {
+                return "current";
+            }
+        }
+    }
+    if any {
+        "outdated"
+    } else {
+        "none"
+    }
+}
+
+/// One row of `task_list`. `passed` counts criteria that are `passed` with
+/// current evidence.
 #[must_use]
-pub fn brief(t: &TaskSession) -> Value {
+pub fn brief(t: &TaskSession, run: &dyn Fn(&str) -> Option<RunInfo>, now: Option<&GitState>) -> Value {
+    let passed = t.criteria.iter().filter(|c| c.state == CriterionState::Passed && verified(t, c, run, now) == "current").count();
     json!({
         "id": t.id,
         "title": t.title,
         "status": t.status.as_str(),
-        "criteria": { "passed": t.criteria.iter().filter(|c| c.state == CriterionState::Passed).count(), "total": t.criteria.len() },
+        "criteria": { "passed": passed, "total": t.criteria.len() },
         "projectRootId": t.project_root_id,
         "updatedAt": t.updated_at,
     })
@@ -593,7 +647,7 @@ pub fn summarize(t: &TaskSession, run: &dyn Fn(&str) -> Option<RunInfo>, now: Op
     let head = |g: &Option<GitState>| g.as_ref().and_then(|g| g.short_head().map(str::to_owned));
     let cur = |id: &str| -> (Option<RunInfo>, Currency) {
         let r = run(id);
-        let c = currency(r.as_ref(), now);
+        let c = currency(r.as_ref(), now, &t.project_root_id);
         (r, c)
     };
     let criteria: Vec<Value> = t
@@ -615,6 +669,7 @@ pub fn summarize(t: &TaskSession, run: &dyn Fn(&str) -> Option<RunInfo>, now: Op
             if let Some(r) = &c.reason {
                 o.insert("reason".into(), json!(r));
             }
+            o.insert("verified".into(), json!(verified(t, c, run, now)));
             o.insert("evidence".into(), Value::Array(evidence));
             Value::Object(o)
         })
@@ -622,8 +677,15 @@ pub fn summarize(t: &TaskSession, run: &dyn Fn(&str) -> Option<RunInfo>, now: Op
     let missing: Vec<Value> = t
         .criteria
         .iter()
-        .filter(|c| !matches!(c.state, CriterionState::Passed | CriterionState::AcceptedException))
-        .map(|c| json!({ "id": c.id, "text": c.text, "state": state_str(c.state) }))
+        .filter(|c| match c.state {
+            CriterionState::AcceptedException => false,
+            CriterionState::Passed => verified(t, c, run, now) != "current",
+            _ => true,
+        })
+        .map(|c| {
+            let reason = if c.state == CriterionState::Passed { "evidence not current".to_owned() } else { format!("state is {}", state_str(c.state).as_str().unwrap_or("unknown")) };
+            json!({ "id": c.id, "text": c.text, "state": state_str(c.state), "reason": reason })
+        })
         .collect();
     let runs: Vec<Value> = t
         .runs
@@ -663,8 +725,10 @@ pub fn summarize(t: &TaskSession, run: &dyn Fn(&str) -> Option<RunInfo>, now: Op
 /// query parameters.
 fn vet_url(raw: &str) -> Result<String, String> {
     let u = crate::urls::agent_url(raw)?;
-    if u.query_pairs().any(|(k, _)| crate::redact::is_sensitive_query_param(&k)) {
-        return Err("a link must not carry a credential in its query string".into());
+    // The fragment may hold key=value pairs too (an OAuth implicit-flow token).
+    let in_fragment = u.fragment().is_some_and(|f| url::form_urlencoded::parse(f.as_bytes()).any(|(k, _)| crate::redact::is_sensitive_query_param(&k)));
+    if in_fragment || u.query_pairs().any(|(k, _)| crate::redact::is_sensitive_query_param(&k)) {
+        return Err("a link must not carry a credential in its query string or fragment".into());
     }
     let s = u.to_string();
     if s.chars().count() > MAX_TICKET {
@@ -673,14 +737,27 @@ fn vet_url(raw: &str) -> Result<String, String> {
     Ok(s)
 }
 
+/// Longest id-like list item (a test id, a run id, a label, a criterion id).
+const MAX_ITEM: usize = 128;
+
 fn str_list(args: &Map<String, Value>, k: &str, max: usize) -> Result<Vec<String>, String> {
+    str_list_of(args, k, max, MAX_ITEM)
+}
+
+fn str_list_of(args: &Map<String, Value>, k: &str, max: usize, max_item: usize) -> Result<Vec<String>, String> {
     match args.get(k) {
         None | Some(Value::Null) => Ok(Vec::new()),
         Some(Value::Array(a)) => {
             if a.len() > max {
                 return Err(format!("`{k}` has at most {max} entries"));
             }
-            a.iter().map(|v| v.as_str().map(str::to_owned).ok_or_else(|| format!("`{k}` must be an array of strings"))).collect()
+            a.iter()
+                .map(|v| match v.as_str() {
+                    Some(x) if x.chars().count() <= max_item => Ok(x.to_owned()),
+                    Some(_) => Err(format!("an entry of `{k}` is longer than {max_item} characters")),
+                    None => Err(format!("`{k}` must be an array of strings")),
+                })
+                .collect()
         }
         Some(_) => Err(format!("`{k}` must be an array of strings")),
     }
@@ -698,7 +775,7 @@ fn obj<'a>(args: &'a Map<String, Value>, k: &str) -> Result<Option<&'a Map<Strin
 
 impl<H: Host> Handler<H> {
     fn tasks_folder(&self) -> Result<PathBuf, String> {
-        self.shared.host.test_runs_dir().map(|r| tasks_dir(&r)).ok_or_else(|| "this Astral keeps no folder for tasks".to_owned())
+        self.shared.host.tasks_dir().ok_or_else(|| "task sessions are not available here: this host keeps no folder for them".to_owned())
     }
 
     /// The task, if its project is one this session may use.
@@ -714,7 +791,8 @@ impl<H: Host> Handler<H> {
         if known.iter().any(|(p, _)| crate::project::same_dir(p, Path::new(&t.project_root))) {
             Ok(())
         } else {
-            Err(format!("task {} belongs to a project this session cannot use ({}): Astral uses your MCP client's roots and the folders the user added", t.id, t.project_root))
+            // The same answer as for a task that does not exist: never reveal another project's path.
+            Err(format!("no task {} (task_list lists them)", t.id))
         }
     }
 
@@ -751,7 +829,7 @@ impl<H: Host> Handler<H> {
             }
             None => None,
         };
-        let criteria = str_list(args, "criteria", MAX_CRITERIA)?;
+        let criteria = str_list_of(args, "criteria", MAX_CRITERIA, MAX_CRITERION)?;
         let dir = self.tasks_folder()?;
         let (title, ticket) = (title.to_owned(), arg_str(args, "ticket").map(str::to_owned));
         let t = tokio::task::spawn_blocking(move || {
@@ -793,14 +871,22 @@ impl<H: Host> Handler<H> {
         let status = arg_str(args, "status").map(TaskStatus::parse).transpose()?;
         let dir = self.tasks_folder()?;
         let known: Vec<String> = self.projects().await.iter().map(|(p, _)| crate::project::root_id(p)).collect();
-        let all = tokio::task::spawn_blocking(move || list(&dir)).await.map_err(|e| e.to_string())?;
-        let rows: Vec<Value> = all
-            .iter()
-            .filter(|t| known.contains(&t.project_root_id))
-            .filter(|t| filter_root.as_ref().is_none_or(|r| &t.project_root_id == r))
-            .filter(|t| status.is_none_or(|s| t.status == s))
-            .map(brief)
-            .collect();
+        let lookup = self.run_lookup();
+        let rows: Vec<Value> = tokio::task::spawn_blocking(move || {
+            let mut git_by_root: std::collections::HashMap<String, Option<GitState>> = std::collections::HashMap::new();
+            list(&dir)
+                .iter()
+                .filter(|t| known.contains(&t.project_root_id))
+                .filter(|t| filter_root.as_ref().is_none_or(|r| &t.project_root_id == r))
+                .filter(|t| status.is_none_or(|s| t.status == s))
+                .map(|t| {
+                    let now = git_by_root.entry(t.project_root_id.clone()).or_insert_with(|| crate::gitstate::snapshot(Path::new(&t.project_root)));
+                    brief(t, &lookup, now.as_ref())
+                })
+                .collect()
+        })
+        .await
+        .map_err(|e| e.to_string())?;
         Ok(Out::Page("the task list (titles were written by agents or people)".into(), json!({ "tasks": rows })))
     }
 
@@ -820,7 +906,7 @@ impl<H: Host> Handler<H> {
             ticket: arg_str(args, "ticket").map(str::to_owned),
             env: arg_str(args, "env").map(str::to_owned),
             notes: arg_str(args, "notes").map(str::to_owned),
-            add_criteria: str_list(args, "addCriteria", MAX_CRITERIA)?,
+            add_criteria: str_list_of(args, "addCriteria", MAX_CRITERIA, MAX_CRITERION)?,
             link_tests: str_list(args, "linkTests", MAX_TESTS)?,
             ..Update::default()
         };
@@ -832,48 +918,64 @@ impl<H: Host> Handler<H> {
             let projects = self.projects().await;
             let tmp = self.shared.host.tests_dir();
             let (ids, hint) = (u.link_tests.clone(), root.clone());
-            tokio::task::spawn_blocking(move || ids.iter().try_for_each(|i| crate::savedexec::find_test(i, Some(&hint), &projects, tmp.as_deref()).map(|_| ())))
-                .await
-                .map_err(|e| e.to_string())??;
+            tokio::task::spawn_blocking(move || {
+                ids.iter().try_for_each(|i| {
+                    let (_, found_root) = crate::savedexec::find_test(i, Some(&hint), &projects, tmp.as_deref())?;
+                    match found_root {
+                        Some(r) if crate::project::same_dir(&r, &hint) => Ok(()),
+                        _ => Err(format!("saved test {i} does not belong to this task's project ({}): only tests saved in it can be linked", hint.display())),
+                    }
+                })
+            })
+            .await
+            .map_err(|e| e.to_string())??;
         }
-        let lookup = self.run_lookup();
+        // Run ids are resolved here; that they exist is checked off the async
+        // thread below (it reads report.json files).
         for r in str_list(args, "linkRuns", MAX_RUNS)? {
-            let rid = Self::resolve_run(&r)?;
-            if lookup(&rid).is_none() {
-                return Err(format!("no test run {rid} (it may have been deleted to keep the newest runs; test_runs_list lists them)"));
-            }
-            u.link_runs.push(rid);
+            u.link_runs.push(Self::resolve_run(&r)?);
         }
         if let Some(o) = obj(args, "setCriterion")? {
             let cid = o.get("id").and_then(Value::as_str).ok_or("setCriterion needs an id (c1, c2, … from task_get)")?.to_owned();
             let state = CriterionState::parse(o.get("state").and_then(Value::as_str).ok_or("setCriterion needs a state")?)?;
+            if !valid_criterion_id(&cid) {
+                return Err("a criterion id looks like c1, c2, … (task_get lists them)".into());
+            }
             let mut evidence = Vec::new();
             for e in str_list(o, "evidence", MAX_EVIDENCE)? {
-                let rid = Self::resolve_run(&e)?;
-                if lookup(&rid).is_none() {
-                    return Err(format!("no test run {rid} to cite as evidence (it may have been deleted)"));
-                }
-                evidence.push(rid);
+                evidence.push(Self::resolve_run(&e)?);
             }
             u.set_criterion = Some(SetCriterion { id: cid, state, reason: o.get("reason").and_then(Value::as_str).map(str::to_owned), evidence });
         }
         match args.get("addLinks") {
             None | Some(Value::Null) => {}
-            Some(Value::Array(a)) => {
+            Some(Value::Array(a)) if a.len() <= MAX_LINKS => {
                 for l in a {
                     let label = l.get("label").and_then(Value::as_str).ok_or("each link needs a label")?;
                     let url = l.get("url").and_then(Value::as_str).ok_or("each link needs a url")?;
                     u.add_links.push((label.to_owned(), vet_url(url)?));
                 }
             }
-            Some(_) => return Err("`addLinks` must be an array of {label, url}".into()),
+            Some(_) => return Err(format!("`addLinks` must be an array of at most {MAX_LINKS} {{label, url}}")),
         }
         if let Some(o) = obj(args, "unlink")? {
             let mut runs = Vec::new();
             for r in str_list(o, "runs", MAX_RUNS)? {
                 runs.push(Self::resolve_run(&r).unwrap_or(r));
             }
-            u.unlink = Unlink { tests: str_list(o, "tests", MAX_TESTS)?, runs, links: str_list(o, "links", MAX_LINKS)?, criteria: str_list(o, "criteria", MAX_CRITERIA)? };
+            let criteria = str_list(o, "criteria", MAX_CRITERIA)?;
+            if let Some(bad) = criteria.iter().find(|c| !valid_criterion_id(c)) {
+                return Err(format!("{bad:?} is not a criterion id: they look like c1, c2, …"));
+            }
+            u.unlink = Unlink { tests: str_list(o, "tests", MAX_TESTS)?, runs, links: str_list(o, "links", MAX_LINKS)?, criteria };
+        }
+        {
+            let cited: Vec<String> = u.link_runs.iter().cloned().chain(u.set_criterion.iter().flat_map(|s| s.evidence.iter().cloned())).collect();
+            let lookup = self.run_lookup();
+            let missing = tokio::task::spawn_blocking(move || cited.into_iter().find(|r| lookup(r).is_none())).await.map_err(|e| e.to_string())?;
+            if let Some(rid) = missing {
+                return Err(format!("no test run {rid} (it may have been deleted to keep the newest runs; test_runs_list lists them)"));
+            }
         }
         let dir = self.tasks_folder()?;
         let lookup2 = self.run_lookup();
@@ -909,14 +1011,23 @@ mod tests {
     use crate::gitstate::testutil;
 
     fn gs(head: &str, dirty: bool) -> GitState {
-        GitState { head: Some(head.repeat(40).chars().take(40).collect()), dirty, changed: u32::from(dirty) }
+        GitState { head: Some(head.repeat(40).chars().take(40).collect()), dirty, changed: Some(u32::from(dirty)) }
     }
 
+    const RID: &str = "0123456789abcdef";
+
     fn info(passed: bool, git: Option<GitState>) -> RunInfo {
-        RunInfo { status: if passed { "passed" } else { "failed" }, passed, started_at: 1, git }
+        RunInfo { status: if passed { "passed" } else { "failed" }, passed, started_at: 1, git, project_root_id: Some(RID.into()), test_id: Some("login".into()) }
     }
 
     fn task(dir: &Path) -> TaskSession {
+        let mut t = task_in(dir);
+        t.project_root_id = RID.into();
+        t.tests = vec!["login".into()];
+        t
+    }
+
+    fn task_in(dir: &Path) -> TaskSession {
         create(NewTask { id: "fix-login-ab12".into(), title: "Fix login", ticket: Some("owner/repo#7"), root: dir, env: None, base_commit: Some("a".repeat(40)), criteria: &["Login works".into(), "Logout works".into()] }, 10).unwrap()
     }
 
@@ -1036,26 +1147,26 @@ mod tests {
     fn evidence_currency_in_a_real_repository() {
         let repo = testutil::repo();
         let now = crate::gitstate::snapshot(repo.path()).unwrap();
-        let at_head = || RunInfo { status: "passed", passed: true, started_at: 1, git: Some(now.clone()) };
-        assert_eq!(currency(Some(&at_head()), Some(&now)), Currency::Current);
-        assert_eq!(currency(None, Some(&now)), Currency::Deleted);
-        assert_eq!(currency(Some(&info(true, None)), Some(&now)), Currency::Unknown);
-        assert_eq!(currency(Some(&at_head()), None), Currency::Unknown);
+        let at_head = || info(true, Some(now.clone()));
+        assert_eq!(currency(Some(&at_head()), Some(&now), RID), Currency::Current);
+        assert_eq!(currency(None, Some(&now), RID), Currency::Deleted);
+        assert_eq!(currency(Some(&info(true, None)), Some(&now), RID), Currency::Unknown);
+        assert_eq!(currency(Some(&at_head()), None, RID), Currency::Unknown);
         // The run was made on a dirty tree.
-        let dirty_run = RunInfo { git: Some(GitState { dirty: true, changed: 1, ..now.clone() }), ..at_head() };
-        assert_eq!(currency(Some(&dirty_run), Some(&now)), Currency::Uncommitted);
+        let dirty_run = RunInfo { git: Some(GitState { dirty: true, changed: Some(1), ..now.clone() }), ..at_head() };
+        assert_eq!(currency(Some(&dirty_run), Some(&now), RID), Currency::Uncommitted);
         // The working tree changes after the run.
         std::fs::write(repo.path().join("a.txt"), "edited").unwrap();
         let dirty_now = crate::gitstate::snapshot(repo.path()).unwrap();
-        assert_eq!(currency(Some(&at_head()), Some(&dirty_now)), Currency::Uncommitted);
+        assert_eq!(currency(Some(&at_head()), Some(&dirty_now), RID), Currency::Uncommitted);
         // A new commit makes the earlier run stale, even though the tree is clean again.
         testutil::git(repo.path(), &["commit", "-q", "-am", "two"]);
         let after = crate::gitstate::snapshot(repo.path()).unwrap();
         assert!(!after.dirty);
         assert_ne!(after.head, now.head);
-        assert_eq!(currency(Some(&at_head()), Some(&after)), Currency::Stale);
+        assert_eq!(currency(Some(&at_head()), Some(&after), RID), Currency::Stale);
         let fresh = RunInfo { git: Some(after.clone()), ..at_head() };
-        assert_eq!(currency(Some(&fresh), Some(&after)), Currency::Current);
+        assert_eq!(currency(Some(&fresh), Some(&after), RID), Currency::Current);
     }
 
     #[test]
@@ -1107,6 +1218,122 @@ mod tests {
         let html = crate::report_html::render(&back);
         assert!(html.contains("Commit cccccc"), "{}", &html[..400.min(html.len())]);
         assert!(crate::report_html::render(&old).contains("Commit unknown"));
+    }
+
+    fn set(id: &str, state: CriterionState, evidence: &[&str]) -> Update {
+        Update { set_criterion: Some(SetCriterion { id: id.into(), state, reason: None, evidence: evidence.iter().map(|s| (*s).to_owned()).collect() }), ..Update::default() }
+    }
+
+    #[test]
+    fn unlinking_rechecks_the_remaining_evidence() {
+        let d = tempfile::tempdir().unwrap();
+        let runs = |id: &str| match id {
+            "20260101-000000-ok" => Some(info(true, None)),
+            "20260101-000001-ok2" => Some(info(true, None)),
+            "20260101-000002-bad" => Some(info(false, None)),
+            _ => None,
+        };
+        // Passing + failing evidence: unlinking the passing one reverts it.
+        let mut t = task(d.path());
+        apply(&mut t, &set("c1", CriterionState::Passed, &["20260101-000000-ok", "20260101-000002-bad"]), &runs, 1).unwrap();
+        let unlink_run = |r: &str| Update { unlink: Unlink { runs: vec![r.into()], ..Unlink::default() }, ..Update::default() };
+        apply(&mut t, &unlink_run("20260101-000002-bad"), &runs, 2).unwrap();
+        assert_eq!(t.criteria[0].state, CriterionState::Passed, "a passing run still backs it");
+        apply(&mut t, &set("c1", CriterionState::Passed, &["20260101-000002-bad"]), &runs, 3).unwrap();
+        apply(&mut t, &unlink_run("20260101-000000-ok"), &runs, 4).unwrap();
+        assert_eq!(t.criteria[0].evidence, vec!["20260101-000002-bad"]);
+        assert_eq!(t.criteria[0].state, CriterionState::Unverified, "only a failing run is left");
+        // Two passing runs: one is enough.
+        let mut t = task(d.path());
+        apply(&mut t, &set("c1", CriterionState::Passed, &["20260101-000000-ok", "20260101-000001-ok2"]), &runs, 1).unwrap();
+        apply(&mut t, &unlink_run("20260101-000000-ok"), &runs, 2).unwrap();
+        assert_eq!(t.criteria[0].state, CriterionState::Passed);
+        // Unlinking the test that made the run takes the backing away.
+        apply(&mut t, &Update { unlink: Unlink { tests: vec!["login".into()], ..Unlink::default() }, ..Update::default() }, &runs, 3).unwrap();
+        assert_eq!(t.criteria[0].state, CriterionState::Unverified);
+    }
+
+    #[test]
+    fn only_runs_of_this_project_and_a_linked_test_back_passed() {
+        let d = tempfile::tempdir().unwrap();
+        let mut t = task(d.path());
+        let runs = |id: &str| match id {
+            "20260101-000000-other-repo" => Some(RunInfo { project_root_id: Some("ffffffffffffffff".into()), ..info(true, None) }),
+            "20260101-000001-no-project" => Some(RunInfo { project_root_id: None, ..info(true, None) }),
+            "20260101-000002-other-test" => Some(RunInfo { test_id: Some("checkout".into()), ..info(true, None) }),
+            "20260101-000003-no-test" => Some(RunInfo { test_id: None, ..info(true, None) }),
+            "20260101-000004-good" => Some(info(true, None)),
+            _ => None,
+        };
+        for bad in ["20260101-000000-other-repo", "20260101-000001-no-project", "20260101-000002-other-test", "20260101-000003-no-test"] {
+            let e = apply(&mut t, &set("c1", CriterionState::Passed, &[bad]), &runs, 1).unwrap_err();
+            assert!(e.contains("linked to the task"), "{bad}: {e}");
+        }
+        // Linking the test in the same update makes the other test's run count.
+        let mut u = set("c1", CriterionState::Passed, &["20260101-000002-other-test"]);
+        u.link_tests = vec!["checkout".into()];
+        apply(&mut t, &u, &runs, 2).unwrap();
+        // Currency never compares across repositories.
+        let now = gs("a", false);
+        let own = RunInfo { git: Some(now.clone()), ..info(true, None) };
+        assert_eq!(currency(Some(&own), Some(&now), RID), Currency::Current);
+        let foreign = RunInfo { project_root_id: Some("ffffffffffffffff".into()), ..own.clone() };
+        assert_eq!(currency(Some(&foreign), Some(&now), RID), Currency::Unknown, "same head, other repository");
+        assert_eq!(currency(Some(&RunInfo { project_root_id: None, ..own }), Some(&now), RID), Currency::Unknown);
+    }
+
+    #[test]
+    fn verified_and_missing_follow_how_current_the_evidence_is() {
+        let d = tempfile::tempdir().unwrap();
+        let mut t = task(d.path());
+        let old = |id: &str| (id == "20260101-000000-ok").then(|| info(true, Some(gs("a", false))));
+        apply(&mut t, &set("c1", CriterionState::Passed, &["20260101-000000-ok"]), &old, 1).unwrap();
+        let s = summarize(&t, &old, Some(&gs("a", false)));
+        assert_eq!(s["criteria"][0]["verified"], "current");
+        assert_eq!(s["criteria"][1]["verified"], "none");
+        assert_eq!(s["missing"].as_array().unwrap().len(), 1, "only c2");
+        assert_eq!(brief(&t, &old, Some(&gs("a", false)))["criteria"], json!({"passed": 1, "total": 2}));
+        // The code moved on: still `passed`, but outdated, missing, and not counted.
+        let moved = Some(gs("b", false));
+        let s = summarize(&t, &old, moved.as_ref());
+        assert_eq!(s["criteria"][0]["state"], "passed");
+        assert_eq!(s["criteria"][0]["verified"], "outdated");
+        assert_eq!(s["missing"][0]["id"], "c1");
+        assert_eq!(s["missing"][0]["reason"], "evidence not current");
+        assert_eq!(brief(&t, &old, moved.as_ref())["criteria"]["passed"], 0);
+        // A dirty tree is not current either.
+        assert_eq!(summarize(&t, &old, Some(&gs("a", true)))["criteria"][0]["verified"], "outdated");
+        // The run was pruned: no backing evidence left.
+        assert_eq!(summarize(&t, &|_: &str| None, Some(&gs("a", false)))["criteria"][0]["verified"], "none");
+    }
+
+    #[test]
+    fn input_limits() {
+        // Link fragments are checked like query strings.
+        assert!(vet_url("https://example.com/cb#access_token=abc").is_err());
+        assert!(vet_url("https://example.com/cb#state=x&id_token=abc").is_err());
+        assert!(vet_url("https://example.com/docs#section-2").is_ok());
+        // Criterion ids.
+        for ok in ["c1", "c12", "c999"] {
+            assert!(valid_criterion_id(ok), "{ok}");
+        }
+        for bad in ["", "c", "c0x", "c1000", "C1", "1", "c-1", "c1 ", "../c1"] {
+            assert!(!valid_criterion_id(bad), "{bad}");
+        }
+        let d = tempfile::tempdir().unwrap();
+        let mut t = task(d.path());
+        assert!(apply(&mut t, &set("../etc", CriterionState::Failed, &[]), &|_| None, 1).is_err());
+        // List items are capped.
+        let args = json!({ "ids": ["x".repeat(129)], "text": ["y".repeat(300)] });
+        let args = args.as_object().unwrap();
+        assert!(str_list(args, "ids", 5).unwrap_err().contains("longer than 128"));
+        assert_eq!(str_list_of(args, "text", 5, MAX_CRITERION).unwrap()[0].len(), 300);
+        // Too many evidence runs is an error, not a silent cut.
+        let many: Vec<String> = (0..MAX_EVIDENCE + 1).map(|i| format!("20260101-0000{i:02}-r")).collect();
+        let refs: Vec<&str> = many.iter().map(String::as_str).collect();
+        let e = apply(&mut t, &set("c1", CriterionState::Failed, &refs), &|_| None, 2).unwrap_err();
+        assert!(e.contains("at most 10"), "{e}");
+        assert!(t.criteria[0].evidence.is_empty());
     }
 
     #[test]
