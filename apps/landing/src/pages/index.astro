@@ -13,10 +13,7 @@ import DevToolsPerf from "../components/DevToolsPerf.astro";
 import Bookmarks from "../components/Bookmarks.astro";
 import ChatBrowse from "../components/ChatBrowse.astro";
 import Plugins from "../components/Plugins.astro";
-import Features from "../components/Features.astro";
-import FeaturesShowcase from "../components/FeaturesShowcase.astro";
-import HowItWorks from "../components/HowItWorks.astro";
-import UadpDetail from "../components/UadpDetail.astro";
+import ProductOverview from "../components/ProductOverview.astro";
 import DownloadSection from "../components/Download.astro";
 import Footer from "../components/Footer.astro";
 
@@ -53,7 +50,7 @@ const faqJsonLd = {
       name: "Is Astral free to use?",
       acceptedAnswer: {
         "@type": "Answer",
-        text: "Yes. Astral is a free download. It runs locally on Windows, macOS, and Linux using Tauri. Your private keys and data never leave your device.",
+        text: "Yes. Astral is a free download. It runs locally on Windows, macOS, and Linux using Tauri. Credentials stay in the OS keychain. Connected services and AI providers process the requests you send to them.",
       },
     },
     {
@@ -69,32 +66,40 @@ const faqJsonLd = {
 ---
 
 <BaseLayout
-  title="Astral — The Agentic Browser for the Agentic Era"
+  title="Astral — Your AI agent, in your real browser tabs"
   description="Astral is the agentic browser for the agentic era. AI agents and you work in the same real browser tabs: connect Claude Code, Cursor or any MCP client, watch every click, save reproducible tests, and keep credentials in the OS keychain."
   structuredData={faqJsonLd}
 >
   <Navigation currentPage="home" />
 
-  <main class="pt-20">
+  <a class="skip-link" href="#main-content">Skip to content</a>
+  <main id="main-content" class="landing-page pt-20">
     <Hero />
-
-    <AgenticDev />
-    <ProvenTests />
-    <RunInCI />
-    <EditorIntegrations />
+    <ProductOverview />
+    <section class="workflow-section" aria-labelledby="workflow-title">
+      <div class="section-intro"><p class="eyebrow">YOUR DEVELOPMENT LOOP</p><h2 id="workflow-title">Connect. Build. Verify. Repeat.</h2><p>Start with the workflow you need. Open the details when you’re ready.</p></div>
+      <div class="workflow-details">
+        <details id="developer-workflow"><summary><span class="detail-number">01</span><span><strong>Connect your coding agent</strong><small>Real tabs, shared DevTools and controlled access</small></span><span class="detail-toggle" aria-hidden="true">+</span></summary><AgenticDev /><EditorIntegrations /></details>
+        <details id="test-workflow"><summary><span class="detail-number">02</span><span><strong>Turn a working flow into a reusable test</strong><small>Step reports, screenshots and tests saved in your repo</small></span><span class="detail-toggle" aria-hidden="true">+</span></summary><ProvenTests /></details>
+        <details id="ci-workflow"><summary><span class="detail-number">03</span><span><strong>Take the same tests into CI</strong><small>Explore the runner and its current availability</small></span><span class="detail-toggle" aria-hidden="true">+</span></summary><RunInCI /><VsHeadless /></details>
+      </div>
+    </section>
     <Docs />
-    <VsHeadless />
     <HowDifferent />
-    <DevToolsPerf />
-    <ChatBrowse />
-    <Bookmarks />
-    <Plugins />
-    <HowItWorks />
-    {/* TODO: re-enable FeaturesShowcase when at least one demo video exists */}
-    {/* <FeaturesShowcase /> */}
-    <Features />
+    <section class="overview-section more-section" aria-labelledby="more-title">
+      <div class="section-intro"><p class="eyebrow">BEYOND THE DEVELOPMENT LOOP</p><h2 id="more-title">Still your everyday browser.</h2><p>Chat with pages, keep your bookmarks close, and bring local apps into your workspace.</p></div>
+      <div class="workflow-details">
+        <details><summary><span><strong>Browse, chat and inspect</strong><small>Page context and DevTools for you and your agent</small></span><span class="detail-toggle" aria-hidden="true">+</span></summary><ChatBrowse /><DevToolsPerf /></details>
+        <details><summary><span><strong>Make the workspace yours</strong><small>Bookmarks and local app plugins</small></span><span class="detail-toggle" aria-hidden="true">+</span></summary><Bookmarks /><Plugins /></details>
+      </div>
+      <a class="protocol-link" href="/uadp"><span><strong>Meet UADP, Astral’s structured data protocol.</strong><br />Explore how agents work with connected services.</span><span aria-hidden="true">↗</span></a>
+    </section>
     <DownloadSection />
-    <UadpDetail />
+    <section id="faq" class="overview-section faq-section" aria-labelledby="faq-title">
+      <div class="section-intro"><p class="eyebrow">A FEW MORE THINGS</p><h2 id="faq-title">Before you get started.</h2></div>
+      <div class="workflow-details">{faqJsonLd.mainEntity.map((item) => <details><summary><strong>{item.name}</strong><span class="detail-toggle" aria-hidden="true">+</span></summary><p class="faq-answer">{item.acceptedAnswer.text}</p></details>)}</div>
+      <a class="secondary-action" href="https://playground.astrallab.dev">Explore the UADP Playground ↗</a>
+    </section>
   </main>
 
   <Footer />
@@ -114,6 +119,25 @@ const faqJsonLd = {
   );
 
   document.querySelectorAll(".reveal").forEach((el) => observer.observe(el));
+
+  // Keep existing deep links usable when their content is collapsed.
+  function revealHashTarget() {
+    const id = decodeURIComponent(location.hash.slice(1));
+    const target = document.getElementById(id);
+    if (!target) return;
+    let ancestor: HTMLElement | null = target;
+    while (ancestor) {
+      if (ancestor instanceof HTMLDetailsElement) ancestor.open = true;
+      ancestor = ancestor.parentElement;
+    }
+    requestAnimationFrame(() => target.scrollIntoView({ block: "start" }));
+  }
+  window.addEventListener("hashchange", revealHashTarget);
+  document.addEventListener("click", (event) => {
+    const link = (event.target as Element).closest<HTMLAnchorElement>("a[href]");
+    if (link && link.pathname === location.pathname && link.hash && link.hash === location.hash) revealHashTarget();
+  });
+  revealHashTarget();
 
   // Card glow mouse tracking
   document.querySelectorAll(".card-glow").forEach((card) => {
