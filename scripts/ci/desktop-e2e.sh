@@ -67,6 +67,14 @@ BRIDGE="$ROOT/target/debug/astral-mcp${EXT}"
 EXAMPLE_BIN="$ROOT/target/debug/examples/${EXAMPLE}${EXT}"
 test -x "$BRIDGE"
 test -x "$EXAMPLE_BIN"
+if [[ $OS == windows ]]; then
+  # Build scripts drop DLLs (WebView2Loader.dll among them) next to the main
+  # binaries in target/debug, while an example lives one level down in
+  # target/debug/examples. Windows looks for a DLL beside the exe and on PATH,
+  # so without this the example cannot start (bash reports exit 127).
+  export PATH="$ROOT/target/debug:$ROOT/target/debug/deps:$PATH"
+  echo "DLLs beside the binaries:"; ls "$ROOT"/target/debug/*.dll "$ROOT"/target/debug/examples/*.dll 2>/dev/null || echo "  (none)"
+fi
 
 # E2E_HOME is the path bash uses; HOME_NATIVE the one handed to the app.
 if [[ $OS == windows ]]; then
