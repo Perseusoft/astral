@@ -4,6 +4,7 @@ import { browserStore, browserOverlays } from '../../store/browser';
 import { draggingPanelId, resizingPanelId } from '../../store/selection';
 import { dataStore } from '../../store/data';
 import { nativeOcclusion } from '../../store/native-occlusion';
+import { occlusionLog, occluderKind, type HideReason } from '../../store/occlusion-log';
 import type { TabProfile } from '../../lib/commands';
 import { followPanelMotion, isPanelTransformAnimating, panelFrameOf, type PanelMotion } from '../../lib/panel-motion';
 import { DevtoolsButton } from '../dev/DevtoolsButton';
@@ -53,14 +54,16 @@ export const BrowserPanelBody: Component<Props> = (props) => {
   // so the placeholder can show something more intentional than a blank box.
   const [isHidden, setIsHidden] = createSignal(false);
 
-  function hideWebview() {
+  function hideWebview(reason: HideReason, occluder?: string) {
+    occlusionLog.recordHide(props.panelId, reason, occluder);
     setIsHidden(true);
     nativeOcclusion.reportSurface(surfaceKey(), null);
     browserStore.hide(props.panelId);
   }
 
   /** Parked under an open popup that crosses it; its rect stays registered. */
-  function hideUnderPopup() {
+  function hideUnderPopup(popupId: string) {
+    occlusionLog.recordHide(props.panelId, 'popup', occluderKind(popupId));
     setIsHidden(true);
     browserStore.hide(props.panelId);
   }
@@ -101,7 +104,7 @@ export const BrowserPanelBody: Component<Props> = (props) => {
     // open (say, a tab an agent opened in Developer mode) put its webview on
     // top of the sheet.
     if (props.minimized || browserOverlays.isBlocked()) {
-      hideWebview();
+      hideWebview(props.minimized ? 'minimized' : 'global');
       return;
     }
     // Never send a mid-transform rect (entrance keyframes scale the panel to
@@ -114,7 +117,7 @@ export const BrowserPanelBody: Component<Props> = (props) => {
     }
     const phRect = placeholderRef.getBoundingClientRect();
     if (isOccludedBySiblingPanel(phRect)) {
-      hideWebview();
+      hideWebview('sibling', 'panel');
       return;
     }
     // Clip the webview's frame to the canvas area, but treat the two axes
@@ -136,7 +139,7 @@ export const BrowserPanelBody: Component<Props> = (props) => {
       const clipsLeft = cv.left - phRect.left > CLIP_TOLERANCE_PX;
       const clipsRight = phRect.right - cv.right > CLIP_TOLERANCE_PX;
       if (clipsLeft || clipsRight) {
-        hideWebview();
+        hideWebview('sidebar');
         return;
       }
       // Clamp vertical extent to the canvas — natural cropping, no reflow.
@@ -155,15 +158,17 @@ export const BrowserPanelBody: Component<Props> = (props) => {
     };
     // If the placeholder is fully outside the canvas (panel dragged off), hide.
     if (right <= left || bottom <= top) {
-      hideWebview();
+      hideWebview('offcanvas');
       return;
     }
     nativeOcclusion.reportSurface(surfaceKey(), bounds);
     // A popup crossing this rect would be drawn under the webview.
-    if (nativeOcclusion.overlapsPopup(bounds)) {
-      hideUnderPopup();
+    const popupId = nativeOcclusion.overlappingPopupId(bounds);
+    if (popupId !== null) {
+      hideUnderPopup(popupId);
       return;
     }
+    occlusionLog.recordShow(props.panelId);
     setIsHidden(false);
     if (!mounted) {
       mounted = true;
@@ -192,6 +197,7 @@ export const BrowserPanelBody: Component<Props> = (props) => {
       motion?.dispose();
       nativeOcclusion.reportSurface(surfaceKey(), null);
       forgetTab(props.panelId);
+      occlusionLog.forget(props.panelId);
       browserStore.close(props.panelId);
     });
   });
@@ -205,7 +211,7 @@ export const BrowserPanelBody: Component<Props> = (props) => {
     void nativeOcclusion.popupRects();
     const shouldHide = props.minimized || browserOverlays.isBlocked();
     if (shouldHide) {
-      hideWebview();
+      hideWebview(props.minimized ? 'minimized' : 'global');
     } else {
       requestAnimationFrame(() => syncBounds());
     }
