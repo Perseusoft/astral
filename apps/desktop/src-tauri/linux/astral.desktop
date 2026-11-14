@@ -1,0 +1,17 @@
+[Desktop Entry]
+{{#if categories}}
+Categories={{categories}}
+{{/if}}
+{{#if comment}}
+Comment={{comment}}
+{{/if}}
+Exec={{exec}} %u
+Icon={{icon}}
+Name={{name}}
+Terminal=false
+Type=Application
+StartupWMClass={{exec}}
+# Default browser (#83): the two lines that differ from the bundler's own default
+# template are `Exec ... %u` (the URL) and this one. Only the http and https
+# schemes: a local HTML file is refused by the app, so text/html is not claimed.
+MimeType=x-scheme-handler/http;x-scheme-handler/https;

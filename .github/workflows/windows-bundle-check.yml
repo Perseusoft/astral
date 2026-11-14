@@ -1,0 +1,109 @@
+name: Windows bundle check
+
+# Builds the Windows installers (MSI and NSIS) on a pull request that touches
+# what goes into them, so a broken WiX fragment or NSIS hook fails here and not
+# in the publish job after a tag. Nothing else builds a Windows bundle before a
+# release: release.yml does, with the signing secrets, and only on a tag
+# (the default-browser WiX fragment once used a define that exists only inside
+# Tauri's own main.wxs, which compiles to an MSI build error, CNDL0150).
+#
+# ## What it does not do
+#
+#   * No secrets are read and nothing is uploaded: `permissions: contents: read`,
+#     and `--no-sign` skips code signing and the updater signature, so the
+#     missing `TAURI_SIGNING_PRIVATE_KEY` does not fail the build.
+#   * The astral-mcp sidecar config is not merged (release.yml merges it, see
+#     scripts/ci/build-sidecar.sh): it changes what is bundled, not the
+#     installer's registry keys, which are what this checks.
+#   * Only the MSI's Registry table is inspected. The NSIS installer is covered by
+#     building it and by the strings `tests/shipped_config.rs` pins in its hook.
+#   * The installers are not installed or run. Not verified on a real Windows
+#     machine; this only proves they build and that the MSI carries the
+#     "registered application" keys.
+#
+# The setup mirrors the Windows leg of release.yml (same pinned actions, Node 20,
+# Rust 1.99.1 from rust-toolchain.toml). Keep it in step.
+
+on:
+  pull_request:
+    paths:
+      - 'apps/desktop/src-tauri/windows/**'
+      - 'apps/desktop/src-tauri/tauri.conf.json'
+      - 'apps/desktop/src-tauri/Info.plist'
+      - 'apps/desktop/src-tauri/linux/**'
+      - '.github/workflows/windows-bundle-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-bundle-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bundle:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      # The pnpm version is package.json's `packageManager` (action-setup reads it).
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch
+        with:
+          toolchain: 1.99.1
+
+      - run: pnpm install
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: ". -> target"
+
+      - name: Build the MSI and the NSIS installer (unsigned)
+        # `pnpm build` (the frontend) runs as tauri.conf.json's
+        # beforeBuildCommand. `--locked` as in the release.
+        shell: bash
+        working-directory: apps/desktop
+        run: pnpm tauri build --bundles msi,nsis --no-sign -- --locked
+
+      - name: List the installers
+        shell: bash
+        run: |
+          set -euo pipefail
+          find target/release/bundle -type f \( -name '*.msi' -o -name '*-setup.exe' \) -print
+          test -n "$(find target/release/bundle/msi -name '*.msi')"
+          test -n "$(find target/release/bundle/nsis -name '*-setup.exe')"
+
+      - name: The MSI registers Astral as a browser
+        # Reads the MSI's own Registry table through the Windows Installer API
+        # (no install). The keys and the command line are what Windows lists
+        # Astral from and what receives the clicked link.
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $msi = (Get-ChildItem target/release/bundle/msi/*.msi | Select-Object -First 1).FullName
+          Write-Host "msi: $msi"
+          $installer = New-Object -ComObject WindowsInstaller.Installer
+          $db = $installer.GetType().InvokeMember('OpenDatabase', 'InvokeMethod', $null, $installer, @($msi, 0))
+          $view = $db.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $db, @('SELECT `Key`, `Name`, `Value` FROM `Registry`'))
+          $view.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $view, $null) | Out-Null
+          $rows = @()
+          while ($true) {
+            $record = $view.GetType().InvokeMember('Fetch', 'InvokeMethod', $null, $view, $null)
+            if ($null -eq $record) { break }
+            $col = @{}
+            foreach ($n in 1..3) { $col[$n] = $record.GetType().InvokeMember('StringData', 'GetProperty', $null, $record, @($n)) }
+            $rows += ('{0} | {1} | {2}' -f $col[1], $col[2], $col[3])
+          }
+          $rows | ForEach-Object { Write-Host $_ }
+          $text = $rows -join "`n"
+          foreach ($needle in @('StartMenuInternet\Astral', 'RegisteredApplications', 'URLAssociations', 'AstralURL', '--astral-url')) {
+            if (-not $text.Contains($needle)) { throw "the MSI Registry table has no '$needle'" }
+          }
