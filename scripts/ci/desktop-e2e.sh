@@ -135,6 +135,13 @@ SAVED_TESTS_E2E_BRIDGE="$BRIDGE" \
 rc=${PIPESTATUS[0]}
 set -e
 
+# 126/127 and the 128+ range mean the example never ran to its own exit (the
+# program could not be started or was killed by a signal / loader error), not
+# that a check failed. Say so instead of leaving a bare status.
+if [[ $rc -eq 126 || $rc -eq 127 || $rc -ge 128 ]]; then
+  echo "::error::$EXAMPLE exited with $rc before reporting a result: the binary could not start or was killed (a missing DLL or shared library, a crash at startup). $EXAMPLE_BIN exists=$([[ -f $EXAMPLE_BIN ]] && echo yes || echo no). See $OUT/$EXAMPLE.log."
+fi
+
 # The reports the run wrote (report.html per test, the collection report).
 for d in test-runs collection-runs; do
   src="$E2E_HOME/Library/Application Support/astral/$d"
