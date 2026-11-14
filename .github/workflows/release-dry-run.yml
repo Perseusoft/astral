@@ -5,9 +5,12 @@ name: Release dry run
 # manifest failure shows up on the pull request instead of after the tag
 # (v0.2.0 failed in `tauri build`, after the tag, on a Tauri version mismatch).
 #
-# It runs on the files that can break a release: manifests and lockfiles, the
-# Tauri config, the changelog and the release workflow itself, plus every push
-# to main. Its own file is on the list so a change here is exercised by itself.
+# It runs on pull requests that touch the files that can break a release:
+# manifests and lockfiles, the Tauri config, the changelog, the release
+# scripts and the release workflow itself (`release*.yml` includes this file, so
+# a change here is exercised by itself), and on demand. It does not run on
+# pushes to main: the pull request that merged was already checked, and the tag
+# build is the final gate.
 #
 # ## How it cannot drift from the release
 #
@@ -42,16 +45,23 @@ on:
       - 'Cargo.toml'
       - 'Cargo.lock'
       - '**/Cargo.toml'
-      - '**/package.json'
+      - 'package.json'
+      - 'apps/desktop/package.json'
       - 'pnpm-lock.yaml'
       - 'apps/desktop/src-tauri/tauri*.conf.json'
+      - 'apps/desktop/src-tauri/Info.plist'
+      - 'apps/desktop/src-tauri/windows/**'
+      - 'apps/desktop/src-tauri/linux/**'
+      - 'xtask/**'
       - 'CHANGELOG.md'
       - 'rust-toolchain.toml'
-      - '.github/workflows/release.yml'
-      - '.github/workflows/release-dry-run.yml'
-      - 'scripts/ci/**'
-  push:
-    branches: [main]
+      - '.github/workflows/release*.yml'
+      # The scripts this workflow shares with release.yml (see the list below).
+      - 'scripts/ci/release*'
+      - 'scripts/ci/build-release-manifest*'
+      - 'scripts/ci/build-sidecar.sh'
+      - 'scripts/ci/check-linux-bundles.sh'
+      - 'scripts/ci/validate-release-manifest.py'
   workflow_dispatch:
 
 concurrency:
