@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Default browser (#83), MSI side: the same "registered application" keys the NSIS
+  hook (installer-hooks.nsh) writes, so Windows lists Astral under Settings >
+  Default apps for http and https. HKMU is HKLM for an all-users
+  install and HKCU for a per-user one. The component is added to the product
+  feature through bundle.windows.wix.componentRefs, and its keys are removed on
+  uninstall. The exe is addressed as the INSTALLDIR property plus its file name
+  (`astral-desktop.exe`, the crate's binary; shipped_config pins that), not as a
+  file reference: a registry value may not point at a file of another component
+  (Tauri's main component owns the exe), which fails light.exe with ICE69.
+  INSTALLDIR is the directory Id Tauri's main.wxs uses.
+  No preprocessor variables here: the defines of Tauri's main.wxs do not exist in a
+  fragment, which compiles on its own (the 64-bit component follows `-arch x64`).
+  Not verified on Windows: built by the release workflow only.
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Fragment>
+    <DirectoryRef Id="TARGETDIR">
+      <Component Id="AstralDefaultBrowser" Guid="E1202782-6E04-4D52-BE5A-474F5FCC6B1E">
+        <RegistryKey Root="HKMU" Key="Software\Clients\StartMenuInternet\Astral" ForceDeleteOnUninstall="yes">
+          <RegistryValue Type="string" Value="Astral" KeyPath="yes" />
+          <RegistryKey Key="DefaultIcon">
+            <RegistryValue Type="string" Value="[INSTALLDIR]astral-desktop.exe,0" />
+          </RegistryKey>
+          <RegistryKey Key="shell\open\command">
+            <RegistryValue Type="string" Value="&quot;[INSTALLDIR]astral-desktop.exe&quot;" />
+          </RegistryKey>
+          <RegistryKey Key="Capabilities">
+            <RegistryValue Type="string" Name="ApplicationName" Value="Astral" />
+            <RegistryValue Type="string" Name="ApplicationDescription" Value="Astral, the AI-agent-driven browser" />
+            <RegistryKey Key="URLAssociations">
+              <RegistryValue Type="string" Name="http" Value="AstralURL" />
+              <RegistryValue Type="string" Name="https" Value="AstralURL" />
+            </RegistryKey>
+            <RegistryKey Key="Startmenu">
+              <RegistryValue Type="string" Name="StartMenuInternet" Value="Astral" />
+            </RegistryKey>
+          </RegistryKey>
+        </RegistryKey>
+        <RegistryValue Root="HKMU" Key="Software\RegisteredApplications" Name="Astral" Type="string" Value="Software\Clients\StartMenuInternet\Astral\Capabilities" />
+        <RegistryKey Root="HKMU" Key="Software\Classes\AstralURL" ForceDeleteOnUninstall="yes">
+          <RegistryValue Type="string" Value="Astral URL" />
+          <RegistryValue Type="string" Name="URL Protocol" Value="" />
+          <RegistryKey Key="DefaultIcon">
+            <RegistryValue Type="string" Value="[INSTALLDIR]astral-desktop.exe,0" />
+          </RegistryKey>
+          <RegistryKey Key="shell\open\command">
+            <RegistryValue Type="string" Value="&quot;[INSTALLDIR]astral-desktop.exe&quot; --astral-url &quot;%1&quot;" />
+          </RegistryKey>
+        </RegistryKey>
+      </Component>
+    </DirectoryRef>
+  </Fragment>
+</Wix>

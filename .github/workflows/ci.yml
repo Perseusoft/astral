@@ -6,20 +6,116 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      windows:
+        description: Also run the Windows legs (informational, see #34)
+        type: boolean
+        default: false
+  # Windows only gets a weekly run (and pull requests that touch Windows code,
+  # see scripts/ci/plan.sh): it is billed at twice the Linux rate and is
+  # informational until it is verified (#34).
+  schedule:
+    - cron: '17 4 * * 1'
 
-# A newer push to the same ref supersedes the run in flight (the pull request
-# or main branch it belongs to). The results of the older commit are no longer
-# the ones anybody is waiting for.
+# A newer push to the same pull request supersedes the run in flight: the
+# results of the older commit are no longer the ones anybody is waiting for.
+# Every other event (push to main, schedule, dispatch) gets its own group, the
+# run id, so it is never cancelled and never cancels anything: each push to main
+# scans its own range with gitleaks, and a cancelled run would leave it unscanned.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+permissions:
+  contents: read
+
+# What runs where (docs/Astral_Repo_Guide.md, section 12):
+#   pull_request   every job its paths call for, macOS included
+#   push to main   gitleaks + the Linux jobs its paths call for; no macOS, no Windows
+#   schedule       the Windows legs only (weekly)
+#   dispatch       everything; the Windows legs with `windows: true`
+# Jobs are skipped with a job-level `if`, never with a workflow-level `paths:`
+# filter, so a skipped job reports "skipped" (a pass for a required check).
 jobs:
+  # The one check to require in branch protection, if it is ever set up: it
+  # fails when any job it needs failed or was cancelled (including `changes`,
+  # whose failure makes every other job skip) and passes when jobs were only
+  # skipped by the path filter. Windows legs are continue-on-error, so they
+  # never fail it.
+  ci-ok:
+    if: always()
+    needs:
+      - changes
+      - gitleaks
+      - test-rust
+      - check-rust-platforms
+      - test-ts
+      - test-gateway
+      - build-landing
+      - e2e-runner
+      - desktop-e2e
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail if a needed job failed or was cancelled
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1
+
+  # Which jobs this change needs. The logic is scripts/ci/plan.sh, the same
+  # classifier the local pre-push hook uses. Plain git, no third-party action.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      rust: ${{ steps.plan.outputs.rust }}
+      gateway: ${{ steps.plan.outputs.gateway }}
+      landing: ${{ steps.plan.outputs.landing }}
+      test_rust: ${{ steps.plan.outputs.test_rust }}
+      test_ts: ${{ steps.plan.outputs.test_ts }}
+      check_os: ${{ steps.plan.outputs.check_os }}
+      e2e_os: ${{ steps.plan.outputs.e2e_os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Classify the changed paths
+        id: plan
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          WINDOWS_INPUT: ${{ inputs.windows }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          case "${EVENT_NAME}" in
+            pull_request)
+              files="$(git diff --no-renames --name-only "${PR_BASE}...${PR_HEAD}")" ;;
+            push)
+              if [ -n "${PUSH_BEFORE}" ] && [ "${PUSH_BEFORE}" != "0000000000000000000000000000000000000000" ] \
+                 && git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
+                files="$(git diff --no-renames --name-only "${PUSH_BEFORE}" "${SHA}")"
+              else
+                # New branch or a force-push that dropped the old tip: no
+                # range to trust, so treat the whole tree as changed.
+                files=".github/workflows/ci.yml"
+              fi ;;
+            *)
+              files="" ;;
+          esac
+          echo "Changed paths:"; printf '%s\n' "${files}" | sed 's/^/  /'
+          printf '%s\n' "${files}" | bash scripts/ci/plan.sh | tee -a "${GITHUB_OUTPUT}"
+
   # Secrets in what this push or pull request adds — not the whole history,
   # which holds old, known-fake findings (.gitleaks.toml / .gitleaksignore).
   # Same pinned binary and config as the release workflow's `preflight` job and
   # `cargo xtask preflight`.
   gitleaks:
+    # Not on the weekly Windows run: nothing was added.
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -55,13 +151,19 @@ jobs:
                && git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
             RANGE="${PUSH_BEFORE}..${SHA}"
           else
-            RANGE="-1 ${SHA}"
+            # No trustworthy `before` (new branch, force-push): scan the whole
+            # history reachable from this commit, not just its tip.
+            RANGE="${SHA}"
           fi
           echo "Scanning ${RANGE}"
           gitleaks git --no-banner --redact --verbose --exit-code 1 \
             --config .gitleaks.toml --log-opts="${RANGE}" .
 
   test-rust:
+    needs: changes
+    # Runs for Rust changes and for gateway/sentinel changes (the gate interop
+    # step below builds them against the real desktop signer).
+    if: needs.changes.outputs.test_rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     # The debug build of every test binary (webkit2gtk and friends) with full
@@ -104,8 +206,13 @@ jobs:
           workspaces: ". -> target"
           # Its own cache: this job builds with different profile settings.
           shared-key: test-rust-nodebug
+          # Only main writes the cache. Every pull request would otherwise
+          # save its own ~1-2 GB copy that no other ref can read, and evict
+          # main's from the repository's 10 GB budget.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Clippy
+        if: needs.changes.outputs.rust == 'true'
         # Pre-alpha: allow dead_code + unused_imports (scaffolded modules not yet
         # wired) and enum_variant_names (`*Error` variants are idiomatic for
         # error enums). Still fails on real correctness/perf lints. Tighten as
@@ -113,6 +220,7 @@ jobs:
         run: cargo clippy --all -- -D warnings -A dead_code -A unused_imports -A clippy::enum_variant_names
 
       - name: Tests
+        if: needs.changes.outputs.rust == 'true'
         run: cargo test --all
 
       # The real desktop signer against the real gateway and Sentinel, started as
@@ -141,6 +249,7 @@ jobs:
       # not block a pull request, but it should be visible in the log. `cargo
       # audit` reads Cargo.lock against the RustSec database.
       - name: Dependency advisories (cargo audit, informational)
+        if: needs.changes.outputs.rust == 'true'
         continue-on-error: true
         run: |
           cargo install cargo-audit --locked
@@ -164,12 +273,18 @@ jobs:
   # be cross-checked from macOS (rquickjs-sys needs the MSVC C toolchain), so
   # the whole Windows leg is continue-on-error: it reports, it cannot block
   # main. Make it blocking again once it has been green.
+  #
+  # The OS list comes from scripts/ci/plan.sh: macOS when Rust changes in a
+  # pull request, Windows when Windows code changes, weekly, or on request.
+  # Never on a push to main.
   check-rust-platforms:
     name: check-rust (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.check_os != '[]'
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: ${{ fromJSON(needs.changes.outputs.check_os) }}
     runs-on: ${{ matrix.os }}
     # Informational until Windows is verified, see #34 (comment above).
     continue-on-error: ${{ matrix.os == 'windows-latest' }}
@@ -189,6 +304,9 @@ jobs:
           # One cache per OS; check-only artifacts, so never shared with the
           # release workflow's caches.
           shared-key: check-${{ matrix.os }}
+          # macOS never runs on main, so it keeps saving on pull requests
+          # (its only warm source); Windows is saved by the weekly run on main.
+          save-if: ${{ github.ref == 'refs/heads/main' || matrix.os == 'macos-latest' }}
 
       - name: Check (workspace, all targets)
         run: cargo check --workspace --all-targets
@@ -203,6 +321,8 @@ jobs:
         run: cargo test -p astral-desktop
 
   test-ts:
+    needs: changes
+    if: needs.changes.outputs.test_ts == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -248,6 +368,8 @@ jobs:
   # astral-sentinel has no test files at all, so there is nothing to run for
   # it. When it gets some, it gets a step here.
   test-gateway:
+    needs: changes
+    if: needs.changes.outputs.gateway == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -271,7 +393,8 @@ jobs:
           # CI with no change on our side.
           bun-version: 1.4.2
 
-      - run: pnpm install
+      # Only the gateway and what it depends on (as test-rust does).
+      - run: pnpm install --frozen-lockfile --filter "@astral/gateway..."
 
       # No env vars are set here, and that is deliberate — never put a real
       # secret in this file. tests/setup.ts (preloaded via bunfig.toml) supplies
@@ -287,6 +410,8 @@ jobs:
         working-directory: packages/astral-gateway
 
   build-landing:
+    needs: changes
+    if: needs.changes.outputs.landing == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -297,7 +422,7 @@ jobs:
         with:
           node-version: 20
           cache: pnpm
-      - run: pnpm install
+      - run: pnpm install --frozen-lockfile --filter "@astral/landing..."
       - name: Build landing
         run: pnpm --filter @astral/landing build
 
@@ -324,10 +449,12 @@ jobs:
   # Windows: informational until Windows is verified, see #34.
   e2e-runner:
     name: e2e-runner (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.e2e_os != '[]'
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: ${{ fromJSON(needs.changes.outputs.e2e_os) }}
     runs-on: ${{ matrix.os }}
     continue-on-error: ${{ matrix.os == 'windows-latest' }}
     timeout-minutes: 30
@@ -356,6 +483,7 @@ jobs:
         with:
           workspaces: ". -> target"
           shared-key: e2e-runner-${{ matrix.os }}
+          save-if: ${{ github.ref == 'refs/heads/main' || matrix.os == 'macos-latest' }}
 
       - name: Build astral-test (release)
         run: cargo build --release --locked -p astral-test
@@ -391,21 +519,19 @@ jobs:
   #   ubuntu-latest   WebKitGTK (devmcp/engine/gtk.rs) under xvfb-run; the
   #                   script starts a D-Bus session and an unlocked
   #                   gnome-keyring (Secret Service) for the keychain.
+  #
+  # The OS list is the same as e2e-runner's (scripts/ci/plan.sh). Windows is
+  # informational until Windows is verified, see #34.
   desktop-e2e:
     name: desktop-e2e (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.e2e_os != '[]'
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-latest
-            # Informational until Windows is verified, see #34.
-            experimental: true
-          - os: macos-latest
-            experimental: false
-          - os: ubuntu-latest
-            experimental: false
+        os: ${{ fromJSON(needs.changes.outputs.e2e_os) }}
     runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.experimental }}
+    continue-on-error: ${{ matrix.os == 'windows-latest' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -444,6 +570,7 @@ jobs:
         with:
           workspaces: ". -> target"
           shared-key: desktop-e2e-${{ matrix.os }}
+          save-if: ${{ github.ref == 'refs/heads/main' || matrix.os == 'macos-latest' }}
 
       - name: collections_e2e against DevLab
         shell: bash

@@ -75,6 +75,7 @@ All project specs live in `docs/`. The release procedure is `RELEASE.md` at the 
 | `docs/Astral_Plugins.md` | Local app plugins: discovery, pairing, security, plugin types, UI and agent integration |
 | `docs/Astral_Plugins_SDK.md` | Plugin author guide: the `astral-plugin/1` HTTP + SSE contract, manifest, pairing, conformance |
 | `docs/Astral_Agentic_Models.md` | LLM models, system prompts and the tool-calling flow in the gateway and Tauri |
+| `docs/Astral_Default_Browser.md` | Astral as the OS default browser: per-OS registration, receiving links (single instance, queue), validation, settings row |
 | `docs/Astral_Dual_Mode.md` | UADP mode vs Web mode (DuckDuckGo) search: architecture, toggle, desktop and gateway flows |
 | `docs/Astral_MiniTV.md` | Mini TV floating player, picture-in-picture window, playback arbiter, loopback embed origin |
 | `docs/Astral_Streaming_DRM.md` | Why DRM streaming services (Widevine) cannot play inside Astral |
@@ -152,6 +153,10 @@ pnpm type-check                           # tsc --noEmit for every TS project
 cd packages/astral-gateway && bun test    # gateway tests use Bun, not Vitest
 node --test tools/mock-plugins/test/*.test.mjs   # plugin mock conformance
 ```
+
+### Local pre-push hook
+
+`pnpm install` sets `core.hooksPath` to `.githooks` (shared config: every worktree of the clone), whose pre-push hook runs `scripts/prepush.sh`: gitleaks on the pushed commits plus only the checks the push needs (clippy and `cargo test -p <changed crates>`, `pnpm type-check` and `vitest related`, gateway `bun test`, landing build). It never runs the desktop e2e. Skip it only with `git push --no-verify`. CI picks its jobs with the same classifier (`scripts/ci/plan.sh`); see `docs/Astral_Repo_Guide.md` section 12.
 
 ### Saved tests and end-to-end
 

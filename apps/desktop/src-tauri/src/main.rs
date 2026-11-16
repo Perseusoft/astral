@@ -11,6 +11,7 @@ mod bookmarks;
 mod changelog;
 mod commands;
 mod devmcp;
+mod default_browser;
 mod device;
 mod embed;
 mod gateway_auth;
@@ -128,7 +129,54 @@ fn start_logging() -> Option<std::path::PathBuf> {
     }
 }
 
-fn main() {
+/// Set by `boot`: from then on `tracing` writes to `astral.log`. Before it, an
+/// error (a failed `Builder::build`, a plugin's setup) has no logger, so
+/// [`early_log`] appends it to the file by hand.
+static BOOTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Append one line to `astral.log` without rotating or truncating it: used only
+/// before `boot` has started the log, and never by a second instance's normal
+/// exit (that one writes nothing).
+fn early_log(line: &str) {
+    use std::io::Write;
+    let Some(dir) = dirs::data_dir().map(|d| d.join("astral")) else { return };
+    if create_private_dir(&dir).is_err() {
+        return;
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.append(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    if let Ok(mut file) = options.open(dir.join("astral.log")) {
+        let _ = writeln!(file, "{line}");
+    }
+}
+
+/// The panic hook until `boot` installs the real one: stderr as ever, plus the
+/// log file when logging has not started.
+fn install_early_panic_hook() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if !BOOTED.load(std::sync::atomic::Ordering::SeqCst) {
+            early_log(&format!("astral panicked before logging started: {info}"));
+        }
+        previous(info);
+    }));
+}
+
+/// Everything that used to run at the top of `main`: the what's-new state, the
+/// log file, the panic hook, `.env`, the configuration and the agent.
+///
+/// It runs as the first thing a *plugin* does, after the single-instance plugin
+/// (`main`), because a second launch (a clicked link on Windows or Linux) must
+/// hand its arguments over and exit without touching anything of the running
+/// instance: `start_logging` rotates and truncates `astral.log`, and
+/// `whats_new::prepare` writes state.
+fn boot<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    BOOTED.store(true, std::sync::atomic::Ordering::SeqCst);
     // Before logging, because logging creates `astral.log` — the file that
     // tells an upgrade from an older build apart from a fresh install. See
     // `commands/whats_new.rs`.
@@ -193,8 +241,46 @@ fn main() {
 
     // Create the AstralMind orchestrator.
     let mind = AstralMind::new(config, sentinel);
+    tauri::Manager::manage(app, AgentState { mind });
+}
 
-    let app = tauri::Builder::default()
+fn main() {
+    install_early_panic_hook();
+    let builder = tauri::Builder::default();
+
+    // Default browser (#83): a second launch (a link clicked while Astral is
+    // already running, on Windows and Linux where the OS starts the program
+    // again with the URL as an argument) hands its arguments to the running
+    // instance and exits. It must be the first plugin. Not on macOS, where the
+    // OS itself routes a link to the running app (`RunEvent::Opened`). Release builds only: a
+    // debug build is a developer's, and several of them (a worktree next to the
+    // owner's own dev app) have to be able to run side by side.
+    #[cfg(all(not(debug_assertions), not(target_os = "macos")))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+        default_browser::handle_incoming(app, default_browser::urls_from_args(&argv));
+        default_browser::focus_main_window(app);
+    }));
+
+    let app = builder
+        // Right after single-instance, so a second launch has already exited.
+        .plugin(
+            tauri::plugin::Builder::<tauri::Wry>::new("astral-boot")
+                .setup(|app, _api| {
+                    boot(app);
+                    Ok(())
+                })
+                .build(),
+        )
+        // A reloaded main window loses its channel without telling Rust (a send
+        // still "succeeds" and the page drops it), so links queue again until the
+        // page subscribes anew.
+        .on_page_load(|webview, payload| {
+            if payload.event() == tauri::webview::PageLoadEvent::Started && webview.label() == commands::browser::MAIN_WINDOW {
+                if let Some(queue) = tauri::Manager::try_state::<default_browser::LinkQueue>(webview) {
+                    queue.unsubscribe();
+                }
+            }
+        })
         .plugin(tauri_plugin_opener::init())
         // The native folder picker for Settings → Developer → Projects. The
         // capability grants `dialog:allow-open` only; the chosen path is
@@ -205,7 +291,8 @@ fn main() {
         // it the endpoint, the public key and the whole block are inert, which
         // is how the configuration came to be complete and the feature absent.
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .manage(AgentState { mind })
+        // Links the OS hands us before the frontend can open them wait here.
+        .manage(default_browser::LinkQueue::<tauri::ipc::Channel<String>>::default())
         // Picture-in-Picture state, plus the main window's own `Destroyed`
         // hook. That hook is what makes "quitting Astral closes PiP" true:
         // Tauri keeps the process alive while any window remains, so a PiP
@@ -222,6 +309,10 @@ fn main() {
             commands::browser_profile::init(app.handle());
             // Local app plugins: registry scan and paired plugins' streams.
             commands::plugins::init(app.handle());
+            // A link on the command line (Windows and Linux first launch). The
+            // frontend takes whatever is queued when it starts listening.
+            let argv: Vec<String> = std::env::args().collect();
+            default_browser::handle_incoming(app.handle(), default_browser::urls_from_args(&argv));
 
             // The window exists now. Everything slow that a first turn would
             // otherwise wait for runs in the background: the device id (a
@@ -240,6 +331,9 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::ping::ping,
+            commands::default_browser::default_browser_status,
+            commands::default_browser::default_browser_set,
+            commands::default_browser::default_browser_subscribe,
             commands::fetch_url::fetch_url,
             commands::prism::prism_refract,
             commands::prism::prism_shareable,
@@ -410,13 +504,24 @@ fn main() {
     let app = match app {
         Ok(app) => app,
         Err(error) => {
-            tracing::error!(%error, "could not build the Tauri application");
+            if BOOTED.load(std::sync::atomic::Ordering::SeqCst) {
+                tracing::error!(%error, "could not build the Tauri application");
+            } else {
+                early_log(&format!("could not build the Tauri application: {error}"));
+            }
             eprintln!("astral: could not build the Tauri application: {error}");
             std::process::exit(1);
         }
     };
 
-    app.run(|_app, event| {
+    app.run(|app, event| {
+            // macOS delivers a clicked link as an Apple Event, not an argument.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Opened { urls } = &event {
+                default_browser::handle_incoming(app, urls.iter().take(default_browser::MAX_URLS_PER_LAUNCH).map(|u| u.as_str()));
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = app;
             // No socket or token may outlive the app.
             if let tauri::RunEvent::Exit = event {
                 devmcp::shutdown();

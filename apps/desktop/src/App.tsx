@@ -8,6 +8,7 @@ import MiniTv from './components/canvas/MiniTv';
 import { installMiniTvPopoutBridge } from './lib/minitv-popout';
 import { installStreamingMediaBridge } from './store/streaming-media';
 import { installDevMcpBridge } from './store/devmcp';
+import { installDefaultBrowserBridge } from './store/default-browser';
 import { SHOW_CHAT_EVENT, installBrowserAgentBridge } from './store/browser-agent';
 import { installChatConfirmBridge } from './store/chat-confirm';
 import { installDevtoolsErrorsBridge } from './store/devtools-errors';
@@ -357,6 +358,8 @@ const App: Component = () => {
     // Developer mode / MCP: settings, shared tabs, connected agents, and the
     // browser panels an agent asks to open (`store/devmcp.ts`).
     onCleanup(installDevMcpBridge());
+    // Links the OS opens with Astral as the default browser (#83).
+    onCleanup(installDefaultBrowserBridge());
     // The chat's browser mode (#17): live `chat-browser:step` events, and
     // "show the chat" when the mode is turned on, since its steps render there.
     onCleanup(installBrowserAgentBridge());

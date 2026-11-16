@@ -224,11 +224,23 @@ pub(crate) mod testutil {
     use std::path::Path;
     use std::process::Command;
 
+    /// A `git -C dir` command that cannot be redirected to another
+    /// repository. Tests run under `git push` hooks too, where git exports
+    /// GIT_DIR / GIT_INDEX_FILE for the repository being pushed: without this,
+    /// `git init` and `git commit` in a temporary directory land in that
+    /// repository instead.
+    pub fn cmd(dir: &Path) -> Command {
+        let mut c = Command::new("git");
+        for v in super::SCRUBBED_ENV.iter().chain(["GIT_PREFIX", "GIT_CONFIG", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"].iter()) {
+            c.env_remove(v);
+        }
+        c.arg("-C").arg(dir);
+        c
+    }
+
     /// `git <args>` in `dir` with a fixed identity; panics on failure.
     pub fn git(dir: &Path, args: &[&str]) {
-        let out = Command::new("git")
-            .arg("-C")
-            .arg(dir)
+        let out = cmd(dir)
             .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main"])
             .args(args)
             .output()
@@ -285,7 +297,7 @@ mod tests {
     }
 
     fn plain_status(root: &Path) {
-        let _ = std::process::Command::new("git").arg("-C").arg(root).args(["status", "--porcelain=v1"]).output();
+        let _ = testutil::cmd(root).args(["status", "--porcelain=v1"]).output();
     }
 
     #[cfg(unix)]
@@ -361,7 +373,7 @@ mod tests {
             use std::os::unix::fs::PermissionsExt as _;
             std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
-        let tree = String::from_utf8(std::process::Command::new("git").arg("-C").arg(d.path()).args(["rev-parse", "HEAD^{tree}"]).output().unwrap().stdout).unwrap();
+        let tree = String::from_utf8(testutil::cmd(d.path()).args(["rev-parse", "HEAD^{tree}"]).output().unwrap().stdout).unwrap();
         let tree = tree.trim();
         let obj = d.path().join(".git/objects").join(&tree[..2]).join(&tree[2..]);
         let saved = std::fs::read(&obj).unwrap();
@@ -376,7 +388,7 @@ mod tests {
         }
         let _ = std::fs::remove_file(&obj);
         // Control: without the hardening, does this git run the transport?
-        let ctl = std::process::Command::new("git").arg("-C").arg(d.path()).args(["status", "--porcelain=v1"]).env("GIT_TERMINAL_PROMPT", "0").output().unwrap();
+        let ctl = testutil::cmd(d.path()).args(["status", "--porcelain=v1"]).env("GIT_TERMINAL_PROMPT", "0").output().unwrap();
         let triggered = marker.exists();
         eprintln!("control (plain git status, lazy fetch of a missing tree): marker created = {triggered}, exit {:?}", ctl.status.code());
         let _ = std::fs::remove_file(&marker);

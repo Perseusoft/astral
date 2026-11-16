@@ -43,6 +43,21 @@ export function getMeteringStore(): MeteringStore {
 }
 
 /**
+ * Test-only: install `next` as the process-wide store and return the one it
+ * replaced (null if none was open yet), so a suite can run on a private store
+ * and put the previous one back. `bun test` shares one process between files,
+ * and the first file to touch the singleton decides where it lives, often in a
+ * temp dir that file deletes in its own `afterAll`. Passing null forgets the
+ * store, and the next `getMeteringStore()` opens one from config. Nothing is
+ * closed here: other files may still hold a reference to the old store.
+ */
+export function swapMeteringStoreForTests(next: MeteringStore | null): MeteringStore | null {
+  const previous = store;
+  store = next;
+  return previous;
+}
+
+/**
  * Monthly ceiling in integer micro-USD. 0 means "unmetered" (opt-in only).
  *
  * Read lazily, never at module scope: config.ts imports llm/providers.ts,

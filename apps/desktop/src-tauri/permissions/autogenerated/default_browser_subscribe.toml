@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-default-browser-subscribe"
+description = "Enables the default_browser_subscribe command without any pre-configured scope."
+commands.allow = ["default_browser_subscribe"]
+
+[[permission]]
+identifier = "deny-default-browser-subscribe"
+description = "Denies the default_browser_subscribe command without any pre-configured scope."
+commands.deny = ["default_browser_subscribe"]

@@ -34,7 +34,7 @@
     "targets": "all",
     "createUpdaterArtifacts": true,
     "publisher": "PerseuSoft",
-    "copyright": "© 2026 PerseuSoft. Licensed under MIT.",
+    "copyright": "Copyright © 2026 PerseuSoft",
     "category": "Productivity",
     "shortDescription": "AI-agent-driven browser",
     "longDescription": "Astral is an AI-agent-driven browser that uses UADP (Universal Agentic Data Protocol) to let AI agents access user data via structured JSON instead of rendering HTML.",
@@ -66,11 +66,21 @@
       "wix": {
         "language": [
           "en-US"
+        ],
+        "fragmentPaths": [
+          "windows/default-browser.wxs"
+        ],
+        "componentRefs": [
+          "AstralDefaultBrowser"
         ]
+      },
+      "nsis": {
+        "installerHooks": "windows/installer-hooks.nsh"
       }
     },
     "linux": {
       "deb": {
+        "desktopTemplate": "linux/astral.desktop",
         "depends": [
           "libwebkit2gtk-4.1-0",
           "libgtk-3-0",

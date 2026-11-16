@@ -21,6 +21,7 @@ import { altKeyLabel } from '../../lib/platform';
 import { t } from '../../i18n';
 import { Button } from '@astral/astral-ui';
 import UpdateRow from './UpdateRow';
+import DefaultBrowserRow from './DefaultBrowserRow';
 import { openBookmarksImportDialog } from '../../store/bookmarks';
 
 /** The card every row in this pane is built out of. */
@@ -149,6 +150,9 @@ const GeneralSettings: Component = () => {
           question rather than offering a choice, and because the dot on the
           settings button sends people straight to it. */}
       <UpdateRow />
+
+      {/* Default browser (#83): shown inside the desktop app only. */}
+      <DefaultBrowserRow />
 
       {/* Language row — segmented picker, same card language as Demo Mode.
           This is the single source of truth: UI copy, speech recognition and TTS. */}

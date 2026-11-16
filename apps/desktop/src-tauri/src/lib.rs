@@ -7,6 +7,7 @@ pub mod bookmarks;
 pub mod changelog;
 pub mod commands;
 pub mod devmcp;
+pub mod default_browser;
 pub mod device;
 pub mod embed;
 pub mod gateway_auth;

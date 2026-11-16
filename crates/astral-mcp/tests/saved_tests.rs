@@ -585,7 +585,13 @@ async fn a_header_flag_does_not_unlock_a_protected_env_but_a_matching_store_appr
 }
 
 fn git(dir: &Path, args: &[&str]) {
-    let out = std::process::Command::new("git")
+    // Scrubbed so a run under a `git push` hook (which exports GIT_DIR and
+    // GIT_INDEX_FILE) cannot write into the repository being pushed.
+    let mut cmd = std::process::Command::new("git");
+    for v in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_NAMESPACE", "GIT_PREFIX"] {
+        cmd.env_remove(v);
+    }
+    let out = cmd
         .arg("-C")
         .arg(dir)
         .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"])
