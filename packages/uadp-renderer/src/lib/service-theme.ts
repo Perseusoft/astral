@@ -187,7 +187,7 @@ const NEUTRAL_ACCENT_INK = neutralAccentInk();
 export const CLIENT_PRODUCT_NAME = 'astral';
 
 /** Registrable domains Astral's publisher owns. Subdomains count. */
-export const CLIENT_PUBLISHER_DOMAINS: readonly string[] = ['perseusoft.tech'];
+export const CLIENT_PUBLISHER_DOMAINS: readonly string[] = ['perseusoft.tech', 'astrallab.dev'];
 
 function isClientPublisherDomain(domain: string): boolean {
   const host = domain.trim().toLowerCase().replace(/\.$/, '');

@@ -6,7 +6,7 @@
   "uadp_version": "1.0",
   "provider": {
     "name": "PerseuSoft",
-    "domain": "astral.perseusoft.tech",
+    "domain": "astrallab.dev",
     "logo_url": "https://astrallab.dev/logo-icon.svg"
   },
   "category": "uadp:informational",

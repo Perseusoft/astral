@@ -687,7 +687,7 @@ const CACHED_MANIFEST_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 /// product: what Astral is, how UADP works, what Astral can do and where to
 /// download it. It is a separate origin from `UADP_BASE_URL`, so it is probed
 /// by absolute URL rather than through `service_base_url`.
-const ASTRAL_LANDING_URL: &str = "https://astral.perseusoft.tech";
+const ASTRAL_LANDING_URL: &str = "https://astrallab.dev";
 
 /// External UADP origins probed on every startup so the router has a catalog
 /// entry for them with no user action.
@@ -705,7 +705,7 @@ fn bootstrap_origins() -> Vec<String> {
 }
 
 /// Slugify a domain or URL into a registry id, e.g.
-/// `https://astral.perseusoft.tech/` → `astral-perseusoft-tech`.
+/// `https://astrallab.dev/` → `astrallab-dev`.
 ///
 /// Derived locally from the hostname, so it is always safe to use as a key.
 fn domain_slug(domain: &str) -> String {
@@ -716,6 +716,15 @@ fn domain_slug(domain: &str) -> String {
         .trim_end_matches('/')
         .replace(['.', '/', ':'], "-")
         .to_lowercase()
+}
+
+/// The id Astral's own landing page registers under.
+const ASTRAL_SERVICE_ID: &str = "astral";
+
+/// Hostname slugs the landing page may have been persisted under: the current
+/// domain and the one it was served from before v0.2.6.
+fn is_legacy_landing_slug(id: &str) -> bool {
+    matches!(id, "astral-perseusoft-tech" | "astrallab-dev")
 }
 
 /// True if `id` is one of the reference service ids bootstrapped under
@@ -730,8 +739,9 @@ fn is_reserved_service_id(id: &str) -> bool {
 /// The manifest's own `service_id` wins when it is usable. That is the correct
 /// reading of the protocol — the id a service publishes is the id agents are
 /// meant to address it by — and it is what makes Astral's landing page
-/// register as `astral` rather than as the `astral-perseusoft-tech` its
-/// hostname would slugify to.
+/// register as `astral` rather than as the `astrallab-dev` its hostname
+/// would slugify to (or the `astral-perseusoft-tech` of the old domain, which
+/// older installs may have persisted).
 ///
 /// A manifest is remote input, so a declared id is only honoured when it is a
 /// plain ASCII slug and does not squat a reserved reference id: otherwise any
@@ -2006,11 +2016,18 @@ impl AstralMind {
                 tracing::debug!("[registry] + {} ({}) via bootstrap {} — {} keywords, {} endpoints",
                     entry.id, entry.category, entry.base_url, entry.keywords.len(), entry.endpoints.len());
                 // Drop any stale entry for the same origin under a different
-                // id — e.g. an `astral-perseusoft-tech` slug persisted by a
+                // id — e.g. an `astral-perseusoft-tech` (or `astrallab-dev`)
+                // slug persisted by a
                 // manual `register_domain` before the manifest's `service_id`
                 // was honoured. Two catalog entries for one origin would just
                 // give the router a coin to flip.
                 reg.services.retain(|id, svc| svc.base_url != entry.base_url || *id == entry.id);
+                // The landing moved domains: an install that persisted the
+                // old hostname slug keeps an entry whose origin no longer
+                // matches, so it is dropped by id once `astral` is found.
+                if entry.id == ASTRAL_SERVICE_ID {
+                    reg.services.retain(|id, _| !is_legacy_landing_slug(id));
+                }
                 reg.services.insert(entry.id.clone(), entry);
             }
         }
@@ -6389,7 +6406,7 @@ mod discovery_tests {
                 .iter()
                 .map(|&(id, base)| (id.to_string(), base.to_string()))
                 .collect(),
-                bootstrap: vec!["https://astral.perseusoft.tech".to_string()],
+                bootstrap: vec!["https://astrallab.dev".to_string()],
             }),
             // `a_mind()` already sets this to `None`; said again because it is
             // the line that keeps a live run from rewriting the developer's own
@@ -6430,7 +6447,7 @@ mod discovery_tests {
     async fn the_catalog_comes_out_in_a_stable_order() {
         // `a_mind_discovering(&[])` rather than `a_mind()`: the bare one has no
         // discovery override, so its round probes the real bootstrap origin and
-        // a unit test quietly depends on astral.perseusoft.tech being up — and
+        // a unit test quietly depends on astrallab.dev being up — and
         // on what it publishes. Nothing to probe means nothing to reach, which
         // is exactly the state this test wants.
         let mind = a_mind_discovering(&[]);
@@ -8326,7 +8343,7 @@ mod discovery_tests {
             "astral".to_string(),
             AstralMind::parse_manifest(
                 "astral",
-                "https://astral.perseusoft.tech",
+                "https://astrallab.dev",
                 &manifest_with_id("astral"),
                 ServiceSource::External,
             ),
@@ -8364,7 +8381,7 @@ mod discovery_tests {
 
         let entry = AstralMind::parse_manifest(
             "astral",
-            "https://astral.perseusoft.tech",
+            "https://astrallab.dev",
             &manifest_with_id("astral"),
             ServiceSource::External,
         );
@@ -9262,6 +9279,23 @@ mod discovery_tests {
         assert_eq!(domain_slug("https://astral.perseusoft.tech/"), "astral-perseusoft-tech");
         assert_eq!(domain_slug("astral.perseusoft.tech"), "astral-perseusoft-tech");
         assert_eq!(domain_slug("http://localhost:4321"), "localhost-4321");
+        assert_eq!(domain_slug("https://astrallab.dev/"), "astrallab-dev");
+    }
+
+    #[test]
+    fn landing_slugs_of_both_domains_are_legacy_ids() {
+        assert!(is_legacy_landing_slug("astral-perseusoft-tech"));
+        assert!(is_legacy_landing_slug("astrallab-dev"));
+        assert!(!is_legacy_landing_slug("astral"));
+        assert!(!is_legacy_landing_slug("orbit"));
+    }
+
+    #[test]
+    fn the_new_domain_slug_still_resolves_to_astral() {
+        assert_eq!(
+            resolve_external_service_id(&manifest_with_id("astral"), "astrallab-dev"),
+            "astral"
+        );
     }
 
     #[test]

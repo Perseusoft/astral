@@ -59,7 +59,7 @@ function proofFor(manifest: Manifest): AttributionProof {
 function panelFrom(manifest: Manifest): FloatingPanel {
   return {
     id: 'p1',
-    serviceId: 'astral.perseusoft.tech',
+    serviceId: 'astrallab.dev',
     title: 'Astral',
     items: [],
     viewMode: 'list',

@@ -551,9 +551,9 @@ export default {
   'welcome.tour': 'Hacer el recorrido',
   'welcome.tour_tip': 'Un recorrido guiado por la aplicación, control por control',
   'welcome.offline_notice':
-    'Astral no ha podido conectar con astral.perseusoft.tech, así que no ha podido abrir su propia página para mostrártela. Todo lo demás funciona: esto solo significa que el lienzo que hay detrás de este diálogo está vacío.',
+    'Astral no ha podido conectar con astrallab.dev, así que no ha podido abrir su propia página para mostrártela. Todo lo demás funciona: esto solo significa que el lienzo que hay detrás de este diálogo está vacío.',
   'welcome.offline_retry': 'Reintentar',
-  'welcome.offline_retry_tip': 'Volver a pedir a astral.perseusoft.tech su página de inicio',
+  'welcome.offline_retry_tip': 'Volver a pedir a astrallab.dev su página de inicio',
 
   // ── Recorrido guiado ──────────────────────────────────
   // Un paso por cada superficie que la aplicación tiene de verdad. Los textos
@@ -574,7 +574,7 @@ export default {
 
   'tour.panel.title': 'Un sitio web, llegando como datos',
   'tour.panel.body':
-    'Esto es astral.perseusoft.tech. Astral no ha cargado su HTML: ha leído el manifiesto UADP del sitio, ha pedido la página que el propio sitio llama inicio y ha dibujado la respuesta. La cabecera dice de quién son los datos, y los colores son los que ese editor declaró.',
+    'Esto es astrallab.dev. Astral no ha cargado su HTML: ha leído el manifiesto UADP del sitio, ha pedido la página que el propio sitio llama inicio y ha dibujado la respuesta. La cabecera dice de quién son los datos, y los colores son los que ese editor declaró.',
   'tour.panel_chrome.title': 'Qué puedes hacer con un panel',
   'tour.panel_chrome.body':
     'Arrástralo por esta barra, cambia su tamaño desde la esquina, filtra lo que contiene, pide al servicio una copia nueva o abre el inspector para leer el UADP tal y como llegó. Al cerrarlo pasa al espacio de trabajo, no se destruye.',
@@ -1212,7 +1212,7 @@ export default {
   'status.discovering': 'descubriendo servicios UADP...',
   'status.discovering_domains': 'probando {domains} para UADP...',
 
-  // ── Servicio UADP propio de Astral (astral.perseusoft.tech) ───────────
+  // ── Servicio UADP propio de Astral (astrallab.dev) ───────────
   // Solo el marco. El contenido de la página llega del servicio en inglés y
   // se muestra tal cual — traducimos el marco, no el contenido.
   'astral.section.overview': 'Resumen',

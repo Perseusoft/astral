@@ -66,7 +66,7 @@ const FETCH_TIMEOUT_MS = 4000;
 const REFUSAL_TTL_MS = 10 * 60_000;
 
 /** A fixed user agent: nothing about the reader, ever. */
-const USER_AGENT = "AstralMarkProxy/1.0 (+https://astral.perseusoft.tech)";
+const USER_AGENT = "AstralMarkProxy/1.0 (+https://astrallab.dev)";
 
 /** Output types. SVG is input-only, and only once a rasteriser exists. */
 const RASTER_TYPES = new Set(["image/png", "image/webp"]);

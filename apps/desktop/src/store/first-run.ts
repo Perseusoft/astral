@@ -3,7 +3,7 @@
  *
  * On a machine that has never run Astral, the canvas would otherwise open empty
  * with a logo and a sentence. Instead the first thing on it is
- * `astral.perseusoft.tech` — fetched through UADP, composed by the render layer,
+ * `astrallab.dev` — fetched through UADP, composed by the render layer,
  * attributed to its publisher in Astral's own chrome. The product's argument is
  * the screen, not a paragraph about the screen.
  *
@@ -150,7 +150,7 @@ export async function introduceAstral(): Promise<IntroductionOutcome> {
     setIntroFailed(false);
     return 'rendered';
   } catch (err) {
-    console.warn('[first-run] could not render astral.perseusoft.tech:', (err as Error)?.message);
+    console.warn('[first-run] could not render astrallab.dev:', (err as Error)?.message);
     setIntroFailed(true);
     return 'failed';
   }
