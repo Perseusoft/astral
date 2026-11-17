@@ -1,7 +1,7 @@
 {
   "derived": {
     "by": "client",
-    "engine": "prism/0.2.5",
+    "engine": "prism/0.2.6",
     "from": "https://news.ycombinator.com/item?id=42823568",
     "method": "declared",
     "signals": [

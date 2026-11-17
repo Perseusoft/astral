@@ -1,7 +1,7 @@
 {
   "derived": {
     "by": "client",
-    "engine": "prism/0.2.5",
+    "engine": "prism/0.2.6",
     "from": "https://www.gymshark.com/products/gymshark-crest-hoodie-black-ss22",
     "method": "declared",
     "signals": [

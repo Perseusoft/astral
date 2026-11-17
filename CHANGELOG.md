@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.6] - 2026-11-17
+
 ### Fixed
 
 - The first-run page now loads from Astral's new site, astrallab.dev. Until now Astral reported that it could not reach astral.perseusoft.tech and left the canvas behind the welcome dialog empty. Astral also finds its own site again if an older version saved it under the old address.
@@ -335,7 +337,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - First public preview of Astral.
 
-[Unreleased]: https://github.com/Perseusoft/astral/compare/v0.2.5...HEAD
+[Unreleased]: https://github.com/Perseusoft/astral/compare/v0.2.6...HEAD
+[0.2.6]: https://github.com/Perseusoft/astral/compare/v0.2.5...v0.2.6
 [0.2.5]: https://github.com/Perseusoft/astral/compare/v0.2.4...v0.2.5
 [0.2.4]: https://github.com/Perseusoft/astral/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/Perseusoft/astral/compare/v0.2.2...v0.2.3
