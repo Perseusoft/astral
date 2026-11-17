@@ -2,6 +2,7 @@
   "CORSRules": [
     {
       "AllowedOrigins": [
+        "https://astrallab.dev",
         "https://astral.perseusoft.tech",
         "https://www.astral.perseusoft.tech",
         "https://perseusoft.tech",

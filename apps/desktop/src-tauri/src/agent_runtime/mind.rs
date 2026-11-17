@@ -9298,6 +9298,74 @@ mod discovery_tests {
         );
     }
 
+    /// A mind discovering one bootstrap origin and no reference services, with
+    /// the ids an older install could have persisted for the landing page plus
+    /// an unrelated external service already in its registry.
+    async fn a_mind_with_legacy_landing_entries(origin: &str) -> AstralMind {
+        let mind = AstralMind {
+            discovery_override: Some(DiscoveryTargets {
+                reference: Vec::new(),
+                bootstrap: vec![origin.to_string()],
+            }),
+            ..a_mind()
+        };
+        {
+            let mut reg = mind.registry.write().await;
+            for (id, base) in [
+                ("astral-perseusoft-tech", "https://astral.perseusoft.tech"),
+                ("astrallab-dev", "https://astrallab.dev"),
+                ("elsewhere", "https://elsewhere.example"),
+            ] {
+                reg.services.insert(
+                    id.to_string(),
+                    AstralMind::parse_manifest(
+                        id,
+                        base,
+                        &manifest_with_id(id),
+                        ServiceSource::External,
+                    ),
+                );
+            }
+        }
+        mind
+    }
+
+    #[tokio::test]
+    async fn finding_the_landing_page_prunes_its_legacy_slug_entries_only() {
+        let (origin, _hits, _serving) = flaky_manifest_service(manifest_with_id("astral")).await;
+        let mind = a_mind_with_legacy_landing_entries(&origin).await;
+
+        mind.discover_round(true).await;
+
+        let reg = mind.registry.read().await;
+        assert!(!reg.services.contains_key("astral-perseusoft-tech"));
+        assert!(!reg.services.contains_key("astrallab-dev"));
+        assert_eq!(
+            reg.services.get("astral").map(|svc| svc.base_url.as_str()),
+            Some(origin.as_str()),
+            "the landing page registers as `astral` under the origin it was found at"
+        );
+        assert!(
+            reg.services.contains_key("elsewhere"),
+            "an unrelated external service must survive the pruning"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_landing_probe_prunes_nothing() {
+        let (origin, _hits, serving) = flaky_manifest_service(manifest_with_id("astral")).await;
+        serving.store(false, std::sync::atomic::Ordering::SeqCst);
+        let mind = a_mind_with_legacy_landing_entries(&origin).await;
+
+        mind.discover_round(true).await;
+
+        let reg = mind.registry.read().await;
+        for id in ["astral-perseusoft-tech", "astrallab-dev", "elsewhere"] {
+            assert!(reg.services.contains_key(id), "`{id}` must survive a failed probe");
+        }
+        assert!(!reg.services.contains_key("astral"));
+    }
+
     #[test]
     fn the_manifests_own_service_id_wins() {
         // This is the case the landing page depends on: the manifest declares
