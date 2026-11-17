@@ -104,6 +104,29 @@ fn both_policies_allow_tauris_own_ipc() {
     }
 }
 
+/// Astral's own site is fetched by the webview itself (`fetchAstralHome`), so
+/// its origin must be in `connect-src` of both policies, or the first-run page
+/// is blocked by the CSP. Keep in step with `ASTRAL_SITE_ORIGIN`
+/// (`apps/desktop/src/lib/astral-site.ts`) and `ASTRAL_LANDING_URL`
+/// (`src/agent_runtime/mind.rs`).
+#[test]
+fn both_policies_allow_astrals_own_site() {
+    let config = read_json("tauri.conf.json");
+    let security = &config["app"]["security"];
+
+    for key in ["csp", "devCsp"] {
+        let csp = security[key]
+            .as_str()
+            .unwrap_or_else(|| panic!("app.security.{key} must be a string"));
+        let connect = directive(csp, "connect-src");
+        assert!(
+            connect.contains("https://astrallab.dev"),
+            "app.security.{key} must list `https://astrallab.dev` in connect-src, or the \
+             first-run page cannot load. connect-src is currently: {connect:?}"
+        );
+    }
+}
+
 /// `devCsp` replaces `csp` wholesale under `tauri dev`, which means a production
 /// origin missing from it is a feature that is broken only in development, and a
 /// development origin present in production is an allowance nobody chose.

@@ -1,7 +1,7 @@
 /**
  * Astral's own landing site, read the way any UADP client reads a service.
  *
- * `astral.perseusoft.tech` publishes a complete manifest at
+ * `astrallab.dev` publishes a complete manifest at
  * `/.well-known/uadp.json` — provider, theme, navigation, i18n, declared
  * languages — and eleven UADP+JSON endpoints behind it. That makes it the only
  * service Astral can point at and say: this is not a mock, and it is not a web
@@ -24,7 +24,7 @@
  *     healthy, takes seconds, and can route somewhere else entirely. A first
  *     impression may not be a coin flip.
  *   - It reaches no further. One origin, two GETs, no credentials, no token, no
- *     user data, and `connect-src https://*.perseusoft.tech` in the Tauri CSP
+ *     user data, and `connect-src https://*.perseusoft.tech https://astrallab.dev` in the Tauri CSP
  *     already permits exactly this and nothing wider.
  *
  * What is deliberately NOT done here: `provider.logo_url` is not read. The brand
@@ -48,7 +48,7 @@ import type { ServiceResultBlocks } from './service-map';
  */
 export const ASTRAL_SITE_ORIGIN: string = (
   (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_ASTRAL_SITE_URL ||
-  'https://astral.perseusoft.tech'
+  'https://astrallab.dev'
 ).replace(/\/+$/, '');
 
 /** The service id this site's panel is filed under — already its registry id. */
@@ -147,7 +147,7 @@ export function siteResultBlocks(manifest: unknown): ServiceResultBlocks {
  *   - `as_requested` — the served language is the one asked for.
  *   - `unsupported`  — the service DECLARED its languages and the user's is not
  *     among them. This is a statement about the service, and it is what lets the
- *     panel say "astral.perseusoft.tech has no Spanish, so it answered in
+ *     panel say "astrallab.dev has no Spanish, so it answered in
  *     English" instead of silently showing a Spanish reader English prose.
  *   - `fallback`     — another language came back, but the service never claimed
  *     not to have the requested one.

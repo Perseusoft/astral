@@ -17,11 +17,11 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.5"
+version = "0.2.6"
 edition = "2021"
 license = "MIT"
 authors = ["PerseuSoft <info@perseusoft.tech>"]
-homepage = "https://astral.perseusoft.tech"
+homepage = "https://astrallab.dev"
 repository = "https://github.com/Perseusoft/astral"
 description = "Astral — AI-agent-driven browser using UADP protocol"
 

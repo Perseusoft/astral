@@ -375,7 +375,7 @@ describe('UADP rows state what the service needs', () => {
           service({
             id: 'astral',
             name: 'Astral',
-            publisher: { name: 'PerseuSoft', domain: 'astral.perseusoft.tech' },
+            publisher: { name: 'PerseuSoft', domain: 'astrallab.dev' },
           }),
         ],
       }),
@@ -384,14 +384,14 @@ describe('UADP rows state what the service needs', () => {
     expect(named.name).toBe('Astral');
     expect(named.publisher).toEqual({
       name: 'PerseuSoft',
-      domain: 'astral.perseusoft.tech',
+      domain: 'astrallab.dev',
     });
   });
 
   it('refuses a half-identity publisher rather than painting an unverified one', () => {
     for (const publisher of [
       { name: 'PerseuSoft' }, // no domain to check it against
-      { domain: 'astral.perseusoft.tech' }, // no human name
+      { domain: 'astrallab.dev' }, // no human name
       {},
       'not a hostname at all',
     ]) {

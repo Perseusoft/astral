@@ -1,7 +1,7 @@
 # R2 bucket configuration
 
 The `astral-storage` R2 bucket serves desktop release artifacts at
-`downloads.perseusoft.tech`. The landing page (`astral.perseusoft.tech`)
+`downloads.perseusoft.tech`. The landing page (`astrallab.dev`)
 fetches `astral-releases/latest.json` from JS to render the dynamic
 download CTA, which requires CORS headers that R2 does **not** send by
 default.
@@ -31,18 +31,19 @@ aws s3api get-bucket-cors \
 After applying, a quick browser-side test:
 
 ```bash
-curl -sI -H "Origin: https://astral.perseusoft.tech" \
+curl -sI -H "Origin: https://astrallab.dev" \
   https://downloads.perseusoft.tech/astral-releases/latest.json \
   | grep -i access-control
 ```
 
-You should see `access-control-allow-origin: https://astral.perseusoft.tech`.
+You should see `access-control-allow-origin: https://astrallab.dev`.
 
 ## Allowed origins
 
 | Origin | Why |
 |--------|-----|
-| `https://astral.perseusoft.tech` | Production landing |
+| `https://astrallab.dev` | Production landing |
+| `https://astral.perseusoft.tech` | Previous landing domain (now redirects to `astrallab.dev`) |
 | `https://www.astral.perseusoft.tech` | www variant |
 | `https://perseusoft.tech` | Apex domain (in case CTA is embedded) |
 | `http://localhost:4321` | Astro dev server |

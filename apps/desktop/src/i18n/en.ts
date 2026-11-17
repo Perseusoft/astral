@@ -574,9 +574,9 @@ export default {
   'welcome.tour': 'Take the tour',
   'welcome.tour_tip': 'A guided walk through the app, one control at a time',
   'welcome.offline_notice':
-    'Astral could not reach astral.perseusoft.tech, so it could not open its own page to show you. Everything else works — this only means the canvas behind this dialog is empty.',
+    'Astral could not reach astrallab.dev, so it could not open its own page to show you. Everything else works — this only means the canvas behind this dialog is empty.',
   'welcome.offline_retry': 'Try again',
-  'welcome.offline_retry_tip': 'Ask astral.perseusoft.tech for its home page again',
+  'welcome.offline_retry_tip': 'Ask astrallab.dev for its home page again',
 
   // ── Guided tour ────────────────────────────────────────
   // One step per surface the shell actually has. The bodies say what a control
@@ -596,7 +596,7 @@ export default {
 
   'tour.panel.title': 'A website, arriving as data',
   'tour.panel.body':
-    'This is astral.perseusoft.tech. Astral did not load its HTML: it read the site’s UADP manifest, asked for the page the site calls home, and drew the answer itself. The header names the publisher, and the colours are the ones that publisher declared.',
+    'This is astrallab.dev. Astral did not load its HTML: it read the site’s UADP manifest, asked for the page the site calls home, and drew the answer itself. The header names the publisher, and the colours are the ones that publisher declared.',
   'tour.panel_chrome.title': 'What you can do to a panel',
   'tour.panel_chrome.body':
     'Drag it by this bar, resize it from the bottom corner, filter what is in it, ask the service for a fresh copy, or open the inspector to read the raw UADP it arrived as. Closing it puts it in the workspace rather than destroying it.',
@@ -1253,7 +1253,7 @@ export default {
   'status.discovering': 'discovering UADP services...',
   'status.discovering_domains': 'probing {domains} for UADP...',
 
-  // ── Astral's own UADP service (astral.perseusoft.tech) ────────────────
+  // ── Astral's own UADP service (astrallab.dev) ────────────────
   // Chrome only. The page copy itself arrives from the service in English
   // and is rendered verbatim — we translate the frame, not the content.
   'astral.section.overview': 'Overview',

@@ -34,7 +34,7 @@
 //!
 //! ## Why loopback rather than a page on our own website
 //!
-//! A page on `astral.perseusoft.tech` would work equally well as far as YouTube
+//! A page on `astrallab.dev` would work equally well as far as YouTube
 //! is concerned, and would not need a CSP change. It would also mean no video
 //! plays while that host is unreachable, would need the landing's
 //! `X-Frame-Options: SAMEORIGIN` relaxed for that route, and would put a request

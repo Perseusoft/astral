@@ -173,7 +173,7 @@ arruinar la primera toma si no los controlas.
 |-----------|----------------|-------|---------------|------------------|
 | **Diálogo de bienvenida** (3 pasos, con chips sugerencia) | **En cada arranque de la app** | `sessionStorage['astral:welcome-dismissed']` | Pulsa «Saltar» | Botón **«?»** del topbar |
 | **Tour guiado** (13 pasos con foco) | 450 ms después de cerrar la bienvenida, **una sola vez en la vida** | `localStorage['astral:tour:v1']` | «Saltar», o `Escape` desde cualquier paso | Botón «?» → **«Hacer el recorrido»** (ignora la llave) |
-| **Panel de primer arranque** (`astral.perseusoft.tech` renderizado vía UADP) | Primer arranque con el lienzo vacío, **una sola vez** | `localStorage['astral:first-run:v1']` | — | Borrar la llave, o reproducirlo con un prompt (ver abajo) |
+| **Panel de primer arranque** (`astrallab.dev` renderizado vía UADP) | Primer arranque con el lienzo vacío, **una sola vez** | `localStorage['astral:first-run:v1']` | — | Borrar la llave, o reproducirlo con un prompt (ver abajo) |
 | **Burbuja «Tócame para ver ejemplos»** | 1,5 s tras arrancar, una sola vez | `localStorage['astral:examples-hint-dismissed']` | Pulsa el icono de destello | Borrar la llave |
 
 **Cómo manejarlo en la práctica:**
@@ -211,7 +211,7 @@ arruinar la primera toma si no los controlas.
 
 Quince servicios en el catálogo: los catorce «Cosmos» bajo
 `https://uadp.perseusoft.tech/<id>` más el propio sitio de Astral, que publica su
-manifiesto en `https://astral.perseusoft.tech/.well-known/uadp.json`. Los quince
+manifiesto en `https://astrallab.dev/.well-known/uadp.json`. Los quince
 respondían `200` al escribir esto.
 
 **Atención: la tabla de `docs/Astral_Dual_Mode.md` está desactualizada.** Cuatro
@@ -426,7 +426,7 @@ Pulsa Intro.
 > **Qué debe aparecer:** el topbar cambia a `analizando "..."`, con tres puntos
 > rebotando y el orbe de presencia pulsando en naranja. Luego
 > `obteniendo datos de los servicios`. Entre 3 y 8 segundos después, en el lienzo
-> aparece un panel con la cabecera **«De Astral astral.perseusoft.tech · Con
+> aparece un panel con la cabecera **«De Astral astrallab.dev · Con
 > estilo de Astral»** y dentro: el logo, un título grande, una rejilla de datos
 > en dos columnas, y debajo un *stepper* de cinco pasos con su línea de conexión.
 > En el chat de la derecha, la respuesta en español.
@@ -746,7 +746,7 @@ Pulsa **`⌘L`**. La píldora de URL del topbar se expande a un campo de 240 px 
 borde naranja. Escribe y pulsa Intro:
 
 ```
-astral.perseusoft.tech
+astrallab.dev
 ```
 
 > **Qué debe aparecer:** un panel de 900 × 650 en el centro, con su propia barra
@@ -1255,7 +1255,7 @@ Enséñame mi feed de fotos
   Quiero comprar un monitor
 
 # Vídeo 3 (barra de direcciones, ⌘L — no son prompts del agente)
-astral.perseusoft.tech
+astrallab.dev
 uadp.perseusoft.tech/herald/.well-known/uadp.json
 
 # Vídeo 4

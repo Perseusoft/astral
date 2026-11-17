@@ -39,7 +39,7 @@ describe("reading Astral's own manifest", () => {
   it('carries the provider block through untouched', () => {
     expect(providerOf(manifest)).toMatchObject({
       name: 'PerseuSoft',
-      domain: 'astral.perseusoft.tech',
+      domain: 'astrallab.dev',
     });
   });
 
