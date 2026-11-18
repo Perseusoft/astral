@@ -418,16 +418,30 @@ static SEND_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// point hammering a gateway that is down), keeping it and the rest.
 pub async fn send(ids: Option<Vec<String>>, note: Option<String>) -> SendOutcome {
     let Some(dir) = app_dir() else { return SendOutcome { error: Some("no data directory".into()), ..SendOutcome::default() } };
-    send_in(&dir, ids, note).await
+    send_in(&dir, ids, note, crate::commands::secret::ensure_byok_literals).await
 }
 
 /// [`send`] against an explicit directory (the tests use a temp one).
-pub async fn send_in(dir: &Path, ids: Option<Vec<String>>, note: Option<String>) -> SendOutcome {
+///
+/// `load_literals` registers the user's stored keys for redaction (production:
+/// `ensure_byok_literals`). It is awaited only once there is a report to redact (#40).
+pub async fn send_in<F, Fut>(dir: &Path, ids: Option<Vec<String>>, note: Option<String>, load_literals: F) -> SendOutcome
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
     let dir = dir.to_path_buf();
     let _one_at_a_time = SEND_LOCK.lock().await;
     let version = env!("CARGO_PKG_VERSION");
     if store::is_blocked(&dir, version) {
-        return SendOutcome { remaining: store::list(&dir).len(), error: Some("the gateway does not accept reports yet; they are kept and sending resumes after the next update".into()), ..SendOutcome::default() };
+        // A report the user confirmed was not sent: keep it (pending) and say so, per id.
+        let failed = ids.as_ref().map_or(0, |ids| {
+            for id in ids {
+                store::promote_manual(&dir, id);
+            }
+            ids.len()
+        });
+        return SendOutcome { failed, remaining: store::list(&dir).len(), error: Some("the gateway does not accept reports yet; they are kept and sending resumes after the next update".into()), ..SendOutcome::default() };
     }
     // What to send: the named ids that still exist (a report already sent or
     // dismissed is not an error), or everything pending (the `None` sweep never
@@ -444,8 +458,9 @@ pub async fn send_in(dir: &Path, ids: Option<Vec<String>>, note: Option<String>)
         out.remaining = store::list(&dir).len();
         return out;
     }
-    crate::commands::secret::ensure_byok_literals().await;
-    for id in ids {
+    load_literals().await;
+    for (index, id) in ids.iter().enumerate() {
+        let id = id.clone();
         let report = match note.clone().filter(|n| !n.trim().is_empty()) {
             Some(n) => store::set_note(&dir, &id, Some(n)),
             None => store::read(&dir, &id).map(Report::finalize),
@@ -479,15 +494,15 @@ pub async fn send_in(dir: &Path, ids: Option<Vec<String>>, note: Option<String>)
             }
             Disposition::NotDeployed => {
                 tracing::warn!("error reports: the gateway has no /v1/reports (404); not trying again until the next app version");
-                store::promote_manual(&dir, &id);
+                ids[index..].iter().for_each(|rest| store::promote_manual(&dir, rest));
                 let _ = store::block_until_next_version(&dir, version);
-                out.failed += 1;
+                out.failed += ids.len() - index;
                 out.error = Some("the gateway does not accept reports yet; they are kept and sending resumes after the next update".into());
                 break;
             }
             Disposition::Retry => {
-                store::promote_manual(&dir, &id);
-                out.failed += 1;
+                ids[index..].iter().for_each(|rest| store::promote_manual(&dir, rest));
+                out.failed += ids.len() - index;
                 if out.error.is_none() {
                     out.error = Some(format!("the gateway answered {}", status.unwrap_or(0)));
                 }
@@ -581,18 +596,45 @@ mod tests {
         assert_eq!(abnormal_exit_reports(d.path(), "own", None, |_| false, "").len(), 1);
     }
 
+    /// A loader that records whether it was called, standing in for the keychain read.
+    fn probe() -> (std::sync::Arc<std::sync::atomic::AtomicBool>, impl FnOnce() -> std::future::Ready<()>) {
+        let called = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = called.clone();
+        (called, move || {
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            std::future::ready(())
+        })
+    }
+
     #[tokio::test]
-    async fn an_empty_send_does_not_touch_the_keychain_and_never_sweeps_a_report_under_review() {
+    async fn an_empty_send_does_not_load_the_keys_and_never_sweeps_a_report_under_review() {
         let d = tempfile::tempdir().unwrap();
         let review = store::write_manual(d.path(), &rep(Kind::Manual, "typed by the user").finalize()).unwrap();
         // The auto sweep with nothing pending, and a named id that no longer exists: no work, no error.
-        let out = send_in(d.path(), None, None).await;
+        let (called, load) = probe();
+        let out = send_in(d.path(), None, None, load).await;
         assert_eq!((out.sent, out.failed, out.remaining, out.error), (0, 0, 0, None));
-        let out = send_in(d.path(), Some(vec!["0000-dead".into()]), None).await;
+        let (called2, load2) = probe();
+        let out = send_in(d.path(), Some(vec!["0000-dead".into()]), None, load2).await;
         assert_eq!((out.sent, out.failed, out.error), (0, 0, None));
-        assert!(!crate::commands::secret::byok_literals_started(), "no report to redact: the BYOK keys must not be read (#40)");
+        assert!(!called.load(std::sync::atomic::Ordering::SeqCst) && !called2.load(std::sync::atomic::Ordering::SeqCst), "no report to redact: the BYOK keys must not be read (#40)");
         assert!(store::exists(d.path(), &review), "the report under review is untouched by the sweep");
         assert!(store::list(d.path()).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_confirmed_manual_report_is_never_reported_sent_when_the_gateway_is_known_not_to_have_the_route() {
+        let d = tempfile::tempdir().unwrap();
+        store::block_until_next_version(d.path(), env!("CARGO_PKG_VERSION")).unwrap();
+        let id = store::write_manual(d.path(), &rep(Kind::Manual, "typed by the user").finalize()).unwrap();
+        let (called, load) = probe();
+        let out = send_in(d.path(), Some(vec![id.clone()]), None, load).await;
+        assert_eq!((out.sent, out.failed), (0, 1));
+        assert!(out.error.is_some());
+        assert_eq!(store::list(d.path()).iter().map(|p| p.id.clone()).collect::<Vec<_>>(), vec![id], "kept as a pending report");
+        assert!(!called.load(std::sync::atomic::Ordering::SeqCst));
+        // The auto sweep, blocked, claims no failure of its own.
+        assert_eq!(send_in(d.path(), None, None, probe().1).await.failed, 0);
     }
 
     #[test]

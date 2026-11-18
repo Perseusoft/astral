@@ -1360,6 +1360,7 @@ export default {
   'settings.error_reports.confirm_send': 'Enviar este informe',
   'settings.error_reports.write_report': 'Revisar el informe',
   'error_reports.notice.send_failed': 'No se pudo enviar: {error}. El informe se conserva; Astral lo intentará de nuevo.',
+  'settings.error_reports.gone': 'Este informe ya no existe, así que no se envió nada.',
   'settings.error_reports.send_now': 'Enviar',
   'settings.error_reports.cancel': 'Cancelar',
   'settings.error_reports.sent': 'Informe enviado. Gracias.',

@@ -9,7 +9,7 @@ import {
   type ErrorReportsConsent,
   type PreparedErrorReport,
 } from '../../lib/commands';
-import { errorReportsConsent, refreshErrorReports, setConsent } from '../../store/error-reports';
+import { errorReportsConsent, refreshErrorReports, sendVerdict, setConsent } from '../../store/error-reports';
 
 const OPTIONS: readonly ErrorReportsConsent[] = ['ask', 'auto', 'never'];
 
@@ -90,13 +90,17 @@ const ErrorReportsCard: Component = () => {
     setBusy(true);
     try {
       const out = await errorReportsSend([p.id]);
-      if (out.failed > 0) {
-        setMessage(t('settings.error_reports.send_failed', { error: out.error ?? '' }));
-      } else {
+      const verdict = sendVerdict(out);
+      if (verdict === 'sent') {
         setMessage(t('settings.error_reports.sent'));
         setPrepared(null);
         setWriting(false);
         setNote('');
+      } else if (verdict === 'gone') {
+        setMessage(t('settings.error_reports.gone'));
+        setPrepared(null);
+      } else {
+        setMessage(t('settings.error_reports.send_failed', { error: out.error ?? '' }));
       }
     } catch (e) {
       setMessage(t('settings.error_reports.send_failed', { error: String(e) }));

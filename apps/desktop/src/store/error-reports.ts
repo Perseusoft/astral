@@ -7,6 +7,7 @@ import {
   errorReportsSetConsent,
   errorReportsView,
   type ErrorReportsConsent,
+  type ErrorReportsSendOutcome,
   type PendingErrorReport,
 } from '../lib/commands';
 import { isTauri } from '../lib/platform';
@@ -153,4 +154,15 @@ export function closeReportView(): void {
 /** Show the notice again (a new report arrived) and, in tests, reset between cases. */
 export function showNoticeAgain(): void {
   setHidden(false);
+}
+
+/**
+ * What a send of one confirmed report amounted to. Success only when Rust says
+ * it was sent: `sent === 0 && failed === 0` means the report no longer existed
+ * (nothing went anywhere), and anything else is a failure with its error.
+ */
+export function sendVerdict(out: ErrorReportsSendOutcome): 'sent' | 'gone' | 'failed' {
+  if (out.sent >= 1) return 'sent';
+  if (out.failed === 0) return 'gone';
+  return 'failed';
 }

@@ -1410,6 +1410,7 @@ export default {
   'settings.error_reports.confirm_send': 'Send this report',
   'settings.error_reports.write_report': 'Review the report',
   'error_reports.notice.send_failed': 'Could not send: {error}. The report is kept; Astral will try again.',
+  'settings.error_reports.gone': 'This report no longer exists, so nothing was sent.',
   'settings.error_reports.send_now': 'Send',
   'settings.error_reports.cancel': 'Cancel',
   'settings.error_reports.sent': 'Report sent. Thank you.',

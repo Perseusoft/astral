@@ -75,8 +75,7 @@ Windows y Linux solo se compilan en CI (#34). El envío real contra el gateway d
 
 ---
 
-# Parte del servidor (gateway)
-
+## Parte del servidor (gateway)
 
 Issue #94. Contrato de red: `astral-report/1`. Este documento describe lo que hace el
 gateway; la parte del escritorio (qué se recoge, redacción, consentimiento) está en las

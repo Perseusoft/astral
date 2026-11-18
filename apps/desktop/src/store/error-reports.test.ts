@@ -98,4 +98,10 @@ describe('error reports store', () => {
     store.closeReportView();
     expect(store.errorReportJson()).toBeNull();
   });
+
+  it('a confirmed send counts as sent only when something was sent', () => {
+    expect(store.sendVerdict({ sent: 1, failed: 0, remaining: 0, error: null })).toBe('sent');
+    expect(store.sendVerdict({ sent: 0, failed: 0, remaining: 0, error: null })).toBe('gone');
+    expect(store.sendVerdict({ sent: 0, failed: 1, remaining: 1, error: 'the gateway answered 503' })).toBe('failed');
+  });
 });
