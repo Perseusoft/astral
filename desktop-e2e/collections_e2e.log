@@ -1,0 +1,26 @@
+PASS initialize
+PASS tools/list has the collection tools
+PASS test_save with readOnly
+PASS test_save without readOnly
+PASS the header says readOnly
+PASS collections_list shows order, missing ids and protected envs; an unapproved readOnly test is not marked
+PASS an unknown test id in any collection is an error
+PASS collection_run on local: both pass, in order
+PASS the tests share one tab
+PASS the collection report links each test's report
+PASS the linked test report exists
+PASS each test has its report path
+      report: /var/folders/b7/4ss0tbg525x_hqc8w_k6s7ph0000gn/T//astral-e2e-home.mKcSBu/Library/Application Support/astral/collection-runs/20261118-184338-smoke/report.html
+PASS before approval the readOnly test is refused on the protected env
+PASS before approval the collection has nothing to run and says why
+PASS after approval collections_list marks the test readOnly
+PASS on the protected env the approved readOnly test runs and the other is skipped
+PASS test_run of a non-readOnly test on a protected env is refused
+PASS …and through a bare URL on the protected origin
+PASS test_run of the readOnly test on the protected env runs
+PASS test_history lists every replay, newest first
+PASS test_history per env
+PASS the history file is in the data folder
+PASS re-saving the test over MCP
+PASS after a re-save the test is no longer marked readOnly
+PASS after a re-save it is refused on the protected env again

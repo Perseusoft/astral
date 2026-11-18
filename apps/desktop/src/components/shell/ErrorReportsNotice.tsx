@@ -1,0 +1,123 @@
+import { type Component, Show, createSignal } from 'solid-js';
+import { Portal } from 'solid-js/web';
+import { t } from '../../i18n';
+import {
+  closeReportView,
+  dismissPending,
+  errorReportJson,
+  noticeVisible,
+  pendingErrorReports,
+  sendPending,
+  viewReport,
+} from '../../store/error-reports';
+
+const BUTTON = {
+  padding: '6px 10px',
+  'border-radius': '7px',
+  border: '1px solid var(--border-subtle)',
+  background: 'transparent',
+  color: 'var(--text-secondary)',
+  cursor: 'pointer',
+  'font-size': 'var(--font-caption)',
+  'font-weight': 'var(--font-weight-bold)',
+  'font-family': 'inherit',
+} as const;
+
+/**
+ * Non-modal notice (#94): shown when the consent is `ask` and a report waits.
+ * Send / Always send / Don't send / View, and View shows the exact JSON. Fixed
+ * in a corner with `role="dialog"` so native webviews it crosses step aside
+ * (see `store/native-occlusion.ts`); nothing else on the page is blocked.
+ */
+const ErrorReportsNotice: Component = () => {
+  const [error, setError] = createSignal<string | null>(null);
+
+  const send = async (always: boolean) => {
+    setError(null);
+    setError(await sendPending(always));
+  };
+
+  return (
+    <Portal>
+      <Show when={noticeVisible()}>
+        <div
+          role="dialog"
+          aria-modal="false"
+          aria-label={t('error_reports.notice.title')}
+          data-testid="error-reports-notice"
+          style={{
+            position: 'fixed',
+            right: '16px',
+            bottom: '16px',
+            'z-index': '1000',
+            'max-width': '360px',
+            padding: '14px 16px',
+            'border-radius': '12px',
+            background: 'var(--surface-2, var(--surface-1))',
+            border: '1px solid var(--border-subtle)',
+            'box-shadow': '0 8px 28px rgba(0,0,0,0.35)',
+            display: 'flex',
+            'flex-direction': 'column',
+            gap: '8px',
+          }}
+        >
+          <div style={{ 'font-size': 'var(--font-small)', 'font-weight': 'var(--font-weight-bold)', color: 'var(--text-primary)' }}>
+            {t('error_reports.notice.title')}
+          </div>
+          <div style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-muted)', 'line-height': '1.5' }}>
+            {t('error_reports.notice.body', { count: String(pendingErrorReports().length) })}
+          </div>
+          <Show when={error()}>
+            <div role="status" style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-muted)', 'word-break': 'break-word' }}>{error()}</div>
+          </Show>
+          <div style={{ display: 'flex', gap: '6px', 'flex-wrap': 'wrap' }}>
+            <button style={{ ...BUTTON, background: 'var(--accent)', color: '#fff', 'border-color': 'transparent' }} onClick={() => void send(false)}>
+              {t('error_reports.notice.send')}
+            </button>
+            <button style={BUTTON} onClick={() => void send(true)}>{t('error_reports.notice.always')}</button>
+            <button style={BUTTON} onClick={() => void dismissPending()}>{t('error_reports.notice.dismiss')}</button>
+            <button style={BUTTON} onClick={() => void viewReport()}>{t('error_reports.notice.view')}</button>
+          </div>
+        </div>
+      </Show>
+      <Show when={errorReportJson() !== null}>
+        <div
+          role="dialog"
+          aria-modal="false"
+          aria-label={t('error_reports.notice.view_title')}
+          style={{
+            position: 'fixed',
+            right: '16px',
+            bottom: '16px',
+            'z-index': '1001',
+            width: 'min(640px, calc(100vw - 32px))',
+            'max-height': '70vh',
+            display: 'flex',
+            'flex-direction': 'column',
+            gap: '8px',
+            padding: '14px 16px',
+            'border-radius': '12px',
+            background: 'var(--surface-2, var(--surface-1))',
+            border: '1px solid var(--border-subtle)',
+            'box-shadow': '0 8px 28px rgba(0,0,0,0.45)',
+          }}
+        >
+          <div style={{ 'font-size': 'var(--font-small)', 'font-weight': 'var(--font-weight-bold)', color: 'var(--text-primary)' }}>
+            {t('error_reports.notice.view_title')}
+          </div>
+          <pre
+            tabindex="0"
+            style={{ margin: '0', overflow: 'auto', 'font-size': '11px', 'line-height': '1.45', color: 'var(--text-secondary)', 'white-space': 'pre-wrap', 'word-break': 'break-word' }}
+          >
+            {errorReportJson()}
+          </pre>
+          <div>
+            <button style={BUTTON} onClick={closeReportView}>{t('error_reports.notice.close')}</button>
+          </div>
+        </div>
+      </Show>
+    </Portal>
+  );
+};
+
+export default ErrorReportsNotice;

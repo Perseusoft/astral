@@ -1,0 +1,246 @@
+{
+  "version": 1,
+  "id": "20261118-184340-login-page-loads",
+  "name": "Login page loads",
+  "status": "passed",
+  "startedAt": 1795027420167,
+  "endedAt": 1795027420917,
+  "durationMs": 750,
+  "tabId": "panel-mcp-5abc61663c",
+  "continueOnFailure": false,
+  "record": "steps",
+  "totals": {
+    "steps": 1,
+    "passed": 1,
+    "failed": 0,
+    "assertions": 1,
+    "assertionsFailed": 0,
+    "screenshots": 1
+  },
+  "summary": "### Test «Login page loads»: PASSED (1/1 steps, 0.8 s)\n\n| # | Step | Status | Duration | Detail |\n|---|---|---|---|---|\n| 1 | Open the login page | ok | 0.7 s |  |\n\n#### Performance per navigation\n\n| navId | Page | TTFB | FCP | LCP | CLS | INP | Load |\n|---|---|---|---|---|---|---|---|\n| 2 | `/login` | 2 ms (good) | 11 ms (good) | 11 ms (good) | n/a | — | 10 ms |\n| 3 | `/login` | 3 ms (good) | 13 ms (good) | 13 ms (good) | n/a | — | 13 ms |\n\n_n/a: not measured by WebKit; —: not observed yet (INP needs an interaction)._\n\n- Report: `report.html` (in the run folder)\n- Screenshots (in the run folder, attach them to the ticket):\n  - `01-step1-final.png`\n- Saved test: `login-page-writes` (env `local`)\n- Id: `20261118-184340-login-page-loads` (test_run_get)\n",
+  "assertions": [],
+  "steps": [
+    {
+      "index": 1,
+      "name": "Open the login page",
+      "status": "passed",
+      "startedAt": 1795027420199,
+      "endedAt": 1795027420913,
+      "durationMs": 714,
+      "assertions": [
+        {
+          "kind": "visible",
+          "description": "heading \"Sign in\" is visible",
+          "pass": true,
+          "message": "heading \"Sign in\" [ref=e1]: visible, enabled",
+          "ts": 1795027420892
+        }
+      ],
+      "actions": [
+        {
+          "tool": "navigate",
+          "target": "http://127.0.0.1:4555/login",
+          "ok": true,
+          "ms": 532,
+          "ts": 1795027420352,
+          "caption": "go to http://127.0.0.1:4555/login",
+          "navigated": true
+        }
+      ],
+      "evidence": {
+        "url": "http://127.0.0.1:4555/login",
+        "title": "DevLab — Sign in",
+        "screenshots": [
+          {
+            "file": "01-step1-final.png",
+            "name": "final",
+            "auto": true,
+            "bytes": 56254,
+            "ts": 1795027420911
+          }
+        ],
+        "network": {
+          "total": 3,
+          "failed": 0,
+          "lines": [
+            "23 - /styles.css - 2ms 7.9kB link",
+            "25 - /theme.js - 3ms 539B script",
+            "26 - /auth.js - 3ms 10.6kB script"
+          ],
+          "failing": [],
+          "truncated": false
+        },
+        "console": [],
+        "errors": [],
+        "notes": []
+      }
+    }
+  ],
+  "scriptRunId": "play-369d148a6551-2",
+  "client": "collections-e2e",
+  "testId": "login-page-writes",
+  "env": "local",
+  "performance": [
+    {
+      "seq": 20,
+      "navId": 2,
+      "url": "http://127.0.0.1:4555/login",
+      "ts": 1795027419599,
+      "updatedTs": 1795027419681,
+      "phase": "loaded",
+      "support": {
+        "navigation": true,
+        "paint": true,
+        "lcp": true,
+        "cls": false,
+        "inp": true,
+        "longTasks": false,
+        "memory": false
+      },
+      "navigation": {
+        "navType": "navigate",
+        "dnsMs": 0.0,
+        "connectMs": 0.0,
+        "waitMs": 1.0,
+        "ttfbMs": 2.0,
+        "downloadMs": 0.0,
+        "domInteractiveMs": 10.0,
+        "domContentLoadedMs": 10.0,
+        "loadMs": 10.0,
+        "transferBytes": 3047.0,
+        "encodedBytes": 2747.0,
+        "decodedBytes": 2747.0,
+        "protocol": "http/1.1"
+      },
+      "vitals": {
+        "ttfb": {
+          "status": "measured",
+          "value": 2.0,
+          "rating": "good"
+        },
+        "fcp": {
+          "status": "measured",
+          "value": 11.0,
+          "rating": "good"
+        },
+        "lcp": {
+          "status": "measured",
+          "value": 11.0,
+          "rating": "good"
+        },
+        "cls": {
+          "status": "unsupported"
+        },
+        "inp": {
+          "status": "pending"
+        }
+      },
+      "lcpElement": "p",
+      "interactions": 0,
+      "resources": {
+        "count": 3,
+        "transferBytes": 19501.0,
+        "decodedBytes": 18601.0,
+        "restricted": 0,
+        "byType": [
+          {
+            "initiatorType": "script",
+            "count": 2,
+            "transferBytes": 11369.0,
+            "decodedBytes": 10769.0,
+            "restricted": 0
+          },
+          {
+            "initiatorType": "link",
+            "count": 1,
+            "transferBytes": 8132.0,
+            "decodedBytes": 7832.0,
+            "restricted": 0
+          }
+        ]
+      },
+      "id": "1rpo6eru6zokd"
+    },
+    {
+      "seq": 27,
+      "navId": 3,
+      "url": "http://127.0.0.1:4555/login",
+      "ts": 1795027420358,
+      "updatedTs": 1795027420442,
+      "phase": "loaded",
+      "support": {
+        "navigation": true,
+        "paint": true,
+        "lcp": true,
+        "cls": false,
+        "inp": true,
+        "longTasks": false,
+        "memory": false
+      },
+      "navigation": {
+        "navType": "navigate",
+        "dnsMs": 0.0,
+        "connectMs": 0.0,
+        "waitMs": 2.0,
+        "ttfbMs": 3.0,
+        "downloadMs": 0.0,
+        "domInteractiveMs": 12.0,
+        "domContentLoadedMs": 12.0,
+        "loadMs": 13.0,
+        "transferBytes": 3047.0,
+        "encodedBytes": 2747.0,
+        "decodedBytes": 2747.0,
+        "protocol": "http/1.1"
+      },
+      "vitals": {
+        "ttfb": {
+          "status": "measured",
+          "value": 3.0,
+          "rating": "good"
+        },
+        "fcp": {
+          "status": "measured",
+          "value": 13.0,
+          "rating": "good"
+        },
+        "lcp": {
+          "status": "measured",
+          "value": 13.0,
+          "rating": "good"
+        },
+        "cls": {
+          "status": "unsupported"
+        },
+        "inp": {
+          "status": "pending"
+        }
+      },
+      "lcpElement": "p",
+      "interactions": 0,
+      "resources": {
+        "count": 3,
+        "transferBytes": 19501.0,
+        "decodedBytes": 18601.0,
+        "restricted": 0,
+        "byType": [
+          {
+            "initiatorType": "script",
+            "count": 2,
+            "transferBytes": 11369.0,
+            "decodedBytes": 10769.0,
+            "restricted": 0
+          },
+          {
+            "initiatorType": "link",
+            "count": 1,
+            "transferBytes": 8132.0,
+            "decodedBytes": 7832.0,
+            "restricted": 0
+          }
+        ]
+      },
+      "id": "j6ra0e3822tq"
+    }
+  ],
+  "projectRootId": "bc89ab8b377e482c"
+}

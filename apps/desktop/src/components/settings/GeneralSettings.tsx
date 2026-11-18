@@ -22,6 +22,7 @@ import { t } from '../../i18n';
 import { Button } from '@astral/astral-ui';
 import UpdateRow from './UpdateRow';
 import DefaultBrowserRow from './DefaultBrowserRow';
+import ErrorReportsCard from './ErrorReportsCard';
 import { openBookmarksImportDialog } from '../../store/bookmarks';
 
 /** The card every row in this pane is built out of. */
@@ -153,6 +154,9 @@ const GeneralSettings: Component = () => {
 
       {/* Default browser (#83): shown inside the desktop app only. */}
       <DefaultBrowserRow />
+
+      {/* Error reports (#94): consent, Share logs…, Send a report…. Desktop only. */}
+      <ErrorReportsCard />
 
       {/* Language row — segmented picker, same card language as Demo Mode.
           This is the single source of truth: UI copy, speech recognition and TTS. */}

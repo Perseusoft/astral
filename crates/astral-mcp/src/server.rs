@@ -136,6 +136,59 @@ pub struct Activity {
     pub ts: i64,
 }
 
+/// One top-level tool call from an MCP session, for the host's own bookkeeping
+/// (error reports, loop detection). Never carries the arguments: `args_hash`
+/// only says whether two calls were identical, and stays on the machine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolCall {
+    pub session_id: u64,
+    pub client: Option<String>,
+    pub tool: String,
+    /// Hash of the arguments object. In-process only; never sent anywhere.
+    pub args_hash: u64,
+    /// `ok` | `error` | `denied`
+    pub outcome: &'static str,
+    pub ms: u64,
+    pub ts: i64,
+}
+
+/// An MCP session ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionEnd {
+    pub session_id: u64,
+    pub client: Option<String>,
+    pub duration_ms: u64,
+    /// The client completed `initialize` (introduced itself).
+    pub initialized: bool,
+    /// Astral ended it (Developer mode turned off, "disconnect", quit).
+    pub by_app: bool,
+}
+
+/// `denied` for a refusal by the permission matrix, `error` for any other
+/// failure, `ok` otherwise.
+#[must_use]
+pub fn outcome_of(error: Option<&str>) -> &'static str {
+    let Some(e) = error else { return "ok" };
+    let denied = e == policy::Denied::Disabled.to_string()
+        || e.starts_with("unknown tool ")
+        || (e.starts_with("the ") && e.ends_with("tool is turned off by the user (Astral → Settings → Developer)"))
+        || (e.starts_with("tab ") && e.ends_with("does not exist or is not shared with AI"));
+    if denied {
+        "denied"
+    } else {
+        "error"
+    }
+}
+
+/// Hash of a call's arguments, to tell identical calls apart (loop detection).
+#[must_use]
+pub fn args_hash(args: &Map<String, Value>) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    Value::Object(args.clone()).to_string().hash(&mut h);
+    h.finish()
+}
+
 /// A connected client, for `devmcp_status`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -199,6 +252,14 @@ pub trait Host: Send + Sync + 'static {
     }
     fn on_client(&self, event: ClientEvent);
     fn on_activity(&self, event: Activity);
+    /// A top-level tool call finished. Default: ignored.
+    fn on_tool_call(&self, call: ToolCall) {
+        let _ = call;
+    }
+    /// A session ended. Default: ignored.
+    fn on_session_end(&self, end: SessionEnd) {
+        let _ = end;
+    }
     /// Whether the tab's capture keeps the full network/console log (a tab an
     /// agent can reach) or only Error Inbox events (every other browser panel
     /// while Developer mode is on). Hosts that capture only reachable tabs
@@ -783,6 +844,15 @@ async fn serve_connection<H: Host>(stream: transport::Stream, shared: Arc<Shared
         Err(e) => tracing::warn!(error = %e, "devmcp: MCP session failed to start"),
     }
     let entry = shared.sessions.lock().remove(&session);
+    if let Some(e) = &entry {
+        shared.host.on_session_end(SessionEnd {
+            session_id: session,
+            client: e.name.clone(),
+            duration_ms: u64::try_from(now_ms().saturating_sub(e.connected_at)).unwrap_or(0),
+            initialized: e.name.is_some(),
+            by_app: ct.is_cancelled(),
+        });
+    }
     if entry.is_some_and(|e| e.name.is_some()) {
         shared.host.on_client(ClientEvent { session_id: session, state: "disconnected", client_name: None, client_version: None, ts: now_ms() });
     }
@@ -984,7 +1054,9 @@ impl<H: Host> ServerHandler for Handler<H> {
         let tool = request.name.to_string();
         let tab_id = args.get("tabId").and_then(Value::as_str).map(str::to_owned);
         let progress = context.meta.get_progress_token().map(|t| Progress::start(context.peer.clone(), t));
+        let started = std::time::Instant::now();
         let result = PROGRESS.scope(progress, self.dispatch(&tool, tab_id.as_deref(), &args)).await;
+        let elapsed = started.elapsed();
         let err_text = match &result {
             Err(e) => Some(e.clone()),
             Ok(Out::PageError { audit, .. }) => Some(audit.clone()),
@@ -993,6 +1065,15 @@ impl<H: Host> ServerHandler for Handler<H> {
         };
         let detail = (tool == "guide_export").then(|| guide_export_audit(&args, &result));
         self.record_full(&tool, tab_id, err_text.as_deref(), None, detail.as_ref());
+        self.shared.host.on_tool_call(ToolCall {
+            session_id: self.session,
+            client: self.shared.client_name(self.session),
+            tool: clean_text(&tool, 64, false),
+            args_hash: args_hash(&args),
+            outcome: outcome_of(err_text.as_deref()),
+            ms: u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
+            ts: now_ms(),
+        });
         Ok(match result {
             Ok(out @ (Out::PageError { .. } | Out::Failed { .. })) => CallToolResult::error(out.into_content()),
             Ok(out) => CallToolResult::success(out.into_content()),
@@ -1291,5 +1372,33 @@ impl<H: Host> Shared<H> {
 
     pub(crate) fn forget_session(&self, session: u64) {
         self.sessions.lock().remove(&session);
+    }
+}
+
+#[cfg(test)]
+mod call_outcome_tests {
+    use super::*;
+
+    #[test]
+    fn refusals_are_denied_and_everything_else_is_an_error() {
+        assert_eq!(outcome_of(None), "ok");
+        for d in [
+            policy::Denied::Disabled,
+            policy::Denied::UnknownTool("nope".into()),
+            policy::Denied::GroupOff("click"),
+            policy::Denied::TabUnreachable("p1".into()),
+        ] {
+            assert_eq!(outcome_of(Some(&d.to_string())), "denied", "{d}");
+        }
+        assert_eq!(outcome_of(Some("stale ref e3")), "error");
+    }
+
+    #[test]
+    fn identical_arguments_hash_alike_and_different_ones_do_not() {
+        let a: Map<String, Value> = serde_json::from_str(r#"{"tabId":"p1","ref":"e3"}"#).unwrap();
+        let b: Map<String, Value> = serde_json::from_str(r#"{"tabId":"p1","ref":"e3"}"#).unwrap();
+        let c: Map<String, Value> = serde_json::from_str(r#"{"tabId":"p1","ref":"e4"}"#).unwrap();
+        assert_eq!(args_hash(&a), args_hash(&b));
+        assert_ne!(args_hash(&a), args_hash(&c));
     }
 }
