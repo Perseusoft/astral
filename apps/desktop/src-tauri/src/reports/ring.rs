@@ -77,42 +77,34 @@ impl<S: tracing::Subscriber> Layer<S> for RingLayer {
 
 /// Events from log text in `tracing-subscriber`'s default format
 /// (`<rfc3339> <LEVEL> <target>: <message>`); a line that does not start that
-/// way continues the previous event. Keeps every WARN/ERROR plus the last
-/// `keep_info` INFO lines, in order, at most [`MAX_EVENTS`].
+/// way continues the previous event. Only WARN and ERROR are kept: INFO lines
+/// describe what the user did, and an abnormal-exit report has no business with
+/// them. At most [`MAX_EVENTS`] (the last ones).
 #[must_use]
-pub fn events_from_log(text: &str, keep_info: usize) -> Vec<Event> {
+pub fn events_from_log(text: &str) -> Vec<Event> {
     let mut events: Vec<Event> = Vec::new();
+    // Whether the last start line was kept (a continuation of a dropped line is dropped too).
+    let mut keeping = false;
     for line in text.lines() {
         let mut parts = line.split_whitespace();
         let (Some(ts), Some(level)) = (parts.next(), parts.next()) else { continue };
         let is_start = ts.len() >= 20 && ts.as_bytes()[4] == b'-' && ts.contains('T') && matches!(level, "ERROR" | "WARN" | "INFO" | "DEBUG" | "TRACE");
         if is_start {
+            keeping = matches!(level, "ERROR" | "WARN");
+            if !keeping {
+                continue;
+            }
             let rest = line.splitn(3, char::is_whitespace).nth(2).unwrap_or("").trim_start();
             let rest = rest.strip_prefix(level).unwrap_or(rest).trim_start();
             let (target, message) = rest.split_once(": ").unwrap_or(("", rest));
             events.push(Event { ts: ts.to_owned(), level: level.to_owned(), target: target.to_owned(), message: message.to_owned() });
-        } else if let Some(last) = events.last_mut() {
-            if last.message.len() < 4000 {
-                last.message.push(' ');
-                last.message.push_str(line.trim());
+        } else if keeping {
+            if let Some(last) = events.last_mut() {
+                if last.message.len() < 4000 {
+                    last.message.push(' ');
+                    last.message.push_str(line.trim());
+                }
             }
-        }
-    }
-    let infos = events.iter().filter(|e| e.level != "ERROR" && e.level != "WARN").count();
-    let mut drop_infos = infos.saturating_sub(keep_info);
-    events.retain(|e| {
-        if e.level == "ERROR" || e.level == "WARN" {
-            return true;
-        }
-        if drop_infos > 0 {
-            drop_infos -= 1;
-            return false;
-        }
-        true
-    });
-    for e in &mut events {
-        if e.level != "ERROR" && e.level != "WARN" {
-            e.level = "INFO".into();
         }
     }
     let skip = events.len().saturating_sub(MAX_EVENTS);
@@ -165,14 +157,16 @@ mod tests {
 2026-11-18T10:00:02.000000Z ERROR astral_desktop: astral panicked panic=boom\n\
    0: backtrace frame\n\
 2026-11-18T10:00:03.000000Z  INFO astral_desktop: later\n";
-        let ev = events_from_log(log, 1);
-        assert_eq!(ev.len(), 3, "{ev:?}");
+        let ev = events_from_log(log);
+        assert_eq!(ev.len(), 2, "INFO lines are not kept: {ev:?}");
         assert_eq!(ev[0].level, "WARN");
         assert_eq!(ev[0].target, "astral_desktop::devmcp");
         assert_eq!(ev[0].message, "devmcp: refused a bridge error=bad token");
         assert_eq!(ev[1].level, "ERROR");
         assert!(ev[1].message.ends_with("panic=boom 0: backtrace frame"));
-        assert_eq!((ev[2].level.as_str(), ev[2].message.as_str()), ("INFO", "later"));
-        assert!(events_from_log("garbage\n\n", 5).is_empty());
+        assert!(!ev.iter().any(|e| e.message.contains("later") || e.message.contains("starting")));
+        // A continuation line of an INFO event is dropped with it.
+        assert!(events_from_log("2026-11-18T10:00:00.1Z  INFO a: x\n   continued secret\n").is_empty());
+        assert!(events_from_log("garbage\n\n").is_empty());
     }
 }

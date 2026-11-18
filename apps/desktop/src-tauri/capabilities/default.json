@@ -71,7 +71,7 @@
     "allow-error-reports-get-consent",
     "allow-error-reports-set-consent",
     "allow-error-reports-share-logs",
-    "allow-error-reports-send-manual",
+    "allow-error-reports-prepare-manual",
     "allow-video-embed-base",
     "allow-video-embed-providers",
     "allow-agent-send-text",

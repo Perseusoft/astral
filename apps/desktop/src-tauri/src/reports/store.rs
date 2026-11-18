@@ -227,6 +227,10 @@ pub struct Marker {
     pub pid: u32,
     pub version: String,
     pub started_at: String,
+    /// Unix milliseconds. A marker older than the last boot belongs to a process
+    /// that cannot exist any more, whatever a recycled pid says.
+    #[serde(default)]
+    pub started_ms: i64,
 }
 
 /// # Errors
@@ -235,7 +239,7 @@ pub struct Marker {
 pub fn mark_running(app_dir: &Path, session_id: &str, pid: u32) -> Result<(), String> {
     let dir = running_dir(app_dir);
     create_dir(&dir).map_err(|e| e.to_string())?;
-    let m = Marker { session_id: session_id.to_owned(), pid, version: env!("CARGO_PKG_VERSION").to_owned(), started_at: rfc3339_now() };
+    let m = Marker { session_id: session_id.to_owned(), pid, version: env!("CARGO_PKG_VERSION").to_owned(), started_at: rfc3339_now(), started_ms: super::model::now_ms() };
     let json = serde_json::to_vec(&m).map_err(|e| e.to_string())?;
     write_private(&dir.join(format!("{session_id}.json")), &json).map_err(|e| e.to_string())
 }
@@ -247,10 +251,38 @@ pub fn clear_running(app_dir: &Path, session_id: &str) {
     }
 }
 
+/// When the machine last booted, in Unix milliseconds, where the OS says.
+#[must_use]
+pub fn boot_time_ms() -> Option<i64> {
+    #[cfg(target_os = "macos")]
+    {
+        let mut mib = [libc::CTL_KERN, libc::KERN_BOOTTIME];
+        // SAFETY: an all-zero `timeval` is a valid value (two integers).
+        let mut tv: libc::timeval = unsafe { std::mem::zeroed() };
+        let mut size = std::mem::size_of::<libc::timeval>();
+        // SAFETY: `mib` names two ints as `sysctl` expects, `tv` is a writable
+        // `timeval` and `size` is its exact size; no new value is passed.
+        let r = unsafe { libc::sysctl(mib.as_mut_ptr(), 2, std::ptr::addr_of_mut!(tv).cast(), &mut size, std::ptr::null_mut(), 0) };
+        (r == 0).then(|| tv.tv_sec * 1000 + i64::from(tv.tv_usec) / 1000)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let up: f64 = std::fs::read_to_string("/proc/uptime").ok()?.split_whitespace().next()?.parse().ok()?;
+        // Truncation is fine: millisecond precision of a boot time.
+        #[allow(clippy::cast_possible_truncation)]
+        Some(super::model::now_ms() - (up * 1000.0) as i64)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        None
+    }
+}
+
 /// Markers left by sessions that are gone: not ours and `is_alive(pid)` false.
 /// They are removed as they are returned. A marker whose process is still alive
-/// belongs to another running Astral (a second dev build) and is left alone.
-pub fn take_abnormal(app_dir: &Path, own_session: &str, is_alive: impl Fn(u32) -> bool) -> Vec<Marker> {
+/// belongs to another running Astral (a second dev build) and is left alone,
+/// unless it is older than `boot_ms` (a reboot, not a crash: dropped silently).
+pub fn take_abnormal(app_dir: &Path, own_session: &str, boot_ms: Option<i64>, is_alive: impl Fn(u32) -> bool) -> Vec<Marker> {
     let Ok(rd) = std::fs::read_dir(running_dir(app_dir)) else { return Vec::new() };
     let mut out = Vec::new();
     for e in rd.flatten() {
@@ -262,7 +294,14 @@ pub fn take_abnormal(app_dir: &Path, own_session: &str, is_alive: impl Fn(u32) -
             let _ = std::fs::remove_file(&path);
             continue;
         };
-        if m.session_id == own_session || is_alive(m.pid) {
+        if m.session_id == own_session {
+            continue;
+        }
+        if boot_ms.is_some_and(|b| m.started_ms > 0 && m.started_ms < b) {
+            let _ = std::fs::remove_file(&path);
+            continue;
+        }
+        if is_alive(m.pid) {
             continue;
         }
         let _ = std::fs::remove_file(&path);
@@ -370,17 +409,81 @@ mod tests {
         clear_running(d.path(), "cccc-3333");
         // Ours.
         mark_running(d.path(), "dddd-4444", 4444).unwrap();
-        let found = take_abnormal(d.path(), "dddd-4444", |pid| pid == 2222 || pid == 4444);
+        let found = take_abnormal(d.path(), "dddd-4444", None, |pid| pid == 2222 || pid == 4444);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].session_id, "aaaa-1111");
         // Taken once: not reported again on the next launch.
-        assert!(take_abnormal(d.path(), "dddd-4444", |pid| pid == 2222 || pid == 4444).is_empty());
-        assert!(take_abnormal(d.path(), "eeee", |_| false).iter().all(|m| m.session_id != "cccc-3333"));
+        assert!(take_abnormal(d.path(), "dddd-4444", None, |pid| pid == 2222 || pid == 4444).is_empty());
+        assert!(take_abnormal(d.path(), "eeee", None, |_| false).iter().all(|m| m.session_id != "cccc-3333"));
+    }
+
+    #[test]
+    fn a_marker_older_than_the_last_boot_is_dropped_not_reported() {
+        let d = tempfile::tempdir().unwrap();
+        mark_running(d.path(), "aaaa-0001", 4242).unwrap();
+        let now = super::super::model::now_ms();
+        // Booted after the marker was written: the pid may have been recycled, so it is ignored either way.
+        assert!(take_abnormal(d.path(), "own", Some(now + 10_000), |_| true).is_empty());
+        assert!(take_abnormal(d.path(), "own", None, |_| false).is_empty(), "and the marker is gone");
+    }
+
+    #[test]
+    fn the_boot_time_is_in_the_past() {
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        {
+            let b = boot_time_ms().expect("boot time");
+            assert!(b > 0 && b < super::super::model::now_ms());
+        }
     }
 
     #[test]
     fn our_own_process_is_alive() {
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         assert!(process_alive(std::process::id()));
+    }
+}
+
+// ── "The gateway does not have the route yet" ───────────────────────────────
+
+fn blocked_path(app_dir: &Path) -> PathBuf {
+    reports_dir(app_dir).join("blocked-version")
+}
+
+/// A 404 on `/v1/reports` means this gateway predates the feature: stop trying
+/// until the app is a different version.
+///
+/// # Errors
+///
+/// When the marker cannot be written.
+pub fn block_until_next_version(app_dir: &Path, version: &str) -> Result<(), String> {
+    create_dir(&reports_dir(app_dir)).map_err(|e| e.to_string())?;
+    write_private(&blocked_path(app_dir), version.as_bytes()).map_err(|e| e.to_string())
+}
+
+/// Is sending stopped for this app version? A marker from another version is removed.
+#[must_use]
+pub fn is_blocked(app_dir: &Path, version: &str) -> bool {
+    match std::fs::read_to_string(blocked_path(app_dir)) {
+        Ok(v) if v.trim() == version => true,
+        Ok(_) => {
+            let _ = std::fs::remove_file(blocked_path(app_dir));
+            false
+        }
+        Err(_) => false,
+    }
+}
+
+#[cfg(test)]
+mod blocked_tests {
+    use super::*;
+
+    #[test]
+    fn a_404_blocks_sending_until_the_version_changes() {
+        let d = tempfile::tempdir().unwrap();
+        assert!(!is_blocked(d.path(), "0.2.7"));
+        block_until_next_version(d.path(), "0.2.7").unwrap();
+        assert!(is_blocked(d.path(), "0.2.7"));
+        assert!(!is_blocked(d.path(), "0.2.8"));
+        assert!(!is_blocked(d.path(), "0.2.7"), "the stale marker was removed");
     }
 }

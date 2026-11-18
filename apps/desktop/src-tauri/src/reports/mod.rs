@@ -68,17 +68,34 @@ pub fn consent() -> Consent {
     *g.get_or_insert_with(|| app_dir().map(|d| store::load_consent(&d)).unwrap_or_default())
 }
 
-/// Persist the choice. `never` also deletes what is waiting.
+/// The consent without ever blocking (a panic hook may fire while the lock is
+/// held by the very thread that is panicking): the cached value, else the file.
+fn consent_nonblocking() -> Consent {
+    match CONSENT.try_lock() {
+        Ok(g) => g.unwrap_or_else(|| app_dir().map(|d| store::load_consent(&d)).unwrap_or_default()),
+        Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner().unwrap_or_default(),
+        Err(std::sync::TryLockError::WouldBlock) => app_dir().map(|d| store::load_consent(&d)).unwrap_or_default(),
+    }
+}
+
+/// Persist the choice. `never` also deletes what is waiting; switching to
+/// `auto` sends what is waiting now (the settings hint says so).
 ///
 /// # Errors
 ///
 /// When the setting cannot be saved.
 pub fn set_consent(c: Consent) -> Result<(), String> {
     let dir = app_dir().ok_or("no data directory to save the setting in")?;
+    let before = consent();
     store::save_consent(&dir, c)?;
     *lock(&CONSENT) = Some(c);
     if c == Consent::Never {
         store::delete_all(&dir);
+    }
+    if c == Consent::Auto && before != Consent::Auto {
+        tauri::async_runtime::spawn(async {
+            let _ = send(None, None).await;
+        });
     }
     tracing::info!(?c, "error reports: consent changed");
     Ok(())
@@ -113,8 +130,18 @@ pub fn submit_in(app_dir: &Path, consent: Consent, report: Report) -> Result<Sub
 }
 
 /// Store a report and act on the consent: upload now (`auto`) or tell the
-/// frontend (`ask`). Never panics, never blocks on the network.
+/// frontend (`ask`). Never panics, never blocks on the network, and the file
+/// work runs on a blocking thread when called from the async runtime.
 pub fn submit(report: Report) {
+    match tokio::runtime::Handle::try_current() {
+        Ok(h) => {
+            h.spawn_blocking(move || submit_blocking(report));
+        }
+        Err(_) => submit_blocking(report),
+    }
+}
+
+fn submit_blocking(report: Report) {
     let Some(dir) = app_dir() else { return };
     match submit_in(&dir, consent(), report) {
         Ok(Submitted::Stored(id)) => {
@@ -166,24 +193,31 @@ fn throttled(key: &str, every: std::time::Duration) -> bool {
 // ── Crashes ──────────────────────────────────────────────────────────────────
 
 /// Called from the panic hooks: write `reports/pending/<uuid>.json` now, while
-/// the process still can. Upload happens on the next launch (or the user's
+/// the process still can. `events` is the ring as the hook snapshotted it
+/// *before* logging the panic. Upload happens on the next launch (or the user's
 /// click), never from a dying process.
-pub fn capture_panic(message: &str, location: &str, backtrace: Option<&str>) {
-    let Some(dir) = app_dir() else { return };
-    let consent = consent();
-    if consent == Consent::Never {
-        return;
-    }
-    let mut events = ring::snapshot();
-    let top: String = backtrace.unwrap_or_default().lines().take(30).collect::<Vec<_>>().join(" | ");
-    events.push(model::Event {
-        ts: model::rfc3339_now(),
-        level: "ERROR".into(),
-        target: "panic".into(),
-        message: format!("panic at {location}: {message}{}", if top.is_empty() { String::new() } else { format!(" | {top}") }),
-    });
-    let report = Report::new(Kind::Crash, &format!("panic: {message} at {location}"), events, lock(&LOOPS).as_ref().and_then(loops::LoopDetector::latest_info), None);
-    let _ = submit_in(&dir, consent, report);
+///
+/// Nothing in here may panic or block: locks are `try_lock`ed, the OS version
+/// is only read if already known, and the whole body runs under `catch_unwind`.
+pub fn capture_panic(message: &str, location: &str, backtrace: Option<&str>, events: Vec<model::Event>) {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let Some(dir) = app_dir() else { return };
+        let consent = consent_nonblocking();
+        if consent == Consent::Never {
+            return;
+        }
+        let mut events = events;
+        let top: String = backtrace.unwrap_or_default().lines().take(30).collect::<Vec<_>>().join(" | ");
+        events.push(model::Event {
+            ts: model::rfc3339_now(),
+            level: "ERROR".into(),
+            target: "panic".into(),
+            message: format!("panic at {location}: {message}{}", if top.is_empty() { String::new() } else { format!(" | {top}") }),
+        });
+        let mcp = LOOPS.try_lock().ok().and_then(|g| g.as_ref().and_then(loops::LoopDetector::latest_info));
+        let report = Report::new(Kind::Crash, &format!("panic: {message} at {location}"), events, mcp, None);
+        let _ = submit_in(&dir, consent, report);
+    }));
 }
 
 /// The text of a panic payload and where it happened.
@@ -200,11 +234,14 @@ pub fn describe_panic(info: &std::panic::PanicHookInfo<'_>) -> (String, String) 
 /// The reports for sessions that ended without removing their marker. Pure:
 /// `previous_log` is the text of the run that died.
 #[must_use]
-pub fn abnormal_exit_reports(app_dir: &Path, own_session: &str, alive: impl Fn(u32) -> bool, previous_log: &str) -> Vec<Report> {
-    store::take_abnormal(app_dir, own_session, alive)
+pub fn abnormal_exit_reports(app_dir: &Path, own_session: &str, boot_ms: Option<i64>, alive: impl Fn(u32) -> bool, previous_log: &str) -> Vec<Report> {
+    // A session that already left a crash report is not reported a second time.
+    let crashed: std::collections::HashSet<String> = store::list(app_dir).into_iter().filter(|p| p.report.kind == Kind::Crash).map(|p| p.report.session_id).collect();
+    store::take_abnormal(app_dir, own_session, boot_ms, alive)
         .into_iter()
+        .filter(|m| !crashed.contains(&m.session_id))
         .map(|m| {
-            let events = ring::events_from_log(previous_log, 20);
+            let events = ring::events_from_log(previous_log);
             let last = events.last().map(|e| e.ts.clone());
             let mut r = Report::new(
                 Kind::AbnormalExit,
@@ -232,18 +269,24 @@ pub fn init(app: &tauri::AppHandle) {
     let Some(dir) = app_dir() else { return };
     let session = session_id();
     store::prune_old(&dir);
-    // A debug build is a developer's: Ctrl-C on `cargo tauri dev` is not a crash.
+    // The OS version is a process spawn: ask now, off this thread, so no report
+    // (least of all one from a panic hook) has to.
+    std::thread::spawn(model::warm_os_version);
+    // A debug build is a developer's: Ctrl-C on `cargo tauri dev` is not a
+    // crash, so it neither leaves a marker nor looks for one.
     if !cfg!(debug_assertions) {
         let previous = std::fs::read_to_string(dir.join("astral.log.1")).unwrap_or_default();
-        for r in abnormal_exit_reports(&dir, &session, store::process_alive, &previous) {
+        for r in abnormal_exit_reports(&dir, &session, store::boot_time_ms(), store::process_alive, &previous) {
             tracing::warn!("error reports: the previous session ended without a clean exit");
             if let Err(e) = submit_in(&dir, consent(), r) {
                 tracing::warn!(error = %e, "error reports: could not store the abnormal-exit report");
             }
         }
     }
-    if let Err(e) = store::mark_running(&dir, &session, std::process::id()) {
-        tracing::warn!(error = %e, "error reports: could not write the running marker");
+    if !cfg!(debug_assertions) {
+        if let Err(e) = store::mark_running(&dir, &session, std::process::id()) {
+            tracing::warn!(error = %e, "error reports: could not write the running marker");
+        }
     }
     match consent() {
         Consent::Never => {
@@ -268,6 +311,16 @@ pub fn init(app: &tauri::AppHandle) {
 pub fn on_exit() {
     if let Some(dir) = app_dir() {
         store::clear_running(&dir, &session_id());
+    }
+}
+
+/// The app did not exit after all (a failed update install): mark it running again.
+pub fn resume_running() {
+    if cfg!(debug_assertions) {
+        return;
+    }
+    if let Some(dir) = app_dir() {
+        let _ = store::mark_running(&dir, &session_id(), std::process::id());
     }
 }
 
@@ -321,8 +374,10 @@ pub enum Disposition {
     Sent,
     /// Refused for good (400 schema, 413 size): it would never be accepted, delete it.
     Rejected,
-    /// Not now (offline, 401/403, 429, 5xx): keep it for the next launch.
+    /// Not now (offline, 401/403, 429, 5xx): keep it and stop; the next launch retries.
     Retry,
+    /// 404: this gateway does not have the route. Keep it and stop until the app is another version.
+    NotDeployed,
 }
 
 #[must_use]
@@ -330,6 +385,7 @@ pub fn disposition(status: Option<u16>) -> Disposition {
     match status {
         Some(200..=299) => Disposition::Sent,
         Some(400 | 413) => Disposition::Rejected,
+        Some(404) => Disposition::NotDeployed,
         _ => Disposition::Retry,
     }
 }
@@ -352,19 +408,32 @@ async fn post(body: Vec<u8>) -> Result<u16, String> {
     Ok(reply.status().as_u16())
 }
 
-/// Send one pending report (`Some(id)`) or all of them (`None`). `note`, when
-/// given, is attached to each first. A failure keeps the report for later.
-pub async fn send(id: Option<String>, note: Option<String>) -> SendOutcome {
+/// One send at a time: two clicks, or a click during the launch upload, must not post a report twice.
+static SEND_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Send the reports named in `ids` (`None`: every report pending now; only the
+/// launch and `auto` paths use that). `note`, when given, is attached to each
+/// first. It stops at the first report that cannot be delivered right now (no
+/// point hammering a gateway that is down), keeping it and the rest.
+pub async fn send(ids: Option<Vec<String>>, note: Option<String>) -> SendOutcome {
     let Some(dir) = app_dir() else { return SendOutcome { error: Some("no data directory".into()), ..SendOutcome::default() } };
-    let ids: Vec<String> = match id {
-        Some(id) => vec![id],
+    let _one_at_a_time = SEND_LOCK.lock().await;
+    let version = env!("CARGO_PKG_VERSION");
+    if store::is_blocked(&dir, version) {
+        return SendOutcome { remaining: store::list(&dir).len(), error: Some("the gateway does not accept reports yet; they are kept and sending resumes after the next update".into()), ..SendOutcome::default() };
+    }
+    // The user's stored keys must be registered before a report is finalized, so
+    // a key echoed into a log line is masked whatever its shape.
+    crate::commands::secret::ensure_byok_literals().await;
+    let ids: Vec<String> = match ids {
+        Some(ids) => ids,
         None => store::list(&dir).into_iter().map(|p| p.id).collect(),
     };
     let mut out = SendOutcome::default();
     for id in ids {
         let report = match note.clone().filter(|n| !n.trim().is_empty()) {
             Some(n) => store::set_note(&dir, &id, Some(n)),
-            None => store::read(&dir, &id),
+            None => store::read(&dir, &id).map(Report::finalize),
         };
         let body = match report.and_then(|r| r.to_body()) {
             Ok(b) => b,
@@ -393,11 +462,19 @@ pub async fn send(id: Option<String>, note: Option<String>) -> SendOutcome {
                 out.failed += 1;
                 out.error = Some(format!("the gateway refused the report ({})", status.unwrap_or(0)));
             }
+            Disposition::NotDeployed => {
+                tracing::warn!("error reports: the gateway has no /v1/reports (404); not trying again until the next app version");
+                let _ = store::block_until_next_version(&dir, version);
+                out.failed += 1;
+                out.error = Some("the gateway does not accept reports yet; they are kept and sending resumes after the next update".into());
+                break;
+            }
             Disposition::Retry => {
                 out.failed += 1;
                 if out.error.is_none() {
                     out.error = Some(format!("the gateway answered {}", status.unwrap_or(0)));
                 }
+                break;
             }
         }
     }
@@ -405,24 +482,35 @@ pub async fn send(id: Option<String>, note: Option<String>) -> SendOutcome {
     out
 }
 
-/// A report the user asked for: store it (whatever the consent: they asked) and send it.
+/// A report the user asked for, stored but **not sent**: the caller shows the
+/// exact JSON and sends (or dismisses) on the user's word.
 ///
 /// # Errors
 ///
-/// When the report cannot be stored or the upload fails (it then stays pending).
-pub async fn send_manual(note: String) -> Result<SendOutcome, String> {
+/// An empty note, or a report that cannot be stored.
+pub async fn prepare_manual(note: String) -> Result<(String, String), String> {
     let dir = app_dir().ok_or("no data directory")?;
     if note.trim().is_empty() {
         return Err("write a few words about what went wrong".into());
     }
+    crate::commands::secret::ensure_byok_literals().await;
     let info = lock(&LOOPS).as_ref().and_then(loops::LoopDetector::latest_info);
     let report = Report::new(Kind::Manual, "manual report from the user", ring::snapshot(), info, Some(note)).finalize();
     let id = store::write_pending(&dir, &report)?;
-    let out = send(Some(id), None).await;
-    match out.error.clone().filter(|_| out.sent == 0) {
-        Some(e) => Err(format!("could not send the report: {e}. It was kept and will be retried on the next launch (or from the notice).")),
-        None => Ok(out),
-    }
+    let json = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
+    Ok((id, json))
+}
+
+/// The exact JSON that [`send`] would post for `id`.
+///
+/// # Errors
+///
+/// An unknown id.
+pub async fn view(id: &str) -> Result<String, String> {
+    let dir = app_dir().ok_or("no data directory")?;
+    crate::commands::secret::ensure_byok_literals().await;
+    let r = store::read(&dir, id)?.finalize();
+    serde_json::to_string_pretty(&r).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -459,11 +547,25 @@ mod tests {
     }
 
     #[test]
+    fn a_crash_report_for_the_same_session_suppresses_the_abnormal_exit_report() {
+        let d = tempfile::tempdir().unwrap();
+        store::mark_running(d.path(), "abcd-1234", 99_999_999).unwrap();
+        let mut crash = rep(Kind::Crash, "boom");
+        crash.session_id = "abcd-1234".into();
+        submit_in(d.path(), Consent::Ask, crash).unwrap();
+        assert!(abnormal_exit_reports(d.path(), "own", None, |_| false, "").is_empty());
+        // A different dead session is still reported.
+        store::mark_running(d.path(), "beef-0000", 99_999_998).unwrap();
+        assert_eq!(abnormal_exit_reports(d.path(), "own", None, |_| false, "").len(), 1);
+    }
+
+    #[test]
     fn upload_outcomes_map_to_keep_or_delete() {
         assert_eq!(disposition(Some(202)), Disposition::Sent);
         for s in [400, 413] {
             assert_eq!(disposition(Some(s)), Disposition::Rejected);
         }
+        assert_eq!(disposition(Some(404)), Disposition::NotDeployed);
         for s in [Some(401), Some(403), Some(429), Some(500), Some(503), None] {
             assert_eq!(disposition(s), Disposition::Retry, "{s:?}");
         }
@@ -475,20 +577,20 @@ mod tests {
         store::mark_running(d.path(), "abcd-1234", 99_999_999).unwrap();
         store::mark_running(d.path(), "ffff-0000", 1).unwrap(); // a live instance
         let log = "2026-11-18T10:00:00.000000Z  INFO astral_desktop: astral starting\n2026-11-18T10:05:00.000000Z  WARN astral_desktop::devmcp: devmcp: refused a bridge error=boom\n";
-        let reports = abnormal_exit_reports(d.path(), "own-session", |pid| pid == 1, log);
+        let reports = abnormal_exit_reports(d.path(), "own-session", None, |pid| pid == 1, log);
         assert_eq!(reports.len(), 1);
         let r = reports[0].clone().finalize();
         assert_eq!(r.kind, Kind::AbnormalExit);
         assert_eq!(r.session_id, "abcd-1234");
         assert_eq!(r.occurred_at, "2026-11-18T10:05:00.000000Z");
         assert!(r.summary.contains("without a clean exit"));
-        assert_eq!(r.events.len(), 2);
-        assert_eq!(r.events[1].level, "WARN");
+        assert_eq!(r.events.len(), 1, "only WARN/ERROR lines");
+        assert_eq!(r.events[0].level, "WARN");
         // The marker is consumed: the next launch reports nothing.
-        assert!(abnormal_exit_reports(d.path(), "own-session", |pid| pid == 1, log).is_empty());
+        assert!(abnormal_exit_reports(d.path(), "own-session", None, |pid| pid == 1, log).is_empty());
         // And a clean exit leaves nothing to find.
         store::mark_running(d.path(), "1111-2222", 99_999_998).unwrap();
         store::clear_running(d.path(), "1111-2222");
-        assert!(abnormal_exit_reports(d.path(), "own-session", |_| false, log).iter().all(|r| r.session_id != "1111-2222"));
+        assert!(abnormal_exit_reports(d.path(), "own-session", None, |_| false, log).iter().all(|r| r.session_id != "1111-2222"));
     }
 }

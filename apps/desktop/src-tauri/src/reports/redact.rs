@@ -13,6 +13,7 @@ const MASK: &str = "[redacted]";
 
 struct Rules {
     home_generic: Regex,
+    home_windows: Regex,
     url: Regex,
     email: Regex,
     bearer: Regex,
@@ -29,13 +30,15 @@ fn rules() -> &'static Rules {
         let re = |p: &str| Regex::new(p).expect("redaction pattern compiles");
         Rules {
             // `/Users/<name>`, `/home/<name>`, `C:\Users\<name>` (any drive, either slash).
-            home_generic: re(r"(?i)(?:/Users/|/home/|[a-z]:[\\/]+Users[\\/]+)[^/\\\s:;,]+"),
+            home_generic: re(r"(?i)(?:/Users/|/home/)[^/\\\s:;,]+"),
+            // A Windows user name may hold spaces (`C:\Users\Ada Lovelace\…`): take the whole segment.
+            home_windows: re(r#"(?i)[a-z]:[\\/]+Users[\\/]+[^/\\:;,"'<>|*?\r\n]+"#),
             url: re(r#"[A-Za-z][A-Za-z0-9+.\-]*://[^\s"'<>)\]]+"#),
             email: re(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)+"),
             bearer: re(r"(?i)\bbearer\s+[A-Za-z0-9._~+/\-]+=*"),
             // `api_key=…`, `token=…`, `client_secret: "…"`-style, up to the next separator.
-            assignment: re(r#"(?i)\b([A-Za-z0-9_\-]*(?:key|token|secret|password|passwd|pwd|authorization))(\s*=\s*)("[^"]*"|'[^']*'|[^\s,;&"']+)"#),
-            json_assignment: re(r#"(?i)("[A-Za-z0-9_\-]*(?:key|token|secret|password|passwd|pwd|authorization)"\s*:\s*)("(?:[^"\\]|\\.)*")"#),
+            assignment: re(r#"(?i)\b([A-Za-z0-9_\-]*(?:key|token|secret|password|passwd|pwd|authorization|cookie|set-cookie|session|sid|auth|credential|credentials))(\s*[=:]\s*)("[^"]*"|'[^']*'|[^\s,;&"']+)"#),
+            json_assignment: re(r#"(?i)("[A-Za-z0-9_\-]*(?:key|token|secret|password|passwd|pwd|authorization|cookie|session|sid|auth|credential)"\s*:\s*)("(?:[^"\\]|\\.)*")"#),
             hex_run: re(r"\b[0-9a-fA-F]{24,}\b"),
             token_run: re(r"[A-Za-z0-9+/_=\-]{24,}"),
         }
@@ -43,16 +46,18 @@ fn rules() -> &'static Rules {
 }
 
 /// Replace the home directory (and any `/Users/<name>`-shaped path) with `~`.
+/// The home match ignores case (macOS and Windows file systems do).
 fn redact_home(s: &str, home: Option<&str>) -> String {
     let mut out = s.to_owned();
     if let Some(home) = home.filter(|h| h.len() > 3) {
-        out = out.replace(home, "~");
-        // A Windows home written with the other slash.
         let flipped = if home.contains('\\') { home.replace('\\', "/") } else { home.replace('/', "\\") };
-        if flipped != home {
-            out = out.replace(&flipped, "~");
+        for variant in [home, flipped.as_str()] {
+            if let Ok(re) = Regex::new(&format!("(?i){}", regex::escape(variant))) {
+                out = re.replace_all(&out, "~").into_owned();
+            }
         }
     }
+    let out = rules().home_windows.replace_all(&out, "~").into_owned();
     rules().home_generic.replace_all(&out, "~").into_owned()
 }
 
@@ -99,7 +104,11 @@ fn looks_random(run: &str) -> bool {
 #[must_use]
 pub fn redact_with_home(input: &str, home: Option<&str>) -> String {
     let r = rules();
-    let s = redact_home(input, home);
+    // The registered literals (the user's stored keys), JWTs, `Basic|Bearer|Token` credentials and
+    // prefixed API keys first (before the key/value pass could cut a scheme off its credential), then
+    // `key: value` pairs.
+    let s = astral_mcp::redact::redact_text(&astral_mcp::redact::redact_secret_values(input));
+    let s = redact_home(&s, home);
     let s = r.url.replace_all(&s, |c: &Captures| redact_url(&c[0])).into_owned();
     let s = r.email.replace_all(&s, "[email]").into_owned();
     let s = r.bearer.replace_all(&s, format!("Bearer {MASK}")).into_owned();
@@ -118,10 +127,26 @@ pub fn redact(input: &str) -> String {
     redact_with_home(input, home.as_deref())
 }
 
-/// Truncate to at most `max` characters (not bytes), after redacting.
+/// Truncate to at most `max` UTF-16 code units (what JavaScript's `.length`
+/// counts, which is how the gateway measures), never splitting a character.
+#[must_use]
+pub fn cap_utf16(input: &str, max: usize) -> String {
+    let mut used = 0usize;
+    let mut out = String::new();
+    for c in input.chars() {
+        used += c.len_utf16();
+        if used > max {
+            break;
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Redact, then truncate to at most `max` UTF-16 code units.
 #[must_use]
 pub fn redact_capped(input: &str, max: usize) -> String {
-    redact(input).chars().take(max).collect()
+    cap_utf16(&redact(input), max)
 }
 
 #[cfg(test)]
@@ -156,8 +181,9 @@ mod tests {
 
     #[test]
     fn bearer_tokens_are_masked() {
-        assert_eq!(r("Authorization: Bearer abc.def-123_xyz"), "Authorization: Bearer [redacted]");
-        assert_eq!(r("header bearer Zm9vYmFy== ok"), "header Bearer [redacted] ok");
+        let h = r("Authorization: Bearer abc.def-123_xyz");
+        assert!(h.starts_with("Authorization:") && !h.contains("abc.def"), "{h}");
+        assert_eq!(r("header bearer Zm9vYmFy== ok"), "header bearer [redacted] ok");
     }
 
     #[test]
@@ -189,8 +215,46 @@ mod tests {
     }
 
     #[test]
-    fn capped_by_characters() {
+    fn capped_by_utf16_units_never_splitting_a_character() {
         assert_eq!(redact_capped("héllo wörld", 5), "héllo");
+        // Each emoji is two UTF-16 units.
+        assert_eq!(redact_capped("😀😀😀", 5), "😀😀");
+        assert_eq!(redact_capped("😀😀😀", 6).encode_utf16().count(), 6);
+        assert_eq!(redact_capped("a😀", 2), "a");
+    }
+
+    #[test]
+    fn credentials_in_debug_and_header_shapes_are_masked() {
+        assert_eq!(r("password: hunter2"), "password: [redacted]");
+        let login = r(r#"Login { password: "hunter2" }"#);
+        assert!(!login.contains("hunter2") && login.starts_with("Login { password:"), "{login}");
+        let basic = r("Authorization: Basic dXNlcjpwYXNz");
+        assert!(!basic.contains("dXNlcjpwYXNz") && basic.starts_with("Authorization:"), "{basic}");
+        let cookie = r("cookie: sid=abc123");
+        assert!(!cookie.contains("abc123"), "{cookie}");
+        assert!(!r("Set-Cookie: session=abc123; Path=/").contains("abc123"));
+        assert!(!r("session_id=zzz999").contains("zzz999"));
+        let jwt = ["eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiIxMjM0NTYifQ", "c2lnbmF0dXJlc2lnbmF0dXJl"].join(".");
+        assert!(!r(&format!("token seen {jwt} here")).contains("eyJ"));
+        // Provider-style keys, built by concatenation so no secret-shaped literal sits in the source.
+        let sk = ["sk", "-", "proj", "ABCDEFGH1234567890abcdef"].concat();
+        let gsk = ["gsk", "_", "ABCDEFGH1234567890abcdefXYZ"].concat();
+        let out = r(&format!("keys {sk} and {gsk}"));
+        assert!(!out.contains("ABCDEFGH"), "{out}");
+    }
+
+    #[test]
+    fn a_registered_literal_is_masked_whatever_its_shape() {
+        astral_mcp::redact::set_literal_secrets("reports-test", ["plain literal 42"]);
+        assert_eq!(r("the value plain literal 42 leaked"), "the value [redacted] leaked");
+        astral_mcp::redact::set_literal_secrets("reports-test", Vec::<String>::new());
+    }
+
+    #[test]
+    fn home_matching_ignores_case_and_windows_names_may_hold_spaces() {
+        assert_eq!(redact_with_home("/USERS/ADA/x", Some("/Users/ada")), "~/x");
+        assert_eq!(redact_with_home(r"C:\Users\Ada Lovelace\AppData\x", None), r"~\AppData\x");
+        assert_eq!(redact_with_home(r"c:/users/Ada Lovelace/x", None), "~/x");
     }
 
     #[test]

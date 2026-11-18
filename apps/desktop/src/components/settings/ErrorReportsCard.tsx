@@ -1,7 +1,14 @@
 import { type Component, For, Show, createSignal, onMount } from 'solid-js';
 import { t } from '../../i18n';
 import { isTauri } from '../../lib/platform';
-import { errorReportsSendManual, errorReportsShareLogs, type ErrorReportsConsent } from '../../lib/commands';
+import {
+  errorReportsDismiss,
+  errorReportsPrepareManual,
+  errorReportsSend,
+  errorReportsShareLogs,
+  type ErrorReportsConsent,
+  type PreparedErrorReport,
+} from '../../lib/commands';
 import { errorReportsConsent, refreshErrorReports, setConsent } from '../../store/error-reports';
 
 const OPTIONS: readonly ErrorReportsConsent[] = ['ask', 'auto', 'never'];
@@ -38,6 +45,8 @@ const ErrorReportsCard: Component = () => {
   const [writing, setWriting] = createSignal(false);
   const [note, setNote] = createSignal('');
   const [busy, setBusy] = createSignal(false);
+  /** The stored report the user is reviewing: nothing is sent until they confirm. */
+  const [prepared, setPrepared] = createSignal<PreparedErrorReport | null>(null);
 
   onMount(() => void refreshErrorReports());
 
@@ -61,18 +70,46 @@ const ErrorReportsCard: Component = () => {
     }
   };
 
-  const send = async () => {
+  /** Step one: store the report and show its exact JSON. */
+  const review = async () => {
     setBusy(true);
     try {
-      await errorReportsSendManual(note());
-      setMessage(t('settings.error_reports.sent'));
-      setWriting(false);
-      setNote('');
+      setPrepared(await errorReportsPrepareManual(note()));
+      setMessage(null);
     } catch (e) {
       setMessage(t('settings.error_reports.send_failed', { error: String(e) }));
     } finally {
       setBusy(false);
     }
+  };
+
+  /** Step two, on the user's word: send exactly that report. */
+  const confirm = async () => {
+    const p = prepared();
+    if (!p) return;
+    setBusy(true);
+    try {
+      const out = await errorReportsSend([p.id]);
+      if (out.failed > 0) {
+        setMessage(t('settings.error_reports.send_failed', { error: out.error ?? '' }));
+      } else {
+        setMessage(t('settings.error_reports.sent'));
+        setPrepared(null);
+        setWriting(false);
+        setNote('');
+      }
+    } catch (e) {
+      setMessage(t('settings.error_reports.send_failed', { error: String(e) }));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const cancel = async () => {
+    const p = prepared();
+    setPrepared(null);
+    setWriting(false);
+    if (p) await errorReportsDismiss([p.id]).catch(() => undefined);
   };
 
   return (
@@ -133,7 +170,7 @@ const ErrorReportsCard: Component = () => {
           </button>
         </div>
 
-        <Show when={writing()}>
+        <Show when={writing() && !prepared()}>
           <label style={{ display: 'flex', 'flex-direction': 'column', gap: '6px', 'font-size': 'var(--font-caption)', color: 'var(--text-secondary)' }}>
             {t('settings.error_reports.note_label')}
             <textarea
@@ -146,13 +183,38 @@ const ErrorReportsCard: Component = () => {
             />
           </label>
           <div style={{ display: 'flex', gap: '8px' }}>
-            <button style={BUTTON} disabled={busy() || note().trim() === ''} onClick={() => void send()}>
-              {t('settings.error_reports.send_now')}
+            <button style={BUTTON} disabled={busy() || note().trim() === ''} onClick={() => void review()}>
+              {t('settings.error_reports.write_report')}
             </button>
             <button style={BUTTON} onClick={() => setWriting(false)}>
               {t('settings.error_reports.cancel')}
             </button>
           </div>
+        </Show>
+
+        <Show when={prepared()}>
+          {(p) => (
+            <>
+              <div style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-secondary)', 'font-weight': 'var(--font-weight-bold)' }}>
+                {t('settings.error_reports.review_title')}
+              </div>
+              <pre
+                tabindex="0"
+                data-testid="error-report-review"
+                style={{ margin: '0', 'max-height': '260px', overflow: 'auto', 'font-size': '11px', 'line-height': '1.45', color: 'var(--text-secondary)', 'white-space': 'pre-wrap', 'word-break': 'break-word' }}
+              >
+                {p().json}
+              </pre>
+              <div style={{ display: 'flex', gap: '8px' }}>
+                <button style={BUTTON} disabled={busy()} onClick={() => void confirm()}>
+                  {t('settings.error_reports.confirm_send')}
+                </button>
+                <button style={BUTTON} onClick={() => void cancel()}>
+                  {t('settings.error_reports.cancel')}
+                </button>
+              </div>
+            </>
+          )}
         </Show>
 
         <Show when={message()}>

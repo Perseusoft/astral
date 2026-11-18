@@ -126,9 +126,80 @@ pub fn collect(app_dir: &Path) -> Vec<(String, Vec<u8>)> {
     entries
 }
 
+/// `astral-logs-<yyyymmddThhmmss>.zip`: two shares never collide.
+#[must_use]
+pub fn unique_zip_name() -> String {
+    let stamp: String = super::model::rfc3339_now().chars().take(19).filter(|c| *c != '-' && *c != ':').collect();
+    format!("astral-logs-{stamp}.zip")
+}
+
+/// Write the zip to `path` without following a symlink there: refuse one, write
+/// a sibling temp file created exclusively (`create_new`, `0600` on Unix), then
+/// rename it into place. A failure leaves no temp file behind.
+///
+/// # Errors
+///
+/// A symlink or directory at `path`, or any I/O failure.
+pub fn write_zip(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    if let Ok(meta) = std::fs::symlink_metadata(path) {
+        if meta.file_type().is_symlink() || meta.is_dir() {
+            return Err(format!("{} is a link or a folder; choose another file name", path.display()));
+        }
+    }
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let tmp = parent.join(format!(".astral-logs-{}.tmp", uuid::Uuid::new_v4()));
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    let result = o.open(&tmp).and_then(|mut f| {
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        std::fs::rename(&tmp, path)
+    });
+    if let Err(e) = result {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("could not write {}: {e}", path.display()));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zip_names_are_unique_per_second_and_well_formed() {
+        let n = unique_zip_name();
+        assert!(n.starts_with("astral-logs-") && n.ends_with(".zip") && n.len() == "astral-logs-20261118T184338.zip".len(), "{n}");
+    }
+
+    #[test]
+    fn the_zip_is_written_privately_through_a_temp_file_and_never_through_a_symlink() {
+        let d = tempfile::tempdir().unwrap();
+        let target = d.path().join("out.zip");
+        write_zip(&target, b"PK-data").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"PK-data");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&target).unwrap().permissions().mode() & 0o777, 0o600);
+            let victim = d.path().join("victim");
+            std::fs::write(&victim, "keep").unwrap();
+            let link = d.path().join("link.zip");
+            std::os::unix::fs::symlink(&victim, &link).unwrap();
+            assert!(write_zip(&link, b"x").is_err());
+            assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep");
+        }
+        let leftovers: Vec<_> = std::fs::read_dir(d.path()).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".tmp")).collect();
+        assert!(leftovers.is_empty());
+        // A missing folder fails cleanly.
+        assert!(write_zip(&d.path().join("nope").join("x.zip"), b"x").is_err());
+    }
 
     #[test]
     fn crc32_matches_the_standard_check_value() {

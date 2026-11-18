@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::redact::{redact, redact_capped};
+use super::redact::{cap_utf16, redact, redact_capped};
 
 pub const SCHEMA: &str = "astral-report/1";
 /// The gateway answers 413 above this.
@@ -144,12 +144,12 @@ pub fn arch_name() -> &'static str {
     }
 }
 
-/// The OS version, asked once (a process spawn does not belong in a panic hook).
-#[must_use]
-pub fn os_version() -> String {
-    use std::sync::OnceLock;
-    static V: OnceLock<String> = OnceLock::new();
-    V.get_or_init(|| {
+static OS_VERSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Ask the OS for its version (a process spawn on macOS). Call it off the hot
+/// path, at launch; [`os_version`] never does it itself.
+pub fn warm_os_version() {
+    OS_VERSION.get_or_init(|| {
         let raw = if cfg!(target_os = "macos") {
             std::process::Command::new("sw_vers").arg("-productVersion").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
         } else if cfg!(target_os = "linux") {
@@ -160,8 +160,13 @@ pub fn os_version() -> String {
             None
         };
         raw.filter(|v| !v.is_empty()).unwrap_or_else(|| "unknown".to_owned())
-    })
-    .clone()
+    });
+}
+
+/// The OS version if [`warm_os_version`] has run, else `unknown`. Safe in a panic hook.
+#[must_use]
+pub fn os_version() -> String {
+    OS_VERSION.get().cloned().unwrap_or_else(|| "unknown".to_owned())
 }
 
 impl Report {
@@ -191,9 +196,9 @@ impl Report {
     #[must_use]
     pub fn finalize(mut self) -> Self {
         self.schema = SCHEMA.to_owned();
-        self.app_version = self.app_version.chars().take(MAX_APP_VERSION).collect();
+        self.app_version = cap_utf16(&self.app_version, MAX_APP_VERSION);
         self.os_version = redact_capped(&self.os_version, MAX_OS_VERSION);
-        self.session_id = self.session_id.chars().take(MAX_SESSION_ID).collect();
+        self.session_id = cap_utf16(&self.session_id, MAX_SESSION_ID);
         self.summary = redact_capped(&self.summary, MAX_SUMMARY);
         self.note = self.note.take().map(|n| redact_capped(&n, MAX_NOTE)).filter(|n| !n.trim().is_empty());
         let skip = self.events.len().saturating_sub(MAX_EVENTS);
@@ -304,6 +309,24 @@ mod tests {
         assert!(r.note.as_ref().unwrap().chars().count() <= 2000);
         assert!(r.app_version.len() <= 32 && r.session_id.len() <= 64 && r.os_version.chars().count() <= 64);
         assert!(r.to_body().unwrap().len() <= MAX_BODY_BYTES);
+    }
+
+    #[test]
+    fn caps_count_utf16_units_for_every_field() {
+        let emoji = "😀".repeat(3000);
+        let u = |s: &str| s.encode_utf16().count();
+        let events: Vec<Event> = (0..5).map(|_| Event { ts: "t".into(), level: "ERROR".into(), target: emoji.clone(), message: emoji.clone() }).collect();
+        let mcp = McpInfo { clients: vec![emoji.clone()], calls: vec![Call { ts: "t".into(), tool: emoji.clone(), outcome: "ok".into(), ms: 1 }] };
+        let mut r = Report::new(Kind::Mcp, &emoji, events, Some(mcp), Some(emoji.clone()));
+        r.app_version = emoji.clone();
+        r.session_id = emoji.clone();
+        r.os_version = emoji.clone();
+        let r = r.finalize();
+        assert!(u(&r.summary) <= 500 && u(&r.note.clone().unwrap()) <= 2000);
+        assert!(r.events.iter().all(|e| u(&e.message) <= 2000 && u(&e.target) <= 128));
+        let m = r.mcp.unwrap();
+        assert!(m.clients.iter().all(|c| u(c) <= 64) && m.calls.iter().all(|c| u(&c.tool) <= 64));
+        assert!(u(&r.app_version) <= 32 && u(&r.session_id) <= 64 && u(&r.os_version) <= 64);
     }
 
     #[test]

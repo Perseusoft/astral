@@ -183,10 +183,22 @@ pub fn outcome_of(error: Option<&str>) -> &'static str {
 /// Hash of a call's arguments, to tell identical calls apart (loop detection).
 #[must_use]
 pub fn args_hash(args: &Map<String, Value>) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    Value::Object(args.clone()).to_string().hash(&mut h);
-    h.finish()
+    use std::hash::Hasher;
+    /// Feeds the JSON bytes straight into the hasher: no copy of the arguments and no intermediate string.
+    struct HashWriter(std::collections::hash_map::DefaultHasher);
+    impl std::io::Write for HashWriter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.write(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut w = HashWriter(std::collections::hash_map::DefaultHasher::new());
+    // Serializing a JSON map cannot fail; a failure would only make the hash a prefix hash.
+    let _ = serde_json::to_writer(&mut w, args);
+    w.0.finish()
 }
 
 /// A connected client, for `devmcp_status`.

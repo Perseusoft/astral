@@ -52,12 +52,27 @@ pub fn init(dir: &Path) -> Option<PathBuf> {
 }
 
 fn init_with(dir: &Path, limit: u64) -> Option<PathBuf> {
-    let _ = std::fs::create_dir_all(dir);
+    {
+        let mut b = std::fs::DirBuilder::new();
+        b.recursive(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            b.mode(0o700);
+        }
+        let _ = b.create(dir);
+    }
     let path = dir.join("astral-mcp.log");
     if std::fs::metadata(&path).is_ok_and(|m| m.len() > limit) {
         let _ = std::fs::rename(&path, rotated(&path));
     }
     let file = open_append(&path).ok()?;
+    // A file made by an older build (or by hand) may be looser than `open_append` makes a new one.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = file.set_permissions(std::fs::Permissions::from_mode(0o600));
+    }
     let len = file.metadata().map_or(0, |m| m.len());
     let _ = LOG.set(Mutex::new(Inner { path: path.clone(), file, len }));
     Some(path)
@@ -89,10 +104,17 @@ fn now_line(level: &str, msg: &str) -> String {
 
 fn write_line(inner: &mut Inner, line: &str, limit: u64) {
     if inner.len > 0 && inner.len + line.len() as u64 > limit {
-        let _ = std::fs::rename(&inner.path, rotated(&inner.path));
+        // Several bridges can share this file. Look at the file on disk before
+        // rotating: if another bridge already did, the path is a fresh small
+        // file and ours points at the rotated one, so just reopen; renaming it
+        // again would throw that bridge's rotated log away.
+        let on_disk = std::fs::metadata(&inner.path).map_or(0, |m| m.len());
+        if on_disk > 0 && on_disk + line.len() as u64 > limit {
+            let _ = std::fs::rename(&inner.path, rotated(&inner.path));
+        }
         if let Ok(f) = open_append(&inner.path) {
+            inner.len = f.metadata().map_or(0, |m| m.len());
             inner.file = f;
-            inner.len = 0;
         }
     }
     if inner.file.write_all(line.as_bytes()).is_ok() {
@@ -144,5 +166,26 @@ mod tests {
         }
         assert!(std::fs::metadata(&path).unwrap().len() <= 500);
         assert!(std::fs::metadata(rotated(&path)).unwrap().len() <= 500 + 30);
+    }
+
+    #[test]
+    fn a_bridge_that_lost_the_rotation_race_does_not_rotate_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("astral-mcp.log");
+        let open = || Inner { file: open_append(&path).unwrap(), len: std::fs::metadata(&path).map_or(0, |m| m.len()), path: path.clone() };
+        let mut a = open();
+        let mut b = open();
+        let line = format!("{}\n", "x".repeat(49));
+        for _ in 0..4 {
+            write_line(&mut a, &line, 200);
+            write_line(&mut b, &line, 200);
+        }
+        // `a` rotates first; `b` still holds the old file, sees the fresh small one on disk and reopens.
+        write_line(&mut a, &format!("A-FRESH {}\n", "y".repeat(40)), 200);
+        let rotated_before = std::fs::read(rotated(&path)).unwrap();
+        write_line(&mut b, &line, 200);
+        write_line(&mut b, &line, 200);
+        assert_eq!(std::fs::read(rotated(&path)).unwrap(), rotated_before, "b must not have thrown a's rotated log away");
+        assert!(std::fs::read_to_string(&path).unwrap().contains("A-FRESH"));
     }
 }

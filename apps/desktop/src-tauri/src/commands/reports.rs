@@ -28,30 +28,36 @@ pub fn error_reports_list(webview: tauri::Webview) -> Result<Vec<PendingReport>,
     Ok(store::list(&dir()?).into_iter().map(|p| PendingReport { id: p.id, kind: p.report.kind.as_str().to_owned(), occurred_at: p.report.occurred_at, summary: p.report.summary }).collect())
 }
 
-/// The exact JSON of one pending report, pretty-printed.
+/// The exact JSON `error_reports_send` would post for one pending report, pretty-printed.
 #[tauri::command]
-pub fn error_reports_view(webview: tauri::Webview, id: String) -> Result<String, String> {
+pub async fn error_reports_view(webview: tauri::Webview, id: String) -> Result<String, String> {
     crate::devmcp::main_only(&webview)?;
-    let r = store::read(&dir()?, &id)?;
-    serde_json::to_string_pretty(&r).map_err(|e| e.to_string())
+    reports::view(&id).await
 }
 
-/// Send one report (`id`) or all of them (no `id`); `note` is attached to each.
+/// Send exactly the reports in `ids` (the ones the user was shown; never "all
+/// pending", which could include a report created a moment ago). `note` is
+/// attached to each.
 #[tauri::command]
-pub async fn error_reports_send(webview: tauri::Webview, id: Option<String>, note: Option<String>) -> Result<reports::SendOutcome, String> {
+pub async fn error_reports_send(webview: tauri::Webview, ids: Vec<String>, note: Option<String>) -> Result<reports::SendOutcome, String> {
     crate::devmcp::main_only(&webview)?;
-    Ok(reports::send(id, note).await)
+    if ids.is_empty() || ids.len() > store::MAX_PENDING {
+        return Err("name the reports to send".into());
+    }
+    Ok(reports::send(Some(ids), note).await)
 }
 
-/// Delete one report (`id`) or all of them (no `id`) without sending.
+/// Delete exactly the reports in `ids` without sending. Resolves with how many were deleted.
 #[tauri::command]
-pub fn error_reports_dismiss(webview: tauri::Webview, id: Option<String>) -> Result<usize, String> {
+pub fn error_reports_dismiss(webview: tauri::Webview, ids: Vec<String>) -> Result<usize, String> {
     crate::devmcp::main_only(&webview)?;
     let dir = dir()?;
-    match id {
-        Some(id) => store::delete(&dir, &id).map(|()| 1),
-        None => Ok(store::delete_all(&dir)),
+    let mut n = 0;
+    for id in ids.iter().take(store::MAX_PENDING) {
+        store::delete(&dir, id)?;
+        n += 1;
     }
+    Ok(n)
 }
 
 #[tauri::command]
@@ -66,19 +72,28 @@ pub fn error_reports_set_consent(webview: tauri::Webview, consent: Consent) -> R
     reports::set_consent(consent)
 }
 
+/// A report ready to be reviewed: stored, not sent.
+#[derive(Debug, Serialize)]
+pub struct PreparedReport {
+    pub id: String,
+    /// The exact JSON that sending it posts.
+    pub json: String,
+}
+
 /// Write a redacted zip of the logs where the user picks (the native save
-/// dialog, run from Rust), or into Downloads with `toDownloads`. `None` means
-/// the user cancelled.
+/// dialog, run from Rust), or into Downloads with `toDownloads`. The file is
+/// named `astral-logs-<timestamp>.zip`, created `0600` through a temp file, and
+/// an existing symlink at the target is refused. `None` means the user cancelled.
 #[tauri::command]
 pub async fn error_reports_share_logs(app: tauri::AppHandle, webview: tauri::Webview, to_downloads: Option<bool>) -> Result<Option<String>, String> {
     use tauri_plugin_dialog::DialogExt;
     crate::devmcp::main_only(&webview)?;
-    let name = "astral-logs.zip";
+    let name = reports::share::unique_zip_name();
     let path = if to_downloads.unwrap_or(false) {
-        Some(dirs::download_dir().ok_or("no Downloads folder")?.join(name))
+        Some(dirs::download_dir().ok_or("no Downloads folder")?.join(&name))
     } else {
         let (tx, rx) = tokio::sync::oneshot::channel();
-        app.dialog().file().set_file_name(name).add_filter("Zip archive", &["zip"]).save_file(move |p| {
+        app.dialog().file().set_file_name(&name).add_filter("Zip archive", &["zip"]).save_file(move |p| {
             let _ = tx.send(p);
         });
         match rx.await.map_err(|_| "the save dialog was closed".to_owned())? {
@@ -88,14 +103,18 @@ pub async fn error_reports_share_logs(app: tauri::AppHandle, webview: tauri::Web
     };
     let Some(path) = path else { return Ok(None) };
     let dir = dir()?;
-    let bytes = tokio::task::spawn_blocking(move || reports::share::build_zip(&reports::share::collect(&dir))).await.map_err(|e| e.to_string())?;
-    std::fs::write(&path, bytes).map_err(|e| format!("could not write {}: {e}", path.display()))?;
+    crate::commands::secret::ensure_byok_literals().await;
+    let target = path.clone();
+    tokio::task::spawn_blocking(move || reports::share::write_zip(&target, &reports::share::build_zip(&reports::share::collect(&dir)))).await.map_err(|e| e.to_string())??;
     Ok(Some(path.display().to_string()))
 }
 
-/// "Send a report…": the note is required; the report is sent at once, whatever the consent (the user asked).
+/// "Send a report…", step one: store the report with the user's note (required)
+/// and return its exact JSON. Nothing is sent until `error_reports_send` is
+/// called with the returned id, or the report is dismissed.
 #[tauri::command]
-pub async fn error_reports_send_manual(webview: tauri::Webview, note: String) -> Result<reports::SendOutcome, String> {
+pub async fn error_reports_prepare_manual(webview: tauri::Webview, note: String) -> Result<PreparedReport, String> {
     crate::devmcp::main_only(&webview)?;
-    reports::send_manual(note).await
+    let (id, json) = reports::prepare_manual(note).await?;
+    Ok(PreparedReport { id, json })
 }

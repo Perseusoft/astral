@@ -99,7 +99,7 @@ fn main() {
                 "error_reports_get_consent",
                 "error_reports_set_consent",
                 "error_reports_share_logs",
-                "error_reports_send_manual",
+                "error_reports_prepare_manual",
                 "video_embed_base",
                 // Measured missing on 2026-10-13. Registered in `main.rs`
                 // and read by the frontend

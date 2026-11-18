@@ -6,8 +6,10 @@ import {
   dismissPending,
   errorReportJson,
   noticeVisible,
+  errorReportViewIndex,
   pendingErrorReports,
   sendPending,
+  viewNext,
   viewReport,
 } from '../../store/error-reports';
 
@@ -34,7 +36,8 @@ const ErrorReportsNotice: Component = () => {
 
   const send = async (always: boolean) => {
     setError(null);
-    setError(await sendPending(always));
+    const failure = await sendPending(always);
+    setError(failure === null ? null : t('error_reports.notice.send_failed', { error: failure }));
   };
 
   return (
@@ -111,7 +114,14 @@ const ErrorReportsNotice: Component = () => {
           >
             {errorReportJson()}
           </pre>
-          <div>
+          <div style={{ display: 'flex', gap: '6px', 'align-items': 'center' }}>
+            <Show when={pendingErrorReports().length > 1}>
+              <button style={BUTTON} onClick={() => void viewNext(-1)}>{t('error_reports.notice.prev')}</button>
+              <span style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-muted)' }}>
+                {t('error_reports.notice.position', { index: String(errorReportViewIndex() + 1), total: String(pendingErrorReports().length) })}
+              </span>
+              <button style={BUTTON} onClick={() => void viewNext(1)}>{t('error_reports.notice.next')}</button>
+            </Show>
             <button style={BUTTON} onClick={closeReportView}>{t('error_reports.notice.close')}</button>
           </div>
         </div>

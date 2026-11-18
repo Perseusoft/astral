@@ -89,10 +89,13 @@ fn install_panic_hook() {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let backtrace = std::backtrace::Backtrace::force_capture();
-        // Before the log line, so the report does not carry the same panic twice.
-        let (message, location) = reports::describe_panic(info);
-        reports::capture_panic(&message, &location, Some(&backtrace.to_string()));
+        // The ring first, then the log line, then the report from that
+        // snapshot: the report carries the panic once, as its own event, and
+        // nothing below can block (see `reports::capture_panic`).
+        let events = reports::ring::snapshot();
         tracing::error!(panic = %info, backtrace = %backtrace, "astral panicked");
+        let (message, location) = reports::describe_panic(info);
+        reports::capture_panic(&message, &location, Some(&backtrace.to_string()), events);
         previous(info);
     }));
 }
@@ -169,7 +172,7 @@ fn install_early_panic_hook() {
         if !BOOTED.load(std::sync::atomic::Ordering::SeqCst) {
             early_log(&format!("astral panicked before logging started: {info}"));
             let (message, location) = reports::describe_panic(info);
-            reports::capture_panic(&message, &location, None);
+            reports::capture_panic(&message, &location, None, reports::ring::snapshot());
         }
         previous(info);
     }));
@@ -407,7 +410,7 @@ fn main() {
             commands::reports::error_reports_get_consent,
             commands::reports::error_reports_set_consent,
             commands::reports::error_reports_share_logs,
-            commands::reports::error_reports_send_manual,
+            commands::reports::error_reports_prepare_manual,
             embed::video_embed_base,
             embed::video_embed_providers,
             pip::pip_open,

@@ -791,12 +791,15 @@ export const errorReportsList = (): Promise<PendingErrorReport[]> => invoke<Pend
 /** The exact JSON of one pending report, pretty-printed. */
 export const errorReportsView = (id: string): Promise<string> => invoke<string>('error_reports_view', { id });
 
-/** Send one report (`id`) or every pending one (no `id`); `note` is attached to each. */
-export const errorReportsSend = (id?: string, note?: string): Promise<ErrorReportsSendOutcome> =>
-  invoke<ErrorReportsSendOutcome>('error_reports_send', { id: id ?? null, note: note ?? null });
+/**
+ * Send exactly these reports (the ones the user was shown); `note` is attached to each.
+ * There is no "send everything pending": a report created a moment ago was never shown.
+ */
+export const errorReportsSend = (ids: string[], note?: string): Promise<ErrorReportsSendOutcome> =>
+  invoke<ErrorReportsSendOutcome>('error_reports_send', { ids, note: note ?? null });
 
-/** Delete one report (`id`) or all of them without sending. Resolves with how many were deleted. */
-export const errorReportsDismiss = (id?: string): Promise<number> => invoke<number>('error_reports_dismiss', { id: id ?? null });
+/** Delete exactly these reports without sending. Resolves with how many were deleted. */
+export const errorReportsDismiss = (ids: string[]): Promise<number> => invoke<number>('error_reports_dismiss', { ids });
 
 export const errorReportsGetConsent = (): Promise<ErrorReportsConsent> => invoke<ErrorReportsConsent>('error_reports_get_consent');
 
@@ -806,9 +809,15 @@ export const errorReportsSetConsent = (consent: ErrorReportsConsent): Promise<vo
 export const errorReportsShareLogs = (toDownloads?: boolean): Promise<string | null> =>
   invoke<string | null>('error_reports_share_logs', { toDownloads: toDownloads ?? null });
 
-/** Send a report now with a note (required). Rejects with a sentence if it could not be sent. */
-export const errorReportsSendManual = (note: string): Promise<ErrorReportsSendOutcome> =>
-  invoke<ErrorReportsSendOutcome>('error_reports_send_manual', { note });
+export interface PreparedErrorReport {
+  id: string;
+  /** The exact JSON that sending it posts. */
+  json: string;
+}
+
+/** "Send a report…", step one: store it with the note (required) and return its exact JSON. Nothing is sent yet. */
+export const errorReportsPrepareManual = (note: string): Promise<PreparedErrorReport> =>
+  invoke<PreparedErrorReport>('error_reports_prepare_manual', { note });
 
 /* ── Error Inbox (GitHub #25) ───────────────────────────────────────────────
  *
