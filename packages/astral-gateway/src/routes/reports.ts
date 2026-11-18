@@ -1,0 +1,179 @@
+/**
+ * /v1/reports — error reports from Astral installs (#94, astral-report/1).
+ *
+ *   POST /v1/reports        signed like /v1/llm (X-Gateway-Sig astral-gw/2 and the
+ *                           install proof, per GATEWAY_SIG_MODE / GATEWAY_INSTALL_MODE).
+ *                           The install id stored comes from the verified proof,
+ *                           never from the body.
+ *   GET  /v1/reports        operator only: `Authorization: Bearer
+ *   GET  /v1/reports/:id    $GATEWAY_REPORTS_ADMIN_TOKEN`. Answers 404 (not
+ *                           mounted, as far as a caller can tell) when that
+ *                           variable is unset or shorter than 32 characters.
+ *                           Install credentials do not open it.
+ *
+ * Not for browsers: no CORS origin is added for it.
+ */
+
+import { createHash, timingSafeEqual } from "node:crypto";
+import { Elysia } from "elysia";
+import { clientIp, headerBag } from "../metering/identity.js";
+import { gatewayGate } from "../middleware/gateway-gate.js";
+import { installIdOf, quotaGuard } from "../middleware/quota.js";
+import { MAX_REPORT_BYTES, KINDS, parseReport } from "../reports/schema.js";
+import { getReportStore } from "../reports/store.js";
+import {
+  ADMIN_ONLY, BAD_SIGNATURE, INTERNAL_ERROR, PAID_UNAUTHORIZED, RATE_LIMITED, SIGNED, TAG,
+} from "../openapi/document.js";
+
+const PATH = "/v1/reports";
+const tooLarge = () =>
+  new Response(JSON.stringify({ error: "payload too large" }), {
+    status: 413,
+    headers: { "content-type": "application/json" },
+  });
+
+/** Constant-time compare of two secrets of any length (digests are equal-sized). */
+function sameSecret(a: string, b: string): boolean {
+  const da = createHash("sha256").update(a).digest();
+  const db = createHash("sha256").update(b).digest();
+  return timingSafeEqual(da, db);
+}
+
+type AdminVerdict = "disabled" | "denied" | "ok";
+function adminVerdict(request: Request): AdminVerdict {
+  const expected = process.env.GATEWAY_REPORTS_ADMIN_TOKEN ?? "";
+  if (expected.length < 32) return "disabled";
+  const m = /^Bearer\s+(.+)$/i.exec(request.headers.get("authorization") ?? "");
+  return m && sameSecret(m[1]!.trim(), expected) ? "ok" : "denied";
+}
+
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+export const reportsRoutes = new Elysia({ prefix: "/v1" })
+  // 413 over the cap before the body is read or parsed. A chunked body without a
+  // Content-Length is caught by the byte check in the handler.
+  .onRequest(({ request }: { request: Request }) => {
+    if (request.method !== "POST" || new URL(request.url).pathname !== PATH) return;
+    const len = Number(request.headers.get("content-length") ?? "0");
+    if (Number.isFinite(len) && len > MAX_REPORT_BYTES) return tooLarge();
+  })
+  .use(gatewayGate)
+  .use(quotaGuard)
+
+  .post(
+    "/reports",
+    ({ body, request, set }) => {
+      const raw = typeof body === "string" ? body : JSON.stringify(body ?? null);
+      if (Buffer.byteLength(raw, "utf8") > MAX_REPORT_BYTES) {
+        set.status = 413;
+        return { error: "payload too large" };
+      }
+      const headers = headerBag(request);
+      const installId = installIdOf(request) ?? null;
+      // No verified install (modes optional/off): bound by address instead.
+      const ownerKey = installId ?? `ip:${clientIp(headers, new URL(request.url).hostname)}`;
+      const store = getReportStore();
+      if (!store.allow(ownerKey)) {
+        set.status = 429;
+        return { error: "Too Many Requests", message: "At most 20 reports per hour per install." };
+      }
+      const parsed = parseReport(raw);
+      if (!parsed.ok) {
+        set.status = 400;
+        return { error: parsed.error };
+      }
+      const out = store.submit(installId, ownerKey, parsed.report);
+      set.status = 202;
+      return out;
+    },
+    {
+      // Read as text: the contract wants a 400 {error} for any violation, which a
+      // framework body schema would answer as a 422.
+      parse: "text",
+      detail: {
+        tags: [TAG.reports],
+        summary: "Submit an error report (astral-report/1)",
+        description:
+          "Request body is a JSON `astral-report/1` document (max 256 KiB; unknown " +
+          "keys, over-long fields or an unknown `kind` are a 400). Signed and " +
+          "install-proofed exactly like `/v1/llm`; the install id stored with the " +
+          "report is the one the verified proof names. At most 20 reports per hour " +
+          "per install. The same install + `fingerprint` within 24 h is stored once " +
+          "and its counter incremented (`duplicate: true`).",
+        ...SIGNED,
+        responses: {
+          202: { description: "`{ id, duplicate }`." },
+          400: { description: "`{ error }`: the document violates the schema." },
+          401: PAID_UNAUTHORIZED,
+          413: { description: "Body over 262144 bytes." },
+          429: RATE_LIMITED,
+          500: INTERNAL_ERROR,
+        },
+      },
+    }
+  )
+
+  .get(
+    "/reports",
+    ({ request, query, set }) => {
+      const v = adminVerdict(request);
+      if (v === "disabled") { set.status = 404; return { error: "NOT_FOUND" }; }
+      if (v === "denied") { set.status = 401; return { error: "unauthorized" }; }
+      const q = query as Record<string, string | undefined>;
+      if (q.since !== undefined && (!DAY_RE.test(q.since) || Number.isNaN(Date.parse(q.since)))) {
+        set.status = 400;
+        return { error: "since must be YYYY-MM-DD" };
+      }
+      if (q.kind !== undefined && !(KINDS as readonly string[]).includes(q.kind)) {
+        set.status = 400;
+        return { error: "unknown kind" };
+      }
+      let limit = 50;
+      if (q.limit !== undefined) {
+        limit = Number(q.limit);
+        if (!Number.isInteger(limit) || limit < 1 || limit > 500) {
+          set.status = 400;
+          return { error: "limit must be an integer 1..500" };
+        }
+      }
+      const reports = getReportStore()
+        .list({ since: q.since, kind: q.kind, limit })
+        // Listing is a summary; GET /v1/reports/:id has the events and MCP calls.
+        .map(({ events, mcp, ...rest }) => ({ ...rest, events: events.length, mcp_calls: mcp?.calls.length ?? 0 }));
+      return { reports };
+    },
+    {
+      detail: {
+        tags: [TAG.reports],
+        summary: "List reports (operator)",
+        description:
+          "Newest first. `Authorization: Bearer $GATEWAY_REPORTS_ADMIN_TOKEN`; 404 " +
+          "while that variable is unset or shorter than 32 characters. Query: " +
+          "`since=YYYY-MM-DD`, `kind`, `limit` (1..500, default 50).",
+        ...ADMIN_ONLY,
+        responses: { 200: { description: "`{ reports: [...] }`." }, 401: { description: "Wrong or missing token." }, 404: { description: "Disabled." } },
+      },
+    }
+  )
+
+  .get(
+    "/reports/:id",
+    ({ request, params, set }) => {
+      const v = adminVerdict(request);
+      if (v === "disabled") { set.status = 404; return { error: "NOT_FOUND" }; }
+      if (v === "denied") { set.status = 401; return { error: "unauthorized" }; }
+      const found = ID_RE.test(params.id) ? getReportStore().get(params.id) : null;
+      if (!found) { set.status = 404; return { error: "NOT_FOUND" }; }
+      return found;
+    },
+    {
+      detail: {
+        tags: [TAG.reports],
+        summary: "One report in full (operator)",
+        description: "Same token and 404 rule as the list.",
+        ...ADMIN_ONLY,
+        responses: { 200: { description: "The stored report." }, 401: { description: "Wrong or missing token." }, 404: { description: "Disabled, or no such report." } },
+      },
+    }
+  );
