@@ -27,6 +27,32 @@ struct Inner {
 
 static LOG: OnceLock<Mutex<Inner>> = OnceLock::new();
 
+/// Run `f` holding an exclusive advisory lock on `<log>.lock`, so that the
+/// size check and the rename of a rotation are one step across bridge
+/// processes. (Unix only; elsewhere `f` just runs, and the size re-check inside
+/// it still keeps a lost race harmless.)
+fn with_rotation_lock<T>(path: &Path, f: impl FnOnce() -> T) -> T {
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+        let mut lock_name = path.as_os_str().to_owned();
+        lock_name.push(".lock");
+        if let Ok(lock) = open_append(Path::new(&lock_name)) {
+            // SAFETY: `flock` takes a valid open descriptor (`lock` outlives the
+            // call) and a flag; it touches no memory. The lock is released when
+            // `lock` is dropped at the end of this block.
+            let locked = unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) } == 0;
+            let out = f();
+            if locked {
+                // SAFETY: as above.
+                unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_UN) };
+            }
+            return out;
+        }
+    }
+    f()
+}
+
 fn rotated(path: &Path) -> PathBuf {
     let mut n = path.as_os_str().to_owned();
     n.push(".1");
@@ -63,9 +89,11 @@ fn init_with(dir: &Path, limit: u64) -> Option<PathBuf> {
         let _ = b.create(dir);
     }
     let path = dir.join("astral-mcp.log");
-    if std::fs::metadata(&path).is_ok_and(|m| m.len() > limit) {
-        let _ = std::fs::rename(&path, rotated(&path));
-    }
+    with_rotation_lock(&path, || {
+        if std::fs::metadata(&path).is_ok_and(|m| m.len() > limit) {
+            let _ = std::fs::rename(&path, rotated(&path));
+        }
+    });
     let file = open_append(&path).ok()?;
     // A file made by an older build (or by hand) may be looser than `open_append` makes a new one.
     #[cfg(unix)]
@@ -103,16 +131,23 @@ fn now_line(level: &str, msg: &str) -> String {
 }
 
 fn write_line(inner: &mut Inner, line: &str, limit: u64) {
+    // The file's real size, not just what this process wrote: other bridges append too.
+    inner.len = inner.file.metadata().map_or(inner.len, |m| m.len());
     if inner.len > 0 && inner.len + line.len() as u64 > limit {
         // Several bridges can share this file. Look at the file on disk before
         // rotating: if another bridge already did, the path is a fresh small
         // file and ours points at the rotated one, so just reopen; renaming it
         // again would throw that bridge's rotated log away.
-        let on_disk = std::fs::metadata(&inner.path).map_or(0, |m| m.len());
-        if on_disk > 0 && on_disk + line.len() as u64 > limit {
-            let _ = std::fs::rename(&inner.path, rotated(&inner.path));
-        }
-        if let Ok(f) = open_append(&inner.path) {
+        // The lock makes check + rename + reopen atomic across processes.
+        let path = inner.path.clone();
+        let reopened = with_rotation_lock(&path, || {
+            let on_disk = std::fs::metadata(&path).map_or(0, |m| m.len());
+            if on_disk > 0 && on_disk + line.len() as u64 > limit {
+                let _ = std::fs::rename(&path, rotated(&path));
+            }
+            open_append(&path).ok()
+        });
+        if let Some(f) = reopened {
             inner.len = f.metadata().map_or(0, |m| m.len());
             inner.file = f;
         }
@@ -187,5 +222,28 @@ mod tests {
         write_line(&mut b, &line, 200);
         assert_eq!(std::fs::read(rotated(&path)).unwrap(), rotated_before, "b must not have thrown a's rotated log away");
         assert!(std::fs::read_to_string(&path).unwrap().contains("A-FRESH"));
+    }
+
+    #[test]
+    fn concurrent_writers_rotate_under_a_lock_and_the_files_stay_bounded() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("astral-mcp.log");
+        let handles: Vec<_> = (0..4)
+            .map(|t| {
+                let path = path.clone();
+                std::thread::spawn(move || {
+                    let mut inner = Inner { file: open_append(&path).unwrap(), len: 0, path: path.clone() };
+                    for i in 0..300 {
+                        write_line(&mut inner, &format!("t{t} line {i} {}\n", "z".repeat(30)), 1000);
+                    }
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap();
+        }
+        // Appends from several descriptors interleave, so a file can pass the limit by a few lines, no more.
+        assert!(std::fs::metadata(&path).unwrap().len() <= 1000 + 4 * 60);
+        assert!(std::fs::metadata(rotated(&path)).unwrap().len() <= 1000 + 4 * 60);
     }
 }

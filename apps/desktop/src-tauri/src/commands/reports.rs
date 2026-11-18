@@ -82,7 +82,7 @@ pub struct PreparedReport {
 
 /// Write a redacted zip of the logs where the user picks (the native save
 /// dialog, run from Rust), or into Downloads with `toDownloads`. The file is
-/// named `astral-logs-<timestamp>.zip`, created `0600` through a temp file, and
+/// named `astral-logs-<timestamp>-<ms>.zip`, created `0600` through a temp file, and
 /// an existing symlink at the target is refused. `None` means the user cancelled.
 #[tauri::command]
 pub async fn error_reports_share_logs(app: tauri::AppHandle, webview: tauri::Webview, to_downloads: Option<bool>) -> Result<Option<String>, String> {
@@ -103,7 +103,9 @@ pub async fn error_reports_share_logs(app: tauri::AppHandle, webview: tauri::Web
     };
     let Some(path) = path else { return Ok(None) };
     let dir = dir()?;
-    crate::commands::secret::ensure_byok_literals().await;
+    if reports::share::has_logs(&dir) {
+        crate::commands::secret::ensure_byok_literals().await;
+    }
     let target = path.clone();
     tokio::task::spawn_blocking(move || reports::share::write_zip(&target, &reports::share::build_zip(&reports::share::collect(&dir)))).await.map_err(|e| e.to_string())??;
     Ok(Some(path.display().to_string()))

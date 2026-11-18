@@ -46,3 +46,44 @@ fn the_bridge_logs_to_a_private_file_and_keeps_stdout_for_mcp_frames() {
         assert_eq!(std::fs::metadata(&log).unwrap().permissions().mode() & 0o777, 0o600);
     }
 }
+
+/// A line far bigger than any buffer goes through whole and in order, followed
+/// by the next line, without the bridge holding it (it forwards in chunks).
+#[cfg(unix)]
+#[tokio::test]
+async fn a_multi_megabyte_line_is_forwarded_in_order() {
+    use astral_mcp::transport::{self, DevPaths};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let dir = tempfile::tempdir().unwrap();
+    let paths = DevPaths::in_dir(dir.path());
+    transport::prepare_dir(&paths).unwrap();
+    let token = transport::new_token().unwrap();
+    transport::write_token(&paths, &token).unwrap();
+    let mut listener = transport::bind(&paths).unwrap();
+
+    let expected_len = 3 * 1024 * 1024 + 2; // a 3 MiB line, then "x\n"
+    let server = tokio::spawn(async move {
+        let transport::Accepted::Peer(stream) = transport::accept(&mut listener).await.unwrap() else { panic!("refused") };
+        let (read, mut write) = stream.into_split();
+        let mut reader = transport::accept_handshake(read, &mut write, &token).await.unwrap();
+        let mut got = Vec::new();
+        reader.read_to_end(&mut got).await.unwrap();
+        got
+    });
+
+    let (mut client_in, bridge_in) = tokio::io::duplex(64 * 1024);
+    let (bridge_out, _client_out) = tokio::io::duplex(64 * 1024);
+    let bridge = tokio::spawn(async move { astral_mcp::bridge::run(&paths, bridge_in, bridge_out).await });
+    let mut big = vec![b'a'; 3 * 1024 * 1024];
+    big.extend_from_slice(b"\nx\n");
+    big[0] = b'{';
+    client_in.write_all(&big[..big.len() - 2]).await.unwrap();
+    client_in.write_all(b"x\n").await.unwrap();
+    drop(client_in);
+
+    let got = server.await.unwrap();
+    assert_eq!(got.len(), expected_len + 1, "the whole line and the next one arrive");
+    assert_eq!(&got[..], &big[..got.len()]);
+    assert!(bridge.await.unwrap().is_ok(), "a client hang-up is a normal end");
+}

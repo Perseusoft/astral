@@ -96,7 +96,6 @@ describe('error reports store', () => {
     await store.viewNext(-1);
     expect(store.errorReportJson()).toBe('{"id":"b2"}');
     store.closeReportView();
-  store.showNoticeAgain();
     expect(store.errorReportJson()).toBeNull();
   });
 });

@@ -11,7 +11,7 @@ El contrato de red es `astral-report/1`, `POST /v1/reports` en el gateway. No ha
 | `crash` | Un `panic`. El hook de pánico de `main.rs` toma primero una copia del anillo de eventos, después registra el pánico con `tracing::error!` y escribe `reports/pending/<uuid>.json` desde esa copia. Nada en el hook bloquea ni entra en pánico: los cerrojos se toman con `try_lock` (si el consentimiento está bloqueado se lee del disco; si lo está el detector de bucles, se omite el bloque `mcp`), la versión del SO solo se usa si ya se conocía (se consulta al arrancar, en otro hilo) y todo corre bajo `catch_unwind`. El envío ocurre en el siguiente arranque. |
 | `abnormal_exit` | Al arrancar un build de **release** se crea un marcador `reports/running/<sesión>.json` (con pid y hora de inicio); una salida limpia lo borra. Si al arrancar queda el marcador de otra sesión cuyo proceso ya no existe, la sesión anterior terminó mal y el informe se construye con los **WARN y ERROR** de `astral.log.1` (nunca las líneas INFO). Se descarta sin informe un marcador anterior al último arranque del sistema (un reinicio no es un fallo), y no se genera informe si ya hay un `crash` pendiente con la misma `session_id`. Los builds de debug no escriben marcador ni buscan uno (un Ctrl-C en `cargo tauri dev` no es un fallo). `update_install` borra el marcador antes de instalar (reiniciar no pasa por la salida limpia) y lo restaura si la instalación falla. |
 | `mcp` | Un bucle de agente, o un puente `astral-mcp` que se conectó y desapareció antes de presentarse (ver más abajo). |
-| `manual` | El usuario escribe una nota en «Enviar un informe…», **revisa el JSON exacto** y confirma. Se envía sea cual sea el consentimiento, pero solo después de la confirmación. |
+| `manual` | El usuario escribe una nota en «Enviar un informe…», **revisa el JSON exacto** y confirma. Mientras se revisa vive en `reports/manual/`, **fuera de los pendientes**: ni el listado, ni el aviso, ni el envío automático (`auto`, que barre los pendientes) lo ven. Confirmar lo envía por su id (sea cual sea el consentimiento); si el envío no se completa pasa a pendiente para reintentarlo; cancelar lo borra, y lo que quede en `manual/` al cerrar la app se borra al arrancar. |
 | `error` | Reservado en el contrato; la app no genera hoy informes `error` automáticos (los WARN/ERROR viajan como `events` dentro de los demás). |
 
 Los `events` salen de un anillo en memoria (500 entradas) alimentado por una capa de `tracing` con todos los WARN y ERROR, redactados al capturarlos.
@@ -27,7 +27,7 @@ Una llamada a la misma herramienta con los mismos argumentos (comparados por has
 
 ### Puente `astral-mcp`
 
-El puente escribe su propio registro rotativo, `astral-mcp.log` (+ `.1`, rotación al pasar de 1 MB), en el directorio de datos de Astral (o en `--dir` / `ASTRAL_DEV_DIR` si se indicó). El directorio se crea con permisos `0700` y el archivo se fuerza a `0600` aunque ya existiera. Registra: arranque (versión, pid, socket), conexión, el cliente (solo `name` y `version` de `initialize`), desconexión, cada error y el motivo de salida con su código; también SIGTERM/SIGHUP/SIGINT y los pánicos. Nunca escribe en stdout, que es el canal MCP, y nunca registra argumentos de herramientas, texto escrito ni cargas MCP. Dos puentes pueden compartir el archivo: antes de rotar se vuelve a comprobar el tamaño en disco, de modo que quien pierde la carrera solo reabre el archivo.
+El puente escribe su propio registro rotativo, `astral-mcp.log` (+ `.1`, rotación al pasar de 1 MB), en el directorio de datos de Astral (o en `--dir` / `ASTRAL_DEV_DIR` si se indicó). El directorio se crea con permisos `0700` y el archivo se fuerza a `0600` aunque ya existiera. Registra: arranque (versión, pid, socket), conexión, el cliente (solo `name` y `version` de `initialize`), desconexión, cada error y el motivo de salida con su código; también SIGTERM/SIGHUP/SIGINT y los pánicos. Nunca escribe en stdout, que es el canal MCP, y nunca registra argumentos de herramientas, texto escrito ni cargas MCP. Los bytes del cliente se reenvían en orden y por trozos, sin retener nunca una línea entera (una línea de varios MB pasa igual); solo se mira la primera línea `initialize` si cabe en 64 KiB, para el nombre del cliente. Dos puentes pueden compartir el archivo: la comprobación del tamaño, el renombrado y la reapertura de una rotación ocurren bajo un `flock` sobre `astral-mcp.log.lock` (en Unix; en Windows solo queda la re-comprobación del tamaño, que hace inofensiva una carrera perdida). Los mensajes de desconexión distinguen el cierre del cliente, el cierre de Astral y un fallo de copia (que se registra con su error).
 
 Un `SIGKILL` no se puede registrar desde el propio proceso. Su huella es un registro que se corta tras `connected` sin línea `exit`; y la app, al cerrarse un socket cuyo cliente nunca completó `initialize` y que ella no cerró, escribe `devmcp: bridge session ended without goodbye` (y genera un informe `mcp`, como máximo uno cada 10 min). Ejemplo real: un bundle sin notarizar y en cuarentena en macOS recibió `SIGKILL` (código 137) en el primer arranque del puente. Un puente muerto a mitad de sesión no se distingue de un cierre normal desde la app.
 
@@ -39,9 +39,9 @@ Ajustes → General → **Informes de errores**: `ask` (por defecto), `auto` o `
 - `auto`: se envía al arrancar y cuando se crea un informe. Al cambiar a `auto` se envían también los informes que ya esperaban (el texto de la opción lo dice).
 - `never`: no se guarda nada y los pendientes se borran.
 
-Se conservan como máximo 20 pendientes (los más antiguos salen primero) y se descartan los de más de 14 días. Un informe enviado se borra; uno rechazado de forma definitiva (400, 413) se borra. Un envío se detiene en el primer informe que no se puede entregar (sin red, 401/403, 429, 5xx): ese y los siguientes se conservan y se reintentan en el siguiente arranque. Un **404** significa que el gateway aún no tiene la ruta: los informes se conservan y no se vuelve a intentar hasta otra versión de la app (`reports/blocked-version`). Los envíos están serializados (uno a la vez). Un informe con la misma huella que otro pendiente no se guarda dos veces.
+Se conservan como máximo 20 pendientes (los más antiguos salen primero) y se descartan los de más de 14 días. Un informe enviado se borra; uno rechazado de forma definitiva (400, 413) se borra. El envío solo lee las claves BYOK del llavero cuando hay al menos un informe que redactar (con la lista vacía vuelve antes de tocarlo, #40), y un id que ya no existe se ignora sin error. Un envío se detiene en el primer informe que no se puede entregar (sin red, 401/403, 429, 5xx): ese y los siguientes se conservan y se reintentan en el siguiente arranque. Un **404** significa que el gateway aún no tiene la ruta: los informes se conservan y no se vuelve a intentar hasta otra versión de la app (`reports/blocked-version`). Los envíos están serializados (uno a la vez). Un informe con la misma huella que otro pendiente no se guarda dos veces.
 
-**Compartir registros…** guarda un zip con los registros (`astral.log`, `devmcp-audit.log`, `astral-mcp.log` y sus `.1`, el último MB de cada uno) con cada línea redactada. El nombre es `astral-logs-<aaaammddThhmmss>.zip`, en la ruta que elija el usuario en el diálogo nativo (o en Descargas); se escribe `0600` mediante un archivo temporal creado en exclusiva y se rechaza un enlace simbólico en el destino.
+**Compartir registros…** guarda un zip con los registros (`astral.log`, `devmcp-audit.log`, `astral-mcp.log` y sus `.1`, el último MB de cada uno) con cada línea redactada. El nombre es `astral-logs-<aaaammddThhmmss>-<ms>.zip`, en la ruta que elija el usuario en el diálogo nativo (o en Descargas); se escribe `0600` mediante un archivo temporal creado en exclusiva y se rechaza un enlace simbólico en el destino.
 
 ## Redacción
 
@@ -52,7 +52,7 @@ Se aplica a **toda cadena que sale de la máquina**, incluido el zip (`apps/desk
 - correos → `[email]`; `Bearer …`; valores de claves que terminan en `key`, `token`, `secret`, `password`, `passwd`, `pwd`, `authorization`, `cookie`, `set-cookie`, `session`, `sid`, `auth`, `credential` con `=` o `:` (también `"token":"…"` y la forma Debug de Rust `password: "x"`) → `[redacted]`;
 - tiras hexadecimales de 24 o más caracteres, o base64 de 24 o más con dígitos o mayúsculas y minúsculas mezcladas → `[redacted]`.
 
-Las claves BYOK se registran como literales antes de finalizar, ver o enviar un informe (y antes de generar el zip). Un informe guardado en disco se vuelve a redactar al verlo o enviarlo.
+Las claves BYOK se registran como literales antes de finalizar, ver o enviar un informe y antes de generar el zip, pero solo si hay algo que redactar. Un informe guardado en disco se vuelve a redactar al verlo o enviarlo.
 
 Además, desde este cambio Astral ya no escribe en `astral.log` al nivel INFO lo que el usuario escribe en el chat ni la consulta de búsqueda derivada: solo longitudes.
 
@@ -72,3 +72,80 @@ El cuerpo exacto está en el contrato `astral-report/1`. Límites (medidos en un
 ## Lo que no está verificado
 
 Windows y Linux solo se compilan en CI (#34). El envío real contra el gateway de producción no se ha probado desde la app.
+
+---
+
+# Parte del servidor (gateway)
+
+
+Issue #94. Contrato de red: `astral-report/1`. Este documento describe lo que hace el
+gateway; la parte del escritorio (qué se recoge, redacción, consentimiento) está en las
+secciones de arriba. El escritorio trata 400 y 413 como rechazo definitivo (borra el
+informe), 404 como «el gateway aún no tiene la ruta» (se detiene hasta otra versión
+de la app) y 401, 403, 429, 503 y los errores de red como reintentables.
+
+### Recepción
+
+`POST /v1/reports` se protege como `POST /v1/llm`: firma `X-Gateway-Sig`
+(`astral-gw/2`) y prueba de instalación (`X-Astral-Install`, `X-Astral-Install-Sig`),
+según `GATEWAY_SIG_MODE` y `GATEWAY_INSTALL_MODE`. Además, **la credencial de
+instalación es obligatoria siempre**, sea cual sea el modo: sin una instalación
+verificada la respuesta es 401 `install_required` (con `GATEWAY_INSTALL_MODE=off`
+la ruta responde 404, porque no se puede verificar nada). El identificador que se
+guarda sale de la prueba verificada, nunca del cuerpo, y es lo que acota disco y
+frecuencia.
+
+- Cuerpo máximo 262144 bytes (413 por encima, antes de analizar).
+- Validación estricta: claves desconocidas, campos demasiado largos, `kind` no
+  válido o más de 500 eventos / 300 llamadas MCP dan 400 `{ "error": ... }`.
+- Antes de analizar el cuerpo se comprueban los topes de disco (en memoria):
+  fichero del día o directorio completos dan 503 `reports_full`; el volumen diario
+  de la instalación excedido da 429.
+- Como red de seguridad, `summary`, `events[].message` y `note` se redactan en el
+  servidor (claves tipo `sk-`, `gsk_`, `xai-`, `AIza`, `Bearer`, JWT,
+  `key|token|secret|password=valor`, cadenas hex/base64 de 32+) a `[redacted]`
+  antes de guardar. La redacción principal sigue siendo la del escritorio.
+- Máximo 20 informes por hora y por instalación (429 al vigésimo primero).
+- Mismo `fingerprint` de la misma instalación en 24 h: se guarda una vez, se
+  incrementa `count` y se responde `{ "id": <existente>, "duplicate": true }`.
+- Respuesta correcta: `202 { "id": "<uuid>", "duplicate": false }`.
+
+No hay origen CORS nuevo: la ruta no es para navegadores.
+
+### Almacenamiento y retención
+
+Un fichero NDJSON por día UTC (`YYYY-MM-DD.ndjson`) en `GATEWAY_REPORTS_DIR`, solo
+anexado (ficheros 0600, directorio 0700). Un duplicado añade una línea `bump` en
+vez de reescribir. Los ficheros más antiguos que `GATEWAY_REPORTS_RETENTION_DAYS`
+se borran al arrancar y cada 24 h. El índice de deduplicación vive en memoria y se
+reconstruye al arrancar a partir de los dos últimos ficheros.
+
+En Docker el directorio es `/var/lib/astral-gateway/reports`, dentro del volumen
+`astral-gateway-metering` que ya se persiste y se `chown`a en el despliegue.
+
+### Lectura (solo operador)
+
+`GET /v1/reports?since=YYYY-MM-DD&kind=&limit=` y `GET /v1/reports/:id` exigen
+`Authorization: Bearer $GATEWAY_REPORTS_ADMIN_TOKEN` (comparación en tiempo
+constante). Si la variable no está definida o tiene menos de 32 caracteres, ambas
+rutas responden 404. Las credenciales de instalación no las abren.
+
+```bash
+export GATEWAY_REPORTS_ADMIN_TOKEN=...   # nunca se imprime
+scripts/reports.sh list --kind crash --limit 20
+scripts/reports.sh show <id>
+```
+
+### Variables de entorno
+
+| Variable | Por defecto | Notas |
+|---|---|---|
+| `GATEWAY_REPORTS_DIR` | `./data/reports` | Directorio de los ficheros NDJSON. |
+| `GATEWAY_REPORTS_RETENTION_DAYS` | `30` | Días que se conservan. |
+| `GATEWAY_REPORTS_ADMIN_TOKEN` | vacío | 32+ caracteres; vacío = rutas de lectura desactivadas (404). Definido pero corto: el gateway no arranca. |
+| `GATEWAY_REPORTS_MAX_BYTES_PER_DAY` | 256 MiB | Tope del fichero del día (503 `reports_full`). |
+| `GATEWAY_REPORTS_MAX_TOTAL_BYTES` | 2 GiB | Tope del directorio (503 `reports_full`). |
+| `GATEWAY_REPORTS_MAX_BYTES_PER_INSTALL_DAY` | 2 MiB | Volumen diario por instalación (429). |
+
+`scripts/reports.sh` solo usa https (http únicamente para localhost/127.0.0.1) y
+exige un UUID en `show`.

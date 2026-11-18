@@ -259,6 +259,13 @@ pub async fn ensure_byok_literals() {
     BYOK_LITERALS.ensure(register_byok_literals).await;
 }
 
+/// Has anything started registering the BYOK literals (read the keychain)? For
+/// the guard tests: a path that has nothing to redact must leave this false.
+#[cfg(test)]
+pub(crate) fn byok_literals_started() -> bool {
+    BYOK_LITERALS.is_started()
+}
+
 /// After a write to the `byok` scope, re-register the stored key values for
 /// literal redaction in MCP output, if they were registered already. Other
 /// scopes are not registered.
@@ -431,5 +438,12 @@ mod tests {
         let main = include_str!("../main.rs");
         assert!(!main.contains("register_byok_literals"), "main.rs must not read the keys at launch");
         assert!(!main.contains("ensure_byok_literals"), "main.rs must not register at launch");
+        // The reports sender runs at every launch under `auto`: it must read the keys only once
+        // there is a report to redact (after the empty-list early return), never before.
+        let reports = include_str!("../reports/mod.rs");
+        let send = &reports[reports.find("pub async fn send_in").expect("send_in")..];
+        let early_return = send.find("if ids.is_empty()").expect("send_in returns early with nothing to send");
+        let ensure = send.find("ensure_byok_literals").expect("send_in registers before finalizing");
+        assert!(early_return < ensure, "send_in must not read the BYOK keys before knowing there is something to send");
     }
 }

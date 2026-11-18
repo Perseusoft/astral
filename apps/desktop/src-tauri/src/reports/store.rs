@@ -144,11 +144,64 @@ pub fn list(app_dir: &Path) -> Vec<Pending> {
 ///
 /// An invalid id, a missing file or a file that is not a report.
 pub fn read(app_dir: &Path, id: &str) -> Result<Report, String> {
-    if !valid_id(id) {
-        return Err("invalid report id".into());
-    }
-    let raw = std::fs::read(pending_dir(app_dir).join(format!("{id}.json"))).map_err(|_| "no such report".to_owned())?;
+    let path = path_of(app_dir, id).ok_or_else(|| if valid_id(id) { "no such report".to_owned() } else { "invalid report id".to_owned() })?;
+    let raw = std::fs::read(path).map_err(|_| "no such report".to_owned())?;
     serde_json::from_slice(&raw).map_err(|e| format!("unreadable report: {e}"))
+}
+
+/// Where a report lives: `pending/` (waiting for a decision) or `manual/` (the
+/// user is reviewing it; see [`write_manual`]).
+fn path_of(app_dir: &Path, id: &str) -> Option<PathBuf> {
+    if !valid_id(id) {
+        return None;
+    }
+    [pending_dir(app_dir), manual_dir(app_dir)].into_iter().map(|d| d.join(format!("{id}.json"))).find(|p| p.is_file())
+}
+
+/// Is there a report (pending or under review) with this id?
+#[must_use]
+pub fn exists(app_dir: &Path, id: &str) -> bool {
+    path_of(app_dir, id).is_some()
+}
+
+fn manual_dir(app_dir: &Path) -> PathBuf {
+    reports_dir(app_dir).join("manual")
+}
+
+/// Store a report the user wrote and is reviewing. It is **not** pending: no
+/// listing, `send(None)` sweep or notice sees it until the user confirms (the
+/// send names its id) or it is moved to pending after a failed send. Returns its id.
+///
+/// # Errors
+///
+/// When the file cannot be written.
+pub fn write_manual(app_dir: &Path, report: &Report) -> Result<String, String> {
+    let dir = manual_dir(app_dir);
+    create_dir(&dir).map_err(|e| e.to_string())?;
+    let id = uuid::Uuid::new_v4().to_string();
+    let json = serde_json::to_vec_pretty(report).map_err(|e| e.to_string())?;
+    write_private(&dir.join(format!("{id}.json")), &json).map_err(|e| e.to_string())?;
+    Ok(id)
+}
+
+/// A reviewed report whose send could not complete becomes an ordinary pending one (kept, retried later).
+pub fn promote_manual(app_dir: &Path, id: &str) {
+    if valid_id(id) {
+        let from = manual_dir(app_dir).join(format!("{id}.json"));
+        if from.is_file() {
+            let _ = create_dir(&pending_dir(app_dir));
+            let _ = std::fs::rename(from, pending_dir(app_dir).join(format!("{id}.json")));
+        }
+    }
+}
+
+/// Reports left under review (the app closed mid-review) are deleted at launch.
+pub fn delete_manual_all(app_dir: &Path) {
+    if let Ok(rd) = std::fs::read_dir(manual_dir(app_dir)) {
+        for e in rd.flatten() {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
 }
 
 /// Store a finalized report; keeps at most [`MAX_PENDING`]. Returns its id.
@@ -179,7 +232,8 @@ pub fn set_note(app_dir: &Path, id: &str, note: Option<String>) -> Result<Report
     r.note = note;
     let r = r.finalize();
     let json = serde_json::to_vec_pretty(&r).map_err(|e| e.to_string())?;
-    write_private(&pending_dir(app_dir).join(format!("{id}.json")), &json).map_err(|e| e.to_string())?;
+    let path = path_of(app_dir, id).ok_or("no such report")?;
+    write_private(&path, &json).map_err(|e| e.to_string())?;
     Ok(r)
 }
 
@@ -190,11 +244,14 @@ pub fn delete(app_dir: &Path, id: &str) -> Result<(), String> {
     if !valid_id(id) {
         return Err("invalid report id".into());
     }
-    match std::fs::remove_file(pending_dir(app_dir).join(format!("{id}.json"))) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(e.to_string()),
+    for dir in [pending_dir(app_dir), manual_dir(app_dir)] {
+        match std::fs::remove_file(dir.join(format!("{id}.json"))) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.to_string()),
+        }
     }
+    Ok(())
 }
 
 /// Remove every pending report; returns how many.
@@ -434,6 +491,24 @@ mod tests {
             let b = boot_time_ms().expect("boot time");
             assert!(b > 0 && b < super::super::model::now_ms());
         }
+    }
+
+    #[test]
+    fn a_report_under_review_is_invisible_to_listings_until_promoted_and_dies_at_launch() {
+        let d = tempfile::tempdir().unwrap();
+        let id = write_manual(d.path(), &report("my own words")).unwrap();
+        assert!(list(d.path()).is_empty() && delete_all(d.path()) == 0 && !has_fingerprint(d.path(), &report("my own words").fingerprint));
+        assert!(exists(d.path(), &id) && read(d.path(), &id).is_ok());
+        let r = set_note(d.path(), &id, Some("hello".into())).unwrap();
+        assert_eq!(r.note.as_deref(), Some("hello"));
+        assert!(list(d.path()).is_empty(), "a note edit must not copy it into pending");
+        promote_manual(d.path(), &id);
+        assert_eq!(list(d.path()).len(), 1);
+        let id2 = write_manual(d.path(), &report("another")).unwrap();
+        delete_manual_all(d.path());
+        assert!(!exists(d.path(), &id2) && exists(d.path(), &id));
+        delete(d.path(), &id).unwrap();
+        assert!(!exists(d.path(), &id));
     }
 
     #[test]

@@ -102,6 +102,12 @@ fn read_tail(path: &Path) -> Option<String> {
     Some(if cut { text.split_once('\n').map_or(String::new(), |(_, rest)| rest.to_owned()) } else { text })
 }
 
+/// Is there any log file to put in the zip (so something to redact)?
+#[must_use]
+pub fn has_logs(app_dir: &Path) -> bool {
+    LOG_FILES.iter().any(|n| app_dir.join(n).is_file())
+}
+
 /// The zip's entries for the logs in `app_dir`, plus `system.txt`.
 #[must_use]
 pub fn collect(app_dir: &Path) -> Vec<(String, Vec<u8>)> {
@@ -129,8 +135,10 @@ pub fn collect(app_dir: &Path) -> Vec<(String, Vec<u8>)> {
 /// `astral-logs-<yyyymmddThhmmss>.zip`: two shares never collide.
 #[must_use]
 pub fn unique_zip_name() -> String {
-    let stamp: String = super::model::rfc3339_now().chars().take(19).filter(|c| *c != '-' && *c != ':').collect();
-    format!("astral-logs-{stamp}.zip")
+    // Seconds and milliseconds, so two shares in the same second do not collide.
+    let now = super::model::now_ms();
+    let stamp: String = super::model::rfc3339_from_ms(now).chars().take(19).filter(|c| *c != '-' && *c != ':').collect();
+    format!("astral-logs-{stamp}-{:03}.zip", now.rem_euclid(1000))
 }
 
 /// Write the zip to `path` without following a symlink there: refuse one, write
@@ -173,9 +181,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn zip_names_are_unique_per_second_and_well_formed() {
+    fn zip_names_are_well_formed_and_carry_milliseconds() {
         let n = unique_zip_name();
-        assert!(n.starts_with("astral-logs-") && n.ends_with(".zip") && n.len() == "astral-logs-20261118T184338.zip".len(), "{n}");
+        assert!(n.starts_with("astral-logs-") && n.ends_with(".zip") && n.len() == "astral-logs-20261118T184338-123.zip".len(), "{n}");
     }
 
     #[test]

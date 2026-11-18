@@ -18,6 +18,9 @@ use crate::transport::{self, DevPaths, TransportError};
 /// JSON-RPC "server error" code used for "Astral is not reachable".
 pub const UNAVAILABLE_CODE: i64 = -32000;
 
+/// The largest first-line peek for the client's name; beyond it the line is just forwarded.
+const PEEK_BYTES: usize = 64 * 1024;
+
 const HOW_TO_ENABLE: &str = "Open Astral → Settings → Developer and turn on \"Let AI agents control shared tabs (MCP)\".";
 
 /// Why the bridge could not reach Astral, in words for the agent and the user.
@@ -121,49 +124,72 @@ where
     };
     crate::bridge_log::log("INFO", "connected: Astral accepted the handshake");
     let (mut sock_r, mut sock_w) = tokio::io::split(stream);
+    // Client → Astral. The bytes are forwarded as they arrive, in order, in
+    // chunks of at most the read buffer: a line of any length (a screenshot
+    // result is megabytes) is never held whole. Only the first line that fits in
+    // `PEEK_BYTES` and is an `initialize` request is looked at, for the client's name.
     let up = async {
-        // Forward the client's bytes untouched, line by line. The only thing
-        // read from them is who the client says it is (`initialize` →
-        // `clientInfo`), once, for the log: nothing else of a message is looked at.
-        let mut lines = BufReader::new(&mut stdin);
-        let mut buf: Vec<u8> = Vec::new();
+        let mut reader = BufReader::new(&mut stdin);
+        let mut peek: Vec<u8> = Vec::new();
+        let mut peek_overflow = false;
         let mut named = false;
         loop {
-            buf.clear();
-            match lines.read_until(b'\n', &mut buf).await {
-                Ok(0) => break,
-                Ok(_) => {}
-                Err(e) => {
-                    crate::bridge_log::log("ERROR", &format!("reading the client's stdin failed: {e}"));
-                    break;
+            let chunk = match reader.fill_buf().await {
+                Ok([]) => return Ok(()),
+                Ok(c) => c,
+                Err(e) => return Err(format!("reading the client's stdin failed: {e}")),
+            };
+            let (take, line_done) = match chunk.iter().position(|b| *b == b'\n') {
+                Some(i) => (i + 1, true),
+                None => (chunk.len(), false),
+            };
+            if !named && !peek_overflow {
+                if peek.len() + take > PEEK_BYTES {
+                    peek_overflow = true;
+                    peek.clear();
+                } else {
+                    peek.extend_from_slice(&chunk[..take]);
                 }
             }
-            if !named && buf.len() <= 64 * 1024 {
-                if let Some(who) = client_of_initialize(&buf) {
-                    named = true;
-                    crate::bridge_log::log("INFO", &format!("client: {who}"));
-                }
+            if let Err(e) = sock_w.write_all(&chunk[..take]).await {
+                return Err(format!("writing to Astral failed: {e}"));
             }
-            if let Err(e) = sock_w.write_all(&buf).await {
-                crate::bridge_log::log("ERROR", &format!("writing to Astral failed: {e}"));
-                break;
+            reader.consume(take);
+            if line_done {
+                if !named && !peek_overflow {
+                    if let Some(who) = client_of_initialize(&peek) {
+                        named = true;
+                        crate::bridge_log::log("INFO", &format!("client: {who}"));
+                    }
+                }
+                peek.clear();
+                peek_overflow = false;
             }
         }
-        let _ = sock_w.shutdown().await;
     };
-    let down = async {
-        let _ = tokio::io::copy(&mut sock_r, &mut stdout).await;
-        let _ = stdout.flush().await;
-    };
+    let down = async { tokio::io::copy(&mut sock_r, &mut stdout).await };
     tokio::select! {
-        // The client hung up: that is a normal end.
-        () = up => {
-            crate::bridge_log::log("INFO", "disconnected: the client closed stdin");
-            Ok(())
+        r = up => {
+            let _ = sock_w.shutdown().await;
+            match r {
+                // The client hung up: that is a normal end.
+                Ok(()) => {
+                    crate::bridge_log::log("INFO", "disconnected: the client closed stdin");
+                    Ok(())
+                }
+                Err(why) => {
+                    crate::bridge_log::log("ERROR", &format!("disconnected: {why}"));
+                    Err(BridgeError::Closed)
+                }
+            }
         }
-        // Astral hung up first: say so.
-        () = down => {
-            crate::bridge_log::log("ERROR", "disconnected: Astral closed the socket first (Developer mode off, client disconnected, Astral quit or crashed)");
+        // Astral hung up first (or the copy failed): say which.
+        r = down => {
+            let _ = stdout.flush().await;
+            match r {
+                Ok(bytes) => crate::bridge_log::log("ERROR", &format!("disconnected: Astral closed the socket first after {bytes} bytes (Developer mode off, client disconnected, Astral quit or crashed)")),
+                Err(e) => crate::bridge_log::log("ERROR", &format!("disconnected: copying from Astral to the client failed: {e}")),
+            }
             Err(BridgeError::Closed)
         }
     }

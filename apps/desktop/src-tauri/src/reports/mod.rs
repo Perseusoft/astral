@@ -269,6 +269,7 @@ pub fn init(app: &tauri::AppHandle) {
     let Some(dir) = app_dir() else { return };
     let session = session_id();
     store::prune_old(&dir);
+    store::delete_manual_all(&dir);
     // The OS version is a process spawn: ask now, off this thread, so no report
     // (least of all one from a panic hook) has to.
     std::thread::spawn(model::warm_os_version);
@@ -417,19 +418,33 @@ static SEND_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// point hammering a gateway that is down), keeping it and the rest.
 pub async fn send(ids: Option<Vec<String>>, note: Option<String>) -> SendOutcome {
     let Some(dir) = app_dir() else { return SendOutcome { error: Some("no data directory".into()), ..SendOutcome::default() } };
+    send_in(&dir, ids, note).await
+}
+
+/// [`send`] against an explicit directory (the tests use a temp one).
+pub async fn send_in(dir: &Path, ids: Option<Vec<String>>, note: Option<String>) -> SendOutcome {
+    let dir = dir.to_path_buf();
     let _one_at_a_time = SEND_LOCK.lock().await;
     let version = env!("CARGO_PKG_VERSION");
     if store::is_blocked(&dir, version) {
         return SendOutcome { remaining: store::list(&dir).len(), error: Some("the gateway does not accept reports yet; they are kept and sending resumes after the next update".into()), ..SendOutcome::default() };
     }
-    // The user's stored keys must be registered before a report is finalized, so
-    // a key echoed into a log line is masked whatever its shape.
-    crate::commands::secret::ensure_byok_literals().await;
+    // What to send: the named ids that still exist (a report already sent or
+    // dismissed is not an error), or everything pending (the `None` sweep never
+    // sees a report the user is still reviewing: those live in `manual/`).
     let ids: Vec<String> = match ids {
-        Some(ids) => ids,
+        Some(ids) => ids.into_iter().filter(|id| store::exists(&dir, id)).collect(),
         None => store::list(&dir).into_iter().map(|p| p.id).collect(),
     };
     let mut out = SendOutcome::default();
+    // Nothing to send, nothing to redact: do not touch the keychain (#40). The
+    // user's stored keys are read only when a report is actually about to be
+    // finalized, so a key echoed into a log line is masked whatever its shape.
+    if ids.is_empty() {
+        out.remaining = store::list(&dir).len();
+        return out;
+    }
+    crate::commands::secret::ensure_byok_literals().await;
     for id in ids {
         let report = match note.clone().filter(|n| !n.trim().is_empty()) {
             Some(n) => store::set_note(&dir, &id, Some(n)),
@@ -464,12 +479,14 @@ pub async fn send(ids: Option<Vec<String>>, note: Option<String>) -> SendOutcome
             }
             Disposition::NotDeployed => {
                 tracing::warn!("error reports: the gateway has no /v1/reports (404); not trying again until the next app version");
+                store::promote_manual(&dir, &id);
                 let _ = store::block_until_next_version(&dir, version);
                 out.failed += 1;
                 out.error = Some("the gateway does not accept reports yet; they are kept and sending resumes after the next update".into());
                 break;
             }
             Disposition::Retry => {
+                store::promote_manual(&dir, &id);
                 out.failed += 1;
                 if out.error.is_none() {
                     out.error = Some(format!("the gateway answered {}", status.unwrap_or(0)));
@@ -482,8 +499,9 @@ pub async fn send(ids: Option<Vec<String>>, note: Option<String>) -> SendOutcome
     out
 }
 
-/// A report the user asked for, stored but **not sent**: the caller shows the
-/// exact JSON and sends (or dismisses) on the user's word.
+/// A report the user asked for, stored under review (`reports/manual/`) and
+/// **not sent**: the caller shows the exact JSON and sends (naming its id) or
+/// dismisses it on the user's word. Leftovers are deleted at launch.
 ///
 /// # Errors
 ///
@@ -493,10 +511,12 @@ pub async fn prepare_manual(note: String) -> Result<(String, String), String> {
     if note.trim().is_empty() {
         return Err("write a few words about what went wrong".into());
     }
+    // There is always a note and a ring to redact here, and the user asked.
     crate::commands::secret::ensure_byok_literals().await;
     let info = lock(&LOOPS).as_ref().and_then(loops::LoopDetector::latest_info);
     let report = Report::new(Kind::Manual, "manual report from the user", ring::snapshot(), info, Some(note)).finalize();
-    let id = store::write_pending(&dir, &report)?;
+    // Under review, not pending: the auto sweep and the notice never see it.
+    let id = store::write_manual(&dir, &report)?;
     let json = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
     Ok((id, json))
 }
@@ -508,8 +528,10 @@ pub async fn prepare_manual(note: String) -> Result<(String, String), String> {
 /// An unknown id.
 pub async fn view(id: &str) -> Result<String, String> {
     let dir = app_dir().ok_or("no data directory")?;
+    let report = store::read(&dir, id)?;
+    // Only now is there something to redact.
     crate::commands::secret::ensure_byok_literals().await;
-    let r = store::read(&dir, id)?.finalize();
+    let r = report.finalize();
     serde_json::to_string_pretty(&r).map_err(|e| e.to_string())
 }
 
@@ -557,6 +579,20 @@ mod tests {
         // A different dead session is still reported.
         store::mark_running(d.path(), "beef-0000", 99_999_998).unwrap();
         assert_eq!(abnormal_exit_reports(d.path(), "own", None, |_| false, "").len(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_empty_send_does_not_touch_the_keychain_and_never_sweeps_a_report_under_review() {
+        let d = tempfile::tempdir().unwrap();
+        let review = store::write_manual(d.path(), &rep(Kind::Manual, "typed by the user").finalize()).unwrap();
+        // The auto sweep with nothing pending, and a named id that no longer exists: no work, no error.
+        let out = send_in(d.path(), None, None).await;
+        assert_eq!((out.sent, out.failed, out.remaining, out.error), (0, 0, 0, None));
+        let out = send_in(d.path(), Some(vec!["0000-dead".into()]), None).await;
+        assert_eq!((out.sent, out.failed, out.error), (0, 0, None));
+        assert!(!crate::commands::secret::byok_literals_started(), "no report to redact: the BYOK keys must not be read (#40)");
+        assert!(store::exists(d.path(), &review), "the report under review is untouched by the sweep");
+        assert!(store::list(d.path()).is_empty());
     }
 
     #[test]
