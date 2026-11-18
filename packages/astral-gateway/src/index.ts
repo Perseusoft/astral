@@ -11,7 +11,7 @@ import { sigBootLine } from "./security-posture.js";
 import { markRoutes } from "./routes/mark.js";
 import { prismRoutes } from "./routes/prism.js";
 import { healthRoutes } from "./routes/health.js";
-import { reportsRoutes } from "./routes/reports.js";
+import { reportsBootLine, reportsRoutes } from "./routes/reports.js";
 import { startReportsMaintenance } from "./reports/store.js";
 import { getMeteringStore } from "./metering/meter.js";
 import { publicErrorBody } from "./errors.js";
@@ -144,6 +144,7 @@ console.log(
 console.log(sigBootLine());
 console.log(referenceBootLine());
 logPostureWarnings();
+console.log(reportsBootLine());
 startReportsMaintenance();
 
 console.log(`

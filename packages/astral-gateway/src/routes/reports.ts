@@ -16,11 +16,12 @@
 
 import { createHash, timingSafeEqual } from "node:crypto";
 import { Elysia } from "elysia";
-import { clientIp, headerBag } from "../metering/identity.js";
+import { installRequiredBody } from "../install/credential.js";
+import { installSettings } from "../install/settings.js";
 import { gatewayGate } from "../middleware/gateway-gate.js";
 import { installIdOf, quotaGuard } from "../middleware/quota.js";
-import { MAX_REPORT_BYTES, KINDS, parseReport } from "../reports/schema.js";
-import { getReportStore } from "../reports/store.js";
+import { MAX_REPORT_BYTES, KINDS, parseReport, redactReport } from "../reports/schema.js";
+import { tryReportStore } from "../reports/store.js";
 import {
   ADMIN_ONLY, BAD_SIGNATURE, INTERNAL_ERROR, PAID_UNAUTHORIZED, RATE_LIMITED, SIGNED, TAG,
 } from "../openapi/document.js";
@@ -41,7 +42,7 @@ function sameSecret(a: string, b: string): boolean {
 
 type AdminVerdict = "disabled" | "denied" | "ok";
 function adminVerdict(request: Request): AdminVerdict {
-  const expected = process.env.GATEWAY_REPORTS_ADMIN_TOKEN ?? "";
+  const expected = (process.env.GATEWAY_REPORTS_ADMIN_TOKEN ?? "").trim();
   if (expected.length < 32) return "disabled";
   const m = /^Bearer\s+(.+)$/i.exec(request.headers.get("authorization") ?? "");
   return m && sameSecret(m[1]!.trim(), expected) ? "ok" : "denied";
@@ -49,6 +50,15 @@ function adminVerdict(request: Request): AdminVerdict {
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** Boot-time check of the operator token, like GATEWAY_ADMIN_TOKEN: set but short is fatal. */
+export function reportsBootLine(env: Record<string, string | undefined> = process.env): string {
+  const token = (env.GATEWAY_REPORTS_ADMIN_TOKEN ?? "").trim();
+  if (token && token.length < 32) {
+    throw new Error("GATEWAY_REPORTS_ADMIN_TOKEN, when set, must be at least 32 characters");
+  }
+  return token ? "[reports] read routes enabled" : "[reports] read routes disabled (no GATEWAY_REPORTS_ADMIN_TOKEN)";
+}
 
 export const reportsRoutes = new Elysia({ prefix: "/v1" })
   // 413 over the cap before the body is read or parsed. A chunked body without a
@@ -64,17 +74,39 @@ export const reportsRoutes = new Elysia({ prefix: "/v1" })
   .post(
     "/reports",
     ({ body, request, set }) => {
+      // Install credential required, whatever GATEWAY_INSTALL_MODE says: the
+      // verified install id is what bounds disk and rate. Mode `off` verifies
+      // nothing, so there the route does not exist.
+      if (installSettings().mode === "off") {
+        set.status = 404;
+        return { error: "NOT_FOUND" };
+      }
+      const installId = installIdOf(request);
+      if (!installId) {
+        set.status = 401;
+        return installRequiredBody();
+      }
+      const store = tryReportStore();
+      if (!store) {
+        set.status = 503;
+        return { error: "reports_unavailable" };
+      }
+      // Disk caps first, from memory, before the body is parsed.
+      const admission = store.admit(installId);
+      if (admission === "full") {
+        set.status = 503;
+        return { error: "reports_full" };
+      }
+      if (admission === "install_cap") {
+        set.status = 429;
+        return { error: "Too Many Requests", message: "Daily report volume for this install reached." };
+      }
       const raw = typeof body === "string" ? body : JSON.stringify(body ?? null);
       if (Buffer.byteLength(raw, "utf8") > MAX_REPORT_BYTES) {
         set.status = 413;
         return { error: "payload too large" };
       }
-      const headers = headerBag(request);
-      const installId = installIdOf(request) ?? null;
-      // No verified install (modes optional/off): bound by address instead.
-      const ownerKey = installId ?? `ip:${clientIp(headers, new URL(request.url).hostname)}`;
-      const store = getReportStore();
-      if (!store.allow(ownerKey)) {
+      if (!store.allow(installId)) {
         set.status = 429;
         return { error: "Too Many Requests", message: "At most 20 reports per hour per install." };
       }
@@ -83,7 +115,7 @@ export const reportsRoutes = new Elysia({ prefix: "/v1" })
         set.status = 400;
         return { error: parsed.error };
       }
-      const out = store.submit(installId, ownerKey, parsed.report);
+      const out = store.submit(installId, redactReport(parsed.report));
       set.status = 202;
       return out;
     },
@@ -108,6 +140,7 @@ export const reportsRoutes = new Elysia({ prefix: "/v1" })
           401: PAID_UNAUTHORIZED,
           413: { description: "Body over 262144 bytes." },
           429: RATE_LIMITED,
+          503: { description: "`reports_full` (disk caps) or `reports_unavailable`." },
           500: INTERNAL_ERROR,
         },
       },
@@ -137,7 +170,9 @@ export const reportsRoutes = new Elysia({ prefix: "/v1" })
           return { error: "limit must be an integer 1..500" };
         }
       }
-      const reports = getReportStore()
+      const store = tryReportStore();
+      if (!store) { set.status = 503; return { error: "reports_unavailable" }; }
+      const reports = store
         .list({ since: q.since, kind: q.kind, limit })
         // Listing is a summary; GET /v1/reports/:id has the events and MCP calls.
         .map(({ events, mcp, ...rest }) => ({ ...rest, events: events.length, mcp_calls: mcp?.calls.length ?? 0 }));
@@ -163,7 +198,9 @@ export const reportsRoutes = new Elysia({ prefix: "/v1" })
       const v = adminVerdict(request);
       if (v === "disabled") { set.status = 404; return { error: "NOT_FOUND" }; }
       if (v === "denied") { set.status = 401; return { error: "unauthorized" }; }
-      const found = ID_RE.test(params.id) ? getReportStore().get(params.id) : null;
+      const store = tryReportStore();
+      if (!store) { set.status = 503; return { error: "reports_unavailable" }; }
+      const found = ID_RE.test(params.id) ? store.get(params.id) : null;
       if (!found) { set.status = 404; return { error: "NOT_FOUND" }; }
       return found;
     },

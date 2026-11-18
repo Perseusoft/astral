@@ -224,6 +224,12 @@ describe("the open set is stated, not inferred", () => {
     }
   });
 
+  it("/v1/reports needs an install credential and spends no paid request", () => {
+    const request = new Request("http://localhost/v1/reports", { method: "POST", body: "{}" });
+    expect(requiresInstallCredential(request)).toBe(true);
+    expect(isMeteredRequest(request)).toBe(false);
+  });
+
   it("exempts only the install routes from the credential requirement", () => {
     for (const path of [
       "/v1/install/enroll",

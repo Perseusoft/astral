@@ -146,3 +146,34 @@ export function parseReport(raw: string): Parsed {
     report: { ...(v as unknown as Report), mcp: (v.mcp as ReportMcp | null | undefined) ?? null, note: (v.note as string | null | undefined) ?? null },
   };
 }
+
+/**
+ * Server-side backstop for the desktop's own redaction: key-shaped strings are
+ * replaced before anything is stored. The matched value is never logged.
+ */
+const SECRET_PATTERNS: RegExp[] = [
+  /\bsk-[A-Za-z0-9_-]{8,}/g,
+  /\bgsk_[A-Za-z0-9]{8,}/g,
+  /\bxai-[A-Za-z0-9]{8,}/g,
+  /\bAIza[A-Za-z0-9_-]{8,}/g,
+  /\bBearer\s+[A-Za-z0-9._~+\/=-]{8,}/gi,
+  /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g,
+  /\b(key|token|secret|password)=[^\s&"']+/gi,
+  /\b[0-9a-fA-F]{32,}\b/g,
+  /[A-Za-z0-9+_-]{32,}={0,2}/g,
+];
+
+export function redactText(s: string): string {
+  let out = s;
+  for (const re of SECRET_PATTERNS) out = out.replace(re, "[redacted]");
+  return out;
+}
+
+export function redactReport(r: Report): Report {
+  return {
+    ...r,
+    summary: redactText(r.summary),
+    events: r.events.map((e) => ({ ...e, message: redactText(e.message) })),
+    note: r.note === null ? null : redactText(r.note),
+  };
+}
