@@ -591,15 +591,23 @@ ni los `expect.text`. La alternativa más robusta, que no depende del idioma:
 localizar por `data-testid` o ids estables en la app. Las descripciones de las
 aserciones del informe siguen con el texto del script.
 
-**Seguridad.** `names` cambia qué elemento encuentra un localizador (`Cancel` →
-`Delete account`), así que forma parte de la aprobación de `readOnly`: la huella
-de contenido de la prueba (`approvals.rs`) incluye el `names` del archivo cuando
-no está vacío, y editarlo anula la aprobación del panel. Una prueba sin archivo,
-o con `names` vacío, tiene la misma huella de siempre (las aprobaciones
-existentes siguen valiendo). `astral-test` confía en la cabecera y no tiene
-huella a la que atarlo: con `--lang` (o `lang`) y un `names` no vacío **no
-ejecuta** la prueba en un entorno `protected` (error que lo explica); córrela
-sin idioma o en otro entorno. Los controles de secretos (campo de contraseña,
+**Seguridad: `names` no se aplica en entornos protegidos.** `names` cambia qué
+elemento encuentra un localizador (`Cancel` → `Delete account`), algo que la
+aprobación de `readOnly` (huella del script y la cabecera, sin cambios) no
+cubre. Por eso, en **todos** los modos de confianza (MCP, Play, `collection_run`,
+`astral-test`), una réplica con idioma cuyo `names` tenga entradas para ese
+idioma **se rechaza** en un entorno protegido, con un mensaje que lo explica;
+no se ignora la traducción en silencio (se pulsarían los nombres en inglés). La
+protección es la de `ProjectConfig::is_protected`: por nombre de entorno
+`protected` **o por origen** (una URL suelta del mismo origen que un entorno
+protegido también cuenta). Un idioma sin entradas para ese nombre, o un
+`names` vacío, no se rechaza. En esos entornos localiza por `data-testid` o ids
+estables. El archivo se lee y se interpreta **una sola vez** en `prepare`, antes
+de las comprobaciones de protección y confianza; la decisión y el plan de la
+réplica salen de ese mismo valor (un archivo cambiado después no se usa). El
+archivo debe ser un archivo regular, sin enlaces simbólicos (se abre con
+`O_NOFOLLOW`/`O_NONBLOCK` y se comprueba el manejador abierto: una FIFO o un
+enlace dan un error inmediato). Los controles de secretos (campo de contraseña,
 código, PIN; también las palabras polacas `hasł`, `kod`…) miran el nombre
 traducido **y** el que escribió el script.
 
@@ -675,8 +683,9 @@ junto al informe, por idioma:
 - **Cuándo se montan**: después de escribir y sellar `report.json`, **fuera**
   del límite de tiempo del script (un vídeo lento nunca cuesta el informe); el
   informe y las guías se reescriben con los enlaces y los avisos. La codificación
-  tiene un único plazo de unos 180 s para todos los intentos (sin reintento tras
-  un plazo agotado) y un run detenido mata `ffmpeg`.
+  tiene un único plazo de unos 180 s para todos los intentos y **para todas las
+  guías de una misma ejecución del script** (sin reintento tras un plazo
+  agotado) y un run detenido mata `ffmpeg`.
 - **Dónde se busca `ffmpeg`**: sólo en entradas **absolutas** del `PATH` (una
   entrada relativa, `.` o vacía se ignora), y además en `/opt/homebrew/bin` y
   `/usr/local/bin` (la app de escritorio abierta desde Finder tiene un `PATH`
@@ -690,8 +699,9 @@ junto al informe, por idioma:
 - Se enlazan desde `guide.md` y `guide.html` (`Obejrzyj film`, `Napisy`). La
   exportación a **wiki de Azure DevOps** copia los subtítulos como adjuntos y los
   enlaza, y también `guide.mp4` salvo que algún paso tecleara un valor
-  enmascarado (como las capturas de esos pasos, el vídeo muestra el formulario
-  con lo escrito) o que pese más de 100 MiB. La carpeta de la ejecución es
+  enmascarado, en un paso **o fuera de cualquier paso** (el informe lleva
+  `secretTyped` si se tecleó alguno; como las capturas de esos pasos, el vídeo
+  muestra el formulario con lo escrito) o que pese más de 100 MiB. La carpeta de la ejecución es
   evidencia local, como `report.html`, y conserva todos los enlaces. `html` y `docx` son archivos únicos y autocontenidos
   (el HTML no admite cargar medios desde fuera): sólo llevan una **mención**
   con los nombres de los archivos, que quedan en la carpeta de la ejecución.

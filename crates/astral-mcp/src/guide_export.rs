@@ -1763,6 +1763,12 @@ mod tests {
         assert!(page.contains("Napisy (WebVTT)") && f.iter().any(|x| x.ends_with("subtitles.vtt")), "{f:?}");
         // The local run folder keeps its own link.
         assert!(crate::guide::markdown(&r).contains("(guide.mp4)"));
+        // A credential filled outside any step: the run says so, the video stays out.
+        let (mut r, d) = mk("20261104-153014-out", false);
+        r.secret_typed = true;
+        let out = t.path().join("wiki3");
+        export_azure_devops_wiki(&[RunInput { id: &r.id, dir: &d, report: &r }], None, &out, false).unwrap();
+        assert!(!files(&out).iter().any(|x| x.ends_with("guide.mp4")) && files(&out).iter().any(|x| x.ends_with("subtitles.vtt")));
         // No secret, but a video over the cap (a sparse file): left out, never read.
         let (r, d) = mk("20261104-153013-big", false);
         std::fs::OpenOptions::new().write(true).open(d.join("guide.mp4")).unwrap().set_len(MAX_VIDEO_BYTES + 1).unwrap();

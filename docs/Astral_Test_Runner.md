@@ -121,9 +121,9 @@ astral-test doctor [RUTA=.] [--engine lite|cdp] [--cdp-url …] [--probe] [--jso
   eventos `test_start`, `test_end`, `step_start` y `step_end` llevan `lang`, y
   JUnit añade `[<idioma>]` al nombre sólo con más de un idioma. `--lang`
   también repite las pruebas que no son de guía; con varios idiomas, un id de
-  prueba `en`/`es`/`pl` se rechaza. Con `names` en el archivo y un entorno
-  `protected`, la prueba no se ejecuta con idioma (la cabecera no tiene huella a
-  la que atarlo). Formato del archivo y flujo completo en
+  prueba `en`/`es`/`pl` se rechaza. Con `names` en el archivo, una prueba no se ejecuta con idioma en un
+  entorno protegido (por nombre o por origen) en ningún modo de confianza: usa
+  ids estables (`data-testid`) allí. Formato del archivo y flujo completo en
   [Astral_Tests.md](Astral_Tests.md#guías-en-varios-idiomas-96).
 - `--guide-export azure-devops-wiki` con `--guide-export-dir DIR` (obligatorio):
   al terminar todas las pruebas, exporta cada una que produjo una guía

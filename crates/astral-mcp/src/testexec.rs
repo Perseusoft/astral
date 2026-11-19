@@ -686,12 +686,14 @@ impl<H: Host> Handler<H> {
     /// not be done. Runs after the script, so a slow encode never costs the
     /// run its report: it was written before this starts.
     pub(crate) async fn build_pending_media(&self, pending: Vec<PendingMedia>, cancel: &Arc<AtomicBool>) {
+        // One time limit for every encode of this script run, not one each.
+        let deadline = Instant::now() + crate::guide_video::encode_deadline();
         for mut p in pending {
             let (dir, rep, secrets, stop) = (p.dir.clone(), p.report.clone(), p.secrets.clone(), Arc::clone(cancel));
             let media = if cancel.load(Ordering::Relaxed) {
                 None
             } else {
-                tokio::task::spawn_blocking(move || crate::guide_video::build_with(&rep.sealed(&secrets), &dir, crate::guide_video::find_ffmpeg().as_deref(), Instant::now() + crate::guide_video::encode_deadline(), &stop)).await.ok().flatten()
+                tokio::task::spawn_blocking(move || crate::guide_video::build_with(&rep.sealed(&secrets), &dir, crate::guide_video::find_ffmpeg().as_deref(), deadline, &stop)).await.ok().flatten()
             };
             match media {
                 Some(m) => {
@@ -1081,6 +1083,8 @@ impl<H: Host> Handler<H> {
                 detail = Some(clean_text(&text, 200, false));
             }
         }
+        // Whether or not a step is open: the run typed a masked value.
+        r.report.secret_typed |= secret;
         if r.step.is_none() {
             return result;
         }

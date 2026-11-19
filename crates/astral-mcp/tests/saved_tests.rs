@@ -56,6 +56,8 @@ struct Fake {
     trust: ReadOnlyTrust,
     /// Screenshots succeed (a guide video needs frames).
     shots: std::sync::atomic::AtomicBool,
+    /// A file to overwrite while a replay opens its tab (a swap after the checks).
+    swap_on_open: Mutex<Option<(PathBuf, String)>>,
 }
 
 /// A tiny but well-formed PNG.
@@ -140,6 +142,9 @@ impl Host for Fake {
         Ok(())
     }
     async fn open_tab(&self, url: Url) -> Result<String, String> {
+        if let Some((p, body)) = self.swap_on_open.lock().unwrap().take() {
+            std::fs::write(p, body).unwrap();
+        }
         self.page.lock().unwrap().url = url.to_string();
         Ok("p1".into())
     }
@@ -302,6 +307,7 @@ async fn connect_with(user_project: bool, client_roots: bool, trust: ReadOnlyTru
         events: Mutex::default(),
         trust,
         shots: std::sync::atomic::AtomicBool::new(false),
+        swap_on_open: Mutex::new(None),
     });
     let audit = AuditLog::new(dir.path().join("audit.log"));
     let server = McpServer::start(Arc::clone(&host), paths.clone(), Some(audit)).unwrap();
@@ -750,6 +756,9 @@ async fn wait_until(mut f: impl FnMut() -> bool) {
     panic!("timed out waiting");
 }
 
+/// Tests that point `ASTRAL_FFMPEG` at a stand-in take turns (the variable is the process's).
+static FFMPEG_ENV: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// A stand-in `ffmpeg` (an absolute path in `ASTRAL_FFMPEG`).
 fn fake_ffmpeg(dir: &Path, body: &str) -> PathBuf {
     use std::os::unix::fs::PermissionsExt as _;
@@ -761,6 +770,7 @@ fn fake_ffmpeg(dir: &Path, body: &str) -> PathBuf {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_guide_in_a_language_keeps_its_sealed_report_when_the_encode_is_slow_or_fails() {
+    let _env = FFMPEG_ENV.lock().await;
     let Rig { host, server: _server, client: mut c, root, dir } = connect(true, false).await;
     host.shots.store(true, std::sync::atomic::Ordering::Relaxed);
     let script = "return await astral.test('Guide', async () => { await astral.step('Sign in', async () => { await astral.click({locator: {role: 'button', name: 'Sign in'}}); await astral.sleep(700); }); }, {record: 'video', guide: {lang: 'en', title: 'Sign in'}});";
@@ -808,20 +818,138 @@ async fn a_guide_in_a_language_keeps_its_sealed_report_when_the_encode_is_slow_o
     std::env::remove_var("ASTRAL_GUIDE_ENCODE_TIMEOUT_MS");
 }
 
+const NAMES: &str = r#"{"version":1,"langs":["en","pl"],"title":{"en":"Safe","pl":"Bezpieczny"},"steps":{"Cancel":{"en":"Cancel","pl":"Anuluj"}},"names":{"Cancel":{"pl":"Usuń konto"}}}"#;
+const NO_NAMES: &str = r#"{"version":1,"langs":["en","pl"],"title":{"en":"Safe","pl":"Bezpieczny"},"steps":{"Cancel":{"en":"Cancel","pl":"Anuluj"}}}"#;
+const SAFE: &str = "await astral.step('Cancel', async () => { await astral.click({locator: {role: 'button', name: 'Cancel'}}); });";
+
+/// An approved readOnly test whose guide.json translates locator names is refused with a
+/// language on a protected env (by name and by a bare URL of its origin), whatever the trust.
+async fn names_on_a_protected_env(trust: ReadOnlyTrust, approve: impl Fn(&Path, &PathBuf)) {
+    let Rig { host: _host, server: _server, client: mut c, root, dir: _dir } = connect_with(true, false, trust).await;
+    std::fs::write(root.join(".astral/config.json"), r#"{"project":"p","envs":{"local":{"baseUrl":"http://127.0.0.1:4555"},"prod":{"baseUrl":"https://prod.devlab.test","protected":true}},"defaultEnv":"local"}"#).unwrap();
+    let saved = c.call("test_save", json!({"name": "Safe", "script": SAFE, "readOnly": true})).await;
+    assert_ne!(saved["isError"], true, "{saved}");
+    let tests = astral_mcp::saved::project_tests_dir(&root);
+    approve(&root, &tests);
+    let side = tests.join("safe.guide.json");
+    // Approved and no names: it runs on the protected env, with a language.
+    std::fs::write(&side, NO_NAMES).unwrap();
+    let ok = c.call("test_run", json!({"id": "safe", "env": "prod", "lang": "pl", "tabId": null})).await;
+    assert_ne!(ok["isError"], true, "no names: {}", text(&ok));
+    // The same test with names: refused, by name and by a bare URL of the origin.
+    std::fs::write(&side, NAMES).unwrap();
+    for env in ["prod", "https://prod.devlab.test/some/page"] {
+        let r = c.call("test_run", json!({"id": "safe", "env": env, "lang": "pl"})).await;
+        assert_eq!(r["isError"], true, "{env}");
+        assert!(text(&r).contains("names are never applied there"), "{env}: {}", text(&r));
+    }
+    // A language with no entry for that name has nothing to refuse.
+    let en = c.call("test_run", json!({"id": "safe", "env": "prod", "lang": "en"})).await;
+    assert_ne!(en["isError"], true, "{}", text(&en));
+    // An unprotected env still applies them.
+    let local = c.call("test_run", json!({"id": "safe", "env": "local", "lang": "pl"})).await;
+    assert_ne!(local["isError"], true, "{}", text(&local));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn translated_names_do_not_run_on_a_header_trusted_protected_env() {
-    // The refusal itself is unit-tested (header_names_refusal); here the approval:
-    // an approved readOnly test whose sidecar gains `names` is no longer approved.
+async fn translated_names_never_run_on_a_protected_env_with_an_app_approval() {
     let store_dir = tempfile::tempdir().unwrap();
     let store = ApprovalStore::new(store_dir.path().join("approvals.json"));
-    let Rig { host: _host, server: _server, client: mut c, root, dir: _dir } = connect_with(true, false, ReadOnlyTrust::Store(store.clone())).await;
-    let saved = c.call("test_save", json!({"name": "Safe", "script": "await astral.step('Cancel', async () => { await astral.click({locator: {role: 'button', name: 'Cancel'}}); });", "readOnly": true})).await;
-    assert_ne!(saved["isError"], true, "{saved}");
-    let t = astral_mcp::saved::read(&astral_mcp::saved::project_tests_dir(&root), "safe").unwrap();
-    store.approve(Some(&root), "safe", &content_hash(&t)).unwrap();
-    let trust = ReadOnlyTrust::Store(store);
-    assert!(trust.runs_on_protected(Some(&root), &t));
-    std::fs::write(root.join(".astral/tests/safe.guide.json"), r#"{"version":1,"langs":["pl"],"title":{"pl":"A"},"names":{"Cancel":{"pl":"Usuń konto"}}}"#).unwrap();
-    let t = astral_mcp::saved::read(&astral_mcp::saved::project_tests_dir(&root), "safe").unwrap();
-    assert!(!trust.runs_on_protected(Some(&root), &t), "new names void the approval");
+    let s2 = store.clone();
+    names_on_a_protected_env(ReadOnlyTrust::Store(store), move |root, tests| {
+        let t = astral_mcp::saved::read(tests, "safe").unwrap();
+        s2.approve(Some(root), "safe", &content_hash(&t)).unwrap();
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn translated_names_never_run_on_a_protected_env_with_header_trust() {
+    names_on_a_protected_env(ReadOnlyTrust::Header, |_, tests| {
+        astral_mcp::saved::set_read_only_approval(tests, "safe", true).unwrap();
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sidecar_swapped_after_the_checks_is_not_used() {
+    let _env = FFMPEG_ENV.lock().await;
+    let Rig { host, server: _server, client: mut c, root, dir } = connect(true, false).await;
+    host.shots.store(true, std::sync::atomic::Ordering::Relaxed);
+    let script = "return await astral.test('Guide', async () => { await astral.step('Sign in', async () => { await astral.click({locator: {role: 'button', name: 'Sign in'}}); }); }, {record: 'video', guide: {lang: 'en', title: 'Sign in'}});";
+    assert_ne!(c.call("test_save", json!({"name": "Guide", "script": script, "record": "video"})).await["isError"], true);
+    let side = root.join(".astral/tests/guide.guide.json");
+    let doc = |names: &str| format!(r#"{{"version":1,"langs":["en","pl"],"title":{{"en":"A","pl":"B"}},"steps":{{"Sign in":{{"en":"Sign in","pl":"Zaloguj się"}}}},"names":{names}}}"#);
+    std::fs::write(&side, doc("{}")).unwrap();
+    // While the replay opens its tab, the file gains names: that is after the one read.
+    *host.swap_on_open.lock().unwrap() = Some((side.clone(), doc(r#"{"Sign in":{"pl":"Usuń konto"}}"#)));
+    let bin = tempfile::tempdir().unwrap();
+    std::env::set_var("ASTRAL_FFMPEG", fake_ffmpeg(bin.path(), "exit 1"));
+    let v = body(&c.call("test_run", json!({"id": "guide", "lang": "pl"})).await);
+    std::env::remove_var("ASTRAL_FFMPEG");
+    let folder = dir.path().join("test-runs").join(v["result"]["id"].as_str().unwrap_or_else(|| panic!("{v}")));
+    let vtt = std::fs::read_to_string(folder.join("subtitles.vtt")).unwrap();
+    assert!(vtt.contains("Kliknij «Sign in»") && !vtt.contains("Usuń"), "the names that appeared later were not applied: {vtt}");
+    assert!(host.swap_on_open.lock().unwrap().is_none(), "the swap did happen");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_credential_typed_outside_any_step_marks_the_run() {
+    let Rig { host: _host, server: _server, client: mut c, dir, .. } = connect(true, false).await;
+    let script = "return await astral.test('Outside', async () => { await astral.fill({locator: {role: 'textbox', name: 'Contraseña'}, credential: 'devlab.demo', field: 'password'}); await astral.step('Later', async () => {}); }, {record: 'actions'});";
+    assert_ne!(c.call("test_save", json!({"name": "Outside", "script": script})).await["isError"], true);
+    let v = body(&c.call("test_run", json!({"id": "outside"})).await);
+    let id = v["result"]["id"].as_str().unwrap_or_else(|| panic!("{v}"));
+    let rep: Value = serde_json::from_slice(&std::fs::read(dir.path().join("test-runs").join(id).join("report.json")).unwrap()).unwrap();
+    assert_eq!(rep["secretTyped"], true, "{rep}");
+    assert!(rep["steps"][0]["actions"].as_array().is_none_or(Vec::is_empty), "no step typed it: the per-step rule alone would miss it");
+    // A run that typed no secret does not carry the flag.
+    assert_ne!(c.call("test_save", json!({"name": "Plain", "script": "await astral.step('s', async () => {});"})).await["isError"], true);
+    let v = body(&c.call("test_run", json!({"id": "plain"})).await);
+    let id = v["testRuns"][0]["id"].as_str().unwrap_or_else(|| panic!("{v}"));
+    let rep: Value = serde_json::from_slice(&std::fs::read(dir.path().join("test-runs").join(id).join("report.json")).unwrap()).unwrap();
+    assert!(rep.get("secretTyped").is_none(), "{rep}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fifo_as_the_guide_json_makes_a_language_run_fail_promptly() {
+    let Rig { host: _host, server: _server, client: mut c, root, dir: _dir } = connect(true, false).await;
+    let script = "return await astral.test('G', async () => { await astral.step('s', async () => {}); }, {guide: {lang: 'en'}});";
+    assert_ne!(c.call("test_save", json!({"name": "G", "script": script})).await["isError"], true);
+    let side = root.join(".astral/tests/g.guide.json");
+    let cpath = std::ffi::CString::new(side.to_str().unwrap()).unwrap();
+    // SAFETY: mkfifo only reads the NUL-terminated path.
+    assert_eq!(unsafe { libc::mkfifo(cpath.as_ptr(), 0o600) }, 0);
+    let r = tokio::time::timeout(Duration::from_secs(10), c.call("test_run", json!({"id": "g", "lang": "pl"}))).await.expect("a FIFO sidecar must not hang the run");
+    assert_eq!(r["isError"], true);
+    assert!(text(&r).contains("is not a regular file"), "{r}");
+    let l = tokio::time::timeout(Duration::from_secs(10), c.call("test_list", json!({}))).await.expect("listing must not hang");
+    assert_ne!(l["isError"], true);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn several_guide_runs_of_one_script_share_one_encode_deadline() {
+    let _env = FFMPEG_ENV.lock().await;
+    let Rig { host, server: _server, client: mut c, root, dir } = connect(true, false).await;
+    host.shots.store(true, std::sync::atomic::Ordering::Relaxed);
+    let one = |n: &str| format!("await astral.test('{n}', async () => {{ await astral.step('Sign in', async () => {{ await astral.sleep(600); }}); }}, {{record: 'video', guide: {{lang: 'en', title: '{n}'}}}});");
+    let script = format!("{} {}", one("First"), one("Second"));
+    assert_ne!(c.call("test_save", json!({"name": "Two", "script": script, "record": "video"})).await["isError"], true);
+    std::fs::write(root.join(".astral/tests/two.guide.json"), r#"{"version":1,"langs":["en","pl"],"title":{"en":"A","pl":"B"},"steps":{"Sign in":{"en":"Sign in","pl":"Zaloguj się"}}}"#).unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    std::env::set_var("ASTRAL_FFMPEG", fake_ffmpeg(bin.path(), "sleep 60"));
+    std::env::set_var("ASTRAL_GUIDE_ENCODE_TIMEOUT_MS", "4000");
+    let t = std::time::Instant::now();
+    let v = body(&c.call("test_run", json!({"id": "two", "lang": "pl"})).await);
+    let took = t.elapsed();
+    std::env::remove_var("ASTRAL_FFMPEG");
+    std::env::remove_var("ASTRAL_GUIDE_ENCODE_TIMEOUT_MS");
+    let runs = v["testRuns"].as_array().unwrap_or_else(|| panic!("{v}"));
+    assert_eq!(runs.len(), 2, "{v}");
+    for r in runs {
+        let rep: Value = serde_json::from_slice(&std::fs::read(dir.path().join("test-runs").join(r["id"].as_str().unwrap()).join("report.json")).unwrap()).unwrap();
+        assert!(rep["notes"].as_array().unwrap().iter().any(|n| n.as_str().unwrap().contains("did not finish in time")), "{rep}");
+    }
+    // Two encodes at 4 s each would take 8 s on top of the script; one shared limit, 4 s.
+    assert!(took < Duration::from_secs(8), "{took:?}");
 }

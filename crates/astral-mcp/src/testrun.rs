@@ -486,6 +486,12 @@ pub struct Report {
     /// could not apply the guide's locale, no `ffmpeg` for the guide video.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
+    /// A masked value (a password, a code) was typed during the run, in a step
+    /// or outside one. A guide video shows the forms with what was typed, so an
+    /// export that leaves out the pictures of such steps leaves the video out
+    /// too when this is set.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub secret_typed: bool,
 }
 
 impl Report {
@@ -523,6 +529,7 @@ impl Report {
             git: None,
             project_root_id: None,
             notes: Vec::new(),
+            secret_typed: false,
         }
     }
 

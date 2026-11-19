@@ -367,26 +367,44 @@ pub fn localize_names(names: &BTreeMap<String, String>, tool: &str, args: &mut V
     }
 }
 
-/// The file as text, never more than [`MAX_FILE_BYTES`] (it may grow after its size was checked).
-fn read_bounded(path: &Path) -> Result<String, String> {
+/// The sidecar as text: `Ok(None)` when it does not exist. It must be a regular
+/// file and not a symlink (on Unix it is opened `O_NOFOLLOW | O_NONBLOCK` and the
+/// opened handle is checked with `fstat`, so a FIFO or a swapped-in link cannot
+/// hang or redirect the read; elsewhere the path is checked first), and it is
+/// never read past [`MAX_FILE_BYTES`] (it may grow after it was looked at).
+fn read_sidecar(path: &Path) -> Result<Option<String>, String> {
     use std::io::Read as _;
-    let mut raw = Vec::new();
-    std::fs::File::open(path).and_then(|f| f.take(MAX_FILE_BYTES + 1).read_to_end(&mut raw)).map_err(|e| e.to_string())?;
-    if raw.len() as u64 > MAX_FILE_BYTES {
-        return Err(format!("larger than {} KiB", MAX_FILE_BYTES / 1024));
+    #[cfg(unix)]
+    let opened = {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path)
+    };
+    #[cfg(not(unix))]
+    let opened = match std::fs::symlink_metadata(path) {
+        Ok(m) if !m.is_file() => return Err("is not a regular file".into()),
+        Ok(_) => std::fs::File::open(path),
+        Err(e) => Err(e),
+    };
+    let f = match opened {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        // O_NOFOLLOW on a symlink: ELOOP (a symlink is not accepted).
+        Err(e) if std::fs::symlink_metadata(path).is_ok_and(|m| !m.is_file()) => return Err(format!("is not a regular file ({e})")),
+        Err(e) => return Err(e.to_string()),
+    };
+    let meta = f.metadata().map_err(|e| e.to_string())?;
+    if !meta.is_file() {
+        return Err("is not a regular file".into());
     }
-    String::from_utf8(raw).map_err(|_| "not UTF-8 text".to_owned())
-}
-
-/// A canonical text of the sidecar's `names` (every language) when it has any:
-/// what a `readOnly` approval must also cover, because `names` changes which
-/// element a locator finds. `None` when there is no sidecar, it does not
-/// parse (a run refuses it) or `names` is empty: such a test hashes as before.
-#[must_use]
-pub fn names_fingerprint(test_file: &Path) -> Option<String> {
-    let raw = read_bounded(&sidecar_path(test_file)?).ok()?;
-    let sc = parse(&raw).ok()?;
-    (!sc.names.is_empty()).then(|| serde_json::to_string(&sc.names).unwrap_or_default())
+    if meta.len() > MAX_FILE_BYTES {
+        return Err(format!("is larger than {} KiB", MAX_FILE_BYTES / 1024));
+    }
+    let mut raw = Vec::new();
+    f.take(MAX_FILE_BYTES + 1).read_to_end(&mut raw).map_err(|e| e.to_string())?;
+    if raw.len() as u64 > MAX_FILE_BYTES {
+        return Err(format!("is larger than {} KiB", MAX_FILE_BYTES / 1024));
+    }
+    String::from_utf8(raw).map(Some).map_err(|_| "is not UTF-8 text".to_owned())
 }
 
 /// Read, validate and check the sidecar of a saved test for `langs`, before
@@ -399,24 +417,14 @@ pub fn names_fingerprint(test_file: &Path) -> Option<String> {
 pub fn load(test_file: &Path, source: &str, langs: &[Lang]) -> Result<Option<Sidecar>, Vec<String>> {
     let Some(path) = sidecar_path(test_file) else { return Ok(None) };
     let shown = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
-    let meta = match std::fs::symlink_metadata(&path) {
-        Ok(m) => m,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return if is_guide_test(source) {
-                Err(vec![format!("{shown} not found: a guide in {} needs the texts of each language in that file next to the test", langs.iter().map(|l| l.code()).collect::<Vec<_>>().join(", "))])
-            } else {
-                Ok(None)
-            };
+    let raw = match read_sidecar(&path) {
+        Ok(Some(raw)) => raw,
+        Ok(None) if is_guide_test(source) => {
+            return Err(vec![format!("{shown} not found: a guide in {} needs the texts of each language in that file next to the test", langs.iter().map(|l| l.code()).collect::<Vec<_>>().join(", "))]);
         }
-        Err(e) => return Err(vec![format!("{shown}: {e}")]),
+        Ok(None) => return Ok(None),
+        Err(e) => return Err(vec![format!("{shown} {e}")]),
     };
-    if !meta.is_file() {
-        return Err(vec![format!("{shown} is not a regular file")]);
-    }
-    if meta.len() > MAX_FILE_BYTES {
-        return Err(vec![format!("{shown} is larger than {} KiB", MAX_FILE_BYTES / 1024)]);
-    }
-    let raw = read_bounded(&path).map_err(|e| vec![format!("{shown}: {e}")])?;
     let sc = parse(&raw).map_err(|e| vec![format!("{shown}: {e}")])?;
     let missing = sc.missing(langs, &script_step_keys(source), script_has_intro(source));
     if missing.is_empty() {
@@ -612,13 +620,42 @@ mod tests {
     }
 
     #[test]
-    fn a_sidecar_that_grows_past_the_cap_is_refused_without_reading_it_all() {
+    fn a_sidecar_must_be_a_small_regular_file() {
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("t.guide.json");
+        assert_eq!(read_sidecar(&p), Ok(None));
         std::fs::write(&p, vec![b' '; (MAX_FILE_BYTES + 10) as usize]).unwrap();
-        assert!(read_bounded(&p).unwrap_err().contains("larger than 256 KiB"));
+        assert!(read_sidecar(&p).unwrap_err().contains("larger than 256 KiB"));
         std::fs::write(&p, "{}").unwrap();
-        assert_eq!(read_bounded(&p).unwrap(), "{}");
+        assert_eq!(read_sidecar(&p).unwrap().as_deref(), Some("{}"));
+        std::fs::write(&p, [0xff, 0xfe]).unwrap();
+        assert!(read_sidecar(&p).unwrap_err().contains("not UTF-8"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_or_a_symlink_as_the_sidecar_is_refused_promptly() {
+        let d = tempfile::tempdir().unwrap();
+        let test = d.path().join("t.astral.js");
+        std::fs::write(&test, "x").unwrap();
+        let side = d.path().join("t.guide.json");
+        let c = std::ffi::CString::new(side.to_str().unwrap()).unwrap();
+        // SAFETY: mkfifo only reads the NUL-terminated path.
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (t2, s2) = (test.clone(), "await astral.test('x', f, {guide: {}});");
+        std::thread::spawn(move || {
+            let _ = tx.send(load(&t2, s2, &[Lang::Pl]));
+        });
+        let got = rx.recv_timeout(std::time::Duration::from_secs(5)).expect("a FIFO must not hang the read");
+        assert!(got.unwrap_err()[0].contains("is not a regular file"), "FIFO");
+        // A symlink, even to a good file.
+        std::fs::remove_file(&side).unwrap();
+        let real = d.path().join("real.json");
+        std::fs::write(&real, r#"{"version":1,"langs":["pl"],"title":{"pl":"A"}}"#).unwrap();
+        std::os::unix::fs::symlink(&real, &side).unwrap();
+        let e = load(&test, "await astral.test('x', f, {guide: {}});", &[Lang::Pl]).unwrap_err();
+        assert!(e[0].contains("is not a regular file"), "{e:?}");
     }
 
     #[test]

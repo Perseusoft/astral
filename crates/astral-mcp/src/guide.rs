@@ -615,8 +615,9 @@ pub fn markdown_with(r: &Report, image: &dyn Fn(&str) -> String, opts: MdOpts) -
     if let Some((video, vtt, srt)) = media_files(r).filter(|_| opts.media) {
         let t = lang.strings();
         // The video shows what the screenshots of a step in which a masked value
-        // was typed would: where those are left out, so is the video.
-        if let Some(v) = video.filter(|_| opts.secret_shots || !r.steps.iter().any(typed_secret)) {
+        // was typed would: where those are left out, so is the video. A value typed
+        // outside any step (`Report::secret_typed`) counts too.
+        if let Some(v) = video.filter(|_| opts.secret_shots || !(r.secret_typed || r.steps.iter().any(typed_secret))) {
             let _ = write!(m, "\n[{}]({})\n", t.watch_video, image(v));
         }
         let _ = write!(m, "\n[{} (WebVTT)]({}) · [{} (SRT)]({})\n", t.subtitles, image(vtt), t.subtitles, image(srt));
@@ -1063,6 +1064,14 @@ mod tests {
         let m = wiki(&r);
         assert!(!m.contains("guide.mp4") && m.contains("subtitles.vtt") && m.contains("subtitles.srt"), "{m}");
         // The run folder's own guide is local evidence and keeps the link.
+        assert!(markdown(&r).contains("(guide.mp4)"));
+        // A value typed outside any step: no step says so, the run does.
+        let mut r = run("pl", Status::Passed);
+        r.guide.as_mut().unwrap().media = Some(crate::testrun::GuideMedia { video: Some("guide.mp4".into()), vtt: "x".into(), srt: "y".into(), warnings: vec![] });
+        assert!(wiki(&r).contains("guide.mp4"));
+        r.secret_typed = true;
+        let m = wiki(&r);
+        assert!(!m.contains("guide.mp4") && m.contains("subtitles.vtt"), "{m}");
         assert!(markdown(&r).contains("(guide.mp4)"));
     }
 
