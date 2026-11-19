@@ -1,6 +1,9 @@
 # shellcheck shell=bash
 # Sourced by the CI scripts: start DevLab on 127.0.0.1:4555 unless something
 # already answers there, and stop it again on exit (only if we started it).
+# DEVLAB_URL picks another address: the port in it is the one DevLab is started
+# on (scripts/prepush.sh uses a free port so it never touches a DevLab that is
+# already running on 4555).
 #
 #   . scripts/ci/devlab.sh
 #   devlab_up "$LOG_FILE"
@@ -21,14 +24,15 @@ devlab_stop() {
 
 devlab_up() {
   local log="$1"
-  local root
+  local root port
+  port="${DEVLAB_URL##*:}"; port="${port%%/*}"
   root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
   if curl -fs -o /dev/null "$DEVLAB_URL/login"; then
     echo "DevLab already answers at $DEVLAB_URL; using it."
     return 0
   fi
   echo "Starting DevLab ($root/tools/devlab/server.mjs), log: $log"
-  node "$root/tools/devlab/server.mjs" >"$log" 2>&1 &
+  node "$root/tools/devlab/server.mjs" --port "$port" >"$log" 2>&1 &
   DEVLAB_PID=$!
   trap devlab_stop EXIT
   local i

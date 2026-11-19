@@ -1,7 +1,8 @@
 name: Windows bundle check
 
 # Builds the Windows installers (MSI and NSIS) on a pull request that touches
-# what goes into them, so a broken WiX fragment or NSIS hook fails here and not
+# what goes into them and carries the label `ci: windows` (Windows minutes cost
+# twice the Linux rate, #95; adding the label starts the run), so a broken WiX fragment or NSIS hook fails here and not
 # in the publish job after a tag. Nothing else builds a Windows bundle before a
 # release: release.yml does, with the signing secrets, and only on a tag
 # (the default-browser WiX fragment once used a define that exists only inside
@@ -26,6 +27,7 @@ name: Windows bundle check
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths:
       - 'apps/desktop/src-tauri/windows/**'
       - 'apps/desktop/src-tauri/tauri.conf.json'
@@ -37,12 +39,20 @@ on:
 permissions:
   contents: read
 
+# An unrelated label (`labeled` with another name) gets its own group: it
+# runs nothing, and must not cancel a build in flight.
 concurrency:
-  group: windows-bundle-check-${{ github.ref }}
-  cancel-in-progress: true
+  group: "windows-bundle-check-${{ github.event.action == 'labeled' && github.event.label.name != 'ci: windows' && github.run_id || github.ref }}"
+  cancel-in-progress: "${{ !(github.event.action == 'labeled' && github.event.label.name != 'ci: windows') }}"
 
 jobs:
   bundle:
+    # On a pull request only with the label (and, when a label was just added,
+    # only if it is that one); a manual dispatch always runs.
+    if: >-
+      github.event_name != 'pull_request' ||
+      (contains(github.event.pull_request.labels.*.name, 'ci: windows') &&
+      (github.event.action != 'labeled' || github.event.label.name == 'ci: windows'))
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

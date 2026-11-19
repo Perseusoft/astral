@@ -6,6 +6,17 @@
 # Env:
 #   EVENT_NAME      pull_request | push | workflow_dispatch | schedule | local
 #   WINDOWS_INPUT   "true" on a workflow_dispatch that asks for the Windows legs
+#   PR_LABELS       pull_request: the PR's labels as a JSON array (toJSON of
+#                   github.event.pull_request.labels.*.name); `ci: macos` and
+#                   `ci: windows` ask for those legs
+#   PR_ACTION       pull_request: the event's action (opened, synchronize, labeled, ...)
+#   PR_LABEL        pull_request, action labeled: the label that was just added
+#
+# On a pull request the Linux legs always follow the paths; macOS and Windows
+# run only when the PR carries `ci: macos` / `ci: windows` (macOS is otherwise
+# covered by the local pre-push hook, scripts/prepush.sh). A `labeled` event
+# does not rerun what the push already ran: `ci: macos` runs the macOS legs
+# only, `ci: windows` the Windows legs only, any other label nothing.
 #
 # Groups (a path can be in several):
 #   rust      crates, src-tauri, Cargo.*, xtask, the toolchain pin
@@ -13,25 +24,17 @@
 #   gateway   packages/astral-gateway, packages/astral-sentinel
 #   landing   apps/landing, packages/astral-ui
 #   e2e       the developer-mode engine, the headless runner, DevLab, CI scripts
-#   win       Windows-only behaviour: a path list (CDP, WebView2, tauri configs) plus
-#             any changed .rs file whose content has cfg(windows), target_os = "windows",
-#             windows_sys or winreg (read from the working tree)
-# A workflow, Cargo.lock, this script or scripts/prepush.sh turns on every group
-# except `win`, which only its own rules (plus the weekly schedule and a manual
-# dispatch) turn on.
+# A workflow, Cargo.lock, this script or scripts/prepush.sh turns on every group.
+# Windows has no path group: it runs on the weekly schedule, on a manual dispatch
+# with `windows: true` and on a PR labelled `ci: windows`.
 # Docs-only changes (docs/**, top-level *.md) and files in no group turn nothing on: only
 # gitleaks runs.
 set -euo pipefail
 
 EVENT="${EVENT_NAME:-local}"
-rust=false ts=false gateway=false landing=false e2e=false win=false
+rust=false ts=false gateway=false landing=false e2e=false
 
 all_groups() { rust=true; ts=true; gateway=true; landing=true; e2e=true; }
-
-# Windows-only code lives in many files, not in a few directories: a changed
-# .rs file whose (post-change) content has any of these markers counts
-# (cfg_attr too: main.rs has windows_subsystem behind one).
-WIN_RE='cfg(_attr)?\(.*windows|target_os *= *"windows"|windows_sys|winreg'
 
 while IFS= read -r f; do
   [ -n "$f" ] || continue
@@ -63,40 +66,56 @@ while IFS= read -r f; do
   case "$f" in
     crates/astral-mcp/*|crates/astral-test/*|crates/identity-broker/*|apps/desktop/src-tauri/src/*|apps/desktop/src-tauri/capabilities/*|apps/desktop/src-tauri/examples/*|apps/desktop/src-tauri/Cargo.toml|apps/desktop/src-tauri/build.rs|tools/devlab/*|scripts/ci/*) e2e=true ;;
   esac
-  case "$f" in
-    crates/astral-mcp/src/*cdp*|crates/astral-mcp/src/headless.rs|crates/astral-test/src/engine/*|apps/desktop/src-tauri/src/devmcp/engine/cdp.rs|apps/desktop/src-tauri/windows/*|apps/desktop/src-tauri/tauri.conf.json|apps/desktop/src-tauri/tauri.sidecar.conf.json|Cargo.lock|scripts/ci/desktop-e2e.sh|scripts/ci/astral-test-e2e.sh) win=true ;;
-    *.rs) [ -f "$f" ] && grep -Eq "$WIN_RE" "$f" && win=true ;;
-  esac
 done
 
-windows_on=false
+windows_on=false macos_on=false
 case "$EVENT" in
   schedule)
     # Weekly: only the Windows legs.
     rust=false ts=false gateway=false landing=false e2e=false windows_on=true ;;
   workflow_dispatch)
     all_groups
+    macos_on=true
     [ "${WINDOWS_INPUT:-}" = "true" ] && windows_on=true ;;
-  pull_request|local)
-    [ "$win" = true ] && windows_on=true ;;
+  pull_request)
+    has_label() { printf '%s\n' "${PR_LABELS:-}" | grep -Fq "\"$1\""; }
+    has_label 'ci: macos' && macos_on=true
+    has_label 'ci: windows' && windows_on=true ;;
+  local)
+    macos_on=true ;; # the hook runs the macOS legs itself, see scripts/prepush.sh
   push)
-    # Linux only on main: Windows never runs here.
+    # Linux only on main: neither macOS nor Windows runs here.
     ;;
 esac
 
-test_rust=false; { [ "$rust" = true ] || [ "$gateway" = true ]; } && test_rust=true
-test_ts=false;   { [ "$ts" = true ] || [ "$gateway" = true ] || [ "$landing" = true ]; } && test_ts=true
-
-# Runner lists for the matrix jobs. macOS only on pull requests, Windows only
-# when windows_on. An empty list means the job is skipped.
+# Runner lists for the matrix jobs. An empty list means the job is skipped.
+# macOS needs the group it would check; Windows runs whenever it is on.
 join() { local out="" x; for x in "$@"; do out="${out:+$out,}\"$x\""; done; printf '[%s]' "$out"; }
 check_os=(); e2e_os=()
-if [ "$rust" = true ] && [ "$EVENT" != push ]; then check_os+=(macos-latest); fi
+if [ "$rust" = true ] && [ "$macos_on" = true ]; then check_os+=(macos-latest); fi
 if [ "$e2e" = true ]; then
   e2e_os+=(ubuntu-latest)
-  [ "$EVENT" != push ] && e2e_os+=(macos-latest)
+  [ "$macos_on" = true ] && e2e_os+=(macos-latest)
 fi
 if [ "$windows_on" = true ]; then check_os+=(windows-latest); e2e_os+=(windows-latest); fi
+
+# Adding a label to a PR: run only what that label asks for, once. The push
+# that came before already ran the Linux legs on this same head.
+if [ "$EVENT" = pull_request ] && [ "${PR_ACTION:-}" = labeled ]; then
+  case "${PR_LABEL:-}" in
+    'ci: macos')   keep=macos-latest ;;
+    'ci: windows') keep=windows-latest ;;
+    *)             keep=none ;;
+  esac
+  kept=(); for x in ${check_os[@]+"${check_os[@]}"}; do [ "$x" = "$keep" ] && kept+=("$x"); done
+  check_os=(${kept[@]+"${kept[@]}"})
+  kept=(); for x in ${e2e_os[@]+"${e2e_os[@]}"}; do [ "$x" = "$keep" ] && kept+=("$x"); done
+  e2e_os=(${kept[@]+"${kept[@]}"})
+  rust=false ts=false gateway=false landing=false e2e=false
+fi
+
+test_rust=false; { [ "$rust" = true ] || [ "$gateway" = true ]; } && test_rust=true
+test_ts=false;   { [ "$ts" = true ] || [ "$gateway" = true ] || [ "$landing" = true ]; } && test_ts=true
 
 echo "rust=$rust"
 echo "ts=$ts"

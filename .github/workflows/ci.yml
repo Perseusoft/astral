@@ -3,15 +3,18 @@ name: CI
 on:
   push:
     branches: [main]
+  # `labeled`: adding `ci: macos` or `ci: windows` starts the run that asks for
+  # those legs (scripts/ci/plan.sh).
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
     inputs:
       windows:
         description: Also run the Windows legs (informational, see #34)
         type: boolean
         default: false
-  # Windows only gets a weekly run (and pull requests that touch Windows code,
+  # Windows only gets a weekly run (and pull requests labelled `ci: windows`,
   # see scripts/ci/plan.sh): it is billed at twice the Linux rate and is
   # informational until it is verified (#34).
   schedule:
@@ -22,18 +25,28 @@ on:
 # Every other event (push to main, schedule, dispatch) gets its own group, the
 # run id, so it is never cancelled and never cancels anything: each push to main
 # scans its own range with gitleaks, and a cancelled run would leave it unscanned.
+# A `labeled` event is in that second kind too, on purpose: it runs only the
+# macOS or Windows legs the label asks for, so if it shared the pull request's
+# group it would cancel the Linux run of the push in flight (and a label like
+# `bug` would replace it with a run that does nothing); and two labels added in
+# a row would cancel each other's legs.
 concurrency:
-  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.event_name == 'pull_request' && github.event.action != 'labeled' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'labeled' }}
 
 permissions:
   contents: read
 
 # What runs where (docs/Astral_Repo_Guide.md, section 12):
-#   pull_request   every job its paths call for, macOS included
+#   pull_request   gitleaks + the Linux jobs its paths call for. macOS runs only
+#                  with the label `ci: macos` (the local pre-push hook,
+#                  scripts/prepush.sh, runs those checks on the pusher's Mac),
+#                  Windows only with `ci: windows`.
+#   PR `labeled`   adding `ci: macos` / `ci: windows` runs just that OS's legs;
+#                  any other label runs nothing (ci-ok still passes)
 #   push to main   gitleaks + the Linux jobs its paths call for; no macOS, no Windows
 #   schedule       the Windows legs only (weekly)
-#   dispatch       everything; the Windows legs with `windows: true`
+#   dispatch       everything, macOS included; the Windows legs with `windows: true`
 # Jobs are skipped with a job-level `if`, never with a workflow-level `paths:`
 # filter, so a skipped job reports "skipped" (a pass for a required check).
 jobs:
@@ -87,6 +100,10 @@ jobs:
           WINDOWS_INPUT: ${{ inputs.windows }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          # A JSON array: label names contain a space and a colon.
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          PR_ACTION: ${{ github.event.action }}
+          PR_LABEL: ${{ github.event.label.name }}
           PUSH_BEFORE: ${{ github.event.before }}
           SHA: ${{ github.sha }}
         run: |
@@ -114,8 +131,9 @@ jobs:
   # Same pinned binary and config as the release workflow's `preflight` job and
   # `cargo xtask preflight`.
   gitleaks:
-    # Not on the weekly Windows run: nothing was added.
-    if: github.event_name != 'schedule'
+    # Not on the weekly Windows run (nothing was added) nor when a label is
+    # added (the push already scanned this head).
+    if: github.event_name != 'schedule' && github.event.action != 'labeled'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -274,9 +292,9 @@ jobs:
   # the whole Windows leg is continue-on-error: it reports, it cannot block
   # main. Make it blocking again once it has been green.
   #
-  # The OS list comes from scripts/ci/plan.sh: macOS when Rust changes in a
-  # pull request, Windows when Windows code changes, weekly, or on request.
-  # Never on a push to main.
+  # The OS list comes from scripts/ci/plan.sh: macOS when Rust changes and the
+  # pull request has the label `ci: macos` (or on a manual dispatch), Windows
+  # with the label `ci: windows`, weekly, or on request. Never on a push to main.
   check-rust-platforms:
     name: check-rust (${{ matrix.os }})
     needs: changes
@@ -304,8 +322,9 @@ jobs:
           # One cache per OS; check-only artifacts, so never shared with the
           # release workflow's caches.
           shared-key: check-${{ matrix.os }}
-          # macOS never runs on main, so it keeps saving on pull requests
-          # (its only warm source); Windows is saved by the weekly run on main.
+          # macOS never runs on main, so it keeps saving on the pull requests
+          # that ask for it (its only warm source); Windows is saved by the
+          # weekly run on main.
           save-if: ${{ github.ref == 'refs/heads/main' || matrix.os == 'macos-latest' }}
 
       - name: Check (workspace, all targets)

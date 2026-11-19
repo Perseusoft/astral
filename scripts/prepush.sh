@@ -10,16 +10,39 @@
 #   scripts/prepush.sh --base A --head B    check the range A..B (testing, CI)
 #   scripts/prepush.sh                      from a terminal: upstream (or origin/main)..HEAD
 #
+# This hook is where the macOS checks run: on pull requests CI skips its macOS
+# legs (10x the Linux minute rate, #95) unless the PR has the label `ci: macos`.
+# So on a Mac it runs what the macOS CI legs run (check-rust-platforms,
+# e2e-runner, desktop-e2e); on Linux it runs the e2e only with a display
+# (DISPLAY or xvfb-run). `git push --no-verify`, or a push from a machine that
+# cannot run them, leaves macOS untested until the label or the release.
+#
 # What it runs, by what changed (the classifier is scripts/ci/plan.sh, the one
 # CI uses to pick its jobs):
 #   always   gitleaks on the pushed commits, if installed
-#   rust     the CI clippy command, then `cargo test -p <changed crates>` (CI runs
-#            --all; a crate that only depends on a changed one is not retested here)
+#   rust     the CI clippy command, `cargo check --workspace --all-targets` (the
+#            macOS leg's check), then `cargo test -p <changed crates>` (CI runs
+#            --all; a crate that only depends on a changed one is not retested
+#            here). On macOS also the macOS leg's tests: astral-mcp, astral-test
+#            and astral-desktop
+#   e2e      after the rust job passes (see below): astral-test against DevLab
+#            (scripts/ci/astral-test-e2e.sh, needs Chrome) and the desktop
+#            collections_e2e (scripts/ci/desktop-e2e.sh), the CI steps, with a
+#            temporary HOME and a short ASTRAL_DEV_DIR so nothing is written to
+#            the real Astral data directory
 #   ts       pnpm type-check, vitest related (root config and the Solid config)
 #   gateway  bun test in packages/astral-gateway
 #   landing  pnpm --filter @astral/landing build
-# Never reads a secret, never runs the desktop e2e (it needs a temporary HOME
-# and a display). Docs-only pushes run gitleaks alone.
+# Never reads a secret (Demo1234! is DevLab's public fixture password, passed
+# as CI passes it). Docs-only pushes run gitleaks alone.
+#
+# The e2e starts only after the rust job succeeded: both compile into the same
+# target/ directory and cargo serialises them on its lock anyway, and an e2e
+# on code that fails clippy, check or its unit tests is wasted minutes. The
+# other jobs (ts, gateway, landing, gitleaks) run alongside, as before.
+#
+# DevLab for the e2e runs on a free port, never on 4555: the owner may already
+# have a DevLab there (the demo), and the e2e must not use or stop it.
 #
 # `cargo fmt` is not run: CI does not check formatting and the tree is not
 # rustfmt-clean, so a fmt gate here would fail pushes CI accepts.
@@ -166,8 +189,18 @@ job_gitleaks() {
 
 job_rust() {
   cargo clippy --all -- -D warnings -A dead_code -A unused_imports -A clippy::enum_variant_names || return 1
+  # The macOS CI leg's first step: test code compiles too (cfg(target_os) gated).
+  cargo check --workspace --all-targets || return 1
   local pkgs
   pkgs="$(rust_packages)"
+  # The macOS leg tests these three; a macOS-only break in a crate that merely
+  # depends on a changed one would otherwise surface only with the label.
+  if [ "$(uname -s)" = Darwin ] && [ "$pkgs" != "--all" ]; then
+    local p
+    for p in astral-mcp astral-test astral-desktop; do
+      case " $pkgs " in *" -p $p "*) ;; *) pkgs="$pkgs -p $p" ;; esac
+    done
+  fi
   if [ "$pkgs" = "--all" ]; then
     cargo test --all
   elif [ -n "$pkgs" ]; then
@@ -212,6 +245,51 @@ job_ts() {
   fi
 }
 
+# A free TCP port on loopback (the OS picks it; DevLab binds it a moment later).
+free_port() {
+  node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})'
+}
+
+# The e2e-runner and desktop-e2e CI jobs, same commands. $TMP/e2e holds the
+# reports; the temporary HOME and ASTRAL_DEV_DIR are made by desktop-e2e.sh.
+job_e2e() {
+  local out="$TMP/e2e" port
+  mkdir -p "$out"
+  port="$(free_port)" || return 1
+  export DEVLAB_URL="http://127.0.0.1:${port}"
+  echo "DevLab on ${DEVLAB_URL} (not 4555)"
+  if e2e_chrome; then
+    cargo build --release --locked -p astral-test || return 1
+    ASTRAL_TEST_DEVLAB_DEMO_PASSWORD='Demo1234!' \
+      bash scripts/ci/astral-test-e2e.sh target/release/astral-test "$out/astral-test" || return 1
+  else
+    echo "no Chrome found: astral-test e2e skipped"
+  fi
+  if [ "$(uname -s)" = Linux ] && [ -z "${DISPLAY:-}" ]; then
+    xvfb-run -a -s "-screen 0 1440x900x24" bash scripts/ci/desktop-e2e.sh collections_e2e "$out/desktop-e2e"
+  else
+    bash scripts/ci/desktop-e2e.sh collections_e2e "$out/desktop-e2e"
+  fi
+}
+
+# The machine's Chrome, as astral-test's cdp engine looks for it.
+e2e_chrome() {
+  [ -d "/Applications/Google Chrome.app" ] && return 0
+  local c
+  for c in google-chrome google-chrome-stable chromium chromium-browser; do need "$c" && return 0; done
+  return 1
+}
+
+# Can this machine run the e2e? macOS yes; Linux with a display or xvfb-run;
+# anything else (Git Bash on Windows) no.
+e2e_possible() {
+  case "$(uname -s)" in
+    Darwin) return 0 ;;
+    Linux) [ -n "${DISPLAY:-}" ] || need xvfb-run ;;
+    *) return 1 ;;
+  esac
+}
+
 job_gateway() { (cd packages/astral-gateway && bun test); }
 job_landing() { pnpm --filter @astral/landing build; }
 
@@ -229,6 +307,21 @@ else
 fi
 if flag rust; then
   if need cargo; then start rust job_rust; else warn "cargo not found: Rust checks skipped"; fi
+fi
+E2E_WANTED=false E2E_STARTED=false
+if flag e2e; then
+  if ! need cargo || ! need node; then
+    warn "cargo or node not found: e2e skipped"
+  elif ! e2e_possible; then
+    warn "no display (DISPLAY or xvfb-run) or not macOS/Linux: the e2e was SKIPPED. CI runs it on Linux; macOS runs it with the label 'ci: macos'."
+  else
+    E2E_WANTED=true
+  fi
+fi
+# Start the e2e now if there is no rust job to wait for; the wait loop starts it
+# after the rust job otherwise.
+if [ "$E2E_WANTED" = true ] && ! printf '%s\n' "${JOBS[@]-}" | grep -qx rust; then
+  start e2e job_e2e; E2E_STARTED=true
 fi
 if flag ts; then
   if need pnpm && have_node_modules; then start ts job_ts; else warn "pnpm or node_modules missing (run pnpm install): TypeScript checks skipped"; fi
@@ -252,6 +345,9 @@ while :; do
       rc="$(cat "$TMP/$j.rc")"
       if [ "$rc" = 0 ]; then
         info "ok     $j ($(cat "$TMP/$j.secs")s)"
+        if [ "$j" = rust ] && [ "$E2E_WANTED" = true ] && [ "$E2E_STARTED" = false ]; then
+          start e2e job_e2e; E2E_STARTED=true; pending=$((pending + 1))
+        fi
       else
         info "FAILED $j ($(cat "$TMP/$j.secs")s, exit $rc)"
         echo "----- $j output (last 60 lines) -----"
@@ -264,6 +360,7 @@ while :; do
     fi
   done
   [ -n "$failed" ] && break
+  [ "$E2E_WANTED" = true ] && [ "$E2E_STARTED" = false ] && pending=$((pending + 1))
   [ "$pending" -eq 0 ] && break
   sleep 0.5
 done
