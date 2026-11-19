@@ -142,6 +142,9 @@ pub struct TestStart {
     /// The viewport of this run, when the test or collection lists viewports.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub viewport: Option<ViewportRef>,
+    /// The guide language of this run (`--lang`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -333,20 +336,32 @@ pub struct TestEnd {
     /// fix; `screenshot` is an absolute path.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub layout: Vec<LayoutCheck>,
+    /// The guide language of this run (`--lang`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
 }
 
 impl TestEnd {
     /// `login [mobile]`, or the id alone.
     #[must_use]
     pub fn label(&self) -> String {
-        label(&self.test_id, self.viewport.as_ref())
+        with_lang(label(&self.test_id, self.viewport.as_ref()), self.lang.as_deref())
     }
 }
 
 impl TestStart {
     #[must_use]
     pub fn label(&self) -> String {
-        label(&self.test_id, self.viewport.as_ref())
+        with_lang(label(&self.test_id, self.viewport.as_ref()), self.lang.as_deref())
+    }
+}
+
+/// `label [lang]` when the run has a language.
+#[must_use]
+pub fn with_lang(label: String, lang: Option<&str>) -> String {
+    match lang {
+        Some(l) => format!("{label} [{l}]"),
+        None => label,
     }
 }
 
@@ -475,6 +490,7 @@ mod tests {
             warnings: vec![],
             viewport: None,
             layout: vec![],
+            lang: None,
         });
         let v = line(&e);
         assert_eq!(v["type"], "test_end");

@@ -386,7 +386,17 @@ impl<H: Host> Handler<H> {
         };
         // A replay's record mode, when the user or agent picked one, wins.
         let record = s.saved.as_ref().and_then(|sv| sv.record).unwrap_or(record);
-        let guide = crate::guide::parse_option(args.get("guide").unwrap_or(&Value::Null))?;
+        let mut guide = crate::guide::parse_option(args.get("guide").unwrap_or(&Value::Null))?;
+        // A run in a language: its texts from the test's guide.json over the script's.
+        if let (Some(g), Some(plan)) = (guide.as_mut(), s.saved.as_ref().and_then(|sv| sv.guide_plan.clone())) {
+            plan.apply(g)?;
+        }
+        // A run in a language without a sidecar still sets the language of the captions.
+        if let (Some(g), Some(sv)) = (guide.as_mut(), s.saved.as_ref()) {
+            if let (Some(l), None) = (sv.lang, &sv.guide_plan) {
+                l.code().clone_into(&mut g.lang);
+            }
+        }
         // A guide needs a screenshot per action; a recording stays if asked for.
         let record = if guide.is_some() && !record.action_shots() { RecordMode::Actions } else { record };
         let tab = s_of(args, "tabId").or_else(|| default_tab.map(str::to_owned));
@@ -441,6 +451,10 @@ impl<H: Host> Handler<H> {
         write_now(&active, false).await;
         self.live(&active, &format!("test «{}» started: run {id} (resource {})", active.report.name, crate::server::test_run_resource_uri(&id)));
         self.record_via("run_script:test", active.tab.clone(), None, Some(&format!("run_script:{run}")));
+        if let Some(note) = s.saved.as_ref().and_then(|sv| sv.locale_note.clone()) {
+            active.noted.push(note.clone());
+            active.report.notes.push(note);
+        }
         s.active = Some(active);
         if let Some(sv) = &s.saved {
             self.emit_progress(sv, 0, "", "running", None, None, Some(&id));
@@ -457,6 +471,11 @@ impl<H: Host> Handler<H> {
             return Err(format!("a test run records at most {} steps", testrun::MAX_STEPS));
         }
         let name = s_of(args, "name").map(|n| clean_text(&n, 120, false)).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| format!("step {}", r.report.steps.len() + 1));
+        // A guide in a language has a text for every step: one the guide.json
+        // does not know is an error, never another language.
+        if let (Some(plan), true) = (s.saved.as_ref().and_then(|sv| sv.guide_plan.as_ref()), r.report.guide.is_some()) {
+            plan.check_step(&name)?;
+        }
         if let Some(sv) = s.saved.clone() {
             // Step mode (and a pause) stops here, before the step starts.
             let (next, report_id) = (r.report.steps.len() + 1, r.report.id.clone());
@@ -600,6 +619,9 @@ impl<H: Host> Handler<H> {
             }
         }
         r.report.finish(now_ms());
+        if s.saved.as_ref().is_some_and(|sv| sv.lang.is_some()) {
+            self.add_guide_media(&mut r).await;
+        }
         let keep = self.shared.host.settings().test_runs_keep();
         let (dir, root, id, secrets, report) = (r.dir.clone(), r.root.clone(), r.report.id.clone(), r.secrets.clone(), r.report.clone());
         let sealed = tokio::task::spawn_blocking(move || {
@@ -645,6 +667,26 @@ impl<H: Host> Handler<H> {
         }
         s.finished.push(brief.clone());
         brief
+    }
+
+    /// A guide run in a language that recorded a video: subtitles (and a video
+    /// when ffmpeg is there), built from the sealed report, and a note for
+    /// whatever could not be done.
+    async fn add_guide_media(&self, r: &mut ActiveRun) {
+        if r.report.guide.is_none() || r.report.record != RecordMode::Video {
+            return;
+        }
+        let (dir, rep, secrets) = (r.dir.clone(), r.report.clone(), r.secrets.clone());
+        let media = tokio::task::spawn_blocking(move || crate::guide_video::build(&rep.sealed(&secrets), &dir, crate::guide_video::find_ffmpeg().as_deref())).await.ok().flatten();
+        match media {
+            Some(m) => {
+                r.report.notes.extend(m.warnings.iter().cloned());
+                if let Some(g) = r.report.guide.as_mut() {
+                    g.media = Some(m);
+                }
+            }
+            None => r.report.notes.push("no subtitles or guide video: the run has no recorded frames (record: 'video' needs an engine that renders pages)".into()),
+        }
     }
 
     /// Page performance of the run's tab: the document the run started on

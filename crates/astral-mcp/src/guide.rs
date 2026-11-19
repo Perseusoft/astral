@@ -190,15 +190,12 @@ pub fn fill(tpl: &str, vars: &[(&str, &str)]) -> String {
     while let Some(i) = rest.find('{') {
         out.push_str(&rest[..i]);
         rest = &rest[i..];
-        match vars.iter().find(|(k, _)| rest[1..].starts_with(*k) && rest[1 + k.len()..].starts_with('}')) {
-            Some((k, v)) => {
-                out.push_str(v);
-                rest = &rest[k.len() + 2..];
-            }
-            None => {
-                out.push('{');
-                rest = &rest[1..];
-            }
+        if let Some((k, v)) = vars.iter().find(|(k, _)| rest[1..].starts_with(*k) && rest[1 + k.len()..].starts_with('}')) {
+            out.push_str(v);
+            rest = &rest[k.len() + 2..];
+        } else {
+            out.push('{');
+            rest = &rest[1..];
         }
     }
     out.push_str(rest);
@@ -424,6 +421,23 @@ fn items(st: &Step) -> Vec<Item<'_>> {
         .collect()
 }
 
+/// The captioned actions of a step as the guide words them: when each began
+/// (epoch ms), how long it took and its instruction.
+pub(crate) fn captioned(st: &Step) -> Vec<(i64, u64, String)> {
+    st.actions
+        .iter()
+        .filter_map(|a| {
+            let cap = a.guide_caption.as_deref().or(a.caption.as_deref()).map(str::trim).filter(|c| !c.is_empty())?;
+            Some((a.ts, a.ms, sentence_case(&line(cap))))
+        })
+        .collect()
+}
+
+/// A step's heading text in the guide's language (without its number).
+pub(crate) fn heading(r: &Report, st: &Step) -> String {
+    step_title(st, lang_of(r), titles_of(r))
+}
+
 /// `step N failed` text, or `None` when the run completed.
 fn warning(r: &Report, lang: Lang) -> Option<String> {
     if r.status != Status::Failed {
@@ -478,6 +492,7 @@ pub fn markdown(r: &Report) -> String {
 
 /// What [`markdown_with`] leaves in.
 #[derive(Debug, Clone, Copy)]
+#[allow(clippy::struct_excessive_bools)] // independent switches, as the callers read them
 pub struct MdOpts {
     /// The link to the recording.
     pub recording: bool,
@@ -728,6 +743,7 @@ ol{padding-left:1.4em}li{margin:1em 0}img{display:block;max-width:100%;margin:.7
 
 /// The guide as a self-contained HTML page: inline CSS, images by relative file name.
 #[must_use]
+#[allow(clippy::too_many_lines)] // one section per part of the page
 pub fn html(r: &Report) -> String {
     let lang = lang_of(r);
     let titles = titles_of(r);

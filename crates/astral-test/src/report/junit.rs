@@ -62,7 +62,7 @@ impl Junit {
         for t in &self.tests {
             let file = self.files.iter().find(|(id, _)| id == &t.test_id).map(|(_, f)| format!(" file=\"{}\"", esc(f))).unwrap_or_default();
             // One testcase per test × viewport: the viewport is a name suffix.
-            let vp = t.viewport.as_ref().map(|v| format!(" [{}]", v.viewport.name)).unwrap_or_default();
+            let vp = t.viewport.as_ref().map(|v| format!(" [{}]", v.viewport.name)).unwrap_or_default() + &t.lang.as_deref().map(|l| format!(" [{l}]")).unwrap_or_default();
             let _ = write!(x, "    <testcase classname=\"{}\" name=\"{}\" time=\"{}\"{file}", esc(&self.suite), esc(&format!("{}: {}{vp}", t.test_id, t.name)), secs(t.duration_ms));
             let mut body = String::new();
             match t.status {

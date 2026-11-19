@@ -52,7 +52,31 @@ impl Options {
 pub struct RunDir {
     pub test_id: String,
     pub viewport: Option<String>,
+    /// The `--lang` language of the run.
+    pub lang: Option<String>,
     pub dir: PathBuf,
+}
+
+impl Options {
+    /// The same export into `<dir>/<lang>/` (one folder per language when a
+    /// run has several).
+    #[must_use]
+    pub fn in_lang_folder(&self, lang: &str) -> Self {
+        Self { dir: self.dir.join(lang), ..self.clone() }
+    }
+}
+
+/// The runs split by language, in the order each language first ran.
+#[must_use]
+pub fn by_language(runs: Vec<RunDir>) -> Vec<(Option<String>, Vec<RunDir>)> {
+    let mut out: Vec<(Option<String>, Vec<RunDir>)> = Vec::new();
+    for r in runs {
+        match out.iter_mut().find(|(l, _)| *l == r.lang) {
+            Some((_, v)) => v.push(r),
+            None => out.push((r.lang.clone(), vec![r])),
+        }
+    }
+    out
 }
 
 /// The folders to export, in run order: the first viewport run of each test
@@ -198,7 +222,7 @@ mod tests {
             html: "guide.html".into(),
             lang: "en".into(),
             title: Some(t.into()),
-            intro: None,
+            ..GuideInfo::default()
         });
         std::fs::write(d.join("report.json"), serde_json::to_vec(&r).unwrap()).unwrap();
         d
@@ -253,6 +277,7 @@ mod tests {
         let r = |t: &str, v: Option<&str>| RunDir {
             test_id: t.into(),
             viewport: v.map(str::to_owned),
+            lang: None,
             dir: PathBuf::from(format!("/out/{t}@{}", v.unwrap_or("-"))),
         };
         let (dirs, notes) = first_viewport(vec![
@@ -272,6 +297,20 @@ mod tests {
                 && notes[1].contains("a@tablet"),
             "{notes:?}"
         );
+    }
+
+    #[test]
+    fn runs_are_split_by_language_in_first_seen_order_and_a_language_has_its_own_folder() {
+        let r = |t: &str, l: Option<&str>| RunDir { test_id: t.into(), viewport: None, lang: l.map(str::to_owned), dir: PathBuf::from(format!("/out/{}/{t}", l.unwrap_or("-"))) };
+        let g = by_language(vec![r("a", Some("en")), r("a", Some("pl")), r("b", Some("en")), r("b", Some("pl"))]);
+        assert_eq!(g.iter().map(|(l, v)| (l.as_deref(), v.len())).collect::<Vec<_>>(), [(Some("en"), 2), (Some("pl"), 2)]);
+        // The same test in two languages is two exports, not a "repeated viewport".
+        let (dirs, notes) = first_viewport(g.into_iter().next().unwrap().1);
+        assert_eq!((dirs.len(), notes.len()), (2, 0));
+        let o = opts(PathBuf::from("/wiki"), false).in_lang_folder("pl");
+        assert_eq!(o.dir, PathBuf::from("/wiki/pl"));
+        assert!(o.wiki_path.as_deref() == Some("Guides") && !o.overwrite);
+        assert_eq!(by_language(vec![r("a", None)]).len(), 1);
     }
 
     #[test]

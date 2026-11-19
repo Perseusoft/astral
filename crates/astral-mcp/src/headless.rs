@@ -72,6 +72,9 @@ pub struct HeadlessRequest {
     /// Check the layout after the test (`layoutCheck` of the test, its
     /// `tests.<id>` entry or the collection).
     pub layout_check: bool,
+    /// The guide's language (`--lang`): captions, the texts of the test's
+    /// `<id>.guide.json` and the browser's locale. `None`: as the script says.
+    pub lang: Option<crate::guide::Lang>,
 }
 
 /// Where a headless replay stopped short.
@@ -137,6 +140,7 @@ impl<H: Host> HeadlessRunner<H> {
             tab_id: None,
             viewport: req.viewport.clone(),
             layout_check: Some(req.layout_check),
+            lang: req.lang,
         };
         let prepared = match handler.prepare(&play, Arc::clone(&control), req.timeout).await {
             Ok(p) => p,

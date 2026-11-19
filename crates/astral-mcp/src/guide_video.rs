@@ -1,0 +1,406 @@
+//! Subtitles and a video for a guide run that recorded one: `subtitles.vtt`,
+//! `subtitles.srt` and, when `ffmpeg` is on `PATH`, `guide.mp4`.
+//!
+//! Everything is built from the **sealed** report (secrets already masked) and
+//! written inside the run folder only.
+//!
+//! **What a cue says.** The text on screen while a step runs is the marker's
+//! caption (`click «Sign in»`), which is also the instruction the guide shows,
+//! so a cue is that instruction in the guide's language. A step with no
+//! captioned action (only `astral.expect`, say) has one cue with the step's
+//! title, over the step. Step titles are not repeated on the captioned
+//! actions: they are not on screen.
+//!
+//! **When.** The video's clock starts at its first frame. A cue starts a little
+//! before its action's timestamp (the marker is drawn, and the "before" picture
+//! taken, before the action is stamped) and lasts until the next cue, the end
+//! of the step or [`MAX_CUE_MS`], whichever comes first.
+//!
+//! **The video.** `ffmpeg` encodes the recorded frames at their own timing
+//! (H.264, `yuv420p`, even dimensions) and carries the subtitles as a soft
+//! `mov_text` track: they are never burned into the picture. Without `ffmpeg`
+//! the subtitles are still written and the report says why there is no video.
+
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use crate::guide::{GUIDE_MP4, SUBTITLES_SRT, SUBTITLES_VTT};
+use crate::testrun::{GuideMedia, Report};
+
+/// A cue starts this long before its action's timestamp.
+const LEAD_MS: i64 = 500;
+/// A cue never lasts longer than this.
+pub const MAX_CUE_MS: u64 = 6000;
+/// A cue lasts at least this long.
+const MIN_CUE_MS: u64 = 800;
+/// How long `ffmpeg` may take.
+const FFMPEG_TIMEOUT: Duration = Duration::from_secs(180);
+/// The concat list `ffmpeg` reads (removed afterwards).
+const FRAMES_LIST: &str = "guide-frames.ffconcat";
+
+/// One subtitle: `[start_ms, end_ms)` from the video's first frame.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cue {
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub text: String,
+}
+
+/// The cues of a guide run, or none when it has no recorded frames.
+#[must_use]
+pub fn cues(r: &Report) -> Vec<Cue> {
+    let Some(v) = r.video.as_ref() else { return Vec::new() };
+    let Some(t0) = v.frames.first().map(|f| f.ts) else { return Vec::new() };
+    let total = if v.duration_ms > 0 { v.duration_ms } else { v.frames.last().map_or(0, |f| u64::try_from(f.ts - t0).unwrap_or(0) + 250) };
+    let rel = |ms: i64| u64::try_from(ms.saturating_sub(t0)).unwrap_or(0);
+    // (start, step end, text), in time order.
+    let mut raw: Vec<(u64, u64, String)> = Vec::new();
+    for st in &r.steps {
+        let step_end = rel(st.ended_at.max(st.started_at));
+        let caps = crate::guide::captioned(st);
+        if caps.is_empty() {
+            let title = crate::guide::heading(r, st);
+            raw.push((rel(st.started_at), step_end, title));
+            continue;
+        }
+        for (ts, ms, text) in caps {
+            // Show the result of the action for a moment after it.
+            raw.push((rel(ts.saturating_sub(LEAD_MS)), step_end.max(rel(ts) + ms + 1500), text));
+        }
+    }
+    raw.sort_by_key(|c| c.0);
+    let mut out: Vec<Cue> = Vec::new();
+    for (i, (start, step_end, text)) in raw.iter().enumerate() {
+        let start = out.last().map_or(*start, |p| (*start).max(p.end_ms));
+        if start >= total {
+            continue;
+        }
+        let next = raw.get(i + 1).map_or(u64::MAX, |n| n.0);
+        let end = (*step_end).min(next).min(start + MAX_CUE_MS).max(start + MIN_CUE_MS).min(total).max(start + 1);
+        let text = text.trim();
+        if text.is_empty() {
+            continue;
+        }
+        out.push(Cue { start_ms: start, end_ms: end, text: text.to_owned() });
+    }
+    out
+}
+
+fn stamp(ms: u64, sep: char) -> String {
+    format!("{:02}:{:02}:{:02}{sep}{:03}", ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000)
+}
+
+/// A cue's lines with no empty line (it would end the cue).
+fn lines(text: &str) -> Vec<String> {
+    text.replace("\r\n", "\n").replace('\r', "\n").split('\n').map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect()
+}
+
+/// `WebVTT` text escaping: `&`, `<` and `>` (so `-->` and tags cannot appear).
+fn vtt_text(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+/// The cues as `WebVTT`.
+#[must_use]
+pub fn vtt(cues: &[Cue]) -> String {
+    let mut o = String::from("WEBVTT\n\n");
+    for c in cues {
+        let _ = write!(o, "{} --> {}\n{}\n\n", stamp(c.start_ms, '.'), stamp(c.end_ms, '.'), lines(&vtt_text(&c.text)).join("\n"));
+    }
+    o
+}
+
+/// The cues as `SubRip`. SRT has no escapes: `<` and `>` (which players read as
+/// tags) become the single angle quotes `‹` and `›`.
+#[must_use]
+pub fn srt(cues: &[Cue]) -> String {
+    let mut o = String::new();
+    for (i, c) in cues.iter().enumerate() {
+        let text = c.text.replace('<', "‹").replace('>', "›");
+        let _ = write!(o, "{}\n{} --> {}\n{}\n\n", i + 1, stamp(c.start_ms, ','), stamp(c.end_ms, ','), lines(&text).join("\n"));
+    }
+    o
+}
+
+/// `ffmpeg` on `PATH` (`ffmpeg.exe` on Windows).
+#[must_use]
+pub fn find_ffmpeg() -> Option<PathBuf> {
+    let name = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
+    std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join(name)).find(|p| p.is_file())
+}
+
+/// The concat list for the frames: each file for as long as it was on screen.
+#[allow(clippy::case_sensitive_file_extension_comparisons)] // Astral writes lowercase names
+fn concat_list(r: &Report) -> Option<String> {
+    let v = r.video.as_ref()?;
+    let ok = |f: &str| f.starts_with("frames/") && f.ends_with(".png") && f.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '-'));
+    let frames: Vec<_> = v.frames.iter().filter(|f| ok(&f.file)).collect();
+    let last = frames.last()?;
+    let mut o = String::from("ffconcat version 1.0\n");
+    for (i, f) in frames.iter().enumerate() {
+        let dur = frames.get(i + 1).map_or(1000 / i64::try_from(v.fps.max(1)).unwrap_or(4), |n| (n.ts - f.ts).max(1));
+        let _ = write!(o, "file '{}'\nduration {}.{:03}\n", f.file, dur / 1000, dur % 1000);
+    }
+    // The concat demuxer drops the last duration unless the file is repeated.
+    let _ = writeln!(o, "file '{}'", last.file);
+    Some(o)
+}
+
+fn run_ffmpeg(ffmpeg: &Path, dir: &Path, args: &[&str]) -> Result<(), String> {
+    let log = dir.join("guide-ffmpeg.log");
+    let file = std::fs::File::create(&log).map_err(|e| format!("could not run ffmpeg: {e}"))?;
+    let mut child = Command::new(ffmpeg).current_dir(dir).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::from(file)).spawn().map_err(|e| format!("could not start ffmpeg: {e}"))?;
+    let started = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break Ok(s),
+            Ok(None) if started.elapsed() > FFMPEG_TIMEOUT => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break Err("ffmpeg did not finish in time".to_owned());
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+            Err(e) => break Err(format!("ffmpeg: {e}")),
+        }
+    };
+    let tail = std::fs::read_to_string(&log).unwrap_or_default();
+    let _ = std::fs::remove_file(&log);
+    match status {
+        Ok(s) if s.success() => Ok(()),
+        Ok(s) => {
+            let last = tail.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("no message");
+            Err(format!("ffmpeg failed ({s}): {}", last.replace(dir.to_string_lossy().as_ref(), ".").chars().take(300).collect::<String>()))
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// Encode `guide.mp4` in `dir` from the report's frames, with the subtitles as
+/// a soft track when they can be muxed (else without).
+fn encode(r: &Report, dir: &Path, ffmpeg: &Path, with_subs: bool, lang: &str) -> Result<(), String> {
+    let list = concat_list(r).ok_or("no usable frames")?;
+    let list_path = dir.join(FRAMES_LIST);
+    std::fs::write(&list_path, list).map_err(|e| format!("could not write the frame list: {e}"))?;
+    let out = format!("{GUIDE_MP4}.part.mp4");
+    let vf = "scale=trunc(iw/2)*2:trunc(ih/2)*2";
+    let mut tries: Vec<Vec<&str>> = Vec::new();
+    for sync in [["-fps_mode", "vfr"], ["-vsync", "vfr"]] {
+        let mut a = vec!["-y", "-loglevel", "error", "-f", "concat", "-safe", "1", "-i", FRAMES_LIST];
+        if with_subs {
+            a.extend(["-f", "webvtt", "-i", SUBTITLES_VTT]);
+        }
+        a.extend(["-map", "0:v"]);
+        if with_subs {
+            a.extend(["-map", "1:0", "-c:s", "mov_text", "-metadata:s:s:0", lang]);
+        }
+        a.extend(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-vf", vf]);
+        a.extend(sync);
+        a.extend(["-movflags", "+faststart", &out]);
+        tries.push(a);
+    }
+    let mut why = String::new();
+    let mut done = false;
+    for a in &tries {
+        match run_ffmpeg(ffmpeg, dir, a) {
+            Ok(()) => {
+                done = true;
+                break;
+            }
+            Err(e) => why = e,
+        }
+    }
+    let _ = std::fs::remove_file(&list_path);
+    if done {
+        std::fs::rename(dir.join(&out), dir.join(GUIDE_MP4)).map_err(|e| format!("could not write {GUIDE_MP4}: {e}"))
+    } else {
+        let _ = std::fs::remove_file(dir.join(&out));
+        Err(why)
+    }
+}
+
+/// ISO 639-2 code for the subtitle track's `language` tag.
+fn iso3(code: &str) -> &'static str {
+    match code {
+        "es" => "language=spa",
+        "pl" => "language=pol",
+        _ => "language=eng",
+    }
+}
+
+/// Write the subtitles (and, with `ffmpeg`, `guide.mp4`) of the **sealed**
+/// report `r` into its run folder `dir`.
+///
+/// `None` when the run has no recorded frames to time the subtitles against.
+/// A missing `ffmpeg` or a failed encode is a warning in the result, never an
+/// error: the subtitles are still there.
+#[must_use]
+pub fn build(r: &Report, dir: &Path, ffmpeg: Option<&Path>) -> Option<GuideMedia> {
+    let cues = cues(r);
+    if cues.is_empty() {
+        return None;
+    }
+    let mut media = GuideMedia { video: None, vtt: SUBTITLES_VTT.into(), srt: SUBTITLES_SRT.into(), warnings: Vec::new() };
+    for (name, body) in [(SUBTITLES_VTT, vtt(&cues)), (SUBTITLES_SRT, srt(&cues))] {
+        if let Err(e) = crate::testrun::write_private(&dir.join(name), body.as_bytes()) {
+            tracing::warn!(error = %e, file = name, "guide video: could not write the subtitles");
+            return None;
+        }
+    }
+    match ffmpeg {
+        None => media.warnings.push(format!("{GUIDE_MP4} was not written: ffmpeg was not found on PATH (the subtitles were written; install ffmpeg to get the video)")),
+        Some(f) => {
+            let lang = iso3(r.guide.as_ref().map_or("en", |g| g.lang.as_str()));
+            // A video whose subtitles cannot be muxed is still a video.
+            match encode(r, dir, f, true, lang).or_else(|first| encode(r, dir, f, false, lang).inspect(|()| tracing::debug!(error = %first, "guide video: subtitles not muxed"))) {
+                Ok(()) => media.video = Some(GUIDE_MP4.into()),
+                Err(e) => media.warnings.push(format!("{GUIDE_MP4} was not written: {e}")),
+            }
+        }
+    }
+    Some(media)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testrun::{Action, Evidence, Frame, GuideInfo, Status, Step, Video, MASK};
+
+    fn action(ts: i64, ms: u64, caption: &str) -> Action {
+        Action { tool: "click".into(), target: None, detail: None, ok: true, error: None, ms, ts, caption: Some(caption.into()), point: None, shot: None, navigated: false, guide_shot: None, guide_caption: None }
+    }
+
+    fn step(index: usize, name: &str, started: i64, ended: i64, actions: Vec<Action>) -> Step {
+        Step { index, name: name.into(), status: Status::Passed, started_at: started, ended_at: ended, duration_ms: 0, error: None, failed_assertion: None, assertions: vec![], actions, evidence: Evidence::default() }
+    }
+
+    /// A 10 s video starting at epoch 100_000.
+    fn report() -> Report {
+        let mut r = Report::new("20261104-153012-demo".into(), "Demo".into(), 0, "run1".into());
+        r.guide = Some(GuideInfo { lang: "pl".into(), ..GuideInfo::default() });
+        r.video = Some(Video { frames: (0..40).map(|i| Frame { file: format!("frames/{:06}.png", i + 1), ts: 100_000 + i * 250 }).collect(), fps: 4, duration_ms: 10_000, ..Video::default() });
+        r.steps = vec![
+            step(1, "Open the page", 100_000, 102_000, vec![action(101_000, 200, "przejdź do http://127.0.0.1:4555/")]),
+            step(2, "Sign in", 102_000, 108_000, vec![action(103_000, 100, "wpisz «a@b.c» w polu «E-mail»"), action(105_000, 100, "kliknij «Zaloguj»")]),
+            step(3, "Check", 108_000, 109_000, vec![]),
+        ];
+        r
+    }
+
+    #[test]
+    fn stamps_are_hh_mm_ss_with_a_dot_for_vtt_and_a_comma_for_srt() {
+        assert_eq!(stamp(0, '.'), "00:00:00.000");
+        assert_eq!(stamp(3_723_456, ','), "01:02:03,456");
+        assert_eq!(stamp(59_999, '.'), "00:00:59.999");
+    }
+
+    #[test]
+    fn cues_follow_the_captions_on_screen_from_the_first_frame() {
+        let c = cues(&report());
+        // Step 1: 1000 ms in, lead 500 → 500; step 2 at 3000/5000; step 3 has no caption → its title over the step.
+        assert_eq!(c.len(), 4, "{c:?}");
+        assert_eq!((c[0].start_ms, c[0].text.as_str()), (500, "Przejdź do http://127.0.0.1:4555/"));
+        assert_eq!(c[1].text, "Wpisz «a@b.c» w polu «E-mail»");
+        assert_eq!(c[2].text, "Kliknij «Zaloguj»");
+        assert_eq!((c[3].start_ms, c[3].text.as_str()), (8000, "Check"));
+        for w in c.windows(2) {
+            assert!(w[0].end_ms <= w[1].start_ms, "cues never overlap: {w:?}");
+        }
+        assert!(c.iter().all(|x| x.end_ms > x.start_ms && x.end_ms - x.start_ms <= MAX_CUE_MS && x.end_ms <= 10_000));
+    }
+
+    #[test]
+    fn a_step_with_no_caption_uses_its_translated_title() {
+        let mut r = report();
+        r.guide.as_mut().unwrap().step_titles.insert("Check".into(), "Sprawdzenie".into());
+        assert_eq!(cues(&r).last().unwrap().text, "Sprawdzenie");
+    }
+
+    #[test]
+    fn a_guide_caption_wins_like_in_the_guide() {
+        let mut r = report();
+        r.steps[1].actions[0].guide_caption = Some("wpisz swoje hasło w polu «Hasło»".into());
+        assert_eq!(cues(&r)[1].text, "Wpisz swoje hasło w polu «Hasło»");
+    }
+
+    #[test]
+    fn no_frames_no_cues() {
+        let mut r = report();
+        r.video.as_mut().unwrap().frames.clear();
+        assert!(cues(&r).is_empty());
+        r.video = None;
+        assert!(cues(&r).is_empty());
+    }
+
+    #[test]
+    fn vtt_has_its_header_dotted_stamps_and_escapes_markup() {
+        let c = vec![
+            Cue { start_ms: 1250, end_ms: 3000, text: "Kliknij «Zaloguj & <b>wyjdź</b> -->»".into() },
+            Cue { start_ms: 3_661_001, end_ms: 3_662_000, text: "line one\n\n  line two\r\nthree".into() },
+        ];
+        let v = vtt(&c);
+        assert!(v.starts_with("WEBVTT\n\n00:00:01.250 --> 00:00:03.000\n"), "{v}");
+        assert!(v.contains("Kliknij «Zaloguj &amp; &lt;b&gt;wyjdź&lt;/b&gt; --&gt;»\n"), "{v}");
+        assert!(v.contains("01:01:01.001 --> 01:01:02.000\nline one\nline two\nthree\n\n"), "{v}");
+        assert!(!v.contains("<b>") && !v.contains("\n\n\n"));
+    }
+
+    #[test]
+    fn srt_numbers_cues_uses_commas_and_never_leaves_tags() {
+        let c = vec![Cue { start_ms: 0, end_ms: 900, text: "a <i>b</i>".into() }, Cue { start_ms: 1000, end_ms: 2000, text: "x\ny".into() }];
+        assert_eq!(srt(&c), "1\n00:00:00,000 --> 00:00:00,900\na ‹i›b‹/i›\n\n2\n00:00:01,000 --> 00:00:02,000\nx\ny\n\n");
+    }
+
+    #[test]
+    fn a_secret_is_never_in_the_subtitles() {
+        let mut r = report();
+        r.steps[1].actions[0].caption = Some("wpisz «hunter2hunter2» w polu «Hasło»".into());
+        r.steps[1].actions[1].caption = Some("kliknij «hunter2hunter2»".into());
+        r.steps[1].name = "Sign in as hunter2hunter2".into();
+        // What the run writes is built from the sealed report.
+        let sealed = r.sealed(&["hunter2hunter2".into()]);
+        let all = format!("{}{}", vtt(&cues(&sealed)), srt(&cues(&sealed)));
+        assert!(!all.contains("hunter2hunter2"), "{all}");
+        assert!(all.contains(MASK), "{all}");
+    }
+
+    #[test]
+    fn the_frame_list_keeps_each_frames_time_and_the_last_one_twice() {
+        let mut r = report();
+        r.video.as_mut().unwrap().frames = vec![Frame { file: "frames/000001.png".into(), ts: 1000 }, Frame { file: "frames/000002.png".into(), ts: 1400 }, Frame { file: "../evil.png".into(), ts: 1500 }, Frame { file: "frames/000003.png".into(), ts: 1900 }];
+        let l = concat_list(&r).unwrap();
+        assert_eq!(l, "ffconcat version 1.0\nfile 'frames/000001.png'\nduration 0.400\nfile 'frames/000002.png'\nduration 0.500\nfile 'frames/000003.png'\nduration 0.250\nfile 'frames/000003.png'\n");
+    }
+
+    #[test]
+    fn without_ffmpeg_the_subtitles_are_written_and_a_warning_says_why() {
+        let d = tempfile::tempdir().unwrap();
+        let m = build(&report(), d.path(), None).unwrap();
+        assert!(m.video.is_none() && m.warnings.len() == 1 && m.warnings[0].contains("ffmpeg was not found"), "{m:?}");
+        assert!(std::fs::read_to_string(d.path().join("subtitles.vtt")).unwrap().starts_with("WEBVTT"));
+        assert!(std::fs::read_to_string(d.path().join("subtitles.srt")).unwrap().starts_with("1\n"));
+        assert!(!d.path().join("guide.mp4").exists());
+    }
+
+    #[test]
+    fn a_failing_ffmpeg_is_a_warning_and_leaves_no_partial_file() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir(d.path().join("frames")).unwrap();
+        // `false` exits 1 whatever it is given (a stand-in encoder that fails).
+        let Some(f) = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).map(|p| p.join("false")).find(|p| p.is_file()) else { return };
+        let m = build(&report(), d.path(), Some(&f)).unwrap();
+        assert!(m.video.is_none() && m.warnings[0].contains("guide.mp4 was not written: ffmpeg failed"), "{m:?}");
+        let names: Vec<_> = std::fs::read_dir(d.path()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        assert!(names.iter().all(|n| matches!(n.as_str(), "frames" | "subtitles.vtt" | "subtitles.srt")), "{names:?}");
+    }
+
+    #[test]
+    fn a_run_with_no_frames_writes_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let mut r = report();
+        r.video = None;
+        assert!(build(&r, d.path(), None).is_none());
+        assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 0);
+    }
+}

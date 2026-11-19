@@ -57,6 +57,8 @@ pub mod feed;
 pub mod gitstate;
 pub mod guide;
 pub mod guide_export;
+pub mod guide_i18n;
+pub mod guide_video;
 pub mod guide_office;
 pub mod headless;
 pub mod history;

@@ -8,6 +8,7 @@
 //! | `navigate`, `page_state`, `screenshot`, `native_input` | `astral_mcp::cdp::Session` (`Target.getTargetInfo` for the browser's URL and title) |
 //! | `renders` | `false` on `lite`: evidence is DOM snapshots |
 //! | `set_viewport` | `Emulation.setDeviceMetricsOverride` + `setTouchEmulationEnabled` + `setUserAgentOverride` (#39) |
+//! | `set_locale` | `Emulation.setLocaleOverride` + `Network.setExtraHTTPHeaders` (`Accept-Language`) (guide `--lang`) |
 //! | `secret_get` | always an error: there is no keychain in CI |
 //! | `test_runs_dir` | `--out` |
 //! | `on_test_progress` | the runner's step events |
@@ -346,6 +347,23 @@ impl Host for BrowserHost {
             e.measured = serde_json::from_str::<Value>(&raw).ok().as_ref().and_then(Measured::of);
         }
         Ok(e)
+    }
+
+    /// `Emulation.setLocaleOverride` (Intl and the page's locale) and an
+    /// `Accept-Language` header on every request of the tab
+    /// (`Network.setExtraHTTPHeaders`), so a server that picks a language from
+    /// the header answers in it. `None` clears both. An engine that refuses
+    /// either (Lightpanda) is an error: the run goes on and says so.
+    async fn set_locale(&self, tab_id: &str, locale: Option<&str>) -> Result<(), String> {
+        let t = self.tab(tab_id)?;
+        let limit = Duration::from_secs(5);
+        let (loc, headers) = match locale {
+            Some(l) => (json!({ "locale": l }), json!({ "headers": { "Accept-Language": format!("{l},en;q=0.5") } })),
+            None => (json!({}), json!({ "headers": {} })),
+        };
+        within(limit, self.conn.call("Emulation.setLocaleOverride", loc, Some(&t.session))).await?;
+        within(limit, self.conn.call("Network.setExtraHTTPHeaders", headers, Some(&t.session))).await?;
+        Ok(())
     }
 
     async fn page_state(&self, tab_id: &str) -> Result<PageState, String> {

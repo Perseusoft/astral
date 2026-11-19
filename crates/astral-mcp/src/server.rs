@@ -183,6 +183,15 @@ pub trait Host: Send + Sync + 'static {
         let _ = (tab_id, viewport);
         async { Err("this Astral cannot change a tab's viewport".to_owned()) }
     }
+    /// Make a tab's pages ask for `locale` (`pl`): `Some` applies it, `None`
+    /// gives the tab back its own. A guide run in a language uses it so that an
+    /// app under test that speaks the language shows it. Hosts that cannot keep
+    /// the default (an error): the run goes on and its report says the locale
+    /// was not applied.
+    fn set_locale(&self, tab_id: &str, locale: Option<&str>) -> impl Future<Output = Result<(), String>> + Send {
+        let _ = (tab_id, locale);
+        async { Err("this engine cannot change the browser's language".to_owned()) }
+    }
     /// The `WKWebView` URL and loading flag for a tab. Hosts that cannot tell keep
     /// the default (an error), and navigation detection then relies on the
     /// page's document id alone.

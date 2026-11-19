@@ -1,0 +1,446 @@
+//! The texts of a guide in several languages: `<test-id>.guide.json`, next to
+//! the saved test (`.astral/tests/<test-id>.astral.js`).
+//!
+//! ```json
+//! {"version": 1, "langs": ["en", "pl"],
+//!  "title": {"en": "Sign in", "pl": "Logowanie"},
+//!  "intro": {"en": "…", "pl": "…"},
+//!  "steps": {"Open the sign-in page": {"en": "Open the sign-in page", "pl": "Otwórz stronę logowania"}}}
+//! ```
+//!
+//! One guide-mode test then gives a guide per language, replayed with no
+//! model: the run's `lang` picks the captions' language (the label tables in
+//! [`crate::guide`]) and, from this file, the title, the intro and the title of
+//! each step. A step is keyed by its name as written in the script, so the
+//! script itself never changes.
+//!
+//! Nothing falls back to another language: a requested language with a text
+//! missing is an error that lists every missing key, before the run starts.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+
+use crate::guide::Lang;
+use crate::saved;
+
+/// File suffix of the sidecar: `<test-id>.guide.json`.
+pub const SUFFIX: &str = ".guide.json";
+
+const MAX_FILE_BYTES: u64 = 256 * 1024;
+const MAX_TITLE: usize = 120;
+const MAX_INTRO: usize = 4000;
+const MAX_STEP: usize = 300;
+const MAX_STEPS: usize = 200;
+/// A step name as the script writes it (`astral.step` keeps 120 characters).
+const MAX_STEP_KEY: usize = 120;
+
+/// The texts of one entry, by language code (`en`, `pl`).
+type Texts = BTreeMap<String, String>;
+
+/// A parsed, validated `<test-id>.guide.json`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sidecar {
+    pub langs: Vec<Lang>,
+    title: Texts,
+    intro: Option<Texts>,
+    steps: BTreeMap<String, Texts>,
+}
+
+/// One language's texts, ready for a run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LangPlan {
+    pub lang: Lang,
+    pub title: String,
+    pub intro: Option<String>,
+    /// Step name as written in the script → its title in `lang`.
+    pub steps: BTreeMap<String, String>,
+}
+
+/// `<dir>/<id>.guide.json` for the saved test file `<dir>/<id>.astral.js`.
+#[must_use]
+pub fn sidecar_path(test_file: &Path) -> Option<PathBuf> {
+    let name = test_file.file_name()?.to_str()?;
+    let id = name.strip_suffix(".astral.js")?;
+    Some(test_file.with_file_name(format!("{id}{SUFFIX}")))
+}
+
+/// The languages of a `lang` argument or `--lang` value: one code, a
+/// comma-separated list, or a JSON list; each a language the guide supports
+/// (`pl`, `pl-PL`), without repeats.
+///
+/// # Errors
+///
+/// A code the guide does not support (a typo is never English).
+pub fn parse_langs(items: &[&str]) -> Result<Vec<Lang>, String> {
+    let mut out = Vec::new();
+    for item in items.iter().flat_map(|s| s.split(',')) {
+        let code = item.trim();
+        if code.is_empty() {
+            continue;
+        }
+        let l = Lang::parse(code).filter(|_| code.len() <= 8).ok_or_else(|| format!("unknown language {:?} (supported: {})", crate::capture::clean_text(code, 16, false), Lang::ALL.map(Lang::code).join(", ")))?;
+        if !out.contains(&l) {
+            out.push(l);
+        }
+    }
+    Ok(out)
+}
+
+/// `lang` of a tool call: a string (`"pl"`, `"en,pl"`) or a list of strings.
+///
+/// # Errors
+///
+/// A value that is not text or a list of text, or an unsupported code.
+pub fn langs_arg(args: &serde_json::Map<String, Value>) -> Result<Vec<Lang>, String> {
+    match args.get("lang") {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::String(s)) => parse_langs(&[s]),
+        Some(Value::Array(a)) => {
+            let items: Vec<&str> = a.iter().map(|v| v.as_str().ok_or("lang must be a language code or a list of them")).collect::<Result<_, _>>()?;
+            parse_langs(&items)
+        }
+        Some(_) => Err("lang must be a language code (\"pl\") or a list of them ([\"en\", \"pl\"])".into()),
+    }
+}
+
+/// Is this saved test a guide test (does its script pass a `guide` option)?
+/// Best effort, from the source text.
+#[must_use]
+pub fn is_guide_test(source: &str) -> bool {
+    saved::uses_test(source) && source.contains("guide")
+}
+
+fn limit(what: &str, s: &str, max: usize) -> Result<String, String> {
+    let t = s.trim();
+    if t.is_empty() {
+        return Err(format!("{what} is empty"));
+    }
+    if t.chars().count() > max {
+        return Err(format!("{what} is longer than {max} characters"));
+    }
+    if t.chars().any(|c| c.is_control() && !(c == '\n' && max == MAX_INTRO)) {
+        return Err(format!("{what} has a control character"));
+    }
+    Ok(t.to_owned())
+}
+
+/// The language of a key, which must be one the guide supports and be written
+/// as its lower-case code (`pl`, not `PL` or `pl-PL`).
+fn lang_key(what: &str, code: &str) -> Result<Lang, String> {
+    Lang::ALL
+        .into_iter()
+        .find(|l| l.code() == code)
+        .ok_or_else(|| format!("{what}: unknown language code {code:?} (supported: {})", Lang::ALL.map(Lang::code).join(", ")))
+}
+
+fn texts(what: &str, v: &Value, langs: &[Lang], max: usize) -> Result<Texts, String> {
+    let o = v.as_object().ok_or_else(|| format!("{what} must be an object like {{\"en\": \"…\", \"pl\": \"…\"}}"))?;
+    let mut out = Texts::new();
+    for (code, t) in o {
+        let l = lang_key(what, code)?;
+        if !langs.contains(&l) {
+            return Err(format!("{what}: language {code:?} is not listed in \"langs\""));
+        }
+        let s = t.as_str().ok_or_else(|| format!("{what}.{code} must be text"))?;
+        out.insert(code.clone(), limit(&format!("{what}.{code}"), s, max)?);
+    }
+    Ok(out)
+}
+
+/// Parse and validate a sidecar.
+///
+/// # Errors
+///
+/// A message naming the first problem: JSON that is not an object, a wrong
+/// type, an unknown field or language code, text that is empty or too long,
+/// too many steps.
+pub fn parse(raw: &str) -> Result<Sidecar, String> {
+    let v: Value = serde_json::from_str(raw).map_err(|e| format!("not valid JSON: {e}"))?;
+    let o = v.as_object().ok_or("must be a JSON object")?;
+    for k in o.keys() {
+        if !matches!(k.as_str(), "version" | "langs" | "title" | "intro" | "steps") {
+            return Err(format!("unknown field {k:?} (expected version, langs, title, intro, steps)"));
+        }
+    }
+    if o.get("version").and_then(Value::as_u64) != Some(1) {
+        return Err("\"version\" must be 1".into());
+    }
+    let mut langs = Vec::new();
+    for c in o.get("langs").and_then(Value::as_array).ok_or("\"langs\" must be a list like [\"en\", \"pl\"]")? {
+        let l = lang_key("langs", c.as_str().ok_or("\"langs\" must hold only text")?)?;
+        if langs.contains(&l) {
+            return Err(format!("\"langs\" lists {} twice", l.code()));
+        }
+        langs.push(l);
+    }
+    if langs.is_empty() {
+        return Err("\"langs\" must list at least one language".into());
+    }
+    let title = texts("title", o.get("title").ok_or("\"title\" is required: {\"en\": \"…\", …}")?, &langs, MAX_TITLE)?;
+    let intro = match o.get("intro") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(texts("intro", v, &langs, MAX_INTRO)?),
+    };
+    let mut steps = BTreeMap::new();
+    if let Some(s) = o.get("steps") {
+        let s = s.as_object().ok_or("\"steps\" must be an object keyed by step name")?;
+        if s.len() > MAX_STEPS {
+            return Err(format!("\"steps\" has more than {MAX_STEPS} entries"));
+        }
+        for (name, v) in s {
+            limit("a step key", name, MAX_STEP_KEY)?;
+            steps.insert(name.clone(), texts(&format!("steps[{name:?}]"), v, &langs, MAX_STEP)?);
+        }
+    }
+    Ok(Sidecar { langs, title, intro, steps })
+}
+
+impl Sidecar {
+    /// Every text `langs` need and this file lacks, one line each (`pl:
+    /// steps["Open the page"] has no text`). `script_steps` are the step names
+    /// found in the script's source: each needs an entry.
+    #[must_use]
+    pub fn missing(&self, langs: &[Lang], script_steps: &[String]) -> Vec<String> {
+        let mut out = Vec::new();
+        for &l in langs {
+            let c = l.code();
+            if !self.langs.contains(&l) {
+                out.push(format!("{c}: not listed in \"langs\""));
+                continue;
+            }
+            if !self.title.contains_key(c) {
+                out.push(format!("{c}: title.{c} has no text"));
+            }
+            if self.intro.as_ref().is_some_and(|i| !i.contains_key(c)) {
+                out.push(format!("{c}: intro.{c} has no text"));
+            }
+            let mut names: Vec<&String> = self.steps.keys().chain(script_steps.iter().filter(|s| !self.steps.contains_key(*s))).collect();
+            names.sort();
+            names.dedup();
+            for n in names {
+                if !self.steps.get(n).is_some_and(|t| t.contains_key(c)) {
+                    out.push(format!("{c}: steps[{n:?}].{c} has no text"));
+                }
+            }
+        }
+        out
+    }
+
+    /// One language's texts. Call [`Sidecar::missing`] first.
+    #[must_use]
+    pub fn plan(&self, lang: Lang) -> LangPlan {
+        let c = lang.code();
+        LangPlan {
+            lang,
+            title: self.title.get(c).cloned().unwrap_or_default(),
+            intro: self.intro.as_ref().and_then(|i| i.get(c).cloned()),
+            steps: self.steps.iter().filter_map(|(k, t)| t.get(c).map(|x| (k.clone(), x.clone()))).collect(),
+        }
+    }
+}
+
+impl LangPlan {
+    /// Put this language into the run's guide option: the language, the title,
+    /// the intro and the step titles.
+    ///
+    /// # Errors
+    ///
+    /// The script gives the guide an intro of its own and the sidecar has none:
+    /// the guide would carry text in another language.
+    pub fn apply(&self, g: &mut crate::testrun::GuideInfo) -> Result<(), String> {
+        if g.intro.is_some() && self.intro.is_none() {
+            return Err(format!("the script gives the guide an intro, but the guide.json has no \"intro\" for {}: add it, or remove the intro from the script", self.lang.code()));
+        }
+        self.lang.code().clone_into(&mut g.lang);
+        g.title = Some(self.title.clone());
+        g.intro.clone_from(&self.intro);
+        g.step_titles.clone_from(&self.steps);
+        Ok(())
+    }
+
+    /// The step title for `name`, or the error of a step the file lacks.
+    ///
+    /// # Errors
+    ///
+    /// No entry for this step name.
+    pub fn check_step(&self, name: &str) -> Result<(), String> {
+        if self.steps.contains_key(name) {
+            Ok(())
+        } else {
+            Err(format!("the guide.json has no text for step {name:?} in {}: add steps[{name:?}].{}", self.lang.code(), self.lang.code()))
+        }
+    }
+}
+
+/// Read, validate and check the sidecar of a saved test for `langs`, before
+/// any run. `Ok(None)` for a test that is not a guide test and has no sidecar.
+///
+/// # Errors
+///
+/// Every problem, one line each: no sidecar for a guide test, an invalid file,
+/// or every missing text.
+pub fn load(test_file: &Path, source: &str, langs: &[Lang]) -> Result<Option<Sidecar>, Vec<String>> {
+    let Some(path) = sidecar_path(test_file) else { return Ok(None) };
+    let shown = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
+    let meta = match std::fs::symlink_metadata(&path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return if is_guide_test(source) {
+                Err(vec![format!("{shown} not found: a guide in {} needs the texts of each language in that file next to the test", langs.iter().map(|l| l.code()).collect::<Vec<_>>().join(", "))])
+            } else {
+                Ok(None)
+            };
+        }
+        Err(e) => return Err(vec![format!("{shown}: {e}")]),
+    };
+    if !meta.is_file() {
+        return Err(vec![format!("{shown} is not a regular file")]);
+    }
+    if meta.len() > MAX_FILE_BYTES {
+        return Err(vec![format!("{shown} is larger than {} KiB", MAX_FILE_BYTES / 1024)]);
+    }
+    let raw = std::fs::read_to_string(&path).map_err(|e| vec![format!("{shown}: {e}")])?;
+    let sc = parse(&raw).map_err(|e| vec![format!("{shown}: {e}")])?;
+    let missing = sc.missing(langs, &crate::savedexec::step_names(source));
+    if missing.is_empty() {
+        Ok(Some(sc))
+    } else {
+        Err(missing.into_iter().map(|m| format!("{shown}: {m}")).collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const OK: &str = r#"{"version":1,"langs":["en","pl"],
+        "title":{"en":"Sign in","pl":"Logowanie"},
+        "intro":{"en":"How to sign in.","pl":"Jak się zalogować."},
+        "steps":{"Open the page":{"en":"Open the page","pl":"Otwórz stronę"},"Submit":{"en":"Submit","pl":"Wyślij"}}}"#;
+
+    fn err(raw: &str) -> String {
+        parse(raw).unwrap_err()
+    }
+
+    #[test]
+    fn a_valid_sidecar_gives_each_language_its_texts() {
+        let s = parse(OK).unwrap();
+        let pl = s.plan(Lang::Pl);
+        assert_eq!((pl.title.as_str(), pl.intro.as_deref()), ("Logowanie", Some("Jak się zalogować.")));
+        assert_eq!(pl.steps["Submit"], "Wyślij");
+        assert_eq!(s.plan(Lang::En).steps["Open the page"], "Open the page");
+        assert!(s.missing(&[Lang::En, Lang::Pl], &["Open the page".into()]).is_empty());
+    }
+
+    #[test]
+    fn unknown_language_codes_are_rejected() {
+        assert!(err(r#"{"version":1,"langs":["en","xx"],"title":{"en":"A"}}"#).contains("unknown language code \"xx\""));
+        assert!(err(r#"{"version":1,"langs":["en"],"title":{"en":"A","fr":"B"}}"#).contains("unknown language code \"fr\""));
+        assert!(err(r#"{"version":1,"langs":["en"],"title":{"en":"A","pl":"B"}}"#).contains("not listed in \"langs\""));
+        assert!(err(r#"{"version":1,"langs":["PL"],"title":{"pl":"A"}}"#).contains("unknown language code \"PL\""));
+        assert!(err(r#"{"version":1,"langs":["en","en"],"title":{"en":"A"}}"#).contains("twice"));
+    }
+
+    #[test]
+    fn types_fields_and_sizes_are_strict() {
+        assert!(err("[]").contains("JSON object"));
+        assert!(err(r#"{"version":2,"langs":["en"],"title":{"en":"A"}}"#).contains("version"));
+        assert!(err(r#"{"version":1,"langs":["en"],"title":{"en":"A"},"extra":1}"#).contains("unknown field \"extra\""));
+        assert!(err(r#"{"version":1,"langs":["en"],"title":{"en":3}}"#).contains("must be text"));
+        assert!(err(r#"{"version":1,"langs":["en"],"title":"A"}"#).contains("must be an object"));
+        assert!(err(r#"{"version":1,"langs":[],"title":{}}"#).contains("at least one"));
+        assert!(err(r#"{"version":1,"langs":["en"]}"#).contains("\"title\" is required"));
+        assert!(err(r#"{"version":1,"langs":["en"],"title":{"en":"  "}}"#).contains("is empty"));
+        let long = "x".repeat(MAX_TITLE + 1);
+        assert!(err(&format!(r#"{{"version":1,"langs":["en"],"title":{{"en":"{long}"}}}}"#)).contains("longer than 120"));
+        assert!(err(r#"{"version":1,"langs":["en"],"title":{"en":"A"},"steps":{"S":{"en":"a\u0007b"}}}"#).contains("control character"));
+        assert!(err(r#"{"version":1,"langs":["en"],"title":{"en":"A"},"steps":[]}"#).contains("object keyed by step name"));
+        let many: String = (0..=MAX_STEPS).map(|i| format!("\"s{i}\":{{\"en\":\"x\"}}")).collect::<Vec<_>>().join(",");
+        assert!(err(&format!(r#"{{"version":1,"langs":["en"],"title":{{"en":"A"}},"steps":{{{many}}}}}"#)).contains("more than 200"));
+        // An intro may have line breaks; a title may not.
+        assert!(parse(r#"{"version":1,"langs":["en"],"title":{"en":"A"},"intro":{"en":"a\n\nb"}}"#).is_ok());
+        assert!(err(r#"{"version":1,"langs":["en"],"title":{"en":"A\nB"}}"#).contains("control character"));
+    }
+
+    #[test]
+    fn every_missing_key_is_listed_and_nothing_falls_back() {
+        let raw = r#"{"version":1,"langs":["en","pl"],
+            "title":{"en":"Sign in"},
+            "intro":{"en":"x"},
+            "steps":{"Open the page":{"en":"Open"},"Submit":{"pl":"Wyślij"}}}"#;
+        let s = parse(raw).unwrap();
+        let miss = s.missing(&[Lang::Pl], &["Open the page".into(), "Not in the file".into()]);
+        assert_eq!(
+            miss,
+            [
+                "pl: title.pl has no text",
+                "pl: intro.pl has no text",
+                "pl: steps[\"Not in the file\"].pl has no text",
+                "pl: steps[\"Open the page\"].pl has no text",
+            ]
+        );
+        let both = s.missing(&[Lang::En, Lang::Pl], &[]);
+        assert!(both.contains(&"en: steps[\"Submit\"].en has no text".to_owned()) && both.len() == 4, "{both:?}");
+        // A language the file does not list at all.
+        let en_only = parse(r#"{"version":1,"langs":["en"],"title":{"en":"A"}}"#).unwrap();
+        assert_eq!(en_only.missing(&[Lang::Pl], &[]), ["pl: not listed in \"langs\""]);
+    }
+
+    #[test]
+    fn lang_values_are_codes_lists_or_comma_separated_and_a_typo_is_an_error() {
+        assert_eq!(parse_langs(&["en,pl"]).unwrap(), [Lang::En, Lang::Pl]);
+        assert_eq!(parse_langs(&["pl-PL", "en", "PL"]).unwrap(), [Lang::Pl, Lang::En]);
+        assert!(parse_langs(&["en,xx"]).unwrap_err().contains("unknown language \"xx\""));
+        assert!(parse_langs(&["english"]).is_err());
+        let args = |v: Value| serde_json::json!({ "lang": v }).as_object().cloned().unwrap();
+        assert_eq!(langs_arg(&args(serde_json::json!(["en", "pl"]))).unwrap(), [Lang::En, Lang::Pl]);
+        assert_eq!(langs_arg(&args(serde_json::json!("pl"))).unwrap(), [Lang::Pl]);
+        assert!(langs_arg(&args(serde_json::json!(3))).is_err() && langs_arg(&args(serde_json::json!([1]))).is_err());
+        assert!(langs_arg(&serde_json::Map::new()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_sidecar_sits_next_to_the_test() {
+        let p = sidecar_path(Path::new("/p/.astral/tests/login-flow.astral.js")).unwrap();
+        assert_eq!(p, Path::new("/p/.astral/tests/login-flow.guide.json"));
+        assert!(sidecar_path(Path::new("/p/notes.txt")).is_none());
+    }
+
+    const SCRIPT: &str = "await astral.test('Sign in', async () => { await astral.step('Open the page', async () => {}); await astral.step(\"Submit\", async () => {}); }, {guide: {lang: 'en'}});";
+
+    #[test]
+    fn load_checks_the_file_against_the_script_before_a_run() {
+        let d = tempfile::tempdir().unwrap();
+        let test = d.path().join("signin.astral.js");
+        std::fs::write(&test, "x").unwrap();
+        // No file: an error for a guide test, nothing for another.
+        let e = load(&test, SCRIPT, &[Lang::En, Lang::Pl]).unwrap_err();
+        assert!(e[0].contains("signin.guide.json not found") && e[0].contains("en, pl"), "{e:?}");
+        assert!(load(&test, "await astral.test('x', async () => {});", &[Lang::Pl]).unwrap().is_none());
+        // Missing keys: all of them, one line each.
+        std::fs::write(d.path().join("signin.guide.json"), r#"{"version":1,"langs":["en","pl"],"title":{"en":"A","pl":"B"},"steps":{"Open the page":{"en":"a","pl":"b"}}}"#).unwrap();
+        let e = load(&test, SCRIPT, &[Lang::En, Lang::Pl]).unwrap_err();
+        assert_eq!(e.len(), 2, "{e:?}");
+        assert!(e.iter().all(|l| l.starts_with("signin.guide.json: ")) && e[0].contains("steps[\"Submit\"].en") && e[1].contains("steps[\"Submit\"].pl"), "{e:?}");
+        // Complete.
+        std::fs::write(d.path().join("signin.guide.json"), r#"{"version":1,"langs":["en","pl"],"title":{"en":"A","pl":"B"},"steps":{"Open the page":{"en":"a","pl":"b"},"Submit":{"en":"c","pl":"d"}}}"#).unwrap();
+        assert!(load(&test, SCRIPT, &[Lang::En, Lang::Pl]).unwrap().is_some());
+        // Not valid.
+        std::fs::write(d.path().join("signin.guide.json"), "{").unwrap();
+        assert!(load(&test, SCRIPT, &[Lang::En]).unwrap_err()[0].contains("not valid JSON"));
+    }
+
+    #[test]
+    fn a_plan_applies_to_the_guide_option_and_refuses_a_script_intro_it_cannot_translate() {
+        let s = parse(r#"{"version":1,"langs":["en","pl"],"title":{"en":"A","pl":"B"},"steps":{"S":{"en":"a","pl":"b"}}}"#).unwrap();
+        let mut g = crate::testrun::GuideInfo { lang: "en".into(), title: Some("Script title".into()), ..Default::default() };
+        s.plan(Lang::Pl).apply(&mut g).unwrap();
+        assert_eq!((g.lang.as_str(), g.title.as_deref(), g.step_titles["S"].as_str()), ("pl", Some("B"), "b"));
+        g.intro = Some("English intro".into());
+        assert!(s.plan(Lang::Pl).apply(&mut g).unwrap_err().contains("no \"intro\""));
+        assert!(s.plan(Lang::Pl).check_step("S").is_ok());
+        assert!(s.plan(Lang::Pl).check_step("Other").unwrap_err().contains("steps[\"Other\"].pl"));
+    }
+}

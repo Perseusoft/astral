@@ -461,6 +461,10 @@ pub struct Report {
     /// evidence is never compared across repositories (`tasks.rs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_root_id: Option<String>,
+    /// Things about the run as a whole that a reader should know: the engine
+    /// could not apply the guide's locale, no `ffmpeg` for the guide video.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
 }
 
 impl Report {
@@ -497,6 +501,7 @@ impl Report {
             guide: None,
             git: None,
             project_root_id: None,
+            notes: Vec::new(),
         }
     }
 

@@ -247,6 +247,7 @@ const PROJECT: (&str, &str, bool) = (
 const TEST_ID: (&str, &str, bool) = ("id", r#"{"type":"string","description":"A saved test id from test_list (its slug), e.g. \"login-demo\""}"#, true);
 /// One viewport (`layout.rs`): a preset or a custom size.
 const VIEWPORT_SCHEMA: &str = r#"{"description":"A viewport: \"mobile\" (390x844, DPR 3, touch, mobile UA), \"tablet\" (820x1180, DPR 2, touch), \"desktop\" (1440x900), or {width, height, dpr?, touch?, userAgent?, name?} in CSS px. In Astral the tab's panel is resized to it (DPR, touch and user agent are not emulated, and the result says so); a run's other tabs keep their size","anyOf":[{"type":"string","enum":["mobile","tablet","desktop"]},{"type":"object","properties":{"name":{"type":"string"},"width":{"type":"integer","minimum":200,"maximum":4096},"height":{"type":"integer","minimum":200,"maximum":4096},"dpr":{"type":"number","minimum":0.5,"maximum":4},"touch":{"type":"boolean"},"userAgent":{"type":"string"}},"required":["width","height"],"additionalProperties":false}]}"#;
+const LANG_SCHEMA: &str = r#"{"description":"Guide language(s): \"en\", \"es\", \"pl\" or a list. Each language replays the test with no model: captions and labels in that language, the title, intro and step titles from the test's <id>.guide.json next to it (a missing text is an error that lists every missing key, checked before the run), and the browser's locale set to it when the engine can. With one language the run is as usual; with several there is one run (one run folder, one run id) per language and the result lists them. With record 'video' a guide run also gets subtitles.vtt, subtitles.srt and, if ffmpeg is on PATH, guide.mp4","anyOf":[{"type":"string","enum":["en","es","pl"]},{"type":"array","minItems":1,"items":{"type":"string","enum":["en","es","pl"]}}]}"#;
 const VIEWPORTS_SCHEMA: &str = r#"{"type":"array","minItems":1,"maxItems":8,"description":"Viewports every run of the test expands to (astral-test, collections): presets \"mobile\", \"tablet\", \"desktop\" or {width, height, dpr?, touch?, userAgent?, name?}. Default: none (the engine's own size)","items":{"anyOf":[{"type":"string","enum":["mobile","tablet","desktop"]},{"type":"object"}]}}"#;
 const NAV_TIMEOUT: (&str, &str, bool) = (
     "timeoutMs",
@@ -684,6 +685,7 @@ pub const CATALOG: &[ToolSpec] = &[
             ("slowMoMs", r#"{"type":"integer","minimum":0,"maximum":5000,"description":"Delay before each action (default 0)"}"#, false),
             ("timeoutMs", r#"{"type":"integer","minimum":5000,"maximum":600000,"description":"Wall-clock limit (default 120000)"}"#, false),
             ("viewport", VIEWPORT_SCHEMA, false),
+            ("lang", LANG_SCHEMA, false),
             PROJECT,
         ],
     },
@@ -732,6 +734,7 @@ pub const CATALOG: &[ToolSpec] = &[
             PROJECT,
             ("slowMoMs", r#"{"type":"integer","minimum":0,"maximum":5000,"description":"Delay before each action in ms (default 0)"}"#, false),
             ("record", r#"{"type":"string","enum":["off","steps","actions","video"],"description":"Override every test's record mode"}"#, false),
+            ("lang", LANG_SCHEMA, false),
         ],
     },
     ToolSpec {
