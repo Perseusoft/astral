@@ -85,6 +85,7 @@ astral-test run [RUTA=.] [--env NOMBRE] [--test ID]... [--collection ID]
                 [--engine lite|cdp] [--cdp-url ws://…|http://…]
                 [--reporter pretty|json|junit]... [--out DIR=astral-test-results]
                 [--timeout-ms N=120000] [--bail] [--record off|steps|actions|video]
+                [--lang en,pl]
                 [--guide-export azure-devops-wiki|docx|html --guide-export-dir DIR
                  [--guide-wiki-path RUTA] [--guide-export-title TÍTULO]
                  [--guide-export-overwrite]]
@@ -105,6 +106,21 @@ astral-test doctor [RUTA=.] [--engine lite|cdp] [--cdp-url …] [--probe] [--jso
 - `--record`: la evidencia por prueba (`steps` por defecto: una captura por
   paso; `off` es lo más rápido; `actions` una por acción; `video` en `cdp`).
 - `--bail`: tras el primer fallo, el resto se informa como `skipped`.
+- `--lang CÓDIGO` (repetible o separado por comas: `--lang en,pl`; admitidos
+  `en`, `es`, `pl`): cada prueba se ejecuta una vez por idioma, **sin modelo**, con
+  su guía en ese idioma (rótulos y verbos de la tabla del idioma, más el título,
+  la presentación y los títulos de paso de `<id>.guide.json` junto a la prueba) y
+  el idioma del navegador puesto en él cuando el motor puede (`cdp`; en `lite` el
+  informe avisa `locale not applied on this engine`). Los textos que falten se
+  listan **todos** antes de abrir el navegador (salida 2, sin respaldo a inglés).
+  Con más de un idioma, los artefactos van a `<out>/<idioma>/<id>/` y
+  `--guide-export-dir DIR` a `DIR/<idioma>/` (una exportación por idioma); con uno,
+  la disposición de siempre. Con `--record video`, una guía con idioma añade
+  `subtitles.vtt`, `subtitles.srt` y, si `ffmpeg` está en el `PATH`, `guide.mp4`
+  (si falta: aviso en la consola y en el informe, mismo código de salida). Los
+  eventos `test_start`/`test_end` llevan `lang`, y JUnit añade `[<idioma>]` al
+  nombre. Formato del archivo y flujo completo en
+  [Astral_Tests.md](Astral_Tests.md#guías-en-varios-idiomas-96).
 - `--guide-export azure-devops-wiki` con `--guide-export-dir DIR` (obligatorio):
   al terminar todas las pruebas, exporta cada una que produjo una guía
   (`astral.test(…, {guide})`), en orden de ejecución, como carpeta de wiki de

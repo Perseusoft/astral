@@ -484,6 +484,152 @@ si no, se vuelven a ejecutar las pruebas. Las herramientas respetan el alcance d
 proyectos de la sesión: una tarea de un proyecto que el cliente no puede usar
 no se lista ni se abre.
 
+## Guías en varios idiomas (#96)
+
+Una prueba guardada en modo guía (`astral.test(nombre, fn, {guide: {lang, title,
+intro}})`) produce una guía y, con `record: 'video'`, una grabación. Con un
+archivo de textos junto a la prueba, **esa misma prueba** da la guía y el vídeo
+en varios idiomas (hoy `en`, `es` y `pl`), repitiendo el recorrido **sin modelo
+y sin tokens**: lo único que cambia entre idiomas son textos.
+
+### Cómo se escribe cada texto hoy
+
+- **Títulos de paso**: son el nombre del paso tal como lo escribe el script
+  (`astral.step('Open the sign-in page', …)`). El nombre sigue siendo la clave
+  del paso; el script no cambia entre idiomas.
+- **Instrucciones y rótulos** (`Haz clic en «Entrar»`, `Resultado`, `Aviso.`…):
+  no son texto libre, salen de una **tabla por idioma** en `guide.rs`
+  (`Lang`/`Strings`) con las plantillas de cada verbo. Un idioma nuevo es una
+  tabla nueva, no código nuevo. Lo que va entre «…» es el nombre del
+  localizador tal como lo escribe el script (o el nombre del elemento cuando el
+  script usa una `ref`), y **no se traduce**.
+- **Título y presentación** de la guía: del `guide: {title, intro}` del script, o
+  del archivo de textos cuando se pide un idioma.
+
+### El archivo `<id>.guide.json`
+
+Junto a la prueba: `.astral/tests/<id>.astral.js` →
+`.astral/tests/<id>.guide.json`.
+
+```json
+{
+  "version": 1,
+  "langs": ["en", "pl"],
+  "title": { "en": "Sign in to DevLab", "pl": "Logowanie do DevLab" },
+  "intro": {
+    "en": "How to sign in to the demo app.",
+    "pl": "Jak zalogować się do aplikacji demonstracyjnej."
+  },
+  "steps": {
+    "Open the sign-in page": { "en": "Open the sign-in page", "pl": "Otwórz stronę logowania" },
+    "Sign in":               { "en": "Sign in with your account", "pl": "Zaloguj się na swoje konto" },
+    "Sign out":              { "en": "Sign out", "pl": "Wyloguj się" }
+  }
+}
+```
+
+Reglas (todas comprobadas **antes** de abrir el navegador, en `astral-test`, y
+antes de la primera réplica en `test_run`/`collection_run`):
+
+- Tipos estrictos y campos desconocidos rechazados. Códigos de idioma en
+  minúsculas y de los admitidos (`en`, `es`, `pl`); uno desconocido (`xx`, `PL`,
+  `pl-PL`) se rechaza, también en `--lang` y `lang`: una errata nunca es inglés.
+- Límites: el archivo, 256 KiB; `title`, 120 caracteres; `intro`, 4000 (admite
+  saltos de línea); cada título de paso, 300; claves de paso, 120; 200 pasos
+  como máximo.
+- `title` es obligatorio. `intro` es opcional, pero si el script da una
+  `intro` a la guía el archivo debe tenerla en cada idioma pedido.
+- **Nunca hay respaldo silencioso a otro idioma.** Si a un idioma pedido le
+  falta un texto, el error **lista todas las claves que faltan** (todos los
+  idiomas y todas las pruebas a la vez) y no se ejecuta nada:
+
+  ```text
+  error: the guide texts are not ready for --lang en,pl; nothing was run:
+    signin-guide.guide.json: pl: intro.pl has no text
+    signin-guide.guide.json: pl: steps["Sign out"].pl has no text
+  ```
+
+  Los pasos del script que son literales (`astral.step('…', …)`) se buscan en el
+  código; un paso con nombre calculado se comprueba al ejecutarlo y, si no está
+  en el archivo, esa ejecución falla con la clave que falta. Una prueba en modo
+  guía sin archivo de textos falla con `<id>.guide.json not found`; una prueba
+  que no es de guía (sin `guide`) no lo necesita.
+
+### Pedir idiomas
+
+- `astral-test run --lang en,pl` (repetible o separado por comas). Cada prueba
+  se ejecuta una vez por idioma. Con **más de un** idioma, cada uno va a su
+  carpeta: `<out>/<idioma>/<id-de-la-prueba>/` y `--guide-export-dir DIR` pasa a
+  `DIR/<idioma>/`. Con **uno** solo la disposición es la de siempre (sin
+  carpeta de idioma). Sin `--lang` nada cambia: salida idéntica a la de antes.
+- MCP `test_run` y `collection_run`: `lang` opcional, una cadena (`"pl"`,
+  `"en,pl"`) o una lista. Con varios idiomas hay **una réplica por idioma**,
+  cada una con su carpeta de ejecución y su `runId` (las carpetas se consultan
+  por id con `test_run_get`, así que no se anidan); el resultado trae
+  `languages: [{lang, …}]`. Dentro del script no cambia nada: los nombres de
+  paso siguen siendo las claves.
+- **Idioma del navegador**: cada réplica pide el idioma al navegador para que la
+  app bajo prueba se muestre en él si lo admite. En el motor `cdp` de
+  `astral-test` se aplica `Emulation.setLocaleOverride` (Intl) y
+  `Emulation.setUserAgentOverride {acceptLanguage}` (`navigator.language` y la
+  cabecera `Accept-Language`), conservando el user agent de la pestaña. Un
+  motor que no puede (Lightpanda; la app de escritorio, que no ofrece un idioma
+  por pestaña en WKWebView, WebView2 ni WebKitGTK) **no falla**: el informe
+  lleva la nota `locale not applied on this engine` y sólo cambian los textos de
+  la guía. Cuidado: los localizadores del script (`name: 'Sign in'`) siguen
+  siendo los mismos; si la app traducida cambia ese texto, el localizador ya no
+  casa. Usa localizadores que no dependan del idioma, o una app que no se
+  traduzca por el navegador.
+
+### Vídeo y subtítulos
+
+Tras una réplica de guía **con idioma** y `record: 'video'` (`--record video`),
+junto al informe, por idioma:
+
+| Archivo | Qué es |
+|---|---|
+| `subtitles.vtt`, `subtitles.srt` | Un subtítulo por acción, desde la marca de tiempo de cada paso y acción del informe sellado (los secretos ya están enmascarados). |
+| `guide.mp4` | Sólo si `ffmpeg` está en el `PATH`: H.264, `yuv420p`, dimensiones pares, con los fotogramas grabados a su tiempo real y los subtítulos como pista suave `mov_text`. **Nunca** se queman en la imagen. |
+
+- **Qué dice cada subtítulo**: la instrucción de la acción, la misma que muestra
+  el marcador en pantalla y la guía (`Kliknij «Zaloguj»`), no el título del paso:
+  es lo que se ve. Un paso sin acciones con texto (sólo `expect`) tiene un
+  subtítulo con el título traducido del paso. El tiempo corre desde el primer
+  fotograma; un subtítulo empieza 0,5 s antes de su acción y dura hasta el
+  siguiente, el final del paso o 6 s. Una réplica sin ralentizar es rápida, así
+  que los subtítulos pueden ser breves.
+- **`ffmpeg` es opcional.** Si falta, se escriben los subtítulos y hay un aviso
+  en el informe (`report.json`, `notes`) y en la consola
+  (`guide.mp4 was not written: ffmpeg was not found on PATH …`); el código de
+  salida no cambia. Un fallo de codificación es otro aviso, nunca un error.
+- Se enlazan desde `guide.md` y `guide.html` (`Obejrzyj film`, `Napisy`). La
+  exportación a **wiki de Azure DevOps** copia `guide.mp4` y los subtítulos como
+  adjuntos y los enlaza. `html` y `docx` son archivos únicos y autocontenidos
+  (el HTML no admite cargar medios desde fuera): sólo llevan una **mención**
+  con los nombres de los archivos, que quedan en la carpeta de la ejecución.
+- Todo se escribe dentro de la carpeta de la ejecución o de la exportación.
+
+### Flujo sin tokens
+
+```bash
+# 1. Una vez, con un agente: grabar la prueba en modo guía (record: 'video').
+# 2. Una vez: escribir o traducir .astral/tests/<id>.guide.json (a mano o con un modelo).
+# 3. Cuando quieras, sin modelo:
+ASTRAL_TEST_DEVLAB_DEMO_PASSWORD='…' \
+astral-test run --engine cdp --lang en,pl --record video \
+  --guide-export html --guide-export-dir out
+# out/en/<título>.html, out/pl/<título>.html y, por idioma,
+# astral-test-results/<idioma>/<id>/{guide.md,guide.html,subtitles.vtt,subtitles.srt,guide.mp4}
+```
+
+### Sin verificar
+
+El idioma del navegador de la app de escritorio (WKWebView, WebView2,
+WebKitGTK) no se aplica; no se probó en Windows (el código de `ffmpeg` se
+compila y se prueba en CI); el `.docx` no se abrió en Word (sólo lleva la
+mención); no se comprobó el subtitulado en reproductores concretos más allá de
+`ffprobe`.
+
 ## Exportar una guía a Azure DevOps Wiki
 
 Una ejecución en modo guía (`astral.test(nombre, fn, {guide: {lang, title, intro}})`)

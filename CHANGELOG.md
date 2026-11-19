@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Guides and videos in several languages from one saved guide-mode test (#96), replayed with no model and no tokens. The texts of each language live in `<test-id>.guide.json` next to the test (title, intro and the title of each step, keyed by the step name as written in the script). `astral-test run --lang en,pl` (and `lang` on the `test_run` and `collection_run` tools) replays the test once per language: Polish joins English and Spanish as a captioned guide language, each language's labels are a table rather than code, and the browser's language is set where the engine can (Chrome through `astral-test`; the desktop app does not apply it and says so in the report). A missing text fails before anything runs and lists every missing key; nothing falls back to English. With several languages the artifacts and the guide export go to one folder per language. With `--record video` a guide run also writes `subtitles.vtt`, `subtitles.srt` and, when `ffmpeg` is on the PATH, `guide.mp4` (soft subtitles, never burned in); without `ffmpeg` it warns and carries on. The Azure DevOps wiki export includes the video and subtitles; the Word and HTML exports only mention them. Not verified on Windows, in the desktop app's own browser engines, or by opening the Word file in Word.
+
 ## [0.2.6] - 2026-11-17
 
 ### Fixed
