@@ -136,8 +136,8 @@ pub(crate) mod testkit {
         vec![
             Event::RunStart(start),
             Event::TestStart(TestStart { test_id: "home".into(), name: "Home".into(), file: "/p/devlab/.astral/tests/home.astral.js".into(), ticket: None, index: 1, total: 3, viewport: None, lang: None }),
-            Event::StepStart(StepStart { test_id: "home".into(), step: 1, name: "Open the home page".into(), viewport: None }),
-            Event::StepEnd(StepEnd { test_id: "home".into(), step: 1, name: "Open the home page".into(), status: StepStatus::Passed, duration_ms: 120, error: None, viewport: None }),
+            Event::StepStart(StepStart { test_id: "home".into(), step: 1, name: "Open the home page".into(), viewport: None, lang: None }),
+            Event::StepEnd(StepEnd { test_id: "home".into(), step: 1, name: "Open the home page".into(), status: StepStatus::Passed, duration_ms: 120, error: None, viewport: None, lang: None }),
             Event::TestEnd(TestEnd {
                 test_id: "home".into(),
                 name: "Home".into(),

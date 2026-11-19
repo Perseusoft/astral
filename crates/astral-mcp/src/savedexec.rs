@@ -484,12 +484,26 @@ pub fn find_test(id: &str, hint: Option<&Path>, projects: &[(PathBuf, &'static s
     Err(format!("no saved test {id} (test_list lists them)"))
 }
 
+/// `astral-test` trusts the header and has no content hash to bind a sidecar's
+/// `names` to, so a test that translates locator names does not run in a
+/// language on a protected env there.
+fn header_names_refusal(trust: &ReadOnlyTrust, env: Option<&EnvConfig>, has_names: bool, id: &str) -> Option<String> {
+    let env = env.filter(|e| e.protected)?;
+    (matches!(trust, ReadOnlyTrust::Header) && has_names).then(|| format!("{id} translates locator names (\"names\" in its guide.json), which can change what a readOnly test clicks, so it does not run with a language on the protected env {:?}: run it without --lang/lang, or on an unprotected env", env.name))
+}
+
 /// `astral.step('…'` names in a source, best effort.
 #[must_use]
 pub fn step_names(source: &str) -> Vec<String> {
+    step_names_up_to(source, 100)
+}
+
+/// [`step_names`] with its own limit (a test's detail lists the first 100).
+#[must_use]
+pub fn step_names_up_to(source: &str, limit: usize) -> Vec<String> {
     static RE: OnceLock<Option<regex::Regex>> = OnceLock::new();
     let Some(re) = RE.get_or_init(|| regex::Regex::new(r#"astral\.step\(\s*(?:'([^'\n]{0,120})'|"([^"\n]{0,120})"|`([^`\n$]{0,120})`)"#).ok()).as_ref() else { return Vec::new() };
-    re.captures_iter(source).filter_map(|c| c.get(1).or_else(|| c.get(2)).or_else(|| c.get(3)).map(|m| m.as_str().to_owned())).take(100).collect()
+    re.captures_iter(source).filter_map(|c| c.get(1).or_else(|| c.get(2)).or_else(|| c.get(3)).map(|m| m.as_str().to_owned())).take(limit).collect()
 }
 
 /// `{test, source, steps, runs}` of one saved test.
@@ -992,6 +1006,11 @@ impl<H: Host> Handler<H> {
         let (guide_plan, locale_note) = match req.lang {
             Some(l) => {
                 let sc = crate::guide_i18n::load(&t.path, &t.source, &[l]).map_err(|e| e.join("\n"))?;
+                // The header trust of astral-test has no content hash to bind `names`
+                // to: a test that may swap locator names does not run on a protected env.
+                if let Some(why) = header_names_refusal(&trust, env.as_ref(), sc.as_ref().is_some_and(|s| !s.plan(l).names.is_empty()), &t.meta.id) {
+                    return Err(why);
+                }
                 (sc.map(|s| Arc::new(s.plan(l))), self.apply_locale(&tab, l, req.tab_id.is_none(), &run).await)
             }
             None => (None, None),
@@ -1230,6 +1249,17 @@ mod tests {
         let t0 = std::time::Instant::now();
         c.action_gate(|| {}).await.unwrap();
         assert!(t0.elapsed() >= Duration::from_millis(140));
+    }
+
+    #[test]
+    fn a_header_trusted_run_refuses_translated_names_on_a_protected_env_only() {
+        let env = |protected| EnvConfig { name: "prod".into(), base_url: url::Url::parse("https://x.test").unwrap(), protected };
+        let h = ReadOnlyTrust::Header;
+        assert!(header_names_refusal(&h, Some(&env(true)), true, "t").unwrap().contains("does not run with a language on the protected env \"prod\""));
+        assert!(header_names_refusal(&h, Some(&env(true)), false, "t").is_none(), "no names: runs");
+        assert!(header_names_refusal(&h, Some(&env(false)), true, "t").is_none(), "unprotected env: runs");
+        assert!(header_names_refusal(&h, None, true, "t").is_none());
+        assert!(header_names_refusal(&ReadOnlyTrust::Nobody, Some(&env(true)), true, "t").is_none(), "the store path is covered by the content hash");
     }
 
     #[test]

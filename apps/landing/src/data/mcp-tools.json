@@ -1498,20 +1498,11 @@
           "lang": {
             "anyOf": [
               {
-                "enum": [
-                  "en",
-                  "es",
-                  "pl"
-                ],
+                "description": "one code (\"pl\", case and region ignored: \"PL\", \"pl-PL\") or several separated by commas (\"en,pl\"); supported: en, es, pl",
                 "type": "string"
               },
               {
                 "items": {
-                  "enum": [
-                    "en",
-                    "es",
-                    "pl"
-                  ],
                   "type": "string"
                 },
                 "minItems": 1,
@@ -2033,20 +2024,11 @@
           "lang": {
             "anyOf": [
               {
-                "enum": [
-                  "en",
-                  "es",
-                  "pl"
-                ],
+                "description": "one code (\"pl\", case and region ignored: \"PL\", \"pl-PL\") or several separated by commas (\"en,pl\"); supported: en, es, pl",
                 "type": "string"
               },
               {
                 "items": {
-                  "enum": [
-                    "en",
-                    "es",
-                    "pl"
-                  ],
                   "type": "string"
                 },
                 "minItems": 1,

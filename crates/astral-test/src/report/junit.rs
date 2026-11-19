@@ -59,10 +59,12 @@ impl Junit {
             }
             x.push_str("    </properties>\n");
         }
+        // The language is a name suffix only when the run had several: the same test id repeats.
+        let several_langs = self.tests.iter().filter_map(|t| t.lang.as_deref()).collect::<std::collections::BTreeSet<_>>().len() > 1;
         for t in &self.tests {
             let file = self.files.iter().find(|(id, _)| id == &t.test_id).map(|(_, f)| format!(" file=\"{}\"", esc(f))).unwrap_or_default();
             // One testcase per test × viewport: the viewport is a name suffix.
-            let vp = t.viewport.as_ref().map(|v| format!(" [{}]", v.viewport.name)).unwrap_or_default() + &t.lang.as_deref().map(|l| format!(" [{l}]")).unwrap_or_default();
+            let vp = t.viewport.as_ref().map(|v| format!(" [{}]", v.viewport.name)).unwrap_or_default() + &t.lang.as_deref().filter(|_| several_langs).map(|l| format!(" [{l}]")).unwrap_or_default();
             let _ = write!(x, "    <testcase classname=\"{}\" name=\"{}\" time=\"{}\"{file}", esc(&self.suite), esc(&format!("{}: {}{vp}", t.test_id, t.name)), secs(t.duration_ms));
             let mut body = String::new();
             match t.status {
@@ -222,6 +224,27 @@ mod tests {
         assert!(x.contains("layout [tablet]: skipped — this engine does not lay out pages"), "a skipped check says why: {x}");
         assert!(x.contains("viewport: mobile 390x844 @3x touch (size emulated, dpr emulated, touch emulated, userAgent emulated)"));
         assert!(x.contains("Terms") || !x.contains("<conditions>"), "page text is escaped");
+    }
+
+    #[test]
+    fn the_language_suffix_appears_only_with_several_languages() {
+        let run = |langs: &[&str]| {
+            let mut j = Junit::new(PathBuf::from("/nowhere/junit.xml"));
+            for (i, l) in langs.iter().enumerate() {
+                for mut e in crate::report::testkit::run().into_iter().filter(|e| matches!(e, Event::TestStart(_) | Event::TestEnd(_))).take(2) {
+                    match &mut e {
+                        Event::TestStart(t) => t.lang = Some((*l).to_owned()),
+                        Event::TestEnd(t) => t.lang = Some((*l).to_owned()),
+                        _ => {}
+                    }
+                    j.event(1_793_806_212_000 + i as i64, &e);
+                }
+            }
+            j.render()
+        };
+        assert!(!run(&["pl"]).contains(" [pl]"), "one language: names as before");
+        let two = run(&["en", "pl"]);
+        assert!(two.contains(": Home [en]\"") && two.contains(": Home [pl]\""), "{two}");
     }
 
     #[test]

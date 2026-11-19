@@ -40,6 +40,7 @@ struct Tracker {
     test: String,
     /// The viewport of the run (one test × viewport cell at a time).
     viewport: Option<String>,
+    lang: Option<String>,
     started: HashMap<usize, (String, Instant)>,
     ended: HashSet<usize>,
     secrets: Vec<String>,
@@ -66,7 +67,7 @@ fn on_progress(tracker: &Mutex<Tracker>, emitter: &Emitter, p: &TestProgress) {
         match p.status {
             "running" if p.action.is_none() && !t.started.contains_key(&p.step_index) => {
                 t.started.insert(p.step_index, (p.step_name.clone(), Instant::now()));
-                Some(Event::StepStart(StepStart { test_id: p.test_id.clone(), step: p.step_index, name: p.step_name.clone(), viewport: t.viewport.clone() }))
+                Some(Event::StepStart(StepStart { test_id: p.test_id.clone(), step: p.step_index, name: p.step_name.clone(), viewport: t.viewport.clone(), lang: t.lang.clone() }))
             }
             "passed" | "failed" if !t.ended.contains(&p.step_index) => {
                 t.ended.insert(p.step_index);
@@ -79,6 +80,7 @@ fn on_progress(tracker: &Mutex<Tracker>, emitter: &Emitter, p: &TestProgress) {
                     duration_ms,
                     error: p.error.as_deref().map(|e| failure::scrub(e, &t.secrets)),
                     viewport: t.viewport.clone(),
+                    lang: t.lang.clone(),
                 }))
             }
             _ => None,
@@ -162,6 +164,18 @@ async fn termination() -> bool {
     }
 }
 
+/// With several languages every run goes to `<out>/<lang>/<id>`: a test whose
+/// id is a language code would share a folder name with a language folder.
+fn check_lang_folders(selected: &[Selected<'_>], languages: usize) -> Result<(), Fatal> {
+    if languages < 2 {
+        return Ok(());
+    }
+    match selected.iter().find(|s| Lang::ALL.iter().any(|l| l.code() == s.entry.id())) {
+        Some(s) => Err(Fatal::usage(format!("the test id {:?} is also a language folder: with several --lang languages the artifacts go to <out>/<lang>/<id>, so rename the test or run it with one language", s.entry.id()))),
+        None => Ok(()),
+    }
+}
+
 /// Every language's texts of every selected guide test, before any browser:
 /// all the problems at once (exit 2).
 fn check_guide_texts(selected: &[Selected<'_>], langs: &[Option<Lang>]) -> Result<(), Fatal> {
@@ -198,6 +212,7 @@ async fn run_inner(args: &RunArgs, emitter: &Arc<Emitter>, out: &Path, t0: Insta
     // Every language's texts are checked before a browser starts: all the
     // problems at once, nothing falls back to another language.
     check_guide_texts(&selected, &langs)?;
+    check_lang_folders(&selected, langs.len())?;
     let run_env = proj.check_env(args.env.as_deref())?;
     std::fs::create_dir_all(out).map_err(|e| Fatal::usage(format!("could not create --out {}: {e}", out.display())))?;
     let found = discover::find(env);
@@ -459,7 +474,7 @@ async fn run_one(args: &RunArgs, proj: &Project, t: &TestEntry, env: Option<Stri
     let secrets = proj.known_secrets();
     {
         let mut tr = lock(tracker);
-        *tr = Tracker { test: t.id().to_owned(), viewport: cell.viewport.as_ref().map(|v| v.name.clone()), secrets: secrets.clone(), ..Tracker::default() };
+        *tr = Tracker { test: t.id().to_owned(), viewport: cell.viewport.as_ref().map(|v| v.name.clone()), lang: lang.map(|(l, _)| l.code().to_owned()), secrets: secrets.clone(), ..Tracker::default() };
     }
     let mut warnings = proj.credential_warnings(t);
     host.begin_test().await;
@@ -499,6 +514,7 @@ async fn run_one(args: &RunArgs, proj: &Project, t: &TestEntry, env: Option<Stri
                         duration_ms: s.duration_ms,
                         error: s.error.clone(),
                         viewport: cell.viewport.as_ref().map(|v| v.name.clone()),
+                        lang: lang.map(|(l, _)| l.code().to_owned()),
                     })
                 })
                 .collect()
@@ -712,6 +728,20 @@ mod tests {
             assert!(e.message.contains(want), "{want} in {}", e.message);
         }
         assert!(check_guide_texts(&sel, &[None]).is_ok(), "no --lang: nothing to check");
+    }
+
+    #[test]
+    fn a_test_named_like_a_language_cannot_share_a_multi_language_layout() {
+        let d = project();
+        let t = d.path().join(".astral/tests");
+        std::fs::write(t.join("pl.astral.js"), "/* astral-test {\"version\":1,\"id\":\"pl\",\"name\":\"p\",\"createdAt\":1} */\nreturn 1;\n").unwrap();
+        let p = project::load(d.path()).unwrap();
+        let sel = p.select(&["pl".into()], None, None).unwrap();
+        let e = check_lang_folders(&sel, 2).unwrap_err();
+        assert_eq!(e.exit, Exit::Usage);
+        assert!(e.message.contains("\"pl\" is also a language folder"), "{}", e.message);
+        assert!(check_lang_folders(&sel, 1).is_ok(), "one language keeps the flat layout");
+        assert!(check_lang_folders(&p.select(&["b-plain".into()], None, None).unwrap(), 2).is_ok());
     }
 
     #[test]

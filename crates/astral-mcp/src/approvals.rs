@@ -22,6 +22,11 @@
 //!   key the parser drops) does not change the hash, and any real change
 //!   (`name`, `env`, `readOnly`, `author`, `updatedAt`, …) does.
 //! * `<source>`: the script after the header, without trailing whitespace.
+//! * Only when the test has a `<id>.guide.json` whose `names` is not empty:
+//!   LF `names:` and the canonical JSON of `names` (every language). `names`
+//!   swaps the accessible name of a locator in a run in a language (`Cancel`
+//!   → `Delete account`), so editing it must void the approval. A test with
+//!   no sidecar, or an empty `names`, hashes exactly as before.
 //!
 //! The store maps `(canonical project root, test id)` to that hash. A test
 //! runs on a protected env only when the entry exists and matches the file
@@ -156,6 +161,10 @@ pub fn content_hash(t: &SavedTest) -> String {
     input.push_str(&text);
     input.push('\n');
     input.push_str(t.source.trim_end());
+    if let Some(names) = crate::guide_i18n::names_fingerprint(&t.path) {
+        input.push_str("\nnames:");
+        input.push_str(&names);
+    }
     let digest = ring::digest::digest(&ring::digest::SHA256, input.as_bytes());
     let mut hex = String::with_capacity(64);
     for b in digest.as_ref() {
@@ -397,6 +406,39 @@ mod tests {
         let text = saved::render(&a.meta, "return 1");
         let (m2, s2) = saved::parse_file(&text.replace(",\"name\":\"Home\"", ", \"name\": \"Home\"")).unwrap();
         assert_eq!(content_hash(&SavedTest { meta: m2, source: s2, path: PathBuf::new() }), content_hash(&a));
+    }
+
+    #[test]
+    fn locator_names_in_the_guide_sidecar_are_part_of_the_approval() {
+        let f = fx();
+        let trust = ReadOnlyTrust::Store(f.store.clone());
+        saved::write(&f.tests, &meta("home"), "return 1", false).unwrap();
+        let before = content_hash(&saved::read(&f.tests, "home").unwrap());
+        approve_now(&f, "home");
+        let side = f.tests.join("home.guide.json");
+        let doc = |names: &str| format!(r#"{{"version":1,"langs":["en","pl"],"title":{{"en":"A","pl":"B"}},"names":{names}}}"#);
+        // A sidecar with no names (or none at all) hashes as before: the approval stands.
+        std::fs::write(&side, doc("{}")).unwrap();
+        assert_eq!(content_hash(&saved::read(&f.tests, "home").unwrap()), before);
+        assert!(trust.runs_on_protected(Some(&f.root), &saved::read(&f.tests, "home").unwrap()));
+        // New names: not approved any more (Cancel -> Delete account).
+        std::fs::write(&side, doc(r#"{"Cancel":{"pl":"Usuń konto"}}"#)).unwrap();
+        let t = saved::read(&f.tests, "home").unwrap();
+        assert_ne!(content_hash(&t), before);
+        assert!(!trust.runs_on_protected(Some(&f.root), &t) && !trust.approved(Some(&f.root), &t));
+        // Approving that version works, and editing the names voids it again.
+        approve_now(&f, "home");
+        assert!(trust.runs_on_protected(Some(&f.root), &saved::read(&f.tests, "home").unwrap()));
+        std::fs::write(&side, doc(r#"{"Cancel":{"pl":"Usuń wszystko"}}"#)).unwrap();
+        assert!(!trust.runs_on_protected(Some(&f.root), &saved::read(&f.tests, "home").unwrap()));
+        // Key order and spacing are not content.
+        std::fs::write(&side, doc(r#"{ "Cancel" : { "pl" : "Usuń konto" } }"#)).unwrap();
+        approve_now(&f, "home");
+        std::fs::write(&side, doc(r#"{"Cancel":{"pl":"Usuń konto"}}"#)).unwrap();
+        assert!(trust.runs_on_protected(Some(&f.root), &saved::read(&f.tests, "home").unwrap()));
+        // Removing the sidecar returns to the original hash.
+        std::fs::remove_file(&side).unwrap();
+        assert_eq!(content_hash(&saved::read(&f.tests, "home").unwrap()), before);
     }
 
     #[test]

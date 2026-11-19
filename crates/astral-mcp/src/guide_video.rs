@@ -24,6 +24,7 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::guide::{GUIDE_MP4, SUBTITLES_SRT, SUBTITLES_VTT};
@@ -35,8 +36,22 @@ const LEAD_MS: i64 = 500;
 pub const MAX_CUE_MS: u64 = 6000;
 /// The last cue lasts at least this long.
 const MIN_CUE_MS: u64 = 800;
-/// How long `ffmpeg` may take.
-const FFMPEG_TIMEOUT: Duration = Duration::from_secs(180);
+/// How long `ffmpeg` may take, all attempts together.
+pub const ENCODE_DEADLINE: Duration = Duration::from_secs(180);
+
+/// [`ENCODE_DEADLINE`], or `ASTRAL_GUIDE_ENCODE_TIMEOUT_MS` (100 ms to 180 s) when set.
+#[must_use]
+pub fn encode_deadline() -> Duration {
+    std::env::var("ASTRAL_GUIDE_ENCODE_TIMEOUT_MS").ok().and_then(|v| v.parse::<u64>().ok()).map_or(ENCODE_DEADLINE, |ms| Duration::from_millis(ms.clamp(100, 180_000)))
+}
+
+/// Why an encode attempt ended.
+enum Stop {
+    /// Out of time or cancelled: no other attempt is made.
+    Final(String),
+    /// This attempt failed; another may work (other flags, no subtitles).
+    Failed(String),
+}
 /// The first frame of each step is held this long (when pacing is on).
 const STEP_HOLD_MS: u64 = 800;
 /// The concat list `ffmpeg` reads (removed afterwards).
@@ -190,11 +205,43 @@ pub fn paced_cues(cues: &[Cue], holds: &[(u64, u64)]) -> Vec<Cue> {
     out
 }
 
-/// `ffmpeg` on `PATH` (`ffmpeg.exe` on Windows).
+/// Where to look besides `PATH`: a desktop app started from Finder has a
+/// minimal `PATH` that lacks Homebrew's folders.
+const EXTRA_DIRS: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin"];
+
+/// `ffmpeg` (`ffmpeg.exe` on Windows) in an **absolute** `PATH` entry (a
+/// relative one, which `.` or an empty entry would make the working directory,
+/// is skipped) or in [`EXTRA_DIRS`]; it must be a regular file with an execute
+/// bit, and the canonical path is what gets run.
 #[must_use]
 pub fn find_ffmpeg() -> Option<PathBuf> {
+    // `ASTRAL_FFMPEG=/absolute/path/to/ffmpeg` names the program (a build that
+    // keeps it off PATH, or a test's stand-in).
+    if let Some(p) = std::env::var_os("ASTRAL_FFMPEG").map(PathBuf::from).filter(|p| p.is_absolute()) {
+        return std::fs::canonicalize(&p).ok().filter(|r| r.is_file() && is_executable(r));
+    }
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let dirs: Vec<PathBuf> = std::env::split_paths(&path).chain(EXTRA_DIRS.iter().map(PathBuf::from)).collect();
+    find_ffmpeg_in(&dirs)
+}
+
+fn find_ffmpeg_in(dirs: &[PathBuf]) -> Option<PathBuf> {
     let name = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
-    std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join(name)).find(|p| p.is_file())
+    dirs.iter().filter(|d| d.is_absolute()).map(|d| d.join(name)).find_map(|p| {
+        let real = std::fs::canonicalize(&p).ok()?;
+        (real.is_file() && is_executable(&real)).then_some(real)
+    })
+}
+
+#[cfg(unix)]
+fn is_executable(p: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::metadata(p).is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(not(unix))]
+fn is_executable(_: &Path) -> bool {
+    true
 }
 
 /// The concat list for the frames: each file for as long as it was on screen,
@@ -204,7 +251,7 @@ pub fn find_ffmpeg() -> Option<PathBuf> {
 fn concat_list(r: &Report, holds: &[(u64, u64)]) -> Option<String> {
     let video = r.video.as_ref()?;
     let t0 = video.frames.first()?.ts;
-    let ok = |f: &str| f.starts_with("frames/") && f.ends_with(".png") && f.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '-'));
+    let ok = |f: &str| f.starts_with("frames/") && !f.contains("..") && f.ends_with(".png") && f.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '-'));
     let frames: Vec<_> = video.frames.iter().filter(|f| ok(&f.file)).collect();
     let last = frames.last()?;
     let rel = |ts: i64| u64::try_from(ts.saturating_sub(t0)).unwrap_or(0);
@@ -251,21 +298,25 @@ fn concat_list(r: &Report, holds: &[(u64, u64)]) -> Option<String> {
     Some(o)
 }
 
-fn run_ffmpeg(ffmpeg: &Path, dir: &Path, args: &[&str]) -> Result<(), String> {
+fn run_ffmpeg(ffmpeg: &Path, dir: &Path, args: &[&str], deadline: Instant, cancel: &AtomicBool) -> Result<(), Stop> {
     let log = dir.join("guide-ffmpeg.log");
-    let file = std::fs::File::create(&log).map_err(|e| format!("could not run ffmpeg: {e}"))?;
-    let mut child = Command::new(ffmpeg).current_dir(dir).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::from(file)).spawn().map_err(|e| format!("could not start ffmpeg: {e}"))?;
-    let started = Instant::now();
+    let file = std::fs::File::create(&log).map_err(|e| Stop::Failed(format!("could not run ffmpeg: {e}")))?;
+    let mut child = Command::new(ffmpeg).current_dir(dir).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::from(file)).spawn().map_err(|e| Stop::Failed(format!("could not start ffmpeg: {e}")))?;
     let status = loop {
         match child.try_wait() {
             Ok(Some(s)) => break Ok(s),
-            Ok(None) if started.elapsed() > FFMPEG_TIMEOUT => {
+            Ok(None) if cancel.load(Ordering::Relaxed) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                break Err("ffmpeg did not finish in time".to_owned());
+                break Err(Stop::Final("the run was stopped".to_owned()));
             }
-            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
-            Err(e) => break Err(format!("ffmpeg: {e}")),
+            Ok(None) if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break Err(Stop::Final("ffmpeg did not finish in time".to_owned()));
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(25)),
+            Err(e) => break Err(Stop::Failed(format!("ffmpeg: {e}"))),
         }
     };
     let tail = std::fs::read_to_string(&log).unwrap_or_default();
@@ -274,7 +325,7 @@ fn run_ffmpeg(ffmpeg: &Path, dir: &Path, args: &[&str]) -> Result<(), String> {
         Ok(s) if s.success() => Ok(()),
         Ok(s) => {
             let last = tail.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("no message");
-            Err(format!("ffmpeg failed ({s}): {}", last.replace(dir.to_string_lossy().as_ref(), ".").chars().take(300).collect::<String>()))
+            Err(Stop::Failed(format!("ffmpeg failed ({s}): {}", last.replace(dir.to_string_lossy().as_ref(), ".").chars().take(300).collect::<String>())))
         }
         Err(e) => Err(e),
     }
@@ -282,36 +333,41 @@ fn run_ffmpeg(ffmpeg: &Path, dir: &Path, args: &[&str]) -> Result<(), String> {
 
 /// Encode `guide.mp4` in `dir` from the report's frames, with the subtitles as
 /// a soft track when they can be muxed (else without).
-fn encode(r: &Report, holds: &[(u64, u64)], dir: &Path, ffmpeg: &Path, with_subs: bool, lang: &str) -> Result<(), String> {
+fn encode(r: &Report, holds: &[(u64, u64)], dir: &Path, ffmpeg: &Path, lang: &str, deadline: Instant, cancel: &AtomicBool) -> Result<(), String> {
     let list = concat_list(r, holds).ok_or("no usable frames")?;
     let list_path = dir.join(FRAMES_LIST);
     std::fs::write(&list_path, list).map_err(|e| format!("could not write the frame list: {e}"))?;
     let out = format!("{GUIDE_MP4}.part.mp4");
     let vf = "scale=trunc(iw/2)*2:trunc(ih/2)*2";
-    let mut tries: Vec<Vec<&str>> = Vec::new();
-    for sync in [["-fps_mode", "vfr"], ["-vsync", "vfr"]] {
-        let mut a = vec!["-y", "-loglevel", "error", "-f", "concat", "-safe", "1", "-i", FRAMES_LIST];
-        if with_subs {
-            a.extend(["-f", "webvtt", "-i", SUBTITLES_VTT]);
-        }
-        a.extend(["-map", "0:v"]);
-        if with_subs {
-            a.extend(["-map", "1:0", "-c:s", "mov_text", "-metadata:s:s:0", lang]);
-        }
-        a.extend(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-vf", vf]);
-        a.extend(sync);
-        a.extend(["-movflags", "+faststart", &out]);
-        tries.push(a);
-    }
+    // Soft subtitles first, then none; each with the current and the older
+    // spelling of the frame-timing flag. One deadline for all of them, and no
+    // other attempt after a timeout or a stop.
     let mut why = String::new();
     let mut done = false;
-    for a in &tries {
-        match run_ffmpeg(ffmpeg, dir, a) {
-            Ok(()) => {
-                done = true;
-                break;
+    'attempts: for with_subs in [true, false] {
+        for sync in [["-fps_mode", "vfr"], ["-vsync", "vfr"]] {
+            let mut a = vec!["-y", "-loglevel", "error", "-f", "concat", "-safe", "1", "-i", FRAMES_LIST];
+            if with_subs {
+                a.extend(["-f", "webvtt", "-i", SUBTITLES_VTT]);
             }
-            Err(e) => why = e,
+            a.extend(["-map", "0:v"]);
+            if with_subs {
+                a.extend(["-map", "1:0", "-c:s", "mov_text", "-metadata:s:s:0", lang]);
+            }
+            a.extend(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-vf", vf]);
+            a.extend(sync);
+            a.extend(["-movflags", "+faststart", &out]);
+            match run_ffmpeg(ffmpeg, dir, &a, deadline, cancel) {
+                Ok(()) => {
+                    done = true;
+                    break 'attempts;
+                }
+                Err(Stop::Final(e)) => {
+                    why = e;
+                    break 'attempts;
+                }
+                Err(Stop::Failed(e)) => why = e,
+            }
         }
     }
     let _ = std::fs::remove_file(&list_path);
@@ -340,6 +396,13 @@ fn iso3(code: &str) -> &'static str {
 /// error: the subtitles are still there.
 #[must_use]
 pub fn build(r: &Report, dir: &Path, ffmpeg: Option<&Path>) -> Option<GuideMedia> {
+    build_with(r, dir, ffmpeg, Instant::now() + ENCODE_DEADLINE, &AtomicBool::new(false))
+}
+
+/// [`build`] with the encode's overall `deadline` and a `cancel` flag (a
+/// stopped run kills `ffmpeg`).
+#[must_use]
+pub fn build_with(r: &Report, dir: &Path, ffmpeg: Option<&Path>, deadline: Instant, cancel: &AtomicBool) -> Option<GuideMedia> {
     let cues = cues(r);
     if cues.is_empty() {
         return None;
@@ -370,8 +433,7 @@ pub fn build(r: &Report, dir: &Path, ffmpeg: Option<&Path>) -> Option<GuideMedia
         return None;
     }
     let lang = iso3(r.guide.as_ref().map_or("en", |g| g.lang.as_str()));
-    // A video whose subtitles cannot be muxed is still a video.
-    match encode(r, &hs, dir, f, true, lang).or_else(|first| encode(r, &hs, dir, f, false, lang).inspect(|()| tracing::debug!(error = %first, "guide video: subtitles not muxed"))) {
+    match encode(r, &hs, dir, f, lang, deadline, cancel) {
         Ok(()) => media.video = Some(GUIDE_MP4.into()),
         Err(e) => {
             // No paced video: the subtitles go back to the recording's timing.
@@ -569,6 +631,71 @@ mod tests {
         assert!(m.video.is_none() && m.warnings[0].contains("guide.mp4 was not written: ffmpeg failed"), "{m:?}");
         let names: Vec<_> = std::fs::read_dir(d.path()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         assert!(names.iter().all(|n| matches!(n.as_str(), "frames" | "subtitles.vtt" | "subtitles.srt")), "{names:?}");
+    }
+
+    #[cfg(unix)]
+    fn fake_ffmpeg(dir: &Path, body: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt as _;
+        let p = dir.join("ffmpeg");
+        std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::canonicalize(&p).unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_slow_encode_stops_at_the_deadline_once_and_leaves_the_subtitles() {
+        let d = tempfile::tempdir().unwrap();
+        let bin = tempfile::tempdir().unwrap();
+        let slow = fake_ffmpeg(bin.path(), "sleep 30");
+        let t = Instant::now();
+        let m = build_with(&report(), d.path(), Some(&slow), Instant::now() + Duration::from_millis(700), &AtomicBool::new(false)).unwrap();
+        // One deadline for every attempt, and no retry after a timeout.
+        assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+        assert!(m.video.is_none() && m.warnings[0].contains("did not finish in time"), "{m:?}");
+        assert!(d.path().join("subtitles.vtt").is_file() && !d.path().join("guide.mp4").exists() && !d.path().join("guide.mp4.part.mp4").exists());
+        // The subtitles are back on the recording's own timing (no paced video).
+        assert!(std::fs::read_to_string(d.path().join("subtitles.vtt")).unwrap().contains("00:00:00.500 --> "));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_stopped_run_kills_ffmpeg() {
+        let d = tempfile::tempdir().unwrap();
+        let bin = tempfile::tempdir().unwrap();
+        let slow = fake_ffmpeg(bin.path(), "sleep 30");
+        let stop = AtomicBool::new(true);
+        let t = Instant::now();
+        let m = build_with(&report(), d.path(), Some(&slow), Instant::now() + Duration::from_secs(60), &stop).unwrap();
+        assert!(t.elapsed() < Duration::from_secs(5) && m.warnings[0].contains("the run was stopped"), "{m:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ffmpeg_is_found_only_as_an_absolute_executable_file() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let a = tempfile::tempdir().unwrap();
+        let b = tempfile::tempdir().unwrap();
+        // A file without the execute bit is skipped.
+        std::fs::write(a.path().join("ffmpeg"), "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(a.path().join("ffmpeg"), std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(find_ffmpeg_in(&[a.path().to_path_buf()]), None);
+        // A relative entry (the working directory, "." or empty) is skipped.
+        assert_eq!(find_ffmpeg_in(&[PathBuf::new(), PathBuf::from("."), PathBuf::from("bin")]), None);
+        let good = fake_ffmpeg(b.path(), "exit 0");
+        assert_eq!(find_ffmpeg_in(&[PathBuf::from("."), a.path().to_path_buf(), b.path().to_path_buf()]), Some(good.clone()));
+        // A symlink is resolved: the canonical file is what runs.
+        let l = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(&good, l.path().join("ffmpeg")).unwrap();
+        assert_eq!(find_ffmpeg_in(&[l.path().to_path_buf()]), Some(good));
+    }
+
+    #[test]
+    fn a_frame_list_never_names_a_path_that_leaves_the_frames_folder() {
+        let mut r = report();
+        r.video.as_mut().unwrap().frames = vec![Frame { file: "frames/../../etc/x.png".into(), ts: 1000 }, Frame { file: "frames/000001.png".into(), ts: 1400 }];
+        let l = concat_list(&r, &[]).unwrap();
+        assert!(!l.contains("..") && l.contains("frames/000001.png"), "{l}");
     }
 
     #[test]

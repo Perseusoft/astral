@@ -383,6 +383,11 @@ impl<H: Host> Handler<H> {
             };
             let _ = tokio::time::timeout(Duration::from_secs(20), self.finish_run(&mut tests, Some(reason), None, &run)).await;
         }
+        // Subtitles and videos of guide runs: after the script, outside its limit.
+        let pending = std::mem::take(&mut tests.pending_media);
+        if !pending.is_empty() {
+            self.build_pending_media(pending, &cancel).await;
+        }
         // A replay that never got to record a run still tells the app it ended.
         let failed = match &outcome {
             Err(e) => Some(e.clone()),

@@ -361,7 +361,7 @@ impl Host for BrowserHost {
         let limit = Duration::from_secs(5);
         let ua = within(limit, self.call_agent_world(&t, "return navigator.userAgent;", &[])).await?.filter(|u| !u.is_empty()).ok_or("the page did not tell its user agent")?;
         let (loc, accept) = match locale {
-            Some(l) => (json!({ "locale": l }), format!("{l},en")),
+            Some(l) => (json!({ "locale": l }), if l == "en" { "en".to_owned() } else { format!("{l},en") }),
             None => (json!({}), String::new()),
         };
         within(limit, self.conn.call("Emulation.setLocaleOverride", loc, Some(&t.session))).await?;

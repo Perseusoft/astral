@@ -837,10 +837,11 @@ fn scrub_value(v: &mut Value, secrets: &[String]) {
 /// was typed must be masked.
 #[must_use]
 pub fn names_a_secret(s: &str) -> bool {
+    // Words of every guide language: a field may be named in the page's language.
+    const WORDS: &[&str] = &["pass", "contraseñ", "clave", "secret", "token", "pin", "otp", "cvv", "cvc", "card number", "tarjeta", "código de verificación", "one-time", "hasł", "haslo", "kod", "jednorazow", "numer karty", "sekret"];
     let l = s.to_lowercase();
-    ["pass", "contraseñ", "clave", "secret", "token", "pin", "otp", "cvv", "cvc", "card number", "tarjeta", "código de verificación", "one-time"]
-        .iter()
-        .any(|k| l.contains(k))
+    WORDS.iter().any(|k| l.contains(k))
+        || crate::guide::Lang::ALL.iter().flat_map(|g| g.strings().password_words).any(|k| l.contains(k))
 }
 
 // ── Names and folders ────────────────────────────────────────────────────────

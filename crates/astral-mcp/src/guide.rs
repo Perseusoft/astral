@@ -496,7 +496,9 @@ pub fn markdown(r: &Report) -> String {
 pub struct MdOpts {
     /// The link to the recording.
     pub recording: bool,
-    /// The links to the video and subtitles of a run that has them.
+    /// The links to the video and subtitles of a run that has them. The video
+    /// follows `secret_shots`: with it off, a guide in which a masked value was
+    /// typed links no video (its frames show the forms with what was typed).
     pub media: bool,
     /// The `# Title` heading (a wiki shows the page title itself).
     pub title: bool,
@@ -612,7 +614,9 @@ pub fn markdown_with(r: &Report, image: &dyn Fn(&str) -> String, opts: MdOpts) -
     }
     if let Some((video, vtt, srt)) = media_files(r).filter(|_| opts.media) {
         let t = lang.strings();
-        if let Some(v) = video {
+        // The video shows what the screenshots of a step in which a masked value
+        // was typed would: where those are left out, so is the video.
+        if let Some(v) = video.filter(|_| opts.secret_shots || !r.steps.iter().any(typed_secret)) {
             let _ = write!(m, "\n[{}]({})\n", t.watch_video, image(v));
         }
         let _ = write!(m, "\n[{} (WebVTT)]({}) · [{} (SRT)]({})\n", t.subtitles, image(vtt), t.subtitles, image(srt));
@@ -1047,6 +1051,19 @@ mod tests {
         assert!(md.contains("](/.attachments/x-") && !md.contains("recording.mp4"), "{md}");
         assert!(!md.starts_with("# "), "no title heading when asked: {md}");
         assert!(markdown_with(&r, &|f| f.to_owned(), MdOpts::FULL).contains("(recording.mp4)"));
+    }
+
+    #[test]
+    fn a_guide_without_secret_pictures_links_no_video_but_keeps_the_subtitles() {
+        let mut r = run("pl", Status::Passed);
+        r.guide.as_mut().unwrap().media = Some(crate::testrun::GuideMedia { video: Some("guide.mp4".into()), vtt: "x".into(), srt: "y".into(), warnings: vec![] });
+        let wiki = |r: &Report| markdown_with(r, &|f| format!("/.attachments/{f}"), MdOpts { recording: false, media: true, title: false, secret_shots: false });
+        assert!(wiki(&r).contains("guide.mp4"), "no secret typed: the video goes");
+        r.steps[0].actions[0].detail = Some(MASK.into());
+        let m = wiki(&r);
+        assert!(!m.contains("guide.mp4") && m.contains("subtitles.vtt") && m.contains("subtitles.srt"), "{m}");
+        // The run folder's own guide is local evidence and keeps the link.
+        assert!(markdown(&r).contains("(guide.mp4)"));
     }
 
     #[test]

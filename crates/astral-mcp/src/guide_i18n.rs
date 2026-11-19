@@ -118,7 +118,32 @@ pub fn langs_arg(args: &serde_json::Map<String, Value>) -> Result<Vec<Lang>, Str
 /// Best effort, from the source text.
 #[must_use]
 pub fn is_guide_test(source: &str) -> bool {
-    saved::uses_test(source) && source.contains("guide")
+    static RE: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
+    // A `guide:` option (or the shorthand `{guide}`) in the options of astral.test.
+    let Some(re) = RE.get_or_init(|| regex::Regex::new(r"\bguide\s*:|[{,]\s*guide\s*[,}]").ok()).as_ref() else { return false };
+    saved::uses_test(source) && re.is_match(source)
+}
+
+/// Does the script give its guide an `intro` of its own? Best effort, from
+/// the source text.
+#[must_use]
+pub fn script_has_intro(source: &str) -> bool {
+    static RE: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
+    let Some(re) = RE.get_or_init(|| regex::Regex::new(r"\bguide\s*:\s*\{[^}]*\bintro\s*:").ok()).as_ref() else { return false };
+    re.is_match(source)
+}
+
+/// The step names a pre-check may demand: the literal ones of the source, as
+/// run time will key them (`clean_text`, 120 characters). A capture that cannot
+/// be a real key (an escaped quote, a template) is skipped.
+#[must_use]
+pub fn script_step_keys(source: &str) -> Vec<String> {
+    crate::savedexec::step_names_up_to(source, 5000)
+        .into_iter()
+        .filter(|n| !n.contains('\\') && !n.contains("${"))
+        .map(|n| crate::capture::clean_text(&n, MAX_STEP_KEY, false))
+        .filter(|n| !n.trim().is_empty())
+        .collect()
 }
 
 fn limit(what: &str, s: &str, max: usize) -> Result<String, String> {
@@ -200,7 +225,8 @@ pub fn parse(raw: &str) -> Result<Sidecar, String> {
         }
         for (name, v) in s {
             limit("a step key", name, MAX_STEP_KEY)?;
-            steps.insert(name.clone(), texts(&format!("steps[{name:?}]"), v, &langs, MAX_STEP)?);
+            // Keyed as run time names the step.
+            steps.insert(crate::capture::clean_text(name.trim(), MAX_STEP_KEY, false), texts(&format!("steps[{name:?}]"), v, &langs, MAX_STEP)?);
         }
     }
     let mut names = BTreeMap::new();
@@ -243,7 +269,7 @@ impl Sidecar {
     /// steps["Open the page"] has no text`). `script_steps` are the step names
     /// found in the script's source: each needs an entry.
     #[must_use]
-    pub fn missing(&self, langs: &[Lang], script_steps: &[String]) -> Vec<String> {
+    pub fn missing(&self, langs: &[Lang], script_steps: &[String], script_intro: bool) -> Vec<String> {
         let mut out = Vec::new();
         for &l in langs {
             let c = l.code();
@@ -254,8 +280,10 @@ impl Sidecar {
             if !self.title.contains_key(c) {
                 out.push(format!("{c}: title.{c} has no text"));
             }
-            if self.intro.as_ref().is_some_and(|i| !i.contains_key(c)) {
-                out.push(format!("{c}: intro.{c} has no text"));
+            match &self.intro {
+                Some(i) if !i.contains_key(c) => out.push(format!("{c}: intro.{c} has no text")),
+                None if script_intro => out.push(format!("{c}: intro.{c} has no text (the script gives the guide an intro of its own)")),
+                _ => {}
             }
             let mut names: Vec<&String> = self.steps.keys().chain(script_steps.iter().filter(|s| !self.steps.contains_key(*s))).collect();
             names.sort();
@@ -334,9 +362,31 @@ pub fn localize_names(names: &BTreeMap<String, String>, tool: &str, args: &mut V
     if let Some(loc) = args.get_mut("locator").filter(|l| l.is_object()) {
         swap(loc);
     }
-    if matches!(tool, "verify_element" | "find") && args.get("role").is_some() {
+    if matches!(tool, "verify_element" | "find") {
         swap(args);
     }
+}
+
+/// The file as text, never more than [`MAX_FILE_BYTES`] (it may grow after its size was checked).
+fn read_bounded(path: &Path) -> Result<String, String> {
+    use std::io::Read as _;
+    let mut raw = Vec::new();
+    std::fs::File::open(path).and_then(|f| f.take(MAX_FILE_BYTES + 1).read_to_end(&mut raw)).map_err(|e| e.to_string())?;
+    if raw.len() as u64 > MAX_FILE_BYTES {
+        return Err(format!("larger than {} KiB", MAX_FILE_BYTES / 1024));
+    }
+    String::from_utf8(raw).map_err(|_| "not UTF-8 text".to_owned())
+}
+
+/// A canonical text of the sidecar's `names` (every language) when it has any:
+/// what a `readOnly` approval must also cover, because `names` changes which
+/// element a locator finds. `None` when there is no sidecar, it does not
+/// parse (a run refuses it) or `names` is empty: such a test hashes as before.
+#[must_use]
+pub fn names_fingerprint(test_file: &Path) -> Option<String> {
+    let raw = read_bounded(&sidecar_path(test_file)?).ok()?;
+    let sc = parse(&raw).ok()?;
+    (!sc.names.is_empty()).then(|| serde_json::to_string(&sc.names).unwrap_or_default())
 }
 
 /// Read, validate and check the sidecar of a saved test for `langs`, before
@@ -366,9 +416,9 @@ pub fn load(test_file: &Path, source: &str, langs: &[Lang]) -> Result<Option<Sid
     if meta.len() > MAX_FILE_BYTES {
         return Err(vec![format!("{shown} is larger than {} KiB", MAX_FILE_BYTES / 1024)]);
     }
-    let raw = std::fs::read_to_string(&path).map_err(|e| vec![format!("{shown}: {e}")])?;
+    let raw = read_bounded(&path).map_err(|e| vec![format!("{shown}: {e}")])?;
     let sc = parse(&raw).map_err(|e| vec![format!("{shown}: {e}")])?;
-    let missing = sc.missing(langs, &crate::savedexec::step_names(source));
+    let missing = sc.missing(langs, &script_step_keys(source), script_has_intro(source));
     if missing.is_empty() {
         Ok(Some(sc))
     } else {
@@ -396,7 +446,7 @@ mod tests {
         assert_eq!((pl.title.as_str(), pl.intro.as_deref()), ("Logowanie", Some("Jak się zalogować.")));
         assert_eq!(pl.steps["Submit"], "Wyślij");
         assert_eq!(s.plan(Lang::En).steps["Open the page"], "Open the page");
-        assert!(s.missing(&[Lang::En, Lang::Pl], &["Open the page".into()]).is_empty());
+        assert!(s.missing(&[Lang::En, Lang::Pl], &["Open the page".into()], false).is_empty());
     }
 
     #[test]
@@ -436,7 +486,7 @@ mod tests {
             "intro":{"en":"x"},
             "steps":{"Open the page":{"en":"Open"},"Submit":{"pl":"Wyślij"}}}"#;
         let s = parse(raw).unwrap();
-        let miss = s.missing(&[Lang::Pl], &["Open the page".into(), "Not in the file".into()]);
+        let miss = s.missing(&[Lang::Pl], &["Open the page".into(), "Not in the file".into()], false);
         assert_eq!(
             miss,
             [
@@ -446,11 +496,11 @@ mod tests {
                 "pl: steps[\"Open the page\"].pl has no text",
             ]
         );
-        let both = s.missing(&[Lang::En, Lang::Pl], &[]);
+        let both = s.missing(&[Lang::En, Lang::Pl], &[], false);
         assert!(both.contains(&"en: steps[\"Submit\"].en has no text".to_owned()) && both.len() == 4, "{both:?}");
         // A language the file does not list at all.
         let en_only = parse(r#"{"version":1,"langs":["en"],"title":{"en":"A"}}"#).unwrap();
-        assert_eq!(en_only.missing(&[Lang::Pl], &[]), ["pl: not listed in \"langs\""]);
+        assert_eq!(en_only.missing(&[Lang::Pl], &[], false), ["pl: not listed in \"langs\""]);
     }
 
     #[test]
@@ -473,7 +523,7 @@ mod tests {
         assert_eq!(ok.plan(Lang::Pl).pace, Some(Pace { min_ms: 500, per_char_ms: 40, max_ms: 6000 }));
         assert_eq!(ok.plan(Lang::Pl).names["Sign in"], "Zaloguj");
         assert!(ok.plan(Lang::En).names.is_empty(), "a name with no entry for the language stays as written");
-        assert!(ok.missing(&[Lang::En, Lang::Pl], &[]).is_empty(), "names are never required");
+        assert!(ok.missing(&[Lang::En, Lang::Pl], &[], false).is_empty(), "names are never required");
         assert_eq!(parse(&base(r#""pace":{"maxMs":3000}"#)).unwrap().plan(Lang::En).pace, Some(Pace { min_ms: 1200, per_char_ms: 55, max_ms: 3000 }));
         for (extra, want) in [
             (r#""pace":3"#, "\"pace\" must be an object"),
@@ -514,6 +564,61 @@ mod tests {
         let mut f = serde_json::json!({"ref": "e1"});
         localize_names(&names, "click", &mut f);
         localize_names(&BTreeMap::new(), "click", &mut a);
+    }
+
+    #[test]
+    fn only_a_guide_option_makes_a_guide_test() {
+        for yes in ["await astral.test('x', fn, {record: 'video', guide: {lang: 'en'}})", "await astral.test('x', fn, {guide})", "await astral.test('x', fn, {record: 'actions', guide, tabId: 't'})", "await astral.test('x', fn, {\n  guide : { title: 'T' } })"] {
+            assert!(is_guide_test(yes), "{yes}");
+        }
+        for no in ["await astral.test('Guide to checkout', fn, {record: 'steps'})", "await astral.test('x', fn); // see the user guide", "const guideline = 1; await astral.test('x', fn)", "await astral.click({locator: {name: 'Guide'}}); await astral.test('x', fn)", "await astral.step('Read the guide', fn)"] {
+            assert!(!is_guide_test(no), "{no}");
+        }
+    }
+
+    #[test]
+    fn a_script_intro_is_listed_with_the_other_missing_keys() {
+        let script = "await astral.test('x', fn, {guide: {lang: 'en', title: 'T', intro: 'Hello'}});";
+        assert!(script_has_intro(script) && !script_has_intro("await astral.test('x', fn, {guide: {lang: 'en'}});"));
+        let d = tempfile::tempdir().unwrap();
+        let test = d.path().join("t.astral.js");
+        std::fs::write(&test, "x").unwrap();
+        std::fs::write(d.path().join("t.guide.json"), r#"{"version":1,"langs":["en","pl"],"title":{"en":"A","pl":"B"}}"#).unwrap();
+        let e = load(&test, script, &[Lang::Pl]).unwrap_err();
+        assert_eq!(e.len(), 1, "{e:?}");
+        assert!(e[0].contains("intro.pl has no text (the script gives the guide an intro of its own)"), "{e:?}");
+        assert!(load(&test, &script.replace(", intro: 'Hello'", ""), &[Lang::Pl]).is_ok());
+    }
+
+    #[test]
+    fn step_keys_are_normalised_like_run_time_and_unusable_captures_are_not_demanded() {
+        let src = r#"
+          await astral.step('It\'s here', f);
+          await astral.step("Open  ", f);
+          await astral.step(`Total ${n}`, f);
+          await astral.step('Plain', f);"#;
+        let keys = script_step_keys(src);
+        assert!(keys.contains(&"Plain".to_owned()) && keys.contains(&"Open  ".to_owned()));
+        assert!(!keys.iter().any(|k| k.contains('\\') || k.contains("${")), "{keys:?}");
+        // A sidecar key is cleaned the same way run time cleans the name.
+        let s = parse(r#"{"version":1,"langs":["en"],"title":{"en":"A"},"steps":{"Plain":{"en":"p"},"Open  ":{"en":"o"}}}"#).unwrap();
+        assert_eq!(s.plan(Lang::En).steps.len(), 2);
+        // Steps beyond the first 100 are checked too.
+        let many: String = (0..150).map(|i| format!("await astral.step('S{i}', f);")).collect();
+        assert_eq!(script_step_keys(&many).len(), 150);
+        // A step name longer than run time keeps is keyed by its truncated form.
+        let long = "x".repeat(120);
+        assert_eq!(script_step_keys(&format!("await astral.step('{long}', f);"))[0], long);
+    }
+
+    #[test]
+    fn a_sidecar_that_grows_past_the_cap_is_refused_without_reading_it_all() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("t.guide.json");
+        std::fs::write(&p, vec![b' '; (MAX_FILE_BYTES + 10) as usize]).unwrap();
+        assert!(read_bounded(&p).unwrap_err().contains("larger than 256 KiB"));
+        std::fs::write(&p, "{}").unwrap();
+        assert_eq!(read_bounded(&p).unwrap(), "{}");
     }
 
     #[test]
