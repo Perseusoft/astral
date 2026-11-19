@@ -27,7 +27,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use crate::guide::{GUIDE_MP4, SUBTITLES_SRT, SUBTITLES_VTT};
-use crate::testrun::{GuideMedia, Report};
+use crate::testrun::{GuideMedia, Pace, Report};
 
 /// A cue starts this long before its action's timestamp.
 const LEAD_MS: i64 = 500;
@@ -37,6 +37,8 @@ pub const MAX_CUE_MS: u64 = 6000;
 const MIN_CUE_MS: u64 = 800;
 /// How long `ffmpeg` may take.
 const FFMPEG_TIMEOUT: Duration = Duration::from_secs(180);
+/// The first frame of each step is held this long (when pacing is on).
+const STEP_HOLD_MS: u64 = 800;
 /// The concat list `ffmpeg` reads (removed afterwards).
 const FRAMES_LIST: &str = "guide-frames.ffconcat";
 
@@ -130,6 +132,64 @@ pub fn srt(cues: &[Cue]) -> String {
     o
 }
 
+/// Extra time the video holds a frame, as `(point on the real timeline in ms,
+/// extra ms)`, sorted by point. The paced timeline is the real one plus every
+/// extra whose point is at or before it ([`stretch`]); the subtitles and the
+/// video are both laid out on it, so they stay in sync.
+pub type Holds = Vec<(u64, u64)>;
+
+/// Time to read `text` under `p`.
+fn reading_ms(text: &str, p: &Pace) -> u64 {
+    (p.min_ms + p.per_char_ms * u64::try_from(text.chars().count()).unwrap_or(u64::MAX / 1000)).min(p.max_ms)
+}
+
+/// Pacing with every number zero is "off": the video keeps the run's timing.
+fn is_off(p: &Pace) -> bool {
+    p.min_ms == 0 && p.per_char_ms == 0
+}
+
+/// The holds that give each cue its reading time (its frame is held for at
+/// least `max(recorded duration, reading time)`) and the first frame of each
+/// step a short one. The run itself is never slowed down.
+#[must_use]
+pub fn holds(r: &Report, cues: &[Cue], p: &Pace) -> Holds {
+    let Some(t0) = r.video.as_ref().and_then(|v| v.frames.first()).map(|f| f.ts) else { return Vec::new() };
+    if is_off(p) {
+        return Vec::new();
+    }
+    let mut h: Holds = cues.iter().filter_map(|c| Some((c.end_ms, reading_ms(&c.text, p).checked_sub(c.end_ms - c.start_ms)?)).filter(|(_, x)| *x > 0)).collect();
+    h.extend(r.steps.iter().map(|st| (u64::try_from(st.started_at.saturating_sub(t0)).unwrap_or(0), STEP_HOLD_MS)));
+    h.sort_unstable();
+    // One entry per point.
+    let mut out: Holds = Vec::new();
+    for (pt, x) in h {
+        match out.last_mut() {
+            Some(l) if l.0 == pt => l.1 += x,
+            _ => out.push((pt, x)),
+        }
+    }
+    out
+}
+
+/// A real time on the paced timeline.
+#[must_use]
+pub fn stretch(t: u64, holds: &[(u64, u64)]) -> u64 {
+    t + holds.iter().take_while(|(p, _)| *p <= t).map(|(_, x)| x).sum::<u64>()
+}
+
+/// The cues on the paced timeline: each starts where its action does and ends
+/// where its hold does; none overlaps the next.
+#[must_use]
+pub fn paced_cues(cues: &[Cue], holds: &[(u64, u64)]) -> Vec<Cue> {
+    let mut out: Vec<Cue> = Vec::new();
+    for c in cues {
+        let start = out.last().map_or(stretch(c.start_ms, holds), |p| stretch(c.start_ms, holds).max(p.end_ms));
+        let end = stretch(c.end_ms, holds).max(start + 1);
+        out.push(Cue { start_ms: start, end_ms: end, text: c.text.clone() });
+    }
+    out
+}
+
 /// `ffmpeg` on `PATH` (`ffmpeg.exe` on Windows).
 #[must_use]
 pub fn find_ffmpeg() -> Option<PathBuf> {
@@ -137,17 +197,54 @@ pub fn find_ffmpeg() -> Option<PathBuf> {
     std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join(name)).find(|p| p.is_file())
 }
 
-/// The concat list for the frames: each file for as long as it was on screen.
+/// The concat list for the frames: each file for as long as it was on screen,
+/// plus the holds (a frame is split where a hold falls and shown again for its
+/// extra time).
 #[allow(clippy::case_sensitive_file_extension_comparisons)] // Astral writes lowercase names
-fn concat_list(r: &Report) -> Option<String> {
-    let v = r.video.as_ref()?;
+fn concat_list(r: &Report, holds: &[(u64, u64)]) -> Option<String> {
+    let video = r.video.as_ref()?;
+    let t0 = video.frames.first()?.ts;
     let ok = |f: &str| f.starts_with("frames/") && f.ends_with(".png") && f.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '-'));
-    let frames: Vec<_> = v.frames.iter().filter(|f| ok(&f.file)).collect();
+    let frames: Vec<_> = video.frames.iter().filter(|f| ok(&f.file)).collect();
     let last = frames.last()?;
-    let mut o = String::from("ffconcat version 1.0\n");
+    let rel = |ts: i64| u64::try_from(ts.saturating_sub(t0)).unwrap_or(0);
+    let tail = u64::try_from(1000 / i64::try_from(video.fps.max(1)).unwrap_or(4)).unwrap_or(250);
+    // (file, ms) segments in paced order.
+    let mut segs: Vec<(&str, u64)> = Vec::new();
+    let mut pending = holds.iter().peekable();
     for (i, f) in frames.iter().enumerate() {
-        let dur = frames.get(i + 1).map_or(1000 / i64::try_from(v.fps.max(1)).unwrap_or(4), |n| (n.ts - f.ts).max(1));
-        let _ = write!(o, "file '{}'\nduration {}.{:03}\n", f.file, dur / 1000, dur % 1000);
+        let from = rel(f.ts);
+        let to = frames.get(i + 1).map_or(from + tail, |n| rel(n.ts).max(from + 1));
+        let is_last = i + 1 == frames.len();
+        let mut cur = from;
+        // A hold at the very start belongs to the first frame; one past the
+        // end to the last.
+        while let Some(&&(p, x)) = pending.peek() {
+            if p > to && !is_last {
+                break;
+            }
+            pending.next();
+            let p = p.clamp(from, to);
+            if p > cur {
+                segs.push((&f.file, p - cur));
+                cur = p;
+            }
+            segs.push((&f.file, x));
+        }
+        if to > cur {
+            segs.push((&f.file, to - cur));
+        }
+    }
+    let mut o = String::from("ffconcat version 1.0\n");
+    let mut merged: Vec<(&str, u64)> = Vec::new();
+    for (file, d) in segs {
+        match merged.last_mut() {
+            Some(l) if l.0 == file => l.1 += d,
+            _ => merged.push((file, d)),
+        }
+    }
+    for (file, d) in &merged {
+        let _ = write!(o, "file '{file}'\nduration {}.{:03}\n", d / 1000, d % 1000);
     }
     // The concat demuxer drops the last duration unless the file is repeated.
     let _ = writeln!(o, "file '{}'", last.file);
@@ -185,8 +282,8 @@ fn run_ffmpeg(ffmpeg: &Path, dir: &Path, args: &[&str]) -> Result<(), String> {
 
 /// Encode `guide.mp4` in `dir` from the report's frames, with the subtitles as
 /// a soft track when they can be muxed (else without).
-fn encode(r: &Report, dir: &Path, ffmpeg: &Path, with_subs: bool, lang: &str) -> Result<(), String> {
-    let list = concat_list(r).ok_or("no usable frames")?;
+fn encode(r: &Report, holds: &[(u64, u64)], dir: &Path, ffmpeg: &Path, with_subs: bool, lang: &str) -> Result<(), String> {
+    let list = concat_list(r, holds).ok_or("no usable frames")?;
     let list_path = dir.join(FRAMES_LIST);
     std::fs::write(&list_path, list).map_err(|e| format!("could not write the frame list: {e}"))?;
     let out = format!("{GUIDE_MP4}.part.mp4");
@@ -248,21 +345,40 @@ pub fn build(r: &Report, dir: &Path, ffmpeg: Option<&Path>) -> Option<GuideMedia
         return None;
     }
     let mut media = GuideMedia { video: None, vtt: SUBTITLES_VTT.into(), srt: SUBTITLES_SRT.into(), warnings: Vec::new() };
-    for (name, body) in [(SUBTITLES_VTT, vtt(&cues)), (SUBTITLES_SRT, srt(&cues))] {
-        if let Err(e) = crate::testrun::write_private(&dir.join(name), body.as_bytes()) {
-            tracing::warn!(error = %e, file = name, "guide video: could not write the subtitles");
+    let write = |cues: &[Cue]| -> bool {
+        [(SUBTITLES_VTT, vtt(cues)), (SUBTITLES_SRT, srt(cues))].into_iter().all(|(name, body)| {
+            let r = crate::testrun::write_private(&dir.join(name), body.as_bytes());
+            if let Err(e) = &r {
+                tracing::warn!(error = %e, file = name, "guide video: could not write the subtitles");
+            }
+            r.is_ok()
+        })
+    };
+    // Without ffmpeg there is no paced video: the subtitles keep the
+    // recording's own timing (recording.png, recording.mp4).
+    let Some(f) = ffmpeg else {
+        if !write(&cues) {
             return None;
         }
+        media.warnings.push(format!("{GUIDE_MP4} was not written: ffmpeg was not found on PATH (the subtitles were written; install ffmpeg to get the video)"));
+        return Some(media);
+    };
+    let pace = r.guide.as_ref().and_then(|g| g.pace).unwrap_or_default();
+    let hs = holds(r, &cues, &pace);
+    // The subtitles follow the paced timeline of the video they ride on.
+    if !write(&paced_cues(&cues, &hs)) {
+        return None;
     }
-    match ffmpeg {
-        None => media.warnings.push(format!("{GUIDE_MP4} was not written: ffmpeg was not found on PATH (the subtitles were written; install ffmpeg to get the video)")),
-        Some(f) => {
-            let lang = iso3(r.guide.as_ref().map_or("en", |g| g.lang.as_str()));
-            // A video whose subtitles cannot be muxed is still a video.
-            match encode(r, dir, f, true, lang).or_else(|first| encode(r, dir, f, false, lang).inspect(|()| tracing::debug!(error = %first, "guide video: subtitles not muxed"))) {
-                Ok(()) => media.video = Some(GUIDE_MP4.into()),
-                Err(e) => media.warnings.push(format!("{GUIDE_MP4} was not written: {e}")),
+    let lang = iso3(r.guide.as_ref().map_or("en", |g| g.lang.as_str()));
+    // A video whose subtitles cannot be muxed is still a video.
+    match encode(r, &hs, dir, f, true, lang).or_else(|first| encode(r, &hs, dir, f, false, lang).inspect(|()| tracing::debug!(error = %first, "guide video: subtitles not muxed"))) {
+        Ok(()) => media.video = Some(GUIDE_MP4.into()),
+        Err(e) => {
+            // No paced video: the subtitles go back to the recording's timing.
+            if !write(&cues) {
+                return None;
             }
+            media.warnings.push(format!("{GUIDE_MP4} was not written: {e}"));
         }
     }
     Some(media)
@@ -375,8 +491,62 @@ mod tests {
     fn the_frame_list_keeps_each_frames_time_and_the_last_one_twice() {
         let mut r = report();
         r.video.as_mut().unwrap().frames = vec![Frame { file: "frames/000001.png".into(), ts: 1000 }, Frame { file: "frames/000002.png".into(), ts: 1400 }, Frame { file: "../evil.png".into(), ts: 1500 }, Frame { file: "frames/000003.png".into(), ts: 1900 }];
-        let l = concat_list(&r).unwrap();
+        let l = concat_list(&r, &[]).unwrap();
         assert_eq!(l, "ffconcat version 1.0\nfile 'frames/000001.png'\nduration 0.400\nfile 'frames/000002.png'\nduration 0.500\nfile 'frames/000003.png'\nduration 0.250\nfile 'frames/000003.png'\n");
+    }
+
+    fn listed_ms(list: &str) -> u64 {
+        list.lines().filter_map(|l| l.strip_prefix("duration ")).map(|d| (d.parse::<f64>().unwrap() * 1000.0).round() as u64).sum()
+    }
+
+    #[test]
+    fn pacing_holds_each_cue_for_its_reading_time_and_the_subtitles_follow_the_same_timeline() {
+        let r = report();
+        let real = cues(&r);
+        let p = Pace::default();
+        let hs = holds(&r, &real, &p);
+        let paced = paced_cues(&real, &hs);
+        assert_eq!(paced.len(), real.len());
+        for (c, pc) in real.iter().zip(&paced) {
+            let want = reading_ms(&c.text, &p).max(c.end_ms - c.start_ms);
+            assert!(pc.end_ms - pc.start_ms >= want.saturating_sub(1) || pc.end_ms - pc.start_ms >= reading_ms(&c.text, &p), "{c:?} -> {pc:?}");
+            assert!(pc.end_ms - pc.start_ms >= 1200, "at least the minimum reading time: {pc:?}");
+        }
+        for w in paced.windows(2) {
+            assert!(w[0].end_ms <= w[1].start_ms, "paced cues never overlap: {w:?}");
+        }
+        // The video is the real timeline plus every hold, and the cues end inside it.
+        let list = concat_list(&r, &hs).unwrap();
+        let total = listed_ms(&list); // the repeated last file has no duration line
+        let real_total = 39 * 250 + 250;
+        assert_eq!(total, real_total + hs.iter().map(|h| h.1).sum::<u64>(), "{list}");
+        assert!(paced.last().unwrap().end_ms <= total, "{paced:?} in {total}");
+        // A step's first frame is held about 0.8 s.
+        assert!(hs.iter().any(|h| h.1 >= STEP_HOLD_MS));
+        // Longer text, longer hold, capped.
+        assert_eq!(reading_ms("", &p), 1200);
+        assert_eq!(reading_ms(&"x".repeat(20), &p), 1200 + 20 * 55);
+        assert_eq!(reading_ms(&"x".repeat(500), &p), 8000);
+    }
+
+    #[test]
+    fn pacing_off_keeps_the_runs_own_timing() {
+        let r = report();
+        let real = cues(&r);
+        let off = Pace { min_ms: 0, per_char_ms: 0, max_ms: 0 };
+        assert!(holds(&r, &real, &off).is_empty());
+        assert_eq!(paced_cues(&real, &[]), real);
+        assert_eq!(concat_list(&r, &[]).unwrap().matches("duration").count(), 40);
+    }
+
+    #[test]
+    fn a_hold_splits_the_frame_it_falls_in() {
+        let mut r = report();
+        r.video.as_mut().unwrap().frames = vec![Frame { file: "frames/000001.png".into(), ts: 1000 }, Frame { file: "frames/000002.png".into(), ts: 2000 }];
+        let l = concat_list(&r, &[(500, 3000), (5000, 100)]).unwrap();
+        assert_eq!(l, "ffconcat version 1.0\nfile 'frames/000001.png'\nduration 4.000\nfile 'frames/000002.png'\nduration 0.350\nfile 'frames/000002.png'\n");
+        assert_eq!(stretch(499, &[(500, 3000)]), 499);
+        assert_eq!(stretch(500, &[(500, 3000)]), 3500);
     }
 
     #[test]

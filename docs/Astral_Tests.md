@@ -524,9 +524,16 @@ Junto a la prueba: `.astral/tests/<id>.astral.js` →
     "Open the sign-in page": { "en": "Open the sign-in page", "pl": "Otwórz stronę logowania" },
     "Sign in":               { "en": "Sign in with your account", "pl": "Zaloguj się na swoje konto" },
     "Sign out":              { "en": "Sign out", "pl": "Wyloguj się" }
-  }
+  },
+  "names": {
+    "Sign in":  { "pl": "Zaloguj" },
+    "Sign out": { "pl": "Wyloguj" }
+  },
+  "pace": { "minMs": 1200, "perCharMs": 55, "maxMs": 8000 }
 }
 ```
+
+`names` y `pace` son opcionales (más abajo).
 
 Reglas (todas comprobadas **antes** de abrir el navegador, en `astral-test`, y
 antes de la primera réplica en `test_run`/`collection_run`):
@@ -555,6 +562,40 @@ antes de la primera réplica en `test_run`/`collection_run`):
   guía sin archivo de textos falla con `<id>.guide.json not found`; una prueba
   que no es de guía (sin `guide`) no lo necesita.
 
+### Apps localizadas: `names`
+
+Si la app bajo prueba se muestra en polaco, el botón se llama «Zaloguj» y el
+localizador del script `button "Sign in"` ya no casa. `names` traduce **nombres
+accesibles**: en una réplica en el idioma X, un localizador cuyo nombre
+(`locator.name`, o el `name` de `astral.expect.visible`/`find`) tenga entrada
+para X usa el nombre traducido **para buscar el elemento y para el subtítulo**
+(`Kliknij «Zaloguj»`). Un nombre sin entrada para ese idioma se queda como está
+escrito: una app puede dejar etiquetas sin traducir, y no es un error. Se
+aplica donde se resuelven los localizadores (`script_call_in_test`), así que
+vale para `astral-test` y para las réplicas MCP. Validación estricta como en
+`steps` (idiomas desconocidos o no listados, textos vacíos o no textuales,
+hasta 500 entradas de 120 caracteres). Sólo se traduce el **nombre**: ni `text`
+ni los `expect.text`. La alternativa más robusta, que no depende del idioma:
+localizar por `data-testid` o ids estables en la app. Las descripciones de las
+aserciones del informe siguen con el texto del script.
+
+### Ritmo de lectura: `pace`
+
+Una réplica es rápida (unos 2,5 s en DevLab), demasiado para un tutorial. Al
+montar `guide.mp4` y los subtítulos **no se ralentiza la ejecución**: el vídeo
+mantiene el fotograma de cada acción con texto, al menos
+`max(su duración grabada, tiempo de lectura)` con
+`tiempo de lectura = minMs + perCharMs × caracteres del subtítulo`, tope
+`maxMs` (por defecto 1200 ms + 55 ms por carácter, máximo 8000 ms); el primer
+fotograma de cada paso se mantiene unos 0,8 s. Los subtítulos de `.vtt`/`.srt`
+siguen **la misma línea de tiempo con ritmo**, así que quedan sincronizados con
+el mp4. `pace` es opcional y estricto (`minMs` 0–10000, `perCharMs` 0–500,
+`maxMs` 0–30000, `minMs` ≤ `maxMs`, sin otros campos); con `minMs` y
+`perCharMs` a 0 se desactiva y el vídeo conserva el tiempo de la ejecución.
+Sin `ffmpeg` no hay vídeo con ritmo y los subtítulos conservan el tiempo de la
+grabación (`recording.png`). Ejemplo medido (DevLab, guía en pl de 3 pasos): 2,5 s
+sin ritmo, 16,5 s con el ritmo por defecto.
+
 ### Pedir idiomas
 
 - `astral-test run --lang en,pl` (repetible o separado por comas). Cada prueba
@@ -578,8 +619,7 @@ antes de la primera réplica en `test_run`/`collection_run`):
   lleva la nota `locale not applied on this engine` y sólo cambian los textos de
   la guía. Cuidado: los localizadores del script (`name: 'Sign in'`) siguen
   siendo los mismos; si la app traducida cambia ese texto, el localizador ya no
-  casa. Usa localizadores que no dependan del idioma, o una app que no se
-  traduzca por el navegador.
+  casa: tradúcelos con `names` (arriba) o localiza por `data-testid`.
 
 ### Vídeo y subtítulos
 
@@ -591,6 +631,8 @@ junto al informe, por idioma:
 | `subtitles.vtt`, `subtitles.srt` | Un subtítulo por acción, desde la marca de tiempo de cada paso y acción del informe sellado (los secretos ya están enmascarados). |
 | `guide.mp4` | Sólo si `ffmpeg` está en el `PATH`: H.264, `yuv420p`, dimensiones pares, con los fotogramas grabados a su tiempo real y los subtítulos como pista suave `mov_text`. **Nunca** se queman en la imagen. |
 
+- **Tiempos**: ver «Ritmo de lectura» arriba; los de abajo son los de la
+  grabación, que se desplazan por el ritmo.
 - **Qué dice cada subtítulo**: la instrucción de la acción, la misma que muestra
   el marcador en pantalla y la guía (`Kliknij «Zaloguj»`), no el título del paso:
   es lo que se ve. Un paso sin acciones con texto (sólo `expect`) tiene un

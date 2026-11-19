@@ -367,6 +367,27 @@ pub struct GuideInfo {
     /// for a language (`--lang` / `lang`) and recorded a video.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media: Option<GuideMedia>,
+    /// Reading-time pacing of the guide video and its subtitles (from the
+    /// sidecar's `pace`); `None`: [`Pace::default`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pace: Option<Pace>,
+}
+
+/// How long the guide video holds each captioned action's frame so that its
+/// subtitle can be read: `min_ms + per_char_ms × characters`, capped at
+/// `max_ms`. The run itself is never slowed down.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Pace {
+    pub min_ms: u64,
+    pub per_char_ms: u64,
+    pub max_ms: u64,
+}
+
+impl Default for Pace {
+    fn default() -> Self {
+        Self { min_ms: 1200, per_char_ms: 55, max_ms: 8000 }
+    }
 }
 
 /// The video and subtitle files of a guide run, file names inside the run

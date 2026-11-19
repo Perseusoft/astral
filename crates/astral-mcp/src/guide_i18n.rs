@@ -24,6 +24,7 @@ use serde_json::Value;
 
 use crate::guide::Lang;
 use crate::saved;
+use crate::testrun::Pace;
 
 /// File suffix of the sidecar: `<test-id>.guide.json`.
 pub const SUFFIX: &str = ".guide.json";
@@ -35,6 +36,8 @@ const MAX_STEP: usize = 300;
 const MAX_STEPS: usize = 200;
 /// A step name as the script writes it (`astral.step` keeps 120 characters).
 const MAX_STEP_KEY: usize = 120;
+const MAX_NAME: usize = 120;
+const MAX_NAMES: usize = 500;
 
 /// The texts of one entry, by language code (`en`, `pl`).
 type Texts = BTreeMap<String, String>;
@@ -46,6 +49,9 @@ pub struct Sidecar {
     title: Texts,
     intro: Option<Texts>,
     steps: BTreeMap<String, Texts>,
+    /// Accessible names as the script writes them → their text per language.
+    names: BTreeMap<String, Texts>,
+    pace: Option<Pace>,
 }
 
 /// One language's texts, ready for a run.
@@ -56,6 +62,9 @@ pub struct LangPlan {
     pub intro: Option<String>,
     /// Step name as written in the script → its title in `lang`.
     pub steps: BTreeMap<String, String>,
+    /// Locator names as the script writes them → this language's name.
+    pub names: BTreeMap<String, String>,
+    pub pace: Option<Pace>,
 }
 
 /// `<dir>/<id>.guide.json` for the saved test file `<dir>/<id>.astral.js`.
@@ -160,8 +169,8 @@ pub fn parse(raw: &str) -> Result<Sidecar, String> {
     let v: Value = serde_json::from_str(raw).map_err(|e| format!("not valid JSON: {e}"))?;
     let o = v.as_object().ok_or("must be a JSON object")?;
     for k in o.keys() {
-        if !matches!(k.as_str(), "version" | "langs" | "title" | "intro" | "steps") {
-            return Err(format!("unknown field {k:?} (expected version, langs, title, intro, steps)"));
+        if !matches!(k.as_str(), "version" | "langs" | "title" | "intro" | "steps" | "names" | "pace") {
+            return Err(format!("unknown field {k:?} (expected version, langs, title, intro, steps, names, pace)"));
         }
     }
     if o.get("version").and_then(Value::as_u64) != Some(1) {
@@ -194,7 +203,39 @@ pub fn parse(raw: &str) -> Result<Sidecar, String> {
             steps.insert(name.clone(), texts(&format!("steps[{name:?}]"), v, &langs, MAX_STEP)?);
         }
     }
-    Ok(Sidecar { langs, title, intro, steps })
+    let mut names = BTreeMap::new();
+    if let Some(n) = o.get("names") {
+        let n = n.as_object().ok_or("\"names\" must be an object keyed by the name as the script writes it")?;
+        if n.len() > MAX_NAMES {
+            return Err(format!("\"names\" has more than {MAX_NAMES} entries"));
+        }
+        for (name, v) in n {
+            limit("a names key", name, MAX_NAME)?;
+            names.insert(name.clone(), texts(&format!("names[{name:?}]"), v, &langs, MAX_NAME)?);
+        }
+    }
+    let pace = o.get("pace").filter(|v| !v.is_null()).map(parse_pace).transpose()?;
+    Ok(Sidecar { langs, title, intro, steps, names, pace })
+}
+
+/// `{"minMs", "perCharMs", "maxMs"}`, each optional (default: [`Pace::default`]).
+fn parse_pace(v: &Value) -> Result<Pace, String> {
+    let o = v.as_object().ok_or("\"pace\" must be an object like {\"minMs\": 1200, \"perCharMs\": 55, \"maxMs\": 8000}")?;
+    let mut p = Pace::default();
+    for (k, val) in o {
+        let (slot, max) = match k.as_str() {
+            "minMs" => (&mut p.min_ms, 10_000),
+            "perCharMs" => (&mut p.per_char_ms, 500),
+            "maxMs" => (&mut p.max_ms, 30_000),
+            other => return Err(format!("pace: unknown field {other:?} (expected minMs, perCharMs, maxMs)")),
+        };
+        let n = val.as_u64().filter(|n| *n <= max).ok_or_else(|| format!("pace.{k} must be a whole number of milliseconds from 0 to {max}"))?;
+        *slot = n;
+    }
+    if p.min_ms > p.max_ms {
+        return Err("pace.minMs is larger than pace.maxMs".into());
+    }
+    Ok(p)
 }
 
 impl Sidecar {
@@ -237,6 +278,8 @@ impl Sidecar {
             title: self.title.get(c).cloned().unwrap_or_default(),
             intro: self.intro.as_ref().and_then(|i| i.get(c).cloned()),
             steps: self.steps.iter().filter_map(|(k, t)| t.get(c).map(|x| (k.clone(), x.clone()))).collect(),
+            names: self.names.iter().filter_map(|(k, t)| t.get(c).map(|x| (k.clone(), x.clone()))).collect(),
+            pace: self.pace,
         }
     }
 }
@@ -257,6 +300,7 @@ impl LangPlan {
         g.title = Some(self.title.clone());
         g.intro.clone_from(&self.intro);
         g.step_titles.clone_from(&self.steps);
+        g.pace = self.pace;
         Ok(())
     }
 
@@ -271,6 +315,27 @@ impl LangPlan {
         } else {
             Err(format!("the guide.json has no text for step {name:?} in {}: add steps[{name:?}].{}", self.lang.code(), self.lang.code()))
         }
+    }
+}
+
+/// Put the language's names into the locators of a tool call: an accessible
+/// name (`locator.name`, or the top-level `name` of `verify_element` and
+/// `find`) that has an entry is replaced by the translation, for matching and
+/// for the caption. A name with no entry stays as written.
+pub fn localize_names(names: &BTreeMap<String, String>, tool: &str, args: &mut Value) {
+    if names.is_empty() {
+        return;
+    }
+    let swap = |loc: &mut Value| {
+        if let Some(t) = loc.get("name").and_then(Value::as_str).and_then(|n| names.get(n)) {
+            loc["name"] = Value::String(t.clone());
+        }
+    };
+    if let Some(loc) = args.get_mut("locator").filter(|l| l.is_object()) {
+        swap(loc);
+    }
+    if matches!(tool, "verify_element" | "find") && args.get("role").is_some() {
+        swap(args);
     }
 }
 
@@ -399,6 +464,56 @@ mod tests {
         assert_eq!(langs_arg(&args(serde_json::json!("pl"))).unwrap(), [Lang::Pl]);
         assert!(langs_arg(&args(serde_json::json!(3))).is_err() && langs_arg(&args(serde_json::json!([1]))).is_err());
         assert!(langs_arg(&serde_json::Map::new()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn pace_and_names_are_strictly_validated() {
+        let base = |extra: &str| format!(r#"{{"version":1,"langs":["en","pl"],"title":{{"en":"A","pl":"B"}},{extra}}}"#);
+        let ok = parse(&base(r#""pace":{"minMs":500,"perCharMs":40,"maxMs":6000},"names":{"Sign in":{"pl":"Zaloguj"}}"#)).unwrap();
+        assert_eq!(ok.plan(Lang::Pl).pace, Some(Pace { min_ms: 500, per_char_ms: 40, max_ms: 6000 }));
+        assert_eq!(ok.plan(Lang::Pl).names["Sign in"], "Zaloguj");
+        assert!(ok.plan(Lang::En).names.is_empty(), "a name with no entry for the language stays as written");
+        assert!(ok.missing(&[Lang::En, Lang::Pl], &[]).is_empty(), "names are never required");
+        assert_eq!(parse(&base(r#""pace":{"maxMs":3000}"#)).unwrap().plan(Lang::En).pace, Some(Pace { min_ms: 1200, per_char_ms: 55, max_ms: 3000 }));
+        for (extra, want) in [
+            (r#""pace":3"#, "\"pace\" must be an object"),
+            (r#""pace":{"slow":1}"#, "unknown field \"slow\""),
+            (r#""pace":{"minMs":"1"}"#, "pace.minMs must be a whole number"),
+            (r#""pace":{"perCharMs":-1}"#, "pace.perCharMs"),
+            (r#""pace":{"maxMs":999999}"#, "pace.maxMs"),
+            (r#""pace":{"minMs":5000,"maxMs":1000}"#, "larger than"),
+            (r#""names":{"Sign in":{"xx":"Z"}}"#, "unknown language code \"xx\""),
+            (r#""names":{"Sign in":{"pl":""}}"#, "is empty"),
+            (r#""names":{"Sign in":{"pl":3}}"#, "must be text"),
+            (r#""names":{"":{"pl":"Z"}}"#, "is empty"),
+            (r#""names":[]"#, "must be an object"),
+        ] {
+            assert!(err(&base(extra)).contains(want), "{extra}: {}", err(&base(extra)));
+        }
+        assert!(err(r#"{"version":1,"langs":["en"],"title":{"en":"A"},"names":{"S":{"pl":"Z"}}}"#).contains("not listed in \"langs\""));
+    }
+
+    #[test]
+    fn localize_translates_accessible_names_and_leaves_the_rest() {
+        let names: BTreeMap<String, String> = [("Sign in".to_owned(), "Zaloguj".to_owned())].into();
+        let mut a = serde_json::json!({"locator": {"role": "button", "name": "Sign in", "exact": true}});
+        localize_names(&names, "click", &mut a);
+        assert_eq!(a["locator"]["name"], "Zaloguj");
+        let mut b = serde_json::json!({"locator": {"role": "button", "name": "Cancel"}});
+        localize_names(&names, "click", &mut b);
+        assert_eq!(b["locator"]["name"], "Cancel", "no entry: as written");
+        let mut c = serde_json::json!({"role": "button", "name": "Sign in"});
+        localize_names(&names, "verify_element", &mut c);
+        assert_eq!(c["name"], "Zaloguj");
+        let mut d = serde_json::json!({"role": "button", "name": "Sign in"});
+        localize_names(&names, "type", &mut d);
+        assert_eq!(d["name"], "Sign in", "only locators are touched");
+        let mut e = serde_json::json!({"text": "Sign in"});
+        localize_names(&names, "verify_element", &mut e);
+        assert_eq!(e["text"], "Sign in");
+        let mut f = serde_json::json!({"ref": "e1"});
+        localize_names(&names, "click", &mut f);
+        localize_names(&BTreeMap::new(), "click", &mut a);
     }
 
     #[test]

@@ -934,6 +934,11 @@ impl<H: Host> Handler<H> {
     /// `actions`/`video`) photographed while the marker is on screen.
     #[allow(clippy::too_many_lines, clippy::many_single_char_names)] // mark, act, record, photograph: one sequence
     pub(crate) async fn script_call_in_test(&self, s: &mut TestSession, tool: &str, args: Value, default_tab: Option<&str>, run: &str) -> Result<Value, String> {
+        // A run in a language: accessible names the guide.json translates.
+        let mut args = args;
+        if let Some(plan) = s.saved.as_ref().and_then(|sv| sv.guide_plan.as_ref()) {
+            crate::guide_i18n::localize_names(&plan.names, tool, &mut args);
+        }
         let tool_name = if tool == "fill" { "type" } else { tool };
         let cred = tool_name == "type" && args.get("credential").is_some();
         if let Some(sv) = s.saved.clone() {
