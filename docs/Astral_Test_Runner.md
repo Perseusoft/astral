@@ -118,8 +118,12 @@ astral-test doctor [RUTA=.] [--engine lite|cdp] [--cdp-url …] [--probe] [--jso
   la disposición de siempre. Con `--record video`, una guía con idioma añade
   `subtitles.vtt`, `subtitles.srt` y, si `ffmpeg` está en el `PATH`, `guide.mp4`
   (si falta: aviso en la consola y en el informe, mismo código de salida). Los
-  eventos `test_start`/`test_end` llevan `lang`, y JUnit añade `[<idioma>]` al
-  nombre. Formato del archivo y flujo completo en
+  eventos `test_start`, `test_end`, `step_start` y `step_end` llevan `lang`, y
+  JUnit añade `[<idioma>]` al nombre sólo con más de un idioma. `--lang`
+  también repite las pruebas que no son de guía; con varios idiomas, un id de
+  prueba `en`/`es`/`pl` se rechaza. Con `names` en el archivo y un entorno
+  `protected`, la prueba no se ejecuta con idioma (la cabecera no tiene huella a
+  la que atarlo). Formato del archivo y flujo completo en
   [Astral_Tests.md](Astral_Tests.md#guías-en-varios-idiomas-96).
 - `--guide-export azure-devops-wiki` con `--guide-export-dir DIR` (obligatorio):
   al terminar todas las pruebas, exporta cada una que produjo una guía
@@ -245,15 +249,17 @@ run_end                     (siempre la última línea, también tras un error d
 Cambios aditivos mantienen `schemaVersion`; renombrar o quitar un campo lo sube.
 Los viewports (#39) fueron aditivos: `schemaVersion` sigue en `1`. Con una
 matriz, cada celda prueba × viewport es su propio `test_start` … `test_end`
-(`index`/`total` cuentan celdas) y lleva `viewport`.
+(`index`/`total` cuentan celdas prueba × viewport × idioma) y lleva `viewport`.
+Con `--lang` (#96) todos los eventos de prueba y de paso llevan además `lang`
+(aditivo: `schemaVersion` sigue en `1`).
 
 | Evento | Campos |
 |---|---|
 | `run_start` | `runner {name, version}`, `project {root, name}`, `env? {name, baseUrl, protected}`, `engine {kind, product, launched, binary?, startMs, screenshots}`, `tests [ids]`, `out` |
-| `test_start` | `testId`, `name`, `file`, `ticket?`, `index` (1…), `total`, `viewport? {name, width, height, dpr, touch, userAgent?}` |
-| `step_start` | `testId`, `step` (1…), `name`, `viewport?` (nombre) |
-| `step_end` | `testId`, `step`, `name`, `status` (`passed`\|`failed`), `durationMs`, `error?`, `viewport?` (nombre) |
-| `test_end` | `testId`, `name`, `status` (`passed`\|`failed`\|`skipped`\|`error`), `durationMs`, `steps [{step, name, status, durationMs, error?}]`, `failure?`, `skipReason?`, `reportDir?`, `reportJson?`, `reportHtml?`, `warnings []`, `viewport? {…, emulation {size, dpr, touch, userAgent?: emulated\|resized\|notEmulated, measured? {width, height, dpr}, notes}}`, `layout? [{status: passed\|failed\|skipped, viewport, reason?, rules, errors, warnings, total, truncated, findings [{rule, severity, selector, rect {x,y,w,h}, viewport, message, fix, related?, text?}], measured?, url?, screenshot?, step}]` |
+| `test_start` | `testId`, `name`, `file`, `ticket?`, `index` (1…), `total`, `viewport? {name, width, height, dpr, touch, userAgent?}`, `lang?` |
+| `step_start` | `testId`, `step` (1…), `name`, `viewport?` (nombre), `lang?` |
+| `step_end` | `testId`, `step`, `name`, `status` (`passed`\|`failed`), `durationMs`, `error?`, `viewport?` (nombre), `lang?` |
+| `test_end` | `testId`, `name`, `status` (`passed`\|`failed`\|`skipped`\|`error`), `durationMs`, `steps [{step, name, status, durationMs, error?}]`, `failure?`, `skipReason?`, `reportDir?`, `reportJson?`, `reportHtml?`, `warnings []`, `lang?`, `viewport? {…, emulation {size, dpr, touch, userAgent?: emulated\|resized\|notEmulated, measured? {width, height, dpr}, notes}}`, `layout? [{status: passed\|failed\|skipped, viewport, reason?, rules, errors, warnings, total, truncated, findings [{rule, severity, selector, rect {x,y,w,h}, viewport, message, fix, related?, text?}], measured?, url?, screenshot?, step}]` |
 | `run_end` | `status` (`passed`\|`failed`\|`error`), `exitCode`, `totals {tests, passed, failed, skipped, errors}`, `durationMs`, `out?`, `junit?`, `error? {kind: usage\|config\|engine, message, hint?}` |
 
 `failed` es un veredicto sobre la app; `error` significa que la prueba no se

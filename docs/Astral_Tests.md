@@ -538,14 +538,18 @@ Junto a la prueba: `.astral/tests/<id>.astral.js` →
 Reglas (todas comprobadas **antes** de abrir el navegador, en `astral-test`, y
 antes de la primera réplica en `test_run`/`collection_run`):
 
-- Tipos estrictos y campos desconocidos rechazados. Códigos de idioma en
-  minúsculas y de los admitidos (`en`, `es`, `pl`); uno desconocido (`xx`, `PL`,
-  `pl-PL`) se rechaza, también en `--lang` y `lang`: una errata nunca es inglés.
+- Tipos estrictos y campos desconocidos rechazados. En el **archivo**, los
+  códigos de idioma son exactamente `en`, `es` o `pl` (en minúsculas, sin
+  región: `PL` y `pl-PL` se rechazan). En `--lang` y `lang` se aceptan
+  mayúsculas y región (`PL`, `pl-PL` → `pl`), pero un código desconocido (`xx`,
+  `english`) se rechaza: una errata nunca es inglés.
 - Límites: el archivo, 256 KiB; `title`, 120 caracteres; `intro`, 4000 (admite
   saltos de línea); cada título de paso, 300; claves de paso, 120; 200 pasos
   como máximo.
 - `title` es obligatorio. `intro` es opcional, pero si el script da una
-  `intro` a la guía el archivo debe tenerla en cada idioma pedido.
+  `intro` a la guía (se detecta en el código, `guide: {…, intro: …}`, como los
+  pasos) el archivo debe tenerla en cada idioma pedido, y se avisa con las demás
+  claves que faltan antes de ejecutar.
 - **Nunca hay respaldo silencioso a otro idioma.** Si a un idioma pedido le
   falta un texto, el error **lista todas las claves que faltan** (todos los
   idiomas y todas las pruebas a la vez) y no se ejecuta nada:
@@ -556,11 +560,18 @@ antes de la primera réplica en `test_run`/`collection_run`):
     signin-guide.guide.json: pl: steps["Sign out"].pl has no text
   ```
 
-  Los pasos del script que son literales (`astral.step('…', …)`) se buscan en el
-  código; un paso con nombre calculado se comprueba al ejecutarlo y, si no está
-  en el archivo, esa ejecución falla con la clave que falta. Una prueba en modo
+  Los pasos del script que son literales (`astral.step('…', …)`, **todos**, no
+  sólo los primeros) se buscan en el código y se normalizan como al ejecutar (se
+  quitan caracteres de control, 120 caracteres); una captura que no puede ser
+  una clave real (comillas escapadas, plantillas `${…}`) no se exige. Un paso con
+  nombre calculado se comprueba al ejecutarlo y, si no está en el archivo, esa
+  ejecución falla con la clave que falta. Las claves de `steps` se limpian igual
+  (un nombre de más de 120 caracteres se trunca al ejecutar: usa la forma
+  truncada). Una prueba en modo
   guía sin archivo de textos falla con `<id>.guide.json not found`; una prueba
-  que no es de guía (sin `guide`) no lo necesita.
+  que no es de guía (sin una opción `guide:` en `astral.test`) no lo necesita
+  (`--lang` también la repite una vez por idioma: sirve para probar la app en
+  cada idioma).
 
 ### Apps localizadas: `names`
 
@@ -574,10 +585,23 @@ escrito: una app puede dejar etiquetas sin traducir, y no es un error. Se
 aplica donde se resuelven los localizadores (`script_call_in_test`), así que
 vale para `astral-test` y para las réplicas MCP. Validación estricta como en
 `steps` (idiomas desconocidos o no listados, textos vacíos o no textuales,
-hasta 500 entradas de 120 caracteres). Sólo se traduce el **nombre**: ni `text`
+hasta 500 entradas de 120 caracteres). El `name` de `expect.visible`/`find` se
+traduce aunque no lleve `role`. Sólo se traduce el **nombre**: ni `text`
 ni los `expect.text`. La alternativa más robusta, que no depende del idioma:
 localizar por `data-testid` o ids estables en la app. Las descripciones de las
 aserciones del informe siguen con el texto del script.
+
+**Seguridad.** `names` cambia qué elemento encuentra un localizador (`Cancel` →
+`Delete account`), así que forma parte de la aprobación de `readOnly`: la huella
+de contenido de la prueba (`approvals.rs`) incluye el `names` del archivo cuando
+no está vacío, y editarlo anula la aprobación del panel. Una prueba sin archivo,
+o con `names` vacío, tiene la misma huella de siempre (las aprobaciones
+existentes siguen valiendo). `astral-test` confía en la cabecera y no tiene
+huella a la que atarlo: con `--lang` (o `lang`) y un `names` no vacío **no
+ejecuta** la prueba en un entorno `protected` (error que lo explica); córrela
+sin idioma o en otro entorno. Los controles de secretos (campo de contraseña,
+código, PIN; también las palabras polacas `hasł`, `kod`…) miran el nombre
+traducido **y** el que escribió el script.
 
 ### Ritmo de lectura: `pace`
 
@@ -609,6 +633,14 @@ sin ritmo, 16,5 s con el ritmo por defecto.
   por id con `test_run_get`, así que no se anidan); el resultado trae
   `languages: [{lang, …}]`. Dentro del script no cambia nada: los nombres de
   paso siguen siendo las claves.
+- Varios idiomas multiplican el trabajo: en MCP son N réplicas seguidas, cada
+  una con su `timeoutMs` (N × el límite en el peor caso), y en `astral-test` N
+  veces el tiempo de cada prueba. Con varios idiomas, un id de prueba `en`,
+  `es` o `pl` se rechaza (chocaría con la carpeta del idioma). La ruta de la wiki
+  (`--guide-wiki-path`) es la misma en cada `DIR/<idioma>/`. Cada exportación
+  por idioma es independiente: si falla la segunda, la primera queda escrita.
+  `index`/`total` de los eventos cuentan celdas prueba × viewport × idioma, y
+  `test_start`, `test_end`, `step_start` y `step_end` llevan `lang`.
 - **Idioma del navegador**: cada réplica pide el idioma al navegador para que la
   app bajo prueba se muestre en él si lo admite. En el motor `cdp` de
   `astral-test` se aplica `Emulation.setLocaleOverride` (Intl) y
@@ -629,7 +661,7 @@ junto al informe, por idioma:
 | Archivo | Qué es |
 |---|---|
 | `subtitles.vtt`, `subtitles.srt` | Un subtítulo por acción, desde la marca de tiempo de cada paso y acción del informe sellado (los secretos ya están enmascarados). |
-| `guide.mp4` | Sólo si `ffmpeg` está en el `PATH`: H.264, `yuv420p`, dimensiones pares, con los fotogramas grabados a su tiempo real y los subtítulos como pista suave `mov_text`. **Nunca** se queman en la imagen. |
+| `guide.mp4` | Sólo si `ffmpeg` está en el `PATH`: H.264, `yuv420p`, dimensiones pares, con los fotogramas grabados (cada uno con su duración grabada más el ritmo de lectura, ver arriba) y los subtítulos como pista suave `mov_text`. **Nunca** se queman en la imagen. |
 
 - **Tiempos**: ver «Ritmo de lectura» arriba; los de abajo son los de la
   grabación, que se desplazan por el ritmo.
@@ -640,13 +672,27 @@ junto al informe, por idioma:
   fotograma; un subtítulo empieza 0,5 s antes de su acción y dura hasta el
   siguiente, el final del paso o 6 s. Una réplica sin ralentizar es rápida, así
   que los subtítulos pueden ser breves.
+- **Cuándo se montan**: después de escribir y sellar `report.json`, **fuera**
+  del límite de tiempo del script (un vídeo lento nunca cuesta el informe); el
+  informe y las guías se reescriben con los enlaces y los avisos. La codificación
+  tiene un único plazo de unos 180 s para todos los intentos (sin reintento tras
+  un plazo agotado) y un run detenido mata `ffmpeg`.
+- **Dónde se busca `ffmpeg`**: sólo en entradas **absolutas** del `PATH` (una
+  entrada relativa, `.` o vacía se ignora), y además en `/opt/homebrew/bin` y
+  `/usr/local/bin` (la app de escritorio abierta desde Finder tiene un `PATH`
+  mínimo); debe ser un archivo regular ejecutable y se ejecuta su ruta canónica.
+  `ASTRAL_FFMPEG=/ruta/absoluta/ffmpeg` fija el programa y
+  `ASTRAL_GUIDE_ENCODE_TIMEOUT_MS` (100 a 180000) el plazo.
 - **`ffmpeg` es opcional.** Si falta, se escriben los subtítulos y hay un aviso
   en el informe (`report.json`, `notes`) y en la consola
   (`guide.mp4 was not written: ffmpeg was not found on PATH …`); el código de
   salida no cambia. Un fallo de codificación es otro aviso, nunca un error.
 - Se enlazan desde `guide.md` y `guide.html` (`Obejrzyj film`, `Napisy`). La
-  exportación a **wiki de Azure DevOps** copia `guide.mp4` y los subtítulos como
-  adjuntos y los enlaza. `html` y `docx` son archivos únicos y autocontenidos
+  exportación a **wiki de Azure DevOps** copia los subtítulos como adjuntos y los
+  enlaza, y también `guide.mp4` salvo que algún paso tecleara un valor
+  enmascarado (como las capturas de esos pasos, el vídeo muestra el formulario
+  con lo escrito) o que pese más de 100 MiB. La carpeta de la ejecución es
+  evidencia local, como `report.html`, y conserva todos los enlaces. `html` y `docx` son archivos únicos y autocontenidos
   (el HTML no admite cargar medios desde fuera): sólo llevan una **mención**
   con los nombres de los archivos, que quedan en la carpeta de la ejecución.
 - Todo se escribe dentro de la carpeta de la ejecución o de la exportación.
@@ -666,7 +712,8 @@ astral-test run --engine cdp --lang en,pl --record video \
 
 ### Sin verificar
 
-El idioma del navegador de la app de escritorio (WKWebView, WebView2,
+Un vídeo con un secreto tecleado en un paso anterior al exportado no se puede
+reconocer: revisa el vídeo antes de publicarlo. El idioma del navegador de la app de escritorio (WKWebView, WebView2,
 WebKitGTK) no se aplica; no se probó en Windows (el código de `ffmpeg` se
 compila y se prueba en CI); el `.docx` no se abrió en Word (sólo lleva la
 mención); no se comprobó el subtitulado en reproductores concretos más allá de
