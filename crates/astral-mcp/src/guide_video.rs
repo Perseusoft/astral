@@ -33,7 +33,7 @@ use crate::testrun::{GuideMedia, Report};
 const LEAD_MS: i64 = 500;
 /// A cue never lasts longer than this.
 pub const MAX_CUE_MS: u64 = 6000;
-/// A cue lasts at least this long.
+/// The last cue lasts at least this long.
 const MIN_CUE_MS: u64 = 800;
 /// How long `ffmpeg` may take.
 const FFMPEG_TIMEOUT: Duration = Duration::from_secs(180);
@@ -77,8 +77,14 @@ pub fn cues(r: &Report) -> Vec<Cue> {
         if start >= total {
             continue;
         }
-        let next = raw.get(i + 1).map_or(u64::MAX, |n| n.0);
-        let end = (*step_end).min(next).min(start + MAX_CUE_MS).max(start + MIN_CUE_MS).min(total).max(start + 1);
+        // A cue ends where the next begins: a fast run gives short cues, never
+        // cues that drift away from their action. The last one stays a moment.
+        let next = raw.get(i + 1).map(|n| n.0);
+        let mut end = (*step_end).min(next.unwrap_or(u64::MAX)).min(start + MAX_CUE_MS);
+        if next.is_none() {
+            end = end.max(start + MIN_CUE_MS);
+        }
+        let end = end.min(total).max(start + 1);
         let text = text.trim();
         if text.is_empty() {
             continue;

@@ -1411,7 +1411,7 @@ mod tests {
                 lang: "en".into(),
                 title: title.map(str::to_owned),
                 intro: None,
-            ..GuideInfo::default()
+                ..GuideInfo::default()
             });
         }
         let actions = shots
@@ -1678,6 +1678,38 @@ mod tests {
         }
         assert_eq!(links, 2, "{page}");
         assert!(!page.contains("recording"));
+    }
+
+    #[test]
+    fn a_wiki_page_carries_the_video_and_subtitles_as_attachments_and_a_document_only_a_mention() {
+        let t = tempfile::tempdir().unwrap();
+        let mut r = run("20261104-153012-a", Some("Logowanie"), &["01-step1-click.png"], true);
+        r.guide.as_mut().unwrap().lang = "pl".into();
+        r.guide.as_mut().unwrap().media = Some(crate::testrun::GuideMedia { video: Some("guide.mp4".into()), vtt: "subtitles.vtt".into(), srt: "subtitles.srt".into(), warnings: vec![] });
+        let d = folder(t.path(), &r.id);
+        for (f, body) in [("guide.mp4", "mp4"), ("subtitles.vtt", "WEBVTT"), ("subtitles.srt", "1")] {
+            std::fs::write(d.join(f), body).unwrap();
+        }
+        let runs = [RunInput { id: &r.id, dir: &d, report: &r }];
+        let out = t.path().join("wiki");
+        let got = export_azure_devops_wiki(&runs, None, &out, false).unwrap();
+        assert_eq!(got.attachments, 5, "2 pictures + mp4 + vtt + srt");
+        let page = std::fs::read_to_string(out.join("Logowanie.md")).unwrap();
+        for want in ["[Obejrzyj film](/.attachments/", "[Napisy (WebVTT)](/.attachments/", "[Napisy (SRT)](/.attachments/"] {
+            assert!(page.contains(want), "{want}: {page}");
+        }
+        for part in page.split("](").skip(1) {
+            let link = part.split(')').next().unwrap();
+            assert!(out.join(link.trim_start_matches('/')).is_file(), "{link}");
+        }
+        // docx and html are single self-contained files: they mention, not link.
+        let d = png_folder(&t.path().join("png"), &r.id);
+        let runs = [RunInput { id: &r.id, dir: &d, report: &r }];
+        let html = t.path().join("html");
+        let doc = export_document("html", &runs, None, &html, false).unwrap();
+        let page = std::fs::read_to_string(html.join(&doc.file)).unwrap();
+        assert!(page.contains("Nagrano film z tego przewodnika wraz z napisami: guide.mp4, subtitles.vtt, subtitles.srt"), "{page}");
+        assert!(!page.contains("href=\"guide.mp4\"") && files(&html).len() == 1);
     }
 
     #[test]

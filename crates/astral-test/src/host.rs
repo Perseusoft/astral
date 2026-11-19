@@ -8,7 +8,7 @@
 //! | `navigate`, `page_state`, `screenshot`, `native_input` | `astral_mcp::cdp::Session` (`Target.getTargetInfo` for the browser's URL and title) |
 //! | `renders` | `false` on `lite`: evidence is DOM snapshots |
 //! | `set_viewport` | `Emulation.setDeviceMetricsOverride` + `setTouchEmulationEnabled` + `setUserAgentOverride` (#39) |
-//! | `set_locale` | `Emulation.setLocaleOverride` + `Network.setExtraHTTPHeaders` (`Accept-Language`) (guide `--lang`) |
+//! | `set_locale` | `Emulation.setLocaleOverride` + `Emulation.setUserAgentOverride {acceptLanguage}` (guide `--lang`) |
 //! | `secret_get` | always an error: there is no keychain in CI |
 //! | `test_runs_dir` | `--out` |
 //! | `on_test_progress` | the runner's step events |
@@ -349,20 +349,23 @@ impl Host for BrowserHost {
         Ok(e)
     }
 
-    /// `Emulation.setLocaleOverride` (Intl and the page's locale) and an
-    /// `Accept-Language` header on every request of the tab
-    /// (`Network.setExtraHTTPHeaders`), so a server that picks a language from
-    /// the header answers in it. `None` clears both. An engine that refuses
-    /// either (Lightpanda) is an error: the run goes on and says so.
+    /// `Emulation.setLocaleOverride` (Intl and date/number formats) and
+    /// `Emulation.setUserAgentOverride {acceptLanguage}` (`navigator.language`
+    /// and the `Accept-Language` header of every request), so an app that
+    /// picks its language from either answers in it. The user agent string is
+    /// the tab's own, read first, so a viewport's UA is kept. `None` clears
+    /// both. An engine that refuses (Lightpanda) is an error: the run goes on
+    /// and says so.
     async fn set_locale(&self, tab_id: &str, locale: Option<&str>) -> Result<(), String> {
         let t = self.tab(tab_id)?;
         let limit = Duration::from_secs(5);
-        let (loc, headers) = match locale {
-            Some(l) => (json!({ "locale": l }), json!({ "headers": { "Accept-Language": format!("{l},en;q=0.5") } })),
-            None => (json!({}), json!({ "headers": {} })),
+        let ua = within(limit, self.call_agent_world(&t, "return navigator.userAgent;", &[])).await?.filter(|u| !u.is_empty()).ok_or("the page did not tell its user agent")?;
+        let (loc, accept) = match locale {
+            Some(l) => (json!({ "locale": l }), format!("{l},en")),
+            None => (json!({}), String::new()),
         };
         within(limit, self.conn.call("Emulation.setLocaleOverride", loc, Some(&t.session))).await?;
-        within(limit, self.conn.call("Network.setExtraHTTPHeaders", headers, Some(&t.session))).await?;
+        within(limit, self.conn.call("Emulation.setUserAgentOverride", json!({ "userAgent": ua, "acceptLanguage": accept }), Some(&t.session))).await?;
         Ok(())
     }
 
