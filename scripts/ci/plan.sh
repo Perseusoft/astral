@@ -14,9 +14,10 @@
 #
 # On a pull request the Linux legs always follow the paths; macOS and Windows
 # run only when the PR carries `ci: macos` / `ci: windows` (macOS is otherwise
-# covered by the local pre-push hook, scripts/prepush.sh). A `labeled` event
-# does not rerun what the push already ran: `ci: macos` runs the macOS legs
-# only, `ci: windows` the Windows legs only, any other label nothing.
+# covered by the local pre-push hook, scripts/prepush.sh). Labels are matched
+# case-insensitively. A `labeled` event for `ci: macos` or `ci: windows` gets
+# the full plan, exactly as `synchronize` would (the workflow cancels the older
+# run on the same head); a `labeled` event for any other label plans nothing.
 #
 # Groups (a path can be in several):
 #   rust      crates, src-tauri, Cargo.*, xtask, the toolchain pin
@@ -78,7 +79,9 @@ case "$EVENT" in
     macos_on=true
     [ "${WINDOWS_INPUT:-}" = "true" ] && windows_on=true ;;
   pull_request)
-    has_label() { printf '%s\n' "${PR_LABELS:-}" | grep -Fq "\"$1\""; }
+    # PR_LABELS can lag the event: on `labeled`, PR_LABEL counts as present.
+    labels="$(printf '%s\n%s\n' "${PR_LABELS:-}" "$([ "${PR_ACTION:-}" = labeled ] && printf '["%s"]' "${PR_LABEL:-}")" | tr '[:upper:]' '[:lower:]')"
+    has_label() { printf '%s\n' "$labels" | grep -Fq "\"$1\""; }
     has_label 'ci: macos' && macos_on=true
     has_label 'ci: windows' && windows_on=true ;;
   local)
@@ -99,19 +102,14 @@ if [ "$e2e" = true ]; then
 fi
 if [ "$windows_on" = true ]; then check_os+=(windows-latest); e2e_os+=(windows-latest); fi
 
-# Adding a label to a PR: run only what that label asks for, once. The push
-# that came before already ran the Linux legs on this same head.
+# A label other than the two that ask for a leg: nothing to run.
 if [ "$EVENT" = pull_request ] && [ "${PR_ACTION:-}" = labeled ]; then
-  case "${PR_LABEL:-}" in
-    'ci: macos')   keep=macos-latest ;;
-    'ci: windows') keep=windows-latest ;;
-    *)             keep=none ;;
+  case "$(printf '%s' "${PR_LABEL:-}" | tr '[:upper:]' '[:lower:]')" in
+    'ci: macos'|'ci: windows') ;;
+    *)
+      rust=false ts=false gateway=false landing=false e2e=false windows_on=false
+      check_os=(); e2e_os=() ;;
   esac
-  kept=(); for x in ${check_os[@]+"${check_os[@]}"}; do [ "$x" = "$keep" ] && kept+=("$x"); done
-  check_os=(${kept[@]+"${kept[@]}"})
-  kept=(); for x in ${e2e_os[@]+"${e2e_os[@]}"}; do [ "$x" = "$keep" ] && kept+=("$x"); done
-  e2e_os=(${kept[@]+"${kept[@]}"})
-  rust=false ts=false gateway=false landing=false e2e=false
 fi
 
 test_rust=false; { [ "$rust" = true ] || [ "$gateway" = true ]; } && test_rust=true

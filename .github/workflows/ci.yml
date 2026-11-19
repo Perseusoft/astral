@@ -25,14 +25,15 @@ on:
 # Every other event (push to main, schedule, dispatch) gets its own group, the
 # run id, so it is never cancelled and never cancels anything: each push to main
 # scans its own range with gitleaks, and a cancelled run would leave it unscanned.
-# A `labeled` event is in that second kind too, on purpose: it runs only the
-# macOS or Windows legs the label asks for, so if it shared the pull request's
-# group it would cancel the Linux run of the push in flight (and a label like
-# `bug` would replace it with a run that does nothing); and two labels added in
-# a row would cancel each other's legs.
+# A `labeled` event for `ci: macos` or `ci: windows` runs the full plan, like a
+# push, so it shares the pull request's group (a newer push cancels it, and it
+# cancels the older run on the same head). A `labeled` event for any other
+# label plans nothing: it gets its own group and cancels nothing, so a label
+# like `bug` can never replace the run that is testing the PR. (Expression
+# string comparisons are case-insensitive.)
 concurrency:
-  group: ci-${{ github.event_name == 'pull_request' && github.event.action != 'labeled' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'labeled' }}
+  group: "ci-${{ github.event_name == 'pull_request' && !(github.event.action == 'labeled' && github.event.label.name != 'ci: macos' && github.event.label.name != 'ci: windows') && github.ref || github.run_id }}"
+  cancel-in-progress: "${{ github.event_name == 'pull_request' && !(github.event.action == 'labeled' && github.event.label.name != 'ci: macos' && github.event.label.name != 'ci: windows') }}"
 
 permissions:
   contents: read
@@ -42,8 +43,9 @@ permissions:
 #                  with the label `ci: macos` (the local pre-push hook,
 #                  scripts/prepush.sh, runs those checks on the pusher's Mac),
 #                  Windows only with `ci: windows`.
-#   PR `labeled`   adding `ci: macos` / `ci: windows` runs just that OS's legs;
-#                  any other label runs nothing (ci-ok still passes)
+#   PR `labeled`   `ci: macos` / `ci: windows`: the full plan, as a push would
+#                  (labels are case-insensitive); any other label runs nothing
+#                  (its ci-ok is named "ci-ok (label event)")
 #   push to main   gitleaks + the Linux jobs its paths call for; no macOS, no Windows
 #   schedule       the Windows legs only (weekly)
 #   dispatch       everything, macOS included; the Windows legs with `windows: true`
@@ -56,6 +58,9 @@ jobs:
   # skipped by the path filter. Windows legs are continue-on-error, so they
   # never fail it.
   ci-ok:
+    # A label event that plans nothing reports under another name, so its
+    # all-skipped pass never shadows the real ci-ok check of the head.
+    name: "${{ github.event.action == 'labeled' && github.event.label.name != 'ci: macos' && github.event.label.name != 'ci: windows' && 'ci-ok (label event)' || 'ci-ok' }}"
     if: always()
     needs:
       - changes
@@ -131,9 +136,11 @@ jobs:
   # Same pinned binary and config as the release workflow's `preflight` job and
   # `cargo xtask preflight`.
   gitleaks:
-    # Not on the weekly Windows run (nothing was added) nor when a label is
-    # added (the push already scanned this head).
-    if: github.event_name != 'schedule' && github.event.action != 'labeled'
+    # Not on the weekly Windows run (nothing was added) nor on a label that
+    # plans nothing (the push already scanned this head).
+    if: >-
+      github.event_name != 'schedule' &&
+      !(github.event.action == 'labeled' && github.event.label.name != 'ci: macos' && github.event.label.name != 'ci: windows')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

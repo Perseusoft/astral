@@ -36,8 +36,9 @@ devlab_up "$OUT/devlab.log"
 
 # The fixture's environments name DevLab at :4555. With DEVLAB_URL on another
 # port (scripts/prepush.sh does this), run a copy that points at it.
-DEVLAB_PORT="${DEVLAB_URL##*:}"; DEVLAB_PORT="${DEVLAB_PORT%%/*}"
+DEVLAB_PORT="$(devlab_port)"
 if [[ "$DEVLAB_PORT" != "4555" ]]; then
+  rm -rf "$OUT/fixture"
   cp -R "$FIXTURE" "$OUT/fixture"
   sed -i.bak "s/:4555/:${DEVLAB_PORT}/g" "$OUT/fixture/.astral/config.json"
   rm -f "$OUT/fixture/.astral/config.json.bak"

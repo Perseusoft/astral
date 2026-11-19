@@ -47,6 +47,9 @@ concurrency:
 
 jobs:
   bundle:
+    # A label event for another label reports under another name, so its skip
+    # never shadows the real "bundle" check of the head.
+    name: "${{ github.event.action == 'labeled' && github.event.label.name != 'ci: windows' && 'bundle (label event)' || 'bundle' }}"
     # On a pull request only with the label (and, when a label was just added,
     # only if it is that one); a manual dispatch always runs.
     if: >-

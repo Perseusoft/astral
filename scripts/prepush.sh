@@ -42,7 +42,17 @@
 # other jobs (ts, gateway, landing, gitleaks) run alongside, as before.
 #
 # DevLab for the e2e runs on a free port, never on 4555: the owner may already
-# have a DevLab there (the demo), and the e2e must not use or stop it.
+# have a DevLab there (the demo), and the e2e must not use or stop it. The port
+# is picked right before each script starts DevLab, and devlab.sh refuses to
+# reuse a server that already answers on a non-default port.
+#
+# The e2e opens a real Tauri window (collections_e2e). Its temporary HOME lives
+# under this script's temp dir, and desktop-e2e.sh removes its /tmp/ae2e.* dev
+# dir on exit. When the e2e fails, its reports are kept in
+# target/prepush-e2e/<timestamp>/ (target/ is gitignored) and the path printed.
+#
+# Each job runs in its own process group (`set -m`), killed as a group on a
+# failure, Ctrl-C or SIGTERM, so a cargo or Tauri child cannot outlive the hook.
 #
 # `cargo fmt` is not run: CI does not check formatting and the tree is not
 # rustfmt-clean, so a fmt gate here would fail pushes CI accepts.
@@ -57,6 +67,7 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR \
   GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE \
   GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_QUARANTINE_PATH
 
+set -m # job control: every background job gets its own process group
 ROOT="$(git rev-parse --show-toplevel)" || exit 1
 cd "$ROOT" || exit 1
 ZERO=0000000000000000000000000000000000000000
@@ -156,8 +167,11 @@ JOBS=() PIDS=()
 cleanup() { rm -rf "$TMP"; }
 trap cleanup EXIT
 
+# Kill a job: its whole process group (the job's pid is its group id under
+# `set -m`), then the pid tree as a fallback for anything that left the group.
 kill_tree() {
-  local p c
+  local c
+  kill -TERM -- "-$1" 2>/dev/null || true
   for c in $(pgrep -P "$1" 2>/dev/null); do kill_tree "$c"; done
   kill "$1" 2>/dev/null || true
 }
@@ -251,20 +265,20 @@ free_port() {
 }
 
 # The e2e-runner and desktop-e2e CI jobs, same commands. $TMP/e2e holds the
-# reports; the temporary HOME and ASTRAL_DEV_DIR are made by desktop-e2e.sh.
+# reports; $TMP/e2e-tmp is the TMPDIR, so desktop-e2e.sh's temporary HOME is
+# removed with $TMP (it removes its /tmp/ae2e.* dev dir itself).
 job_e2e() {
-  local out="$TMP/e2e" port
-  mkdir -p "$out"
-  port="$(free_port)" || return 1
-  export DEVLAB_URL="http://127.0.0.1:${port}"
-  echo "DevLab on ${DEVLAB_URL} (not 4555)"
-  if e2e_chrome; then
+  local out="$TMP/e2e"
+  mkdir -p "$out" "$TMP/e2e-tmp"
+  export TMPDIR="$TMP/e2e-tmp"
+  if [ "$E2E_CHROME" = true ]; then
     cargo build --release --locked -p astral-test || return 1
-    ASTRAL_TEST_DEVLAB_DEMO_PASSWORD='Demo1234!' \
+    DEVLAB_URL="http://127.0.0.1:$(free_port)" ASTRAL_TEST_DEVLAB_DEMO_PASSWORD='Demo1234!' \
       bash scripts/ci/astral-test-e2e.sh target/release/astral-test "$out/astral-test" || return 1
-  else
-    echo "no Chrome found: astral-test e2e skipped"
   fi
+  # A fresh port: the previous script's DevLab is gone, and nothing is held.
+  DEVLAB_URL="http://127.0.0.1:$(free_port)" || return 1
+  export DEVLAB_URL
   if [ "$(uname -s)" = Linux ] && [ -z "${DISPLAY:-}" ]; then
     xvfb-run -a -s "-screen 0 1440x900x24" bash scripts/ci/desktop-e2e.sh collections_e2e "$out/desktop-e2e"
   else
@@ -272,11 +286,18 @@ job_e2e() {
   fi
 }
 
-# The machine's Chrome, as astral-test's cdp engine looks for it.
+# The machine's Chrome-family browser, in the places astral-test's cdp engine
+# looks (crates/astral-test/src/engine/discover.rs: chrome_locations, CHROME_NAMES).
 e2e_chrome() {
-  [ -d "/Applications/Google Chrome.app" ] && return 0
-  local c
-  for c in google-chrome google-chrome-stable chromium chromium-browser; do need "$c" && return 0; done
+  local a c
+  for a in "Google Chrome.app/Contents/MacOS/Google Chrome" "Chromium.app/Contents/MacOS/Chromium" \
+           "Microsoft Edge.app/Contents/MacOS/Microsoft Edge"; do
+    [ -f "/Applications/$a" ] && return 0
+    [ -f "$HOME/Applications/$a" ] && return 0
+  done
+  for c in google-chrome-stable google-chrome chromium chromium-browser microsoft-edge-stable microsoft-edge chrome; do
+    need "$c" && return 0
+  done
   return 1
 }
 
@@ -293,6 +314,16 @@ e2e_possible() {
 job_gateway() { (cd packages/astral-gateway && bun test); }
 job_landing() { pnpm --filter @astral/landing build; }
 
+# Keep a failed e2e's reports where they survive the temp dir's cleanup.
+keep_e2e() {
+  local dest
+  dest="$ROOT/target/prepush-e2e/$(date +%Y%m%d-%H%M%S)"
+  mkdir -p "$dest" || return 0
+  [ -d "$TMP/e2e" ] && mv "$TMP/e2e" "$dest/reports"
+  cp "$TMP/e2e.log" "$dest/e2e.log" 2>/dev/null
+  info "e2e reports and log kept in $dest"
+}
+
 need() { command -v "$1" >/dev/null 2>&1; }
 have_node_modules() { [ -d node_modules ]; }
 
@@ -308,7 +339,7 @@ fi
 if flag rust; then
   if need cargo; then start rust job_rust; else warn "cargo not found: Rust checks skipped"; fi
 fi
-E2E_WANTED=false E2E_STARTED=false
+E2E_WANTED=false E2E_STARTED=false E2E_CHROME=false
 if flag e2e; then
   if ! need cargo || ! need node; then
     warn "cargo or node not found: e2e skipped"
@@ -316,6 +347,11 @@ if flag e2e; then
     warn "no display (DISPLAY or xvfb-run) or not macOS/Linux: the e2e was SKIPPED. CI runs it on Linux; macOS runs it with the label 'ci: macos'."
   else
     E2E_WANTED=true
+    E2E_CHROME=true
+    if ! e2e_chrome; then
+      E2E_CHROME=false
+      warn "no Chrome, Chromium or Edge found: the astral-test e2e leg will be SKIPPED (only desktop collections_e2e runs). CI runs it."
+    fi
   fi
 fi
 # Start the e2e now if there is no rust job to wait for; the wait loop starts it
@@ -353,6 +389,7 @@ while :; do
         echo "----- $j output (last 60 lines) -----"
         tail -n 60 "$TMP/$j.log"
         echo "-------------------------------------"
+        [ "$j" = e2e ] && keep_e2e
         failed="$failed $j"
       fi
     else
