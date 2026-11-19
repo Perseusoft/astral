@@ -19,40 +19,226 @@ use crate::testrun::{GuideInfo, Report, Status, Step};
 /// File names of the guide inside the run folder.
 pub const GUIDE_MD: &str = "guide.md";
 pub const GUIDE_HTML: &str = "guide.html";
+/// The video and subtitles of a guide run with a language (fixed names: a
+/// report on disk never chooses what the guide links to).
+pub const GUIDE_MP4: &str = "guide.mp4";
+pub const SUBTITLES_VTT: &str = "subtitles.vtt";
+pub const SUBTITLES_SRT: &str = "subtitles.srt";
+
+/// The media files a guide links to: `(video if any, vtt, srt)`.
+fn media_files(r: &Report) -> Option<(Option<&'static str>, &'static str, &'static str)> {
+    let m = r.guide.as_ref()?.media.as_ref()?;
+    Some((m.video.is_some().then_some(GUIDE_MP4), SUBTITLES_VTT, SUBTITLES_SRT))
+}
 
 const MAX_TITLE: usize = 120;
 const MAX_INTRO: usize = 4000;
 
-/// Captions and guide labels are written in one of these.
+/// Captions and guide labels are written in one of these. Adding a language
+/// is a new variant in [`Lang::ALL`] and one [`Strings`] table: no other code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Lang {
     #[default]
     En,
     Es,
+    Pl,
+}
+
+/// Every label and caption template of one language. A template's `{name}`,
+/// `{key}`, `{url}`, `{values}` and `{n}` are filled by [`fill`]; `{text}` is
+/// left for the page to fill with what is typed.
+#[derive(Debug)]
+pub struct Strings {
+    /// Lower-case two-letter code (`en`), also the folder name of a language.
+    pub code: &'static str,
+    /// The language's own name, for messages.
+    pub name: &'static str,
+    pub step: &'static str,
+    pub warning_label: &'static str,
+    /// `{n}`: the failed step's number.
+    pub warning_step: &'static str,
+    pub warning_run: &'static str,
+    pub screenshot: &'static str,
+    pub result: &'static str,
+    pub final_result: &'static str,
+    pub no_final: &'static str,
+    pub watch_recording: &'static str,
+    pub step_failed: &'static str,
+    pub no_screenshots: &'static str,
+    pub watch_video: &'static str,
+    pub subtitles: &'static str,
+    /// Mention of the video and subtitles in a document that cannot carry them.
+    pub media_note: &'static str,
+    pub click: &'static str,
+    pub double_click: &'static str,
+    pub type_into: &'static str,
+    pub select: &'static str,
+    pub press: &'static str,
+    pub press_in: &'static str,
+    pub go_to: &'static str,
+    pub back: &'static str,
+    pub forward: &'static str,
+    pub reload: &'static str,
+    pub secret_password: &'static str,
+    pub secret_value: &'static str,
+    /// Lower-case words in a field's name that say it holds a password.
+    pub password_words: &'static [&'static str],
+}
+
+static EN: Strings = Strings {
+    code: "en",
+    name: "English",
+    step: "Step",
+    warning_label: "Warning.",
+    warning_step: "This walkthrough did not complete: step {n} failed. Do not publish this guide as it is.",
+    warning_run: "This walkthrough did not complete: the test failed. Do not publish this guide as it is.",
+    screenshot: "Screenshot",
+    result: "Result",
+    final_result: "Final result",
+    no_final: "No final screenshot was recorded.",
+    watch_recording: "Watch the recording",
+    step_failed: "This step failed.",
+    no_screenshots: "Screenshots are not available: the browser engine of this run does not render pages.",
+    watch_video: "Watch the video",
+    subtitles: "Subtitles",
+    media_note: "A video of this guide and its subtitles were recorded: {files} (in the run folder).",
+    click: "click «{name}»",
+    double_click: "double-click «{name}»",
+    type_into: "type «{text}» into «{name}»",
+    select: "select «{values}» in «{name}»",
+    press: "press «{key}»",
+    press_in: "press «{key}» in «{name}»",
+    go_to: "go to {url}",
+    back: "back",
+    forward: "forward",
+    reload: "reload",
+    secret_password: "type your password in «{name}»",
+    secret_value: "type the value in «{name}»",
+    password_words: &["pass"],
+};
+
+static ES: Strings = Strings {
+    code: "es",
+    name: "español",
+    step: "Paso",
+    warning_label: "Aviso.",
+    warning_step: "Este recorrido no se completó: falló el paso {n}. No publiques esta guía tal como está.",
+    warning_run: "Este recorrido no se completó: la prueba falló. No publiques esta guía tal como está.",
+    screenshot: "Captura de pantalla",
+    result: "Resultado",
+    final_result: "Resultado final",
+    no_final: "No se guardó ninguna captura final.",
+    watch_recording: "Ver la grabación",
+    step_failed: "Este paso falló.",
+    no_screenshots: "No hay capturas de pantalla: el motor del navegador de esta ejecución no dibuja páginas.",
+    watch_video: "Ver el vídeo",
+    subtitles: "Subtítulos",
+    media_note: "Se grabó un vídeo de esta guía con sus subtítulos: {files} (en la carpeta de la ejecución).",
+    click: "haz clic en «{name}»",
+    double_click: "haz doble clic en «{name}»",
+    type_into: "escribe «{text}» en «{name}»",
+    select: "selecciona «{values}» en «{name}»",
+    press: "pulsa «{key}»",
+    press_in: "pulsa «{key}» en «{name}»",
+    go_to: "ve a {url}",
+    back: "vuelve atrás",
+    forward: "avanza",
+    reload: "recarga la página",
+    secret_password: "escribe tu contraseña en «{name}»",
+    secret_value: "escribe el valor en «{name}»",
+    password_words: &["pass", "contraseñ", "clave"],
+};
+
+static PL: Strings = Strings {
+    code: "pl",
+    name: "polski",
+    step: "Krok",
+    warning_label: "Ostrzeżenie.",
+    warning_step: "Ten scenariusz nie został ukończony: krok {n} zakończył się błędem. Nie publikuj tego przewodnika w obecnej postaci.",
+    warning_run: "Ten scenariusz nie został ukończony: test zakończył się błędem. Nie publikuj tego przewodnika w obecnej postaci.",
+    screenshot: "Zrzut ekranu",
+    result: "Wynik",
+    final_result: "Wynik końcowy",
+    no_final: "Nie zapisano końcowego zrzutu ekranu.",
+    watch_recording: "Obejrzyj nagranie",
+    step_failed: "Ten krok zakończył się błędem.",
+    no_screenshots: "Zrzuty ekranu są niedostępne: silnik przeglądarki w tym uruchomieniu nie wyświetla stron.",
+    watch_video: "Obejrzyj film",
+    subtitles: "Napisy",
+    media_note: "Nagrano film z tego przewodnika wraz z napisami: {files} (w folderze uruchomienia).",
+    click: "kliknij «{name}»",
+    double_click: "kliknij dwukrotnie «{name}»",
+    type_into: "wpisz «{text}» w polu «{name}»",
+    select: "wybierz «{values}» w polu «{name}»",
+    press: "naciśnij «{key}»",
+    press_in: "naciśnij «{key}» w polu «{name}»",
+    go_to: "przejdź do {url}",
+    back: "wróć",
+    forward: "przejdź dalej",
+    reload: "odśwież stronę",
+    secret_password: "wpisz swoje hasło w polu «{name}»",
+    secret_value: "wpisz wartość w polu «{name}»",
+    password_words: &["pass", "hasł", "haslo"],
+};
+
+/// Fill `{key}` placeholders of `tpl` in one pass: a value is never scanned
+/// again, and a placeholder with no value (`{text}`) stays as it is.
+#[must_use]
+pub fn fill(tpl: &str, vars: &[(&str, &str)]) -> String {
+    let mut out = String::with_capacity(tpl.len() + 16);
+    let mut rest = tpl;
+    while let Some(i) = rest.find('{') {
+        out.push_str(&rest[..i]);
+        rest = &rest[i..];
+        match vars.iter().find(|(k, _)| rest[1..].starts_with(*k) && rest[1 + k.len()..].starts_with('}')) {
+            Some((k, v)) => {
+                out.push_str(v);
+                rest = &rest[k.len() + 2..];
+            }
+            None => {
+                out.push('{');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 impl Lang {
-    /// `es`, `es-MX`, `ES_ar` → Spanish; anything else → English.
+    /// Every language the guide supports.
+    pub const ALL: [Self; 3] = [Self::En, Self::Es, Self::Pl];
+
+    /// `es`, `es-MX`, `ES_ar` → Spanish; `pl`, `pl-PL` → Polish; anything
+    /// else → English (the `guide.lang` of a script, where any code is allowed).
     #[must_use]
     pub fn from_code(code: &str) -> Self {
-        let primary = code
-            .trim()
-            .split(['-', '_'])
-            .next()
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        if primary == "es" {
-            Self::Es
-        } else {
-            Self::En
+        Self::parse(code).unwrap_or_default()
+    }
+
+    /// The language a code names (`pl`, `PL_pl`), or `None` for one the guide
+    /// does not support: what `--lang` and the sidecar use, so a typo is an
+    /// error rather than English.
+    #[must_use]
+    pub fn parse(code: &str) -> Option<Self> {
+        let primary = code.trim().split(['-', '_']).next().unwrap_or("").to_ascii_lowercase();
+        Self::ALL.into_iter().find(|l| l.strings().code == primary)
+    }
+
+    /// The language's table.
+    #[must_use]
+    pub fn strings(self) -> &'static Strings {
+        match self {
+            Self::En => &EN,
+            Self::Es => &ES,
+            Self::Pl => &PL,
         }
     }
 
-    fn pick<'a>(self, en: &'a str, es: &'a str) -> &'a str {
-        match self {
-            Self::En => en,
-            Self::Es => es,
-        }
+    /// `en`, `es`, `pl`.
+    #[must_use]
+    pub fn code(self) -> &'static str {
+        self.strings().code
     }
 }
 
@@ -92,6 +278,7 @@ pub fn parse_option(v: &Value) -> Result<Option<GuideInfo>, String> {
         lang,
         title: text("title", MAX_TITLE, false)?,
         intro: text("intro", MAX_INTRO, true)?,
+        ..GuideInfo::default()
     }))
 }
 
@@ -100,12 +287,8 @@ pub fn parse_option(v: &Value) -> Result<Option<GuideInfo>, String> {
 /// is "the value".
 #[must_use]
 pub fn secret_caption(lang: Lang, password: bool, name: &str) -> String {
-    match (lang, password) {
-        (Lang::En, true) => format!("type your password in «{name}»"),
-        (Lang::En, false) => format!("type the value in «{name}»"),
-        (Lang::Es, true) => format!("escribe tu contraseña en «{name}»"),
-        (Lang::Es, false) => format!("escribe el valor en «{name}»"),
-    }
+    let t = lang.strings();
+    fill(if password { t.secret_password } else { t.secret_value }, &[("name", name)])
 }
 
 /// Upper-case the first letter: `click «Save»` → `Click «Save»`.
@@ -185,7 +368,7 @@ fn no_screenshots(r: &Report) -> bool {
 }
 
 fn no_screenshots_note(lang: Lang) -> &'static str {
-    lang.pick("Screenshots are not available: the browser engine of this run does not render pages.", "No hay capturas de pantalla: el motor del navegador de esta ejecución no dibuja páginas.")
+    lang.strings().no_screenshots
 }
 
 /// Markdown-safe single line (no line breaks, no leading `#`).
@@ -193,10 +376,13 @@ fn line(s: &str) -> String {
     s.replace(['\n', '\r'], " ").trim().to_owned()
 }
 
-fn step_title(st: &Step, lang: Lang) -> String {
-    let n = line(&st.name);
+/// The step's heading text: its translation from the guide's sidecar when the
+/// run has one (keyed by the step name as written in the script), else the
+/// name itself; `Step N` for a step with no name.
+fn step_title(st: &Step, lang: Lang, titles: &Titles) -> String {
+    let n = titles.get(&st.name).map_or_else(|| line(&st.name), |t| line(t));
     if n.is_empty() {
-        format!("{} {}", lang.pick("Step", "Paso"), st.index)
+        format!("{} {}", lang.strings().step, st.index)
     } else {
         n
     }
@@ -243,12 +429,10 @@ fn warning(r: &Report, lang: Lang) -> Option<String> {
     if r.status != Status::Failed {
         return None;
     }
+    let t = lang.strings();
     Some(match r.steps.iter().find(|s| s.status == Status::Failed) {
-        Some(f) => match lang {
-            Lang::En => format!("This walkthrough did not complete: step {} failed. Do not publish this guide as it is.", f.index),
-            Lang::Es => format!("Este recorrido no se completó: falló el paso {}. No publiques esta guía tal como está.", f.index),
-        },
-        None => lang.pick("This walkthrough did not complete: the test failed. Do not publish this guide as it is.", "Este recorrido no se completó: la prueba falló. No publiques esta guía tal como está.").to_owned(),
+        Some(f) => fill(t.warning_step, &[("n", &f.index.to_string())]),
+        None => t.warning_run.to_owned(),
     })
 }
 
@@ -267,6 +451,13 @@ fn head(r: &Report) -> (String, Option<&str>) {
         .and_then(|g| g.title.as_deref())
         .map_or_else(|| line(&r.name), line);
     (title, g.and_then(|g| g.intro.as_deref()))
+}
+
+type Titles = std::collections::BTreeMap<String, String>;
+
+fn titles_of(r: &Report) -> &Titles {
+    static NONE: Titles = Titles::new();
+    r.guide.as_ref().map_or(&NONE, |g| &g.step_titles)
 }
 
 fn lang_of(r: &Report) -> Lang {
@@ -290,6 +481,8 @@ pub fn markdown(r: &Report) -> String {
 pub struct MdOpts {
     /// The link to the recording.
     pub recording: bool,
+    /// The links to the video and subtitles of a run that has them.
+    pub media: bool,
     /// The `# Title` heading (a wiki shows the page title itself).
     pub title: bool,
     /// The screenshots of a step in which a secret was typed. Off, such a step
@@ -302,6 +495,7 @@ impl MdOpts {
     /// The guide as written next to the report.
     pub const FULL: Self = Self {
         recording: true,
+        media: true,
         title: true,
         secret_shots: true,
     };
@@ -319,6 +513,7 @@ fn typed_secret(st: &Step) -> bool {
 #[must_use]
 pub fn markdown_with(r: &Report, image: &dyn Fn(&str) -> String, opts: MdOpts) -> String {
     let lang = lang_of(r);
+    let titles = titles_of(r);
     let (title, intro) = head(r);
     let mut m = if opts.title {
         format!("# {}\n\n", md(&title))
@@ -326,7 +521,7 @@ pub fn markdown_with(r: &Report, image: &dyn Fn(&str) -> String, opts: MdOpts) -
         String::new()
     };
     if let Some(w) = warning(r, lang) {
-        let _ = write!(m, "> **{}** {w}\n\n", lang.pick("Warning.", "Aviso."));
+        let _ = write!(m, "> **{}** {w}\n\n", lang.strings().warning_label);
     }
     if let Some(i) = intro {
         let _ = write!(m, "{}\n\n", md(i.trim()));
@@ -336,7 +531,7 @@ pub fn markdown_with(r: &Report, image: &dyn Fn(&str) -> String, opts: MdOpts) -
     }
     let mut last_shot = None;
     for st in &r.steps {
-        let _ = write!(m, "## {}. {}\n\n", st.index, md(&step_title(st, lang)));
+        let _ = write!(m, "## {}. {}\n\n", st.index, md(&step_title(st, lang, titles)));
         let mut its = items(st);
         let hide = !opts.secret_shots && typed_secret(st);
         if hide {
@@ -350,7 +545,7 @@ pub fn markdown_with(r: &Report, image: &dyn Fn(&str) -> String, opts: MdOpts) -
                 let _ = write!(
                     m,
                     "   ![{}]({})\n\n",
-                    lang.pick("Screenshot", "Captura de pantalla"),
+                    lang.strings().screenshot,
                     image(f)
                 );
             }
@@ -361,7 +556,7 @@ pub fn markdown_with(r: &Report, image: &dyn Fn(&str) -> String, opts: MdOpts) -
                 let _ = write!(
                     m,
                     "![{}]({})\n\n",
-                    lang.pick("Screenshot", "Captura de pantalla"),
+                    lang.strings().screenshot,
                     image(f)
                 );
             }
@@ -370,18 +565,18 @@ pub fn markdown_with(r: &Report, image: &dyn Fn(&str) -> String, opts: MdOpts) -
             let _ = write!(
                 m,
                 "> **{}**\n\n",
-                lang.pick("This step failed.", "Este paso falló.")
+                lang.strings().step_failed
             );
         }
         last_shot = if hide { None } else { fin.or(last_shot) };
     }
-    let _ = write!(m, "## {}\n\n", lang.pick("Result", "Resultado"));
+    let _ = write!(m, "## {}\n\n", lang.strings().result);
     match last_shot {
         Some(f) => {
             let _ = write!(
                 m,
                 "![{}]({})\n\n",
-                lang.pick("Final result", "Resultado final"),
+                lang.strings().final_result,
                 image(f)
             );
         }
@@ -389,10 +584,7 @@ pub fn markdown_with(r: &Report, image: &dyn Fn(&str) -> String, opts: MdOpts) -
             let _ = write!(
                 m,
                 "{}\n\n",
-                lang.pick(
-                    "No final screenshot was recorded.",
-                    "No se guardó ninguna captura final."
-                )
+                lang.strings().no_final
             );
         }
     }
@@ -400,8 +592,15 @@ pub fn markdown_with(r: &Report, image: &dyn Fn(&str) -> String, opts: MdOpts) -
         let _ = writeln!(
             m,
             "[{}]({f})",
-            lang.pick("Watch the recording", "Ver la grabación")
+            lang.strings().watch_recording
         );
+    }
+    if let Some((video, vtt, srt)) = media_files(r).filter(|_| opts.media) {
+        let t = lang.strings();
+        if let Some(v) = video {
+            let _ = write!(m, "\n[{}]({})\n", t.watch_video, image(v));
+        }
+        let _ = write!(m, "\n[{} (WebVTT)]({}) · [{} (SRT)]({})\n", t.subtitles, image(vtt), t.subtitles, image(srt));
     }
     m
 }
@@ -453,6 +652,7 @@ pub struct Doc {
 #[must_use]
 pub fn doc(r: &Report) -> Doc {
     let lang = lang_of(r);
+    let titles = titles_of(r);
     let (title, intro) = head(r);
     let mut steps = Vec::new();
     let mut last_shot: Option<&str> = None;
@@ -471,7 +671,7 @@ pub fn doc(r: &Report) -> Doc {
             None
         };
         steps.push(DocStep {
-            heading: format!("{}. {}", st.index, step_title(st, lang)),
+            heading: format!("{}. {}", st.index, step_title(st, lang, titles)),
             items: its
                 .into_iter()
                 .map(|i| DocItem {
@@ -481,14 +681,14 @@ pub fn doc(r: &Report) -> Doc {
                 .collect(),
             fallback_shot,
             failed: (st.status == Status::Failed)
-                .then(|| lang.pick("This step failed.", "Este paso falló.").to_owned()),
+                .then(|| lang.strings().step_failed.to_owned()),
         });
         last_shot = if hide { None } else { fin.or(last_shot) };
     }
     Doc {
-        lang: if lang == Lang::Es { "es" } else { "en" },
+        lang: lang.code(),
         title,
-        warning: warning(r, lang).map(|w| (lang.pick("Warning.", "Aviso.").to_owned(), w)),
+        warning: warning(r, lang).map(|w| (lang.strings().warning_label.to_owned(), w)),
         intro: intro
             .map(|i| {
                 i.replace("\r\n", "\n")
@@ -500,16 +700,23 @@ pub fn doc(r: &Report) -> Doc {
                     .collect()
             })
             .unwrap_or_default(),
-        note: no_screenshots(r).then(|| no_screenshots_note(lang).to_owned()),
+        note: {
+            let media = media_files(r).map(|(v, a, b)| {
+                let files = [v, Some(a), Some(b)].into_iter().flatten().collect::<Vec<_>>().join(", ");
+                fill(lang.strings().media_note, &[("files", &files)])
+            });
+            match (no_screenshots(r).then(|| no_screenshots_note(lang)), media) {
+                (Some(n), Some(m)) => Some(format!("{n} {m}")),
+                (Some(n), None) => Some(n.to_owned()),
+                (None, m) => m,
+            }
+        },
         steps,
-        screenshot_alt: lang.pick("Screenshot", "Captura de pantalla"),
-        result_heading: lang.pick("Result", "Resultado"),
-        result_alt: lang.pick("Final result", "Resultado final"),
+        screenshot_alt: lang.strings().screenshot,
+        result_heading: lang.strings().result,
+        result_alt: lang.strings().final_result,
         result_shot: last_shot.map(str::to_owned),
-        result_text: lang.pick(
-            "No final screenshot was recorded.",
-            "No se guardó ninguna captura final.",
-        ),
+        result_text: lang.strings().no_final,
     }
 }
 
@@ -523,9 +730,10 @@ ol{padding-left:1.4em}li{margin:1em 0}img{display:block;max-width:100%;margin:.7
 #[must_use]
 pub fn html(r: &Report) -> String {
     let lang = lang_of(r);
+    let titles = titles_of(r);
     let (title, intro) = head(r);
-    let code = if lang == Lang::Es { "es" } else { "en" };
-    let shot_alt = lang.pick("Screenshot", "Captura de pantalla");
+    let code = lang.code();
+    let shot_alt = lang.strings().screenshot;
     let mut h = format!(
         "<!doctype html><html lang=\"{code}\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
 <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'\">\
@@ -537,7 +745,7 @@ pub fn html(r: &Report) -> String {
         let _ = write!(
             h,
             "<div class=\"warn\" role=\"alert\"><b>{}</b> {}</div>",
-            lang.pick("Warning.", "Aviso."),
+            lang.strings().warning_label,
             esc(&w)
         );
     }
@@ -553,7 +761,7 @@ pub fn html(r: &Report) -> String {
             h,
             "<section><h2>{}. {}</h2>",
             st.index,
-            esc(&step_title(st, lang))
+            esc(&step_title(st, lang, titles))
         );
         let its = items(st);
         if !its.is_empty() {
@@ -585,30 +793,27 @@ pub fn html(r: &Report) -> String {
             let _ = write!(
                 h,
                 "<p class=\"failed\">{}</p>",
-                lang.pick("This step failed.", "Este paso falló.")
+                lang.strings().step_failed
             );
         }
         h.push_str("</section>");
         last_shot = fin.or(last_shot);
     }
-    let _ = write!(h, "<section><h2>{}</h2>", lang.pick("Result", "Resultado"));
+    let _ = write!(h, "<section><h2>{}</h2>", lang.strings().result);
     match last_shot {
         Some(f) => {
             let _ = write!(
                 h,
                 "<img src=\"{}\" alt=\"{}\">",
                 esc(f),
-                lang.pick("Final result", "Resultado final")
+                lang.strings().final_result
             );
         }
         None => {
             let _ = write!(
                 h,
                 "<p>{}</p>",
-                lang.pick(
-                    "No final screenshot was recorded.",
-                    "No se guardó ninguna captura final."
-                )
+                lang.strings().no_final
             );
         }
     }
@@ -617,8 +822,15 @@ pub fn html(r: &Report) -> String {
             h,
             "<p><a href=\"{}\">{}</a></p>",
             esc(f),
-            lang.pick("Watch the recording", "Ver la grabación")
+            lang.strings().watch_recording
         );
+    }
+    if let Some((video, vtt, srt)) = media_files(r) {
+        let t = lang.strings();
+        if let Some(v) = video {
+            let _ = write!(h, "<p><a href=\"{v}\">{}</a></p>", t.watch_video);
+        }
+        let _ = write!(h, "<p><a href=\"{vtt}\">{} (WebVTT)</a> · <a href=\"{srt}\">{} (SRT)</a></p>", t.subtitles, t.subtitles);
     }
     h.push_str("</section></main></body></html>");
     h
@@ -685,6 +897,7 @@ mod tests {
             lang: lang.into(),
             title: Some("Cómo crear una cuenta".into()),
             intro: Some("Esta guía muestra el alta.".into()),
+            ..GuideInfo::default()
         });
         r.steps = vec![
             step(
@@ -814,7 +1027,7 @@ mod tests {
             mp4: Some("recording.mp4".into()),
             ..Video::default()
         });
-        let md = markdown_with(&r, &|f| format!("/.attachments/x-{f}"), MdOpts { recording: false, title: false, secret_shots: true });
+        let md = markdown_with(&r, &|f| format!("/.attachments/x-{f}"), MdOpts { recording: false, media: true, title: false, secret_shots: true });
         assert!(md.contains("](/.attachments/x-") && !md.contains("recording.mp4"), "{md}");
         assert!(!md.starts_with("# "), "no title heading when asked: {md}");
         assert!(markdown_with(&r, &|f| f.to_owned(), MdOpts::FULL).contains("(recording.mp4)"));
@@ -827,7 +1040,7 @@ mod tests {
         let all = markdown(&r);
         assert!(shots(&all) >= 2, "{all}");
         r.steps[0].actions[0].detail = Some(MASK.into());
-        let hidden = markdown_with(&r, &|f| f.to_owned(), MdOpts { recording: true, title: true, secret_shots: false });
+        let hidden = markdown_with(&r, &|f| f.to_owned(), MdOpts { recording: true, media: true, title: true, secret_shots: false });
         let step1 = hidden.split("## 2.").next().unwrap();
         assert_eq!(shots(step1), 0, "step 1 typed a secret: {step1}");
         assert!(shots(&hidden) < shots(&all), "other steps keep theirs: {hidden}");
@@ -898,6 +1111,80 @@ mod tests {
                 && !html(&sealed).contains("hunter2hunter2")
         );
         assert!(markdown(&sealed).contains(MASK));
+    }
+
+    #[test]
+    fn fill_replaces_in_one_pass_and_keeps_unknown_placeholders() {
+        assert_eq!(fill("a {name} b {text} c {name}", &[("name", "X")]), "a X b {text} c X");
+        // A value is never scanned again.
+        assert_eq!(fill("{name}|{key}", &[("name", "{key}"), ("key", "K")]), "{key}|K");
+        assert_eq!(fill("no braces {", &[("name", "X")]), "no braces {");
+        assert_eq!(fill("{nam} {name", &[("name", "X")]), "{nam} {name");
+    }
+
+    #[test]
+    fn every_language_table_is_complete_and_translated() {
+        let en = Lang::En.strings();
+        for l in Lang::ALL {
+            let t = l.strings();
+            assert_eq!(Lang::parse(t.code), Some(l), "{}", t.code);
+            let all = [
+                t.step, t.warning_label, t.warning_step, t.warning_run, t.screenshot, t.result, t.final_result, t.no_final, t.watch_recording, t.step_failed, t.no_screenshots, t.watch_video,
+                t.subtitles, t.media_note, t.click, t.double_click, t.type_into, t.select, t.press, t.press_in, t.go_to, t.back, t.forward, t.reload, t.secret_password, t.secret_value,
+            ];
+            assert!(all.iter().all(|x| !x.trim().is_empty()), "{}: an empty label", t.code);
+            for (a, b) in [(t.warning_step, "{n}"), (t.media_note, "{files}"), (t.click, "{name}"), (t.type_into, "{text}"), (t.type_into, "{name}"), (t.select, "{values}"), (t.press_in, "{key}"), (t.go_to, "{url}"), (t.secret_password, "{name}")] {
+                assert!(a.contains(b), "{}: {a:?} lacks {b}", t.code);
+            }
+            if l != Lang::En {
+                for (a, b) in [(t.click, en.click), (t.result, en.result), (t.step, en.step), (t.subtitles, en.subtitles), (t.reload, en.reload), (t.step_failed, en.step_failed)] {
+                    assert_ne!(a, b, "{} left an English label", t.code);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn polish_labels_and_captions() {
+        let pl = Lang::Pl;
+        assert_eq!(Lang::from_code("pl-PL"), pl);
+        assert_eq!(Lang::parse("PL_pl"), Some(pl));
+        assert_eq!(Lang::parse("xx"), None);
+        assert_eq!(secret_caption(pl, true, "Hasło"), "wpisz swoje hasło w polu «Hasło»");
+        assert_eq!(sentence_case(&fill(pl.strings().click, &[("name", "Zaloguj")])), "Kliknij «Zaloguj»");
+        assert_eq!(fill(pl.strings().type_into, &[("name", "E-mail")]), "wpisz «{text}» w polu «E-mail»");
+        let md = markdown(&run("pl", Status::Failed));
+        assert!(md.contains("> **Ostrzeżenie.** Ten scenariusz nie został ukończony: krok 2"), "{md}");
+        assert!(md.contains("![Zrzut ekranu](") && md.contains("## Wynik\n") && md.contains("![Wynik końcowy]("), "{md}");
+        assert!(html(&run("pl", Status::Passed)).contains("<html lang=\"pl\">"));
+        assert_eq!(doc(&run("pl", Status::Passed)).lang, "pl");
+    }
+
+    #[test]
+    fn a_step_title_comes_from_the_sidecar_translation_and_falls_back_to_the_name() {
+        let mut r = run("pl", Status::Passed);
+        r.guide.as_mut().unwrap().step_titles.insert("Abrir la página".into(), "Otwórz stronę".into());
+        let md = markdown(&r);
+        assert!(md.contains("## 1. Otwórz stronę") && md.contains("## 2. Rellenar el formulario"), "{md}");
+        assert!(html(&r).contains("<h2>1. Otwórz stronę</h2>"));
+        assert_eq!(doc(&r).steps[0].heading, "1. Otwórz stronę");
+    }
+
+    #[test]
+    fn the_guide_links_the_video_and_subtitles_only_by_their_fixed_names() {
+        let mut r = run("pl", Status::Passed);
+        assert!(!markdown(&r).contains("subtitles.vtt"), "no media, no links (single-language guide is unchanged)");
+        r.guide.as_mut().unwrap().media = Some(crate::testrun::GuideMedia { video: Some("../../etc/passwd".into()), vtt: "x".into(), srt: "y".into(), warnings: vec![] });
+        let md = markdown(&r);
+        assert!(md.contains("[Obejrzyj film](guide.mp4)") && md.contains("[Napisy (WebVTT)](subtitles.vtt) · [Napisy (SRT)](subtitles.srt)"), "{md}");
+        assert!(!md.contains("passwd"));
+        let h = html(&r);
+        assert!(h.contains("<a href=\"guide.mp4\">") && h.contains("href=\"subtitles.srt\""), "{h}");
+        assert!(doc(&r).note.unwrap().contains("guide.mp4, subtitles.vtt, subtitles.srt"));
+        let wiki = markdown_with(&r, &|f| format!("/.attachments/{f}"), MdOpts { recording: false, media: true, title: false, secret_shots: false });
+        assert!(wiki.contains("(/.attachments/guide.mp4)"), "{wiki}");
+        r.guide.as_mut().unwrap().media.as_mut().unwrap().video = None;
+        assert!(!markdown(&r).contains("guide.mp4"));
     }
 
     #[test]

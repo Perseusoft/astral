@@ -184,45 +184,31 @@ fn caption_for(tool: &str, args: &Value, lang: Lang) -> String {
 
 /// [`caption_for`], naming a ref-targeted element from the call's result.
 fn caption_with(tool: &str, args: &Value, lang: Lang, result: Option<&Value>) -> String {
+    use crate::guide::fill;
     let name = caption_name(args, result);
-    let es = lang == Lang::Es;
+    let t = lang.strings();
     match tool {
         "click" => {
             let double = args.get("doubleClick").and_then(Value::as_bool) == Some(true);
-            match (es, double) {
-                (false, true) => format!("double-click «{name}»"),
-                (false, false) => format!("click «{name}»"),
-                (true, true) => format!("haz doble clic en «{name}»"),
-                (true, false) => format!("haz clic en «{name}»"),
-            }
+            fill(if double { t.double_click } else { t.click }, &[("name", &name)])
         }
-        "type" => {
-            if es {
-                format!("escribe «{{text}}» en «{name}»")
-            } else {
-                format!("type «{{text}}» into «{name}»")
-            }
-        }
+        // `{text}` stays: the page fills in what is typed.
+        "type" => fill(t.type_into, &[("name", &name)]),
         "select" => {
             let vals: Vec<String> = args.get("values").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(|v| clean_text(v, 30, false)).collect()).unwrap_or_default();
-            if es { format!("selecciona «{}» en «{name}»", vals.join(", ")) } else { format!("select «{}» in «{name}»", vals.join(", ")) }
+            fill(t.select, &[("values", &vals.join(", ")), ("name", &name)])
         }
         "press_key" => {
             let key = args.get("key").and_then(Value::as_str).map(|k| clean_text(k, 30, false)).unwrap_or_default();
-            match (es, name.is_empty()) {
-                (false, true) => format!("press «{key}»"),
-                (false, false) => format!("press «{key}» in «{name}»"),
-                (true, true) => format!("pulsa «{key}»"),
-                (true, false) => format!("pulsa «{key}» en «{name}»"),
-            }
+            fill(if name.is_empty() { t.press } else { t.press_in }, &[("key", &key), ("name", &name)])
         }
         "navigate" => {
             let url = args.get("url").and_then(Value::as_str).map(redact_url).map(|u| clean_text(&u, 100, false)).unwrap_or_default();
-            if es { format!("ve a {url}") } else { format!("go to {url}") }
+            fill(t.go_to, &[("url", &url)])
         }
-        "back" => if es { "vuelve atrás" } else { "back" }.into(),
-        "forward" => if es { "avanza" } else { "forward" }.into(),
-        "reload" | "hard_reload" => if es { "recarga la página" } else { "reload" }.into(),
+        "back" => t.back.into(),
+        "forward" => t.forward.into(),
+        "reload" | "hard_reload" => t.reload.into(),
         other => other.to_owned(),
     }
 }
@@ -238,7 +224,9 @@ fn pre_shot_room(taken: usize) -> bool {
 /// Does a field name say it is a password (rather than another secret)?
 fn names_password(name: &str) -> bool {
     let l = name.to_lowercase();
-    ["pass", "contraseñ", "clave"].iter().any(|k| l.contains(k))
+    // The words of every language: a field's name may be in the page's language
+    // rather than the guide's.
+    Lang::ALL.iter().flat_map(|g| g.strings().password_words).any(|k| l.contains(k))
 }
 
 /// Does an `astral.type`/`fill` call type a secret? Conservative: the page
@@ -1034,7 +1022,7 @@ impl<H: Host> Handler<H> {
         let shown_caption = if tool_name == "type" {
             let n = caption_name(&args, result.as_ref().ok());
             let shown = if secret { MASK.to_owned() } else { detail.clone().unwrap_or_default() };
-            Some(if lang == Lang::Es { format!("escribe «{shown}» en «{n}»") } else { format!("type «{shown}» into «{n}»") })
+            Some(crate::guide::fill(lang.strings().type_into, &[("text", &shown), ("name", &n)]))
         } else if marked {
             Some(caption)
         } else {

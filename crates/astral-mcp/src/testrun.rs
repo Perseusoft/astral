@@ -346,7 +346,7 @@ pub struct Summary {
 
 /// Guide mode (`astral.test(..., {guide: {lang, title, intro}})`): the run
 /// also writes `guide.md` and `guide.html` next to its report.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GuideInfo {
     /// File names inside the run folder.
@@ -358,6 +358,32 @@ pub struct GuideInfo {
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub intro: Option<String>,
+    /// The guide's translation of each step title, keyed by the step name as
+    /// written in the script (from the test's `<id>.guide.json`); empty for a
+    /// guide with no sidecar.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub step_titles: std::collections::BTreeMap<String, String>,
+    /// The video and subtitles written next to the guide, when the run asked
+    /// for a language (`--lang` / `lang`) and recorded a video.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media: Option<GuideMedia>,
+}
+
+/// The video and subtitle files of a guide run, file names inside the run
+/// folder.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GuideMedia {
+    /// `guide.mp4`, when `ffmpeg` was available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video: Option<String>,
+    /// `subtitles.vtt`.
+    pub vtt: String,
+    /// `subtitles.srt`.
+    pub srt: String,
+    /// What could not be done (no `ffmpeg`, an encoder failure).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

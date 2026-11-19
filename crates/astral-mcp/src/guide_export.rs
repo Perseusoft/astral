@@ -1055,6 +1055,7 @@ fn plan_run(
         },
         crate::guide::MdOpts {
             recording: false,
+            media: true,
             title: false,
             secret_shots: false,
         },
@@ -1067,7 +1068,7 @@ fn plan_run(
             return Err(err(
                 ErrorKind::Invalid,
                 format!(
-                    "run {}: the screenshot {} is missing or not a regular file",
+                    "run {}: the file {} is missing or not a regular file",
                     run.id,
                     src.display()
                 ),
@@ -1085,7 +1086,7 @@ fn plan_run(
                 return Err(err(
                     ErrorKind::Invalid,
                     format!(
-                        "run {}: the screenshot {} is missing or not a regular file",
+                        "run {}: the file {} is missing or not a regular file",
                         run.id,
                         src.display()
                     ),
@@ -1410,6 +1411,7 @@ mod tests {
                 lang: "en".into(),
                 title: title.map(str::to_owned),
                 intro: None,
+            ..GuideInfo::default()
             });
         }
         let actions = shots
