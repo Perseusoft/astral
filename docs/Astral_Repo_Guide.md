@@ -632,7 +632,8 @@ El job agregado `ci-ok` (`if: always()`, depende de todos los demás) falla si a
 | Evento | Linux | macOS | Windows |
 | --- | --- | --- | --- |
 | Pull request (`opened`, `synchronize`, `reopened`) | `gitleaks` y los jobs que pidan las rutas | solo con la etiqueta `ci: macos` | solo con la etiqueta `ci: windows` |
-| PR, al añadir una etiqueta (`labeled`) | nada | `ci: macos`: solo los tramos de macOS | `ci: windows`: solo los tramos de Windows; cualquier otra etiqueta no ejecuta nada (`ci-ok` pasa) |
+| PR, al añadir `ci: macos` o `ci: windows` (`labeled`) | el plan completo, como un push: `gitleaks` y los jobs de las rutas | con `ci: macos` | con `ci: windows` |
+| PR, al añadir cualquier otra etiqueta | nada (su `ci-ok` se llama `ci-ok (label event)`) | no | no |
 | Push a `main` | `gitleaks` y los jobs que pidan las rutas del rango `before..after` | nunca | nunca |
 | Programado (lunes 04:17 UTC) | no | no | los tramos de Windows |
 | `workflow_dispatch` | todo | todo | con `windows: true` |
@@ -640,7 +641,7 @@ El job agregado `ci-ok` (`if: always()`, depende de todos los demás) falla si a
 
 #### Pedir macOS o Windows en un PR
 
-Añadir la etiqueta al PR (`ci: macos` o `ci: windows`) lanza esos tramos sobre el último commit, sin repetir los de Linux; con la etiqueta puesta, cada push posterior los vuelve a ejecutar. Por línea de comandos: `gh pr edit <n> --add-label "ci: macos"`. `windows-bundle-check.yml` (MSI y NSIS) también corre en un PR solo con `ci: windows`. Un evento `labeled` va en su propio grupo de concurrencia: no cancela el run de Linux del push en curso, ni dos etiquetas seguidas se cancelan entre sí.
+Los nombres exactos son `ci: macos` y `ci: windows` (con espacio tras los dos puntos; CI las compara sin distinguir mayúsculas). Añadir la etiqueta al PR lanza el plan completo sobre el último commit, como un push, con esa plataforma incluida (Linux se repite); con la etiqueta puesta, cada push posterior también la ejecuta. Por línea de comandos: `gh pr edit <n> --add-label "ci: macos"`. `windows-bundle-check.yml` (MSI y NSIS) también corre en un PR solo con `ci: windows`. Una etiqueta de CI comparte el grupo de concurrencia del PR: un push posterior la cancela, y ella cancela el run anterior del mismo commit. Una etiqueta cualquiera (`bug`) va en su propio grupo, no cancela nada y su check no oculta el `ci-ok` real; en `windows-bundle-check.yml` ocurre igual.
 
 Riesgo: si se empuja con `git push --no-verify`, o desde una máquina que no es un Mac (Linux: el hook solo ejecuta los e2e con `DISPLAY` o `xvfb-run`), macOS queda sin probar hasta que alguien ponga la etiqueta `ci: macos` o llegue la release (`release.yml` compila macOS). Lo mismo para Windows, que además sigue sin verificarse en una máquina real (#34). Ante un cambio de código específico de macOS (`cfg(target_os = "macos")`, `devmcp/engine/mac.rs`) o de Windows (`cfg(windows)`, CDP, WebView2, `tauri.conf.json`) conviene poner la etiqueta correspondiente: ya no se deduce de las rutas.
 
@@ -665,7 +666,7 @@ La caché de Rust (`Swatinem/rust-cache`) solo se guarda desde `main` en los job
 - gateway: `bun test` en `packages/astral-gateway`;
 - landing: `pnpm --filter @astral/landing build`.
 
-Nunca lee secretos (`Demo1234!`, la contraseña pública de DevLab, se pasa como en CI). Orden de magnitud en un Mac con la caché caliente: ~1 min si solo cambia Rust sin e2e, ~6 min con los e2e (compilación de `astral-test` en release incluida). Una sola vía para saltarlo: `git push --no-verify`.
+Nunca lee secretos (`Demo1234!`, la contraseña pública de DevLab, se pasa como en CI). Tiempos medidos en un Mac: ~1 min si solo cambia Rust sin e2e (caché caliente); con los e2e, unos 6 min (349 s) en frío y 157 s solo el e2e con la caché caliente (compilación de `astral-test` en release incluida; en la última medición, 90 s). Los e2e abren una ventana real de Tauri. Si el e2e falla, sus informes quedan en `target/prepush-e2e/<fecha>/` (`target/` está en `.gitignore`) y se imprime la ruta. Cada job corre en su propio grupo de procesos, que se mata entero al fallar o con Ctrl-C. Una sola vía para saltarlo: `git push --no-verify`.
 
 Se instala solo con `pnpm install`: el script `prepare` ejecuta `git config core.hooksPath .githooks`, y `.githooks/pre-push` (versionado) llama al script. Sin dependencias ni binarios aparte; la lógica vive en el script. Ojo: `core.hooksPath` queda en la configuración compartida del clon, así que afecta a todos sus worktrees; un checkout de un commit anterior a este cambio simplemente no tiene hook. Para probarlo sin empujar: `scripts/prepush.sh` (rango upstream..HEAD) o `scripts/prepush.sh --base <sha> --head <sha>`.
 
