@@ -605,39 +605,46 @@ La clave de app y su rotación: `RELEASE.md`, «La clave de app del gateway».
 ## 12.  CI/CD and tests
 
 
-Workflows live in `.github/workflows/`: `ci.yml` (pull request, push to `main`, weekly Windows run, manual dispatch), `release.yml` (on a `v*` tag), and `deploy-*.yml`.
+Workflows live in `.github/workflows/`: `ci.yml` (pull request, push to `main`, weekly Windows run, manual dispatch; en PR, macOS y Windows solo con etiqueta), `release.yml` (on a `v*` tag), and `deploy-*.yml`.
 
 
-`ci.yml` jobs (cada uno solo cuando lo piden las rutas cambiadas, ver más abajo): `changes`, `gitleaks`, `test-rust` (clippy and `cargo test --all`), `check-rust-platforms` (`cargo check` and clippy on Windows and macOS, `cargo test -p astral-mcp -p astral-test` and `-p astral-desktop`), `test-ts` (`pnpm type-check`, `pnpm test`, mock-plugin conformance), `test-gateway` (`bun test`), `build-landing`, plus the `astral-test` saved-test run against DevLab and the desktop e2e job.
+`ci.yml` jobs (cada uno solo cuando lo piden las rutas cambiadas, ver más abajo): `changes`, `gitleaks`, `test-rust` (clippy and `cargo test --all`), `check-rust-platforms` (`cargo check` and clippy on Windows and macOS, solo bajo petición en PR, `cargo test -p astral-mcp -p astral-test` and `-p astral-desktop`), `test-ts` (`pnpm type-check`, `pnpm test`, mock-plugin conformance), `test-gateway` (`bun test`), `build-landing`, plus the `astral-test` saved-test run against DevLab and the desktop e2e job.
 
 
 ### CI: qué corre y cuándo
 
-GitHub Actions factura el repo privado con multiplicadores (Linux x1, Windows x2, macOS x10), así que `ci.yml` no ejecuta toda la matriz en cada evento. Un job inicial, `changes`, clasifica las rutas modificadas con `scripts/ci/plan.sh` (git puro, sin acciones de terceros) y cada job se salta con un `if` a nivel de job. No hay `paths:` a nivel de workflow en `ci.yml`: un job saltado figura como «skipped», que cuenta como correcto si algún día se exige como check obligatorio.
+GitHub Actions factura el repo privado con multiplicadores (Linux x1, Windows x2, macOS x10), así que `ci.yml` no ejecuta toda la matriz en cada evento. En un PR solo corre Linux: las comprobaciones de macOS las hace el hook pre-push en el Mac de quien empuja, y macOS y Windows entran en CI únicamente si el PR lleva la etiqueta `ci: macos` o `ci: windows` (#95). Un job inicial, `changes`, clasifica las rutas modificadas con `scripts/ci/plan.sh` (git puro, sin acciones de terceros) y cada job se salta con un `if` a nivel de job. No hay `paths:` a nivel de workflow en `ci.yml`: un job saltado figura como «skipped», que cuenta como correcto si algún día se exige como check obligatorio.
 
 Grupos de rutas:
 
 | Grupo | Rutas | Activa |
 | --- | --- | --- |
-| `rust` | `crates/**`, `apps/*/src-tauri/**`, `Cargo.*`, `xtask/**`, `rust-toolchain*`, `integrations/agents-md/**` (lo embebe y prueba astral-mcp), `tools/devlab/**`, `tools/mock-plugins/**`, `.github/release-manifest.example.json` | `test-rust` (Linux), `check-rust` (macOS, solo en PR) |
+| `rust` | `crates/**`, `apps/*/src-tauri/**`, `Cargo.*`, `xtask/**`, `rust-toolchain*`, `integrations/agents-md/**` (lo embebe y prueba astral-mcp), `tools/devlab/**`, `tools/mock-plugins/**`, `.github/release-manifest.example.json` | `test-rust` (Linux), `check-rust` (macOS, con la etiqueta `ci: macos`) |
 | `ts` | `apps/desktop/src/**`, `packages/**` salvo gateway y sentinel, `integrations/**`, `scripts/**/*.mjs`, configuración TS de la raíz (vitest raíz los recoge) | `test-ts` |
 | `gateway` | `packages/astral-gateway/**`, `packages/astral-sentinel/**`, `packages/uadp-core/**` (el gateway depende de él) | `test-gateway`, y el paso de interop de `test-rust` |
 | `landing` | `apps/landing/**`, `packages/astral-ui/**` | `build-landing` (y `test-ts`, por el type-check) |
-| `e2e` | `crates/astral-mcp/**`, `crates/astral-test/**`, `crates/identity-broker/**`, `apps/desktop/src-tauri/src/**`, `capabilities/**`, `examples/**`, `tools/devlab/**`, `scripts/ci/**` | `e2e-runner` y `desktop-e2e` (Linux; macOS solo en PR) |
-| `win` | una lista de rutas (`*cdp*` de astral-mcp, `devmcp/engine/cdp.rs`, `astral-test/src/engine/**`, `src-tauri/windows/**`, `tauri.conf.json`, `tauri.sidecar.conf.json`, `Cargo.lock`, los dos scripts e2e) **y** cualquier `.rs` modificado cuyo contenido tenga `cfg(windows)`, `cfg_attr(... windows ...)`, `target_os = "windows"`, `windows_sys` o `winreg` (el código de Windows está repartido por muchos archivos, no solo en esas rutas) | los tres tramos de Windows |
+| `e2e` | `crates/astral-mcp/**`, `crates/astral-test/**`, `crates/identity-broker/**`, `apps/desktop/src-tauri/src/**`, `capabilities/**`, `examples/**`, `tools/devlab/**`, `scripts/ci/**` | `e2e-runner` y `desktop-e2e` (Linux; macOS con la etiqueta `ci: macos`) |
 
-Un cambio en `.github/workflows/**`, `Cargo.lock`, `scripts/ci/plan.sh` o `scripts/prepush.sh` activa todos los grupos (Windows solo por sus reglas). Solo `docs/**` y los `*.md` de la raíz cuentan como documentación: un `.md` bajo `crates/`, `apps/`, `integrations/`, `packages/`, `tools/` o `scripts/` nunca es «solo docs». Un cambio solo de documentación, o de archivos fuera de todo grupo, ejecuta únicamente `gitleaks`.
+Un cambio en `.github/workflows/**`, `Cargo.lock`, `scripts/ci/plan.sh` o `scripts/prepush.sh` activa todos los grupos. Windows no tiene grupo de rutas: solo entra con la etiqueta `ci: windows`, el lunes programado o un dispatch con `windows: true`. Solo `docs/**` y los `*.md` de la raíz cuentan como documentación: un `.md` bajo `crates/`, `apps/`, `integrations/`, `packages/`, `tools/` o `scripts/` nunca es «solo docs». Un cambio solo de documentación, o de archivos fuera de todo grupo, ejecuta únicamente `gitleaks`.
 
 El job agregado `ci-ok` (`if: always()`, depende de todos los demás) falla si algún job falló o se canceló (también si falla `changes`) y pasa si solo hubo jobs saltados. Es el check que habría que exigir si algún día se activa la protección de rama; hoy `main` no tiene ninguna.
 
-| Evento | Qué corre |
-| --- | --- |
-| Pull request | `gitleaks` y los jobs que pidan sus rutas, con macOS; Windows solo si cambió código de Windows |
-| Push a `main` | `gitleaks` y los jobs Linux que pidan las rutas del rango `before..after`; nunca macOS ni Windows |
-| Programado (lunes 04:17 UTC) | solo los tramos de Windows |
-| `workflow_dispatch` | todo en Linux y macOS; Windows con `windows: true` |
+| Evento | Linux | macOS | Windows |
+| --- | --- | --- | --- |
+| Pull request (`opened`, `synchronize`, `reopened`) | `gitleaks` y los jobs que pidan las rutas | solo con la etiqueta `ci: macos` | solo con la etiqueta `ci: windows` |
+| PR, al añadir una etiqueta (`labeled`) | nada | `ci: macos`: solo los tramos de macOS | `ci: windows`: solo los tramos de Windows; cualquier otra etiqueta no ejecuta nada (`ci-ok` pasa) |
+| Push a `main` | `gitleaks` y los jobs que pidan las rutas del rango `before..after` | nunca | nunca |
+| Programado (lunes 04:17 UTC) | no | no | los tramos de Windows |
+| `workflow_dispatch` | todo | todo | con `windows: true` |
+| Hook pre-push local | clippy, `cargo test`, TS, gateway, landing; e2e si hay pantalla | todo lo anterior más el `cargo check` del tramo de macOS y los e2e | no |
 
-Los tramos de Windows siguen siendo informativos (`continue-on-error`, #34). La comprobación de instaladores de Windows (MSI y NSIS en `windows-latest`) es otro workflow, `windows-bundle-check.yml`, que añade la rama `feat/default-browser`; `release-dry-run.yml` no construye Windows. Ejecutar los tramos de Windows de `ci.yml` a mano:
+#### Pedir macOS o Windows en un PR
+
+Añadir la etiqueta al PR (`ci: macos` o `ci: windows`) lanza esos tramos sobre el último commit, sin repetir los de Linux; con la etiqueta puesta, cada push posterior los vuelve a ejecutar. Por línea de comandos: `gh pr edit <n> --add-label "ci: macos"`. `windows-bundle-check.yml` (MSI y NSIS) también corre en un PR solo con `ci: windows`. Un evento `labeled` va en su propio grupo de concurrencia: no cancela el run de Linux del push en curso, ni dos etiquetas seguidas se cancelan entre sí.
+
+Riesgo: si se empuja con `git push --no-verify`, o desde una máquina que no es un Mac (Linux: el hook solo ejecuta los e2e con `DISPLAY` o `xvfb-run`), macOS queda sin probar hasta que alguien ponga la etiqueta `ci: macos` o llegue la release (`release.yml` compila macOS). Lo mismo para Windows, que además sigue sin verificarse en una máquina real (#34). Ante un cambio de código específico de macOS (`cfg(target_os = "macos")`, `devmcp/engine/mac.rs`) o de Windows (`cfg(windows)`, CDP, WebView2, `tauri.conf.json`) conviene poner la etiqueta correspondiente: ya no se deduce de las rutas.
+
+Los tramos de Windows siguen siendo informativos (`continue-on-error`, #34). La comprobación de instaladores de Windows (MSI y NSIS en `windows-latest`) es otro workflow, `windows-bundle-check.yml`, que en un PR solo corre con la etiqueta `ci: windows`; `release-dry-run.yml` no construye Windows. Ejecutar los tramos de Windows de `ci.yml` a mano:
 
 ```bash
 gh workflow run ci.yml -f windows=true
@@ -645,19 +652,20 @@ gh workflow run ci.yml -f windows=true
 
 `release-dry-run.yml` corre solo en PR que tocan archivos de release (manifiestos y `**/package.json` de los paquetes que dependen de `@tauri-apps/*`, `Cargo.lock`, `tauri*.conf.json`, `xtask/**`, `CHANGELOG.md`, `release*.yml` y los scripts que comparte con `release.yml`) y a demanda; ya no corre en cada push a `main`. Los `deploy-*.yml` usan un grupo de concurrencia por workflow con `cancel-in-progress: false`: un despliegue por SSH nunca se cancela a medias, los siguientes esperan en cola. En `ci.yml` solo se cancelan las ejecuciones de PR superadas: el resto de eventos usa el id de ejecución como grupo, así que las de `main` nunca se cancelan y cada rango se escanea con gitleaks.
 
-La caché de Rust (`Swatinem/rust-cache`) solo se guarda desde `main` en los jobs Linux y Windows: cada PR guardaría su propia copia, ilegible para otras ramas, y desalojaría la de `main` del límite de 10 GB. macOS no corre en `main`, así que sigue guardando desde los PR.
+La caché de Rust (`Swatinem/rust-cache`) solo se guarda desde `main` en los jobs Linux y Windows: cada PR guardaría su propia copia, ilegible para otras ramas, y desalojaría la de `main` del límite de 10 GB. macOS no corre en `main`, así que sigue guardando desde los PR que lo piden.
 
 #### Hook pre-push local
 
 `scripts/prepush.sh` ejecuta solo las comprobaciones de lo que cambia el push (contra el upstream, o contra `origin/main` si no hay), en paralelo y cortando al primer fallo; al final imprime el tiempo total. Usa el mismo clasificador que CI (`scripts/ci/plan.sh`):
 
 - siempre: `gitleaks` sobre los commits del push (avisa si no está instalado);
-- Rust: el clippy exacto de CI y `cargo test -p <crates modificados>` (CI ejecuta `--all`; `Cargo.lock` o `Cargo.toml` raíz también lo hacen aquí). No ejecuta `cargo fmt`: CI no lo comprueba;
+- Rust: el clippy exacto de CI, `cargo check --workspace --all-targets` (el primer paso del tramo de macOS) y `cargo test -p <crates modificados>` (CI ejecuta `--all`; `Cargo.lock` o `Cargo.toml` raíz también lo hacen aquí). En macOS añade `astral-mcp`, `astral-test` y `astral-desktop` a los tests, como el tramo de macOS de CI. No ejecuta `cargo fmt`: CI no lo comprueba;
+- e2e (si cambia el grupo `e2e`): `astral-test` contra DevLab (`scripts/ci/astral-test-e2e.sh`, necesita Chrome; sin él se avisa y se salta ese tramo) y `collections_e2e` (`scripts/ci/desktop-e2e.sh`), los mismos pasos que `e2e-runner` y `desktop-e2e`. Se lanzan cuando termina bien el job de Rust: comparten `target/` y cargo los serializaría por su cerrojo de todos modos, y un e2e sobre código que no pasa clippy o los tests es tiempo perdido. Usan un `HOME` temporal y un `ASTRAL_DEV_DIR` corto (nunca escriben en el `~/Library/Application Support/astral` real) y un DevLab en un puerto libre, no en el 4555, para no tocar un DevLab que ya esté corriendo. En Linux solo corren con `DISPLAY` o `xvfb-run`; si no, avisa y los salta. No verificado en Linux ni en Windows;
 - TypeScript: `pnpm type-check` y `vitest related` (config raíz y config Solid), o la suite completa si cambia `package.json`, el lockfile o `vitest.config.ts`;
 - gateway: `bun test` en `packages/astral-gateway`;
 - landing: `pnpm --filter @astral/landing build`.
 
-Nunca lee secretos ni ejecuta los e2e de escritorio (necesitan un `HOME` temporal y pantalla). Una sola vía para saltarlo: `git push --no-verify`.
+Nunca lee secretos (`Demo1234!`, la contraseña pública de DevLab, se pasa como en CI). Orden de magnitud en un Mac con la caché caliente: ~1 min si solo cambia Rust sin e2e, ~6 min con los e2e (compilación de `astral-test` en release incluida). Una sola vía para saltarlo: `git push --no-verify`.
 
 Se instala solo con `pnpm install`: el script `prepare` ejecuta `git config core.hooksPath .githooks`, y `.githooks/pre-push` (versionado) llama al script. Sin dependencias ni binarios aparte; la lógica vive en el script. Ojo: `core.hooksPath` queda en la configuración compartida del clon, así que afecta a todos sus worktrees; un checkout de un commit anterior a este cambio simplemente no tiene hook. Para probarlo sin empujar: `scripts/prepush.sh` (rango upstream..HEAD) o `scripts/prepush.sh --base <sha> --head <sha>`.
 
