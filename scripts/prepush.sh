@@ -311,7 +311,7 @@ e2e_possible() {
   esac
 }
 
-job_gateway() { (cd packages/astral-gateway && bun test); }
+job_gateway() { (cd packages/astral-gateway && bun test --isolate); }
 job_landing() { pnpm --filter @astral/landing build; }
 
 # Keep a failed e2e's reports where they survive the temp dir's cleanup.

@@ -432,7 +432,11 @@ jobs:
       # `bun test` exits 1 on any failing test (verified), so this step fails
       # the build on its own. Do not pipe it or add `|| true`.
       - name: Gateway tests (bun)
-        run: bun test
+        # --isolate: each test file gets a fresh module registry. config.ts reads
+        # the environment once at import, so without it a file that pins
+        # GATEWAY_DEVICE_DAILY_LIMIT=0 (content-language) silently disables the
+        # quota for every file after it; the file order differs per runner.
+        run: bun test --isolate
         working-directory: packages/astral-gateway
 
   build-landing:
