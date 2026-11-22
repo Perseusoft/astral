@@ -374,8 +374,21 @@ failed=""
 done_list=" "
 while :; do
   pending=0
-  for j in ${JOBS[@]+"${JOBS[@]}"}; do
+  for i in ${JOBS[@]+"${!JOBS[@]}"}; do
+    j="${JOBS[$i]}"
     case "$done_list" in *" $j "*) continue ;; esac
+    # A job whose subshell is gone without an exit code (the disk filled up
+    # and even `.rc` could not be written) is a failure, not "still running":
+    # otherwise this loop waits forever (it did, for two days, on 20-11).
+    if [ ! -f "$TMP/$j.rc" ] && ! kill -0 "${PIDS[$i]}" 2>/dev/null && [ ! -f "$TMP/$j.rc" ]; then
+      echo 125 >"$TMP/$j.rc" 2>/dev/null || true
+      [ -f "$TMP/$j.secs" ] || echo "?" >"$TMP/$j.secs" 2>/dev/null || true
+      if [ ! -f "$TMP/$j.rc" ]; then
+        info "FAILED $j (exited without a result; is the disk full?)"
+        tail -n 60 "$TMP/$j.log" 2>/dev/null
+        failed="$failed $j"; done_list="$done_list$j "; continue
+      fi
+    fi
     if [ -f "$TMP/$j.rc" ]; then
       done_list="$done_list$j "
       rc="$(cat "$TMP/$j.rc")"
