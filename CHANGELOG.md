@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.7] - 2026-11-22
+
 ### Added
 
 - Error reports (#94): when Astral crashes, closes unexpectedly or an MCP agent repeats the same call in a loop, it can send us a report so we can fix it. Nothing is sent without your consent: Settings, General, "Error reports" offers Ask (the default), Send automatically and Never; with Ask, a notice lets you send, always send, not send, or read the exact report first. A report holds the version, the system, recent warnings and errors, and (for MCP) the tool names, outcomes and timings of the session, never page content, typed text or tool arguments. Paths, URLs, emails and keys are masked on your machine first. "Share logs…" saves a masked zip of the logs to send by hand, and "Send a report…" lets you write one yourself after reviewing it. The `astral-mcp` bridge now keeps its own small log, `astral-mcp.log`, saying why it exited. Not verified on Windows.
@@ -346,7 +348,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - First public preview of Astral.
 
-[Unreleased]: https://github.com/Perseusoft/astral/compare/v0.2.6...HEAD
+[Unreleased]: https://github.com/Perseusoft/astral/compare/v0.2.7...HEAD
+[0.2.7]: https://github.com/Perseusoft/astral/compare/v0.2.6...v0.2.7
 [0.2.6]: https://github.com/Perseusoft/astral/compare/v0.2.5...v0.2.6
 [0.2.5]: https://github.com/Perseusoft/astral/compare/v0.2.4...v0.2.5
 [0.2.4]: https://github.com/Perseusoft/astral/compare/v0.2.3...v0.2.4
