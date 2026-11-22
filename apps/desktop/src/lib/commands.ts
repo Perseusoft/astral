@@ -761,6 +761,64 @@ export const whatsNewGetEnabled = (): Promise<boolean> => invoke<boolean>('whats
 
 export const whatsNewSetEnabled = (enabled: boolean): Promise<void> => invoke('whats_new_set_enabled', { enabled });
 
+/* ── Error reports (GitHub #94) ─────────────────────────────────────────────
+ *
+ * Crashes, abnormal exits and MCP trouble, sent to the gateway only with the
+ * user's consent. Everything here is main-window only. Nothing returned is a
+ * secret; `errorReportsView` is exactly the (redacted) JSON that would be sent.
+ */
+
+/** `ask` (default): a notice offers Send / Always send / Don't send / View. */
+export type ErrorReportsConsent = 'ask' | 'auto' | 'never';
+
+export interface PendingErrorReport {
+  id: string;
+  /** `crash` | `abnormal_exit` | `error` | `mcp` | `manual` */
+  kind: string;
+  occurredAt: string;
+  summary: string;
+}
+
+export interface ErrorReportsSendOutcome {
+  sent: number;
+  failed: number;
+  remaining: number;
+  error: string | null;
+}
+
+export const errorReportsList = (): Promise<PendingErrorReport[]> => invoke<PendingErrorReport[]>('error_reports_list');
+
+/** The exact JSON of one pending report, pretty-printed. */
+export const errorReportsView = (id: string): Promise<string> => invoke<string>('error_reports_view', { id });
+
+/**
+ * Send exactly these reports (the ones the user was shown); `note` is attached to each.
+ * There is no "send everything pending": a report created a moment ago was never shown.
+ */
+export const errorReportsSend = (ids: string[], note?: string): Promise<ErrorReportsSendOutcome> =>
+  invoke<ErrorReportsSendOutcome>('error_reports_send', { ids, note: note ?? null });
+
+/** Delete exactly these reports without sending. Resolves with how many were deleted. */
+export const errorReportsDismiss = (ids: string[]): Promise<number> => invoke<number>('error_reports_dismiss', { ids });
+
+export const errorReportsGetConsent = (): Promise<ErrorReportsConsent> => invoke<ErrorReportsConsent>('error_reports_get_consent');
+
+export const errorReportsSetConsent = (consent: ErrorReportsConsent): Promise<void> => invoke('error_reports_set_consent', { consent });
+
+/** Save a redacted zip of the logs where the user picks (or Downloads). Resolves with the path, or null if cancelled. */
+export const errorReportsShareLogs = (toDownloads?: boolean): Promise<string | null> =>
+  invoke<string | null>('error_reports_share_logs', { toDownloads: toDownloads ?? null });
+
+export interface PreparedErrorReport {
+  id: string;
+  /** The exact JSON that sending it posts. */
+  json: string;
+}
+
+/** "Send a report…", step one: store it with the note (required) and return its exact JSON. Nothing is sent yet. */
+export const errorReportsPrepareManual = (note: string): Promise<PreparedErrorReport> =>
+  invoke<PreparedErrorReport>('error_reports_prepare_manual', { note });
+
 /* ── Error Inbox (GitHub #25) ───────────────────────────────────────────────
  *
  * Rust collects, per browser tab, console errors, uncaught exceptions,

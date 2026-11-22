@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Error reports (#94): when Astral crashes, closes unexpectedly or an MCP agent repeats the same call in a loop, it can send us a report so we can fix it. Nothing is sent without your consent: Settings, General, "Error reports" offers Ask (the default), Send automatically and Never; with Ask, a notice lets you send, always send, not send, or read the exact report first. A report holds the version, the system, recent warnings and errors, and (for MCP) the tool names, outcomes and timings of the session, never page content, typed text or tool arguments. Paths, URLs, emails and keys are masked on your machine first. "Share logs…" saves a masked zip of the logs to send by hand, and "Send a report…" lets you write one yourself after reviewing it. The `astral-mcp` bridge now keeps its own small log, `astral-mcp.log`, saying why it exited. Not verified on Windows.
+
+### Security
+
+- Astral no longer writes what you typed in the chat (or the web-search query derived from it) to its log at the default level; only lengths are logged.
+
 ## [0.2.6] - 2026-11-17
 
 ### Fixed

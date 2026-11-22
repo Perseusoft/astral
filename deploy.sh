@@ -142,6 +142,7 @@ docker run -d \
   --env-file "$ROOT_DIR/packages/astral-gateway/.env" \
   -e GATEWAY_PORT=47893 \
   -e GATEWAY_METERING_DB=/var/lib/astral-gateway/metering.sqlite \
+  -e GATEWAY_REPORTS_DIR=/var/lib/astral-gateway/reports \
   -e PRISM_SERVICE_URL=http://astral-prism:47894 \
   -p 127.0.0.1:47893:47893 \
   --add-host=host.docker.internal:host-gateway \

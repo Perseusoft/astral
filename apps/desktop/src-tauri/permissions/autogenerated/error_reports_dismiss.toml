@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-error-reports-dismiss"
+description = "Enables the error_reports_dismiss command without any pre-configured scope."
+commands.allow = ["error_reports_dismiss"]
+
+[[permission]]
+identifier = "deny-error-reports-dismiss"
+description = "Denies the error_reports_dismiss command without any pre-configured scope."
+commands.deny = ["error_reports_dismiss"]

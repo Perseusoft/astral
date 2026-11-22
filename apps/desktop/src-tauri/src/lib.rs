@@ -15,4 +15,5 @@ pub mod gateway_auth;
 pub mod linux_panels;
 pub mod os_media;
 pub mod pip;
+pub mod reports;
 pub mod sentinel;

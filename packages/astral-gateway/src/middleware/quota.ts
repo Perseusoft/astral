@@ -171,6 +171,11 @@ function settleMeter(meter: RequestMeter): void {
  *                                        UADP object deterministically; no
  *                                        provider is involved. Bounded by the
  *                                        per-IP rate limit, like the others.
+ *   - /v1/reports                     — a POST that appends one error report to
+ *                                        the gateway's own disk; no provider and
+ *                                        no fetch. Needs the install credential
+ *                                        (like every other POST) and has its own
+ *                                        20/hour per-install limit (reports/).
  *   - /v1/install/*                   — enrolment and rotation. Demanding a
  *                                        credential to obtain a credential is a
  *                                        closed loop; these have their own
@@ -194,6 +199,7 @@ export const OPEN_PATHS: ReadonlySet<string> = new Set([
   "/v1/mark/resolve",
   "/v1/web/search",
   "/v1/prism/refract",
+  "/v1/reports",
   "/v1/install/enroll",
   "/v1/install/refresh",
   "/v1/install/revoke",
@@ -247,6 +253,16 @@ export function requiresInstallCredential(request: Request): boolean {
  * `liveMeters` above.
  */
 const installOutcomes = new WeakMap<Request, InstallOutcome>();
+
+/**
+ * The install id the verified credential and proof of this request name, or
+ * undefined when none was presented (or the mode is `off`). The only way for a
+ * handler to learn who is calling: never read it from a body or a header.
+ */
+export function installIdOf(request: Request): string | undefined {
+  const outcome = installOutcomes.get(request);
+  return outcome?.kind === "valid" ? outcome.installId : undefined;
+}
 
 /**
  * The 401 body this request earns from the install check, or null. A missing

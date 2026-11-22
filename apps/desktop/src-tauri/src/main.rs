@@ -19,6 +19,7 @@ mod gateway_auth;
 mod linux_panels;
 mod os_media;
 mod pip;
+mod reports;
 mod sentinel;
 
 use agent_runtime::commands::{
@@ -88,7 +89,13 @@ fn install_panic_hook() {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let backtrace = std::backtrace::Backtrace::force_capture();
+        // The ring first, then the log line, then the report from that
+        // snapshot: the report carries the panic once, as its own event, and
+        // nothing below can block (see `reports::capture_panic`).
+        let events = reports::ring::snapshot();
         tracing::error!(panic = %info, backtrace = %backtrace, "astral panicked");
+        let (message, location) = reports::describe_panic(info);
+        reports::capture_panic(&message, &location, Some(&backtrace.to_string()), events);
         previous(info);
     }));
 }
@@ -115,7 +122,9 @@ fn start_logging() -> Option<std::path::PathBuf> {
 
     let registry = tracing_subscriber::registry()
         .with(filter)
-        .with(fmt::layer().with_target(true));
+        .with(fmt::layer().with_target(true))
+        // The last WARN/ERROR events, kept in memory for error reports.
+        .with(reports::ring::RingLayer);
 
     match path {
         Some((path, file)) => {
@@ -162,6 +171,8 @@ fn install_early_panic_hook() {
     std::panic::set_hook(Box::new(move |info| {
         if !BOOTED.load(std::sync::atomic::Ordering::SeqCst) {
             early_log(&format!("astral panicked before logging started: {info}"));
+            let (message, location) = reports::describe_panic(info);
+            reports::capture_panic(&message, &location, None, reports::ring::snapshot());
         }
         previous(info);
     }));
@@ -305,6 +316,9 @@ fn main() {
             // Developer mode (MCP). Off by default; starts the socket only if
             // the user left it on.
             devmcp::init(app.handle());
+            // Error reports (#94): running marker, the previous session's
+            // abnormal exit, and the consent applied to what is waiting.
+            reports::init(app.handle());
             // Finish any project-profile deletes WebKit refused last session.
             commands::browser_profile::init(app.handle());
             // Local app plugins: registry scan and paired plugins' streams.
@@ -388,6 +402,15 @@ fn main() {
             commands::whats_new::whats_new_dismiss,
             commands::whats_new::whats_new_get_enabled,
             commands::whats_new::whats_new_set_enabled,
+            // Error reports (#94). Main window only.
+            commands::reports::error_reports_list,
+            commands::reports::error_reports_view,
+            commands::reports::error_reports_send,
+            commands::reports::error_reports_dismiss,
+            commands::reports::error_reports_get_consent,
+            commands::reports::error_reports_set_consent,
+            commands::reports::error_reports_share_logs,
+            commands::reports::error_reports_prepare_manual,
             embed::video_embed_base,
             embed::video_embed_providers,
             pip::pip_open,
@@ -525,6 +548,7 @@ fn main() {
             // No socket or token may outlive the app.
             if let tauri::RunEvent::Exit = event {
                 devmcp::shutdown();
+                reports::on_exit();
                 commands::plugins::shutdown();
             }
         });

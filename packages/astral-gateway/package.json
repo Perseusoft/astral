@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "bun run --watch src/index.ts",
     "start": "bun run src/index.ts",
-    "test": "bun test",
+    "test": "bun test --isolate",
     "test:e2e": "bun run tests/e2e-providers.ts"
   },
   "dependencies": {

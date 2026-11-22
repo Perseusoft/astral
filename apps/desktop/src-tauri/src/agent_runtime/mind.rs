@@ -2340,7 +2340,8 @@ impl AstralMind {
                 LlmPlan { is_conversation, services, query, plan_usage }
             }
             Err(e) => {
-                tracing::warn!("[mind] failed to parse LLM plan: {} — response: {}", e, &response[..response.len().min(200)]);
+                // Length only: the router's answer can echo the user's words.
+                tracing::warn!("[mind] failed to parse LLM plan: {} ({} bytes of response)", e, response.len());
                 self.fallback_plan(user_input, demo_mode).await
             }
         }
@@ -3560,10 +3561,10 @@ impl AstralMind {
         // turn here rather than filling it.
         if emitting.is_empty() {
             tracing::info!(
-                "[mind] {} service(s) answered with no items for '{}' — reporting the turn \
+                "[mind] {} service(s) answered with no items (query of {} chars) — reporting the turn \
                  rather than composing a reply",
                 results.len(),
-                query
+                query.chars().count()
             );
             let _ = app.emit("agent:error", AgentError::nothing_found(language));
             return Ok(());
@@ -4163,7 +4164,7 @@ impl AstralMind {
             body["temperature"] = serde_json::json!(temp);
         }
 
-        tracing::info!("[mind] → openrouter ({}): {}...", model, &user_msg[..user_msg.len().min(80)]);
+        tracing::info!("[mind] → openrouter ({}): message of {} chars", model, user_msg.chars().count());
 
         let raw = self.llm.complete(Provider::OpenRouter, body).await?;
 
@@ -4326,10 +4327,8 @@ impl AstralMind {
 
         // `chars().take()` rather than byte slicing: a user message can end
         // mid-codepoint at byte 80 and slicing there would panic.
-        tracing::info!(
-            "[mind] → astral gateway /v1/llm: {}...",
-            user_msg.chars().take(80).collect::<String>()
-        );
+        // Length only: what the user typed is not written to the log.
+        tracing::info!("[mind] → astral gateway /v1/llm: message of {} chars", user_msg.chars().count());
 
         // A keychain read on first use: off the async workers.
         let device_id = crate::device::device_id_async().await;
@@ -4740,7 +4739,7 @@ impl AstralMind {
         ).await;
         let cleaned = result.trim().trim_matches('"').trim_matches('`').to_string();
         if !cleaned.is_empty() && cleaned.len() < 50 {
-            tracing::info!("[mind] LLM query: '{}' (from: '{}')", cleaned, input);
+            tracing::info!("[mind] LLM query: {} chars (from a message of {} chars)", cleaned.chars().count(), input.chars().count());
             return cleaned;
         }
 
@@ -4877,11 +4876,7 @@ impl AstralMind {
         // A keychain read on first use: off the async workers.
         let device_id = crate::device::device_id_async().await;
 
-        tracing::info!(
-            "[mind:web] → {} (mode=web): {}...",
-            url,
-            message.chars().take(80).collect::<String>()
-        );
+        tracing::info!("[mind:web] → {} (mode=web): message of {} chars", url, message.chars().count());
 
         let response = match self
             .gateway_auth
@@ -5073,7 +5068,7 @@ impl AstralMind {
 
         match Self::read_planned_query(&reply) {
             Some(query) => {
-                tracing::info!("[mind:web:byok] planned query '{}' from '{}'", query, user_input);
+                tracing::info!("[mind:web:byok] planned a query of {} chars from a message of {} chars", query.chars().count(), user_input.chars().count());
                 query
             }
             None => fallback,
@@ -5175,7 +5170,7 @@ impl AstralMind {
         // A keychain read on first use: off the async workers.
         let device_id = crate::device::device_id_async().await;
 
-        tracing::info!("[mind:web] → {} (search only): {}", url, query);
+        tracing::info!("[mind:web] → {} (search only): query of {} chars", url, query.chars().count());
 
         let response = match self
             .gateway_auth
@@ -5495,7 +5490,7 @@ impl AstralMind {
         let queries = vec![found.query.clone()];
 
         if found.items.is_empty() {
-            tracing::info!("[mind:web:byok] searched {:?}, nothing found", found.query);
+            tracing::info!("[mind:web:byok] searched a query of {} chars, nothing found", found.query.chars().count());
             let usage = Self::web_usage(
                 None,
                 start.elapsed().as_millis(),
@@ -5611,10 +5606,9 @@ impl AstralMind {
 
         let elapsed_ms = start.elapsed().as_millis();
         tracing::info!(
-            "[mind:web] {} results from {} search(es) {:?}, searched={}, {}ms",
+            "[mind:web] {} results from {} search(es), searched={}, {}ms",
             answer.results.len(),
             answer.queries.len(),
-            answer.queries,
             answer.searched,
             elapsed_ms
         );

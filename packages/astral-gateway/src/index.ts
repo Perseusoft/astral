@@ -11,6 +11,8 @@ import { sigBootLine } from "./security-posture.js";
 import { markRoutes } from "./routes/mark.js";
 import { prismRoutes } from "./routes/prism.js";
 import { healthRoutes } from "./routes/health.js";
+import { reportsBootLine, reportsRoutes } from "./routes/reports.js";
+import { startReportsMaintenance } from "./reports/store.js";
 import { getMeteringStore } from "./metering/meter.js";
 import { publicErrorBody } from "./errors.js";
 import { logPostureWarnings } from "./security-posture.js";
@@ -103,6 +105,9 @@ const app = new Elysia()
   // ─── Shared derivations: prism-service + Valkey behind one signed route ──
   .use(prismRoutes)
 
+  // ─── Error reports from installs (signed) + operator read (admin token) ─
+  .use(reportsRoutes)
+
   // ─── Health check ─────────────────────────────────────────────────────
   .use(healthRoutes)
 
@@ -139,6 +144,8 @@ console.log(
 console.log(sigBootLine());
 console.log(referenceBootLine());
 logPostureWarnings();
+console.log(reportsBootLine());
+startReportsMaintenance();
 
 console.log(`
   ╔══════════════════════════════════════════════╗
@@ -153,6 +160,7 @@ console.log(`
   ║  Mark:    POST /v1/mark/resolve              ║
   ║           GET  /v1/mark/:key                 ║
   ║  Prism:   POST /v1/prism/refract             ║
+  ║  Reports: POST /v1/reports                   ║
   ║  Health:  GET  /health                       ║
   ║                                              ║
   ║  Deploy:  astral-gateway.perseusoft.tech      ║
