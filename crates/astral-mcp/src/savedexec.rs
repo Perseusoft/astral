@@ -87,6 +87,13 @@ pub(crate) struct SavedCtx {
     pub(crate) viewport: Option<crate::layout::ViewportRun>,
     /// Check the layout once the test's steps pass (#39).
     pub(crate) layout_check: bool,
+    /// The language of this replay's guide: its texts from the test's
+    /// `<id>.guide.json`.
+    pub(crate) guide_plan: Option<Arc<crate::guide_i18n::LangPlan>>,
+    /// The language asked for, also the browser's locale.
+    pub(crate) lang: Option<crate::guide::Lang>,
+    /// Said in the report when the engine could not apply the locale.
+    pub(crate) locale_note: Option<String>,
 }
 
 // ── Run control ──────────────────────────────────────────────────────────────
@@ -477,12 +484,34 @@ pub fn find_test(id: &str, hint: Option<&Path>, projects: &[(PathBuf, &'static s
     Err(format!("no saved test {id} (test_list lists them)"))
 }
 
+/// One language's texts for a run, from the sidecar parsed **once** by
+/// `prepare` (never read again for that run). `names` swaps the accessible
+/// name a locator looks for (`Cancel` → `Delete account`), which no approval
+/// of a `readOnly` test covers, so a language run with `names` is refused on
+/// a protected env, by origin as well as by name, whatever the trust mode.
+/// Silently leaving the translation out would click the English names.
+fn language_plan(cfg: &ProjectConfig, env: Option<&EnvConfig>, id: &str, sidecar: Option<&crate::guide_i18n::Sidecar>, lang: crate::guide::Lang) -> Result<Option<Arc<crate::guide_i18n::LangPlan>>, String> {
+    let plan = sidecar.map(|s| s.plan(lang));
+    if let (Some(p), Some(e)) = (&plan, env) {
+        if !p.names.is_empty() && cfg.is_protected(e) {
+            return Err(format!("{id} translates locator names (\"names\" in its guide.json) for {}, which can change what a test clicks, so it does not run with a language on the protected env {:?} ({}): names are never applied there. Run it on an unprotected env, or remove the names and locate by data-testid or stable ids", lang.code(), e.name, e.base_url.origin().ascii_serialization()));
+        }
+    }
+    Ok(plan.map(Arc::new))
+}
+
 /// `astral.step('…'` names in a source, best effort.
 #[must_use]
 pub fn step_names(source: &str) -> Vec<String> {
+    step_names_up_to(source, 100)
+}
+
+/// [`step_names`] with its own limit (a test's detail lists the first 100).
+#[must_use]
+pub fn step_names_up_to(source: &str, limit: usize) -> Vec<String> {
     static RE: OnceLock<Option<regex::Regex>> = OnceLock::new();
     let Some(re) = RE.get_or_init(|| regex::Regex::new(r#"astral\.step\(\s*(?:'([^'\n]{0,120})'|"([^"\n]{0,120})"|`([^`\n$]{0,120})`)"#).ok()).as_ref() else { return Vec::new() };
-    re.captures_iter(source).filter_map(|c| c.get(1).or_else(|| c.get(2)).or_else(|| c.get(3)).map(|m| m.as_str().to_owned())).take(100).collect()
+    re.captures_iter(source).filter_map(|c| c.get(1).or_else(|| c.get(2)).or_else(|| c.get(3)).map(|m| m.as_str().to_owned())).take(limit).collect()
 }
 
 /// `{test, source, steps, runs}` of one saved test.
@@ -536,6 +565,9 @@ pub struct PlayRequest {
     /// Check the layout after the test (`None`: the test's and the
     /// project's `layoutCheck`).
     pub layout_check: Option<bool>,
+    /// The guide's language (`--lang`, `lang`): the captions, the texts of the
+    /// test's `<id>.guide.json` and the browser's locale.
+    pub lang: Option<crate::guide::Lang>,
 }
 
 /// A replay ready to go: the tab exists, the code and context are built.
@@ -815,7 +847,7 @@ impl<H: Host> Handler<H> {
         if self.shared.test_running(&t.meta.id) {
             return Err(format!("{} is already running in Astral; wait for it to finish (test_runs_list) or let the user stop it", t.meta.id));
         }
-        let req = PlayRequest { id: t.meta.id.clone(), project_root: root.clone(), env: env.clone(), record: None, slow_mo_ms: Some(slow_mo_ms), step_mode: false, tab_id: None, viewport: None, layout_check: None };
+        let req = PlayRequest { id: t.meta.id.clone(), project_root: root.clone(), env: env.clone(), record: None, slow_mo_ms: Some(slow_mo_ms), step_mode: false, tab_id: None, viewport: None, layout_check: None, lang: None };
         // The run belongs to this session: its actions are audited under
         // this client and its tab shows this client's activity.
         let handler = Arc::new(Handler::for_session(Arc::clone(&self.shared), self.session));
@@ -854,8 +886,32 @@ impl<H: Host> Handler<H> {
         Ok(Out::Lines { what: "the project's .astral configuration (written by people and agents in the repo)".into(), body: project::info_text(&info), trailer, data: serde_json::to_value(&info).unwrap_or(Value::Null) })
     }
 
+    /// Check every language's texts of a saved test now, before any run:
+    /// all the problems at once.
+    pub(crate) async fn check_guide_langs(&self, ids: &[String], hint: Option<&Path>, langs: &[crate::guide::Lang]) -> Result<(), String> {
+        let (projects, tmp) = (self.projects().await, self.tests_dir());
+        let (ids, hint, langs) = (ids.to_vec(), hint.map(Path::to_path_buf), langs.to_vec());
+        tokio::task::spawn_blocking(move || {
+            let mut problems = Vec::new();
+            for id in &ids {
+                let (t, _) = find_test(id, hint.as_deref(), &projects, tmp.as_deref())?;
+                if let Err(e) = crate::guide_i18n::load(&t.path, &t.source, &langs) {
+                    problems.extend(e);
+                }
+            }
+            if problems.is_empty() {
+                Ok(())
+            } else {
+                Err(format!("the guide texts are not ready, nothing was run:\n{}", problems.join("\n")))
+            }
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+
     pub(crate) async fn test_run_tool(&self, args: &Map<String, Value>) -> ToolOut {
-        let req = PlayRequest {
+        let langs = crate::guide_i18n::langs_arg(args)?;
+        let mut req = PlayRequest {
             id: require(args, "id")?.to_owned(),
             project_root: match arg_str(args, "project") {
                 Some(_) => self.pick_project(arg_str(args, "project")).await?.map(|(p, _)| p),
@@ -868,14 +924,36 @@ impl<H: Host> Handler<H> {
             tab_id: arg_str(args, "tabId").map(str::to_owned),
             viewport: crate::layout::viewport_arg(args)?,
             layout_check: None,
+            lang: None,
         };
         let timeout = Duration::from_millis(arg_u64(args, "timeoutMs").unwrap_or(RUN_TIMEOUT_MS).clamp(5000, MAX_RUN_TIMEOUT_MS));
-        let control = RunControl::new(new_run_id(), req.id.clone(), req.slow_mo_ms.unwrap_or(0), false);
-        let p = self.prepare(&req, Arc::clone(&control), timeout).await?;
-        self.shared.register_control(&control);
-        let out = self.execute(p).await;
-        self.shared.unregister_control(&control.run_id);
-        out
+        if !langs.is_empty() {
+            self.check_guide_langs(std::slice::from_ref(&req.id), req.project_root.as_deref(), &langs).await?;
+        }
+        let mut results = Vec::new();
+        for lang in langs.iter().map(|l| Some(*l)).chain(langs.is_empty().then_some(None)) {
+            req.lang = lang;
+            let control = RunControl::new(new_run_id(), req.id.clone(), req.slow_mo_ms.unwrap_or(0), false);
+            let out = match self.prepare(&req, Arc::clone(&control), timeout).await {
+                Ok(p) => {
+                    self.shared.register_control(&control);
+                    let out = self.execute(p).await;
+                    self.shared.unregister_control(&control.run_id);
+                    out
+                }
+                Err(e) => Err(e),
+            };
+            if langs.len() <= 1 {
+                return out;
+            }
+            // One run, one run folder, per language: the folders are
+            // addressed by run id (test_run_get), so they are not nested.
+            results.push(match out {
+                Ok(o) => json!({ "lang": lang.map(crate::guide::Lang::code), "result": o.into_script_value() }),
+                Err(e) => json!({ "lang": lang.map(crate::guide::Lang::code), "error": e }),
+            });
+        }
+        Ok(Out::Page("the result of test_run, one run per language (test names and errors come from scripts and pages)".into(), json!({ "languages": results })))
     }
 
     /// Find the test, its project and env, and the tab (opening one at the
@@ -893,6 +971,16 @@ impl<H: Host> Handler<H> {
             None => ProjectConfig::default(),
         };
         let env = pick_env(&cfg, req.env.as_deref(), &t.meta)?;
+        // The sidecar is read and parsed once, here, before the protection and trust
+        // checks: the refusal and the plan the run uses come from the same value.
+        let guide_plan = match req.lang {
+            Some(l) => {
+                let (path, source) = (t.path.clone(), t.source.clone());
+                let sc = tokio::task::spawn_blocking(move || crate::guide_i18n::load(&path, &source, &[l])).await.map_err(|e| e.to_string())?.map_err(|e| e.join("\n"))?;
+                language_plan(&cfg, env.as_ref(), &t.meta.id, sc.as_ref(), l)?
+            }
+            None => None,
+        };
         let trust = self.shared.host.read_only_trust();
         project::check_protected_claim(&cfg, env.as_ref(), &t.meta.id, trust.runs_on_protected(root.as_deref(), &t), trust.claim(&t))?;
         for c in saved::credential_refs(&t.source) {
@@ -933,9 +1021,28 @@ impl<H: Host> Handler<H> {
             Some(vp) => Some(self.apply_viewport(&tab, vp, req.tab_id.is_none(), &run).await?),
             None => None,
         };
+        let locale_note = match req.lang {
+            Some(l) => self.apply_locale(&tab, l, req.tab_id.is_none(), &run).await,
+            None => None,
+        };
         let ctx = Arc::new(ProjectCtx { root, config: cfg, env: env.clone() });
-        let saved = SavedCtx { test_id: t.meta.id.clone(), ticket: t.meta.ticket.clone(), env_name: env.map(|e| e.name), record, control, collection_run: None, viewport, layout_check };
+        let saved = SavedCtx { test_id: t.meta.id.clone(), ticket: t.meta.ticket.clone(), env_name: env.map(|e| e.name), record, control, collection_run: None, viewport, layout_check, guide_plan, lang: req.lang, locale_note };
         Ok(Prepared { code, tab, ctx, saved, timeout })
+    }
+
+    /// Ask for `lang`'s locale in the replay's tab (and, for a tab it just
+    /// opened, load its page again so the first document sees it). The note
+    /// for the report when the engine cannot.
+    async fn apply_locale(&self, tab: &str, lang: crate::guide::Lang, opened: bool, run: &str) -> Option<String> {
+        if let Err(e) = self.shared.host.set_locale(tab, Some(lang.code())).await {
+            return Some(format!("locale not applied on this engine ({e}): the app under test renders in its own language, only the guide's texts are in {}", lang.strings().name));
+        }
+        if opened {
+            if let Err(e) = self.script_call("reload", json!({ "tabId": tab }), None, run).await {
+                tracing::debug!(error = %e, "devmcp: reload after setting the locale");
+            }
+        }
+        None
     }
 
     /// Size the replay's tab to `vp` (and, for a tab it just opened, load
@@ -954,6 +1061,7 @@ impl<H: Host> Handler<H> {
     pub(crate) async fn execute(&self, p: Prepared) -> ToolOut {
         let control = Arc::clone(&p.saved.control);
         let sized = p.saved.viewport.is_some().then(|| p.tab.clone());
+        let localized = (p.saved.lang.is_some() && p.saved.locale_note.is_none()).then(|| p.tab.clone());
         let job = crate::script::ScriptJob {
             code: p.code,
             timeout: p.timeout,
@@ -964,6 +1072,11 @@ impl<H: Host> Handler<H> {
             run: control.run_id.clone(),
         };
         let out = self.run_job(job).await;
+        if let Some(tab) = localized {
+            if let Err(e) = self.shared.host.set_locale(&tab, None).await {
+                tracing::debug!(error = %e, "devmcp: resetting the locale");
+            }
+        }
         if let Some(tab) = sized {
             // Give the tab back its own size (the next test of a collection
             // sets its own).
@@ -1146,6 +1259,33 @@ mod tests {
         let t0 = std::time::Instant::now();
         c.action_gate(|| {}).await.unwrap();
         assert!(t0.elapsed() >= Duration::from_millis(140));
+    }
+
+    #[test]
+    fn names_never_apply_on_a_protected_origin_by_name_or_by_bare_url() {
+        use crate::guide::Lang;
+        let cfg = project::parse_config(r#"{"envs":{"local":{"baseUrl":"http://127.0.0.1:4555"},"prod":{"baseUrl":"https://app.example.com","protected":true}},"defaultEnv":"local"}"#).unwrap();
+        let sc = |names: &str| crate::guide_i18n::parse(&format!(r#"{{"version":1,"langs":["en","pl"],"title":{{"en":"A","pl":"B"}},"names":{names}}}"#)).unwrap();
+        let with = sc(r#"{"Cancel":{"pl":"Usuń konto"}}"#);
+        let named = cfg.env(Some("prod")).unwrap().cloned();
+        let local = cfg.env(Some("local")).unwrap().cloned();
+        // A named protected env, and a bare URL of its origin (env_from_url says protected: false).
+        let bare = env_from_url("https://app.example.com/some/path");
+        assert!(bare.as_ref().is_some_and(|e| !e.protected));
+        for env in [&named, &bare] {
+            let e = language_plan(&cfg, env.as_ref(), "t", Some(&with), Lang::Pl).unwrap_err();
+            assert!(e.contains("names are never applied there") && e.contains("https://app.example.com"), "{e}");
+        }
+        // Not silently dropped, and no other trust mode changes it: it is the config, not the trust.
+        // An unprotected env applies them; a language with no entry has nothing to refuse.
+        let p = language_plan(&cfg, local.as_ref(), "t", Some(&with), Lang::Pl).unwrap().unwrap();
+        assert_eq!(p.names["Cancel"], "Usuń konto");
+        assert!(language_plan(&cfg, named.as_ref(), "t", Some(&with), Lang::En).unwrap().unwrap().names.is_empty(), "en has no names: it runs");
+        assert!(language_plan(&cfg, named.as_ref(), "t", Some(&sc("{}")), Lang::Pl).is_ok());
+        assert!(language_plan(&cfg, named.as_ref(), "t", None, Lang::Pl).unwrap().is_none());
+        assert!(language_plan(&cfg, bare.as_ref(), "t", Some(&with), Lang::Pl).is_err());
+        // An unprotected bare URL.
+        assert!(language_plan(&cfg, env_from_url("http://127.0.0.1:4555").as_ref(), "t", Some(&with), Lang::Pl).is_ok());
     }
 
     #[test]

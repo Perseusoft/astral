@@ -4,6 +4,7 @@
 //! astral-test run [PATH=.] [--env NAME] [--test ID]... [--collection ID]
 //!                 [--engine lite|cdp] [--cdp-url ws://…] [--reporter pretty|json|junit]...
 //!                 [--out DIR] [--timeout-ms N] [--bail] [--record off|steps|actions|video]
+//!                 [--lang en,pl]
 //!                 [--guide-export azure-devops-wiki --guide-export-dir DIR
 //!                  [--guide-wiki-path PATH] [--guide-export-title TITLE]
 //!                  [--guide-export-overwrite]]
@@ -166,6 +167,9 @@ pub struct RunArgs {
     /// Evidence recorded per test, over each test's own setting.
     #[arg(long, value_enum)]
     pub record: Option<RecordArg>,
+    /// Guide language (en, es, pl), repeatable or comma-separated: every test runs once per language with no model, its guide in that language (captions and labels, plus the texts of <test-id>.guide.json next to the test), and the browser's locale set to it when the engine can. With more than one, the artifacts and the guide export go to <dir>/<lang>/. With --record video, a guide run also gets subtitles.vtt, subtitles.srt and, if ffmpeg is on PATH, guide.mp4.
+    #[arg(long = "lang", value_name = "CODE", value_delimiter = ',')]
+    pub langs: Vec<String>,
     /// After the run, export every test that produced a guide (astral.test with `guide`) in this format; needs --guide-export-dir. Tests without a guide are skipped.
     #[arg(long, value_enum, value_name = "FORMAT", requires = "guide_export_dir")]
     pub guide_export: Option<GuideExportFormat>,
@@ -266,12 +270,23 @@ impl RunArgs {
             }
             _ => {}
         }
+        self.languages()?;
         for t in &self.tests {
             if !astral_mcp::saved::valid_id(t) {
                 return Err(Fatal::usage(format!("--test {t:?} is not a test id (lower-case letters, digits and -; see astral-test list)")));
             }
         }
         Ok(())
+    }
+
+    /// The `--lang` languages, in order and without repeats; empty when none was given.
+    ///
+    /// # Errors
+    ///
+    /// A code the guide does not support (exit 2): a typo is never English.
+    pub fn languages(&self) -> Result<Vec<astral_mcp::guide::Lang>, Fatal> {
+        let items: Vec<&str> = self.langs.iter().map(String::as_str).collect();
+        astral_mcp::guide_i18n::parse_langs(&items).map_err(|e| Fatal::usage(format!("--lang: {e}")))
     }
 
     /// The reporters asked for, without duplicates; `pretty` when none.
@@ -310,6 +325,17 @@ mod tests {
             Command::Run(r) => r,
             other => panic!("not run: {other:?}"),
         }
+    }
+
+    #[test]
+    fn lang_is_repeatable_or_comma_separated_and_a_typo_is_a_usage_error() {
+        assert!(run(&["run"]).languages().unwrap().is_empty());
+        let l = |a: &[&str]| run(a).languages().map(|v| v.iter().map(|l| l.code()).collect::<Vec<_>>());
+        assert_eq!(l(&["run", "--lang", "en,pl"]).unwrap(), ["en", "pl"]);
+        assert_eq!(l(&["run", "--lang", "pl", "--lang", "en", "--lang", "PL"]).unwrap(), ["pl", "en"]);
+        let e = run(&["run", "--lang", "en,xx"]).validate().unwrap_err();
+        assert_eq!(e.exit, crate::Exit::Usage);
+        assert!(e.message.contains("--lang") && e.message.contains("unknown language \"xx\""), "{}", e.message);
     }
 
     #[test]

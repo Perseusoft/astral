@@ -136,12 +136,15 @@ pub struct TestStart {
     pub file: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ticket: Option<String>,
-    /// 1-based position in the run (each test × viewport counts once).
+    /// 1-based position in the run (each test × viewport × language counts once).
     pub index: usize,
     pub total: usize,
     /// The viewport of this run, when the test or collection lists viewports.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub viewport: Option<ViewportRef>,
+    /// The guide language of this run (`--lang`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -154,6 +157,9 @@ pub struct StepStart {
     /// The viewport name of the run, when it has one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub viewport: Option<String>,
+    /// The guide language of the run (`--lang`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -175,6 +181,9 @@ pub struct StepEnd {
     pub error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub viewport: Option<String>,
+    /// The guide language of the run (`--lang`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -333,20 +342,32 @@ pub struct TestEnd {
     /// fix; `screenshot` is an absolute path.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub layout: Vec<LayoutCheck>,
+    /// The guide language of this run (`--lang`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
 }
 
 impl TestEnd {
     /// `login [mobile]`, or the id alone.
     #[must_use]
     pub fn label(&self) -> String {
-        label(&self.test_id, self.viewport.as_ref())
+        with_lang(label(&self.test_id, self.viewport.as_ref()), self.lang.as_deref())
     }
 }
 
 impl TestStart {
     #[must_use]
     pub fn label(&self) -> String {
-        label(&self.test_id, self.viewport.as_ref())
+        with_lang(label(&self.test_id, self.viewport.as_ref()), self.lang.as_deref())
+    }
+}
+
+/// `label [lang]` when the run has a language.
+#[must_use]
+pub fn with_lang(label: String, lang: Option<&str>) -> String {
+    match lang {
+        Some(l) => format!("{label} [{l}]"),
+        None => label,
     }
 }
 
@@ -435,10 +456,21 @@ mod tests {
 
     #[test]
     fn every_line_carries_type_schema_version_and_ts() {
-        let e = Event::StepStart(StepStart { test_id: "login".into(), step: 1, name: "Open".into(), viewport: None });
+        let e = Event::StepStart(StepStart { test_id: "login".into(), step: 1, name: "Open".into(), viewport: None, lang: None });
         let v = line(&e);
         assert_eq!(v, json!({ "type": "step_start", "schemaVersion": SCHEMA_VERSION, "ts": 1_700_000_000_000_i64, "testId": "login", "step": 1, "name": "Open" }));
         assert!(!e.to_line(0).contains('\n'), "one event, one line");
+    }
+
+    #[test]
+    fn a_language_is_on_every_test_and_step_event_when_there_is_one() {
+        let s = Event::StepStart(StepStart { test_id: "login".into(), step: 1, name: "Open".into(), viewport: None, lang: Some("pl".into()) });
+        assert_eq!(line(&s)["lang"], "pl");
+        let e = Event::StepEnd(StepEnd { test_id: "login".into(), step: 1, name: "Open".into(), status: StepStatus::Passed, duration_ms: 1, error: None, viewport: None, lang: Some("pl".into()) });
+        assert_eq!(line(&e)["lang"], "pl");
+        let t = Event::TestStart(TestStart { test_id: "login".into(), name: "Login".into(), file: "f".into(), ticket: None, index: 1, total: 2, viewport: None, lang: Some("pl".into()) });
+        assert_eq!(line(&t)["lang"], "pl");
+        assert_eq!(match &t { Event::TestStart(x) => x.label(), _ => unreachable!() }, "login [pl]");
     }
 
     #[test]
@@ -475,6 +507,7 @@ mod tests {
             warnings: vec![],
             viewport: None,
             layout: vec![],
+            lang: None,
         });
         let v = line(&e);
         assert_eq!(v["type"], "test_end");

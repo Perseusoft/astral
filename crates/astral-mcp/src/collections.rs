@@ -465,6 +465,8 @@ pub struct CollectionRequest {
     pub env: Option<String>,
     pub record: Option<String>,
     pub slow_mo_ms: u64,
+    /// The guide's language for every test of this run.
+    pub lang: Option<crate::guide::Lang>,
 }
 
 impl<H: Host> Handler<H> {
@@ -516,6 +518,7 @@ impl<H: Host> Handler<H> {
                 tab_id: tab.clone(),
                 viewport: cell.viewport.clone(),
                 layout_check: Some(cell.layout_check),
+                lang: req.lang,
             };
             let mut prepared = self.prepare(&preq, Arc::clone(&control), per_test).await;
             if prepared.is_err() && preq.tab_id.is_some() {
@@ -653,23 +656,51 @@ impl<H: Host> Handler<H> {
         if let Some(m) = arg_str(args, "record") {
             testrun::RecordMode::parse(m).ok_or("record must be 'off', 'steps', 'actions' or 'video'")?;
         }
-        let req = CollectionRequest { project_root: root, collection_id: id, env: arg_str(args, "env").map(str::to_owned), record: arg_str(args, "record").map(str::to_owned), slow_mo_ms: slow };
+        let langs = crate::guide_i18n::langs_arg(args)?;
+        let mut req = CollectionRequest { project_root: root, collection_id: id, env: arg_str(args, "env").map(str::to_owned), record: arg_str(args, "record").map(str::to_owned), slow_mo_ms: slow, lang: None };
         let plan = self.plan_collection(&req).await?;
         if plan.tests.iter().all(|(_, skip)| skip.is_some()) && !plan.tests.is_empty() {
             let first = plan.tests.iter().find_map(|(_, s)| s.clone()).unwrap_or_default();
             return Err(format!("nothing to run: env {:?} is protected and no test of collection {} is readOnly ({first})", plan.env.as_ref().map(|e| e.name.clone()).unwrap_or_default(), plan.collection.id));
         }
-        let ctl = CollectionControl::new(new_collection_run_id());
-        running().lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(ctl.id.clone(), Arc::clone(&ctl));
-        let per_test = Duration::from_millis(savedexec::RUN_TIMEOUT_MS);
-        let run = self.run_planned(plan, req, Arc::clone(&ctl), per_test, self.shared.client_name(self.session)).await;
-        running().lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&ctl.id);
-        let mut data = serde_json::to_value(&run).unwrap_or(Value::Null);
-        if let Some(o) = data.as_object_mut() {
-            o.insert("summary".into(), json!(run.lines()));
-            o.insert("next".into(), json!("test_run_get(perTest[i].runId) shows a test's steps and evidence; test_history({id, env}) its earlier runs."));
+        if !langs.is_empty() {
+            let ids: Vec<String> = plan.tests.iter().filter(|(_, skip)| skip.is_none()).map(|(t, _)| t.meta.id.clone()).collect();
+            self.check_guide_langs(&ids, Some(&req.project_root), &langs).await?;
         }
-        Ok(Out::Page(format!("the result of collection_run {} (test names and errors are written by agents, people and pages)", run.collection_run_id), data))
+        let per_test = Duration::from_millis(savedexec::RUN_TIMEOUT_MS);
+        let mut runs = Vec::new();
+        for lang in langs.iter().map(|l| Some(*l)).chain(langs.is_empty().then_some(None)) {
+            req.lang = lang;
+            let plan = if runs.is_empty() { plan.clone() } else { self.plan_collection(&req).await? };
+            let ctl = CollectionControl::new(new_collection_run_id());
+            running().lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(ctl.id.clone(), Arc::clone(&ctl));
+            let run = self.run_planned(plan, req.clone(), Arc::clone(&ctl), per_test, self.shared.client_name(self.session)).await;
+            running().lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&ctl.id);
+            runs.push((lang, run));
+        }
+        let one = |run: &CollectionRun| {
+            let mut data = serde_json::to_value(run).unwrap_or(Value::Null);
+            if let Some(o) = data.as_object_mut() {
+                o.insert("summary".into(), json!(run.lines()));
+                o.insert("next".into(), json!("test_run_get(perTest[i].runId) shows a test's steps and evidence; test_history({id, env}) its earlier runs."));
+            }
+            data
+        };
+        if let [(_, run)] = runs.as_slice() {
+            return Ok(Out::Page(format!("the result of collection_run {} (test names and errors are written by agents, people and pages)", run.collection_run_id), one(run)));
+        }
+        // One collection run (and report) per language.
+        let languages: Vec<Value> = runs
+            .iter()
+            .map(|(l, r)| {
+                let mut d = one(r);
+                if let Some(o) = d.as_object_mut() {
+                    o.insert("lang".into(), json!(l.map(crate::guide::Lang::code)));
+                }
+                d
+            })
+            .collect();
+        Ok(Out::Page("the result of collection_run, one run per language (test names and errors are written by agents, people and pages)".into(), json!({ "languages": languages })))
     }
 
     pub(crate) async fn test_history_tool(&self, args: &Map<String, Value>) -> ToolOut {

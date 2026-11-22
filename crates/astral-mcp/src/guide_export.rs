@@ -17,7 +17,10 @@
 //! * no `# Title` heading (Azure DevOps shows the page title from the file name);
 //! * every image link rewritten to `/.attachments/<unique>` (absolute from the
 //!   wiki root, as Azure DevOps expects);
-//! * no recording link (the recording is not exported);
+//! * no recording link (the recording is not exported); `guide.mp4` and the
+//!   subtitles are attached and linked, except that `guide.mp4` is left out
+//!   when a step typed a masked value (as its screenshots are) or when it is
+//!   larger than [`MAX_VIDEO_BYTES`];
 //! * no screenshots for a step in which a masked value was typed: a picture
 //!   taken after typing shows the form with what was typed in it. Only the
 //!   steps that typed a masked value are known; a secret typed in an earlier
@@ -71,6 +74,10 @@ pub const FORMATS: &[&str] = &[AZURE_DEVOPS_WIKI, DOCX, HTML];
 pub const MAX_DOC_TITLE: usize = 200;
 /// One screenshot, and all of a document, in bytes.
 const MAX_SHOT_BYTES: u64 = 25 << 20;
+/// The guide video the wiki export reads into memory to attach; a larger one is left out.
+pub const MAX_VIDEO_BYTES: u64 = 100 << 20;
+/// Subtitles are small text.
+const MAX_SUBTITLE_BYTES: u64 = 4 << 20;
 #[cfg(not(test))]
 const MAX_DOC_BYTES: usize = 200 << 20;
 /// Small in tests, so the size refusal is cheap to reach.
@@ -1020,6 +1027,7 @@ pub fn export_document_with(
 
 /// One run's page: its name, rewritten Markdown and the screenshots to copy
 /// (read now, so a missing one is found before anything is written).
+#[allow(clippy::too_many_lines)] // checks, then one page and its files
 fn plan_run(
     run: &RunInput<'_>,
     page_dir: &Path,
@@ -1044,8 +1052,21 @@ fn plan_run(
     }
     let slug = page_slug(&title);
     let used: RefCell<Vec<String>> = RefCell::new(Vec::new());
+    // A video too large to read into memory is left out (its subtitles stay).
+    let oversize = lstat(&run.dir.join(crate::guide::GUIDE_MP4))?.is_some_and(|m| m.len() > MAX_VIDEO_BYTES);
+    let trimmed;
+    let report = if oversize && run.report.guide.as_ref().and_then(|g| g.media.as_ref()).is_some() {
+        let mut r = run.report.clone();
+        if let Some(m) = r.guide.as_mut().and_then(|g| g.media.as_mut()) {
+            m.video = None;
+        }
+        trimmed = r;
+        &trimmed
+    } else {
+        run.report
+    };
     let markdown = crate::guide::markdown_with(
-        run.report,
+        report,
         &|f| {
             let mut u = used.borrow_mut();
             if !u.iter().any(|x| x == f) {
@@ -1055,6 +1076,7 @@ fn plan_run(
         },
         crate::guide::MdOpts {
             recording: false,
+            media: true,
             title: false,
             secret_shots: false,
         },
@@ -1067,13 +1089,18 @@ fn plan_run(
             return Err(err(
                 ErrorKind::Invalid,
                 format!(
-                    "run {}: the screenshot {} is missing or not a regular file",
+                    "run {}: the file {} is missing or not a regular file",
                     run.id,
                     src.display()
                 ),
             ));
         }
-        let bytes = match read_regular(&src, u64::MAX) {
+        let cap = match f.as_str() {
+            crate::guide::GUIDE_MP4 => MAX_VIDEO_BYTES,
+            crate::guide::SUBTITLES_VTT | crate::guide::SUBTITLES_SRT => MAX_SUBTITLE_BYTES,
+            _ => u64::MAX,
+        };
+        let bytes = match read_regular(&src, cap) {
             Ok(b) => b,
             Err(ReadFail::Io(e)) => {
                 return Err(err(
@@ -1085,7 +1112,7 @@ fn plan_run(
                 return Err(err(
                     ErrorKind::Invalid,
                     format!(
-                        "run {}: the screenshot {} is missing or not a regular file",
+                        "run {}: the file {} is missing or not a regular file",
                         run.id,
                         src.display()
                     ),
@@ -1410,6 +1437,7 @@ mod tests {
                 lang: "en".into(),
                 title: title.map(str::to_owned),
                 intro: None,
+                ..GuideInfo::default()
             });
         }
         let actions = shots
@@ -1676,6 +1704,78 @@ mod tests {
         }
         assert_eq!(links, 2, "{page}");
         assert!(!page.contains("recording"));
+    }
+
+    #[test]
+    fn a_wiki_page_carries_the_video_and_subtitles_as_attachments_and_a_document_only_a_mention() {
+        let t = tempfile::tempdir().unwrap();
+        let mut r = run("20261104-153012-a", Some("Logowanie"), &["01-step1-click.png"], true);
+        r.guide.as_mut().unwrap().lang = "pl".into();
+        r.guide.as_mut().unwrap().media = Some(crate::testrun::GuideMedia { video: Some("guide.mp4".into()), vtt: "subtitles.vtt".into(), srt: "subtitles.srt".into(), warnings: vec![] });
+        let d = folder(t.path(), &r.id);
+        for (f, body) in [("guide.mp4", "mp4"), ("subtitles.vtt", "WEBVTT"), ("subtitles.srt", "1")] {
+            std::fs::write(d.join(f), body).unwrap();
+        }
+        let runs = [RunInput { id: &r.id, dir: &d, report: &r }];
+        let out = t.path().join("wiki");
+        let got = export_azure_devops_wiki(&runs, None, &out, false).unwrap();
+        assert_eq!(got.attachments, 5, "2 pictures + mp4 + vtt + srt");
+        let page = std::fs::read_to_string(out.join("Logowanie.md")).unwrap();
+        for want in ["[Obejrzyj film](/.attachments/", "[Napisy (WebVTT)](/.attachments/", "[Napisy (SRT)](/.attachments/"] {
+            assert!(page.contains(want), "{want}: {page}");
+        }
+        for part in page.split("](").skip(1) {
+            let link = part.split(')').next().unwrap();
+            assert!(out.join(link.trim_start_matches('/')).is_file(), "{link}");
+        }
+        // docx and html are single self-contained files: they mention, not link.
+        let d = png_folder(&t.path().join("png"), &r.id);
+        let runs = [RunInput { id: &r.id, dir: &d, report: &r }];
+        let html = t.path().join("html");
+        let doc = export_document("html", &runs, None, &html, false).unwrap();
+        let page = std::fs::read_to_string(html.join(&doc.file)).unwrap();
+        assert!(page.contains("Nagrano film z tego przewodnika wraz z napisami: guide.mp4, subtitles.vtt, subtitles.srt"), "{page}");
+        assert!(!page.contains("href=\"guide.mp4\"") && files(&html).len() == 1);
+    }
+
+    #[test]
+    fn the_wiki_leaves_the_video_out_when_a_secret_was_typed_or_it_is_too_big() {
+        let t = tempfile::tempdir().unwrap();
+        let mk = |id: &str, secret: bool| {
+            let mut r = run(id, Some("Logowanie"), &["01-step1-click.png"], true);
+            r.guide.as_mut().unwrap().lang = "pl".into();
+            r.guide.as_mut().unwrap().media = Some(crate::testrun::GuideMedia { video: Some("guide.mp4".into()), vtt: "subtitles.vtt".into(), srt: "subtitles.srt".into(), warnings: vec![] });
+            if secret {
+                r.steps[0].actions[0].detail = Some(MASK.into());
+            }
+            let d = folder(t.path(), &r.id);
+            for (f, body) in [("guide.mp4", "mp4"), ("subtitles.vtt", "WEBVTT"), ("subtitles.srt", "1")] {
+                std::fs::write(d.join(f), body).unwrap();
+            }
+            (r, d)
+        };
+        let (r, d) = mk("20261104-153012-s", true);
+        let out = t.path().join("wiki");
+        export_azure_devops_wiki(&[RunInput { id: &r.id, dir: &d, report: &r }], None, &out, false).unwrap();
+        let f = files(&out);
+        let page = std::fs::read_to_string(out.join("Logowanie.md")).unwrap();
+        assert!(!page.contains("Obejrzyj film") && !f.iter().any(|x| x.ends_with("guide.mp4")), "{f:?} {page}");
+        assert!(page.contains("Napisy (WebVTT)") && f.iter().any(|x| x.ends_with("subtitles.vtt")), "{f:?}");
+        // The local run folder keeps its own link.
+        assert!(crate::guide::markdown(&r).contains("(guide.mp4)"));
+        // A credential filled outside any step: the run says so, the video stays out.
+        let (mut r, d) = mk("20261104-153014-out", false);
+        r.secret_typed = true;
+        let out = t.path().join("wiki3");
+        export_azure_devops_wiki(&[RunInput { id: &r.id, dir: &d, report: &r }], None, &out, false).unwrap();
+        assert!(!files(&out).iter().any(|x| x.ends_with("guide.mp4")) && files(&out).iter().any(|x| x.ends_with("subtitles.vtt")));
+        // No secret, but a video over the cap (a sparse file): left out, never read.
+        let (r, d) = mk("20261104-153013-big", false);
+        std::fs::OpenOptions::new().write(true).open(d.join("guide.mp4")).unwrap().set_len(MAX_VIDEO_BYTES + 1).unwrap();
+        let out = t.path().join("wiki2");
+        export_azure_devops_wiki(&[RunInput { id: &r.id, dir: &d, report: &r }], None, &out, false).unwrap();
+        let page = std::fs::read_to_string(out.join("Logowanie.md")).unwrap();
+        assert!(!page.contains("Obejrzyj film") && page.contains("Napisy (SRT)") && !files(&out).iter().any(|x| x.ends_with("guide.mp4")), "{page}");
     }
 
     #[test]

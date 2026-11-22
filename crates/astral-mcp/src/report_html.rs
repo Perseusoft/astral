@@ -161,6 +161,9 @@ pub fn render(r: &Report) -> String {
             esc(&g.md)
         );
     }
+    for n in &r.notes {
+        let _ = write!(h, "<p class=\"meta\">Note: {}</p>", esc(n));
+    }
     video(&mut h, r);
 
     if r.error.is_some() || r.failed_assertion.is_some() || !r.assertions.is_empty() {

@@ -118,11 +118,20 @@ pub(crate) struct TestSession {
     pub(crate) project: Option<Arc<ProjectCtx>>,
     /// Set when this script replays a saved test (`savedexec.rs`).
     pub(crate) saved: Option<SavedCtx>,
+    /// Guide runs waiting for their subtitles and video, built once the script is over.
+    pub(crate) pending_media: Vec<PendingMedia>,
+}
+
+/// A finished guide run whose report is written and whose media are not built yet.
+pub(crate) struct PendingMedia {
+    dir: PathBuf,
+    report: Report,
+    secrets: Vec<String>,
 }
 
 impl TestSession {
     pub(crate) fn new(project: Option<Arc<ProjectCtx>>, saved: Option<SavedCtx>) -> Self {
-        Self { active: None, finished: Vec::new(), project, saved }
+        Self { active: None, finished: Vec::new(), project, saved, pending_media: Vec::new() }
     }
     /// The tab a test named, which tool calls in it default to.
     pub(crate) fn default_tab(&self) -> Option<&str> {
@@ -184,45 +193,31 @@ fn caption_for(tool: &str, args: &Value, lang: Lang) -> String {
 
 /// [`caption_for`], naming a ref-targeted element from the call's result.
 fn caption_with(tool: &str, args: &Value, lang: Lang, result: Option<&Value>) -> String {
+    use crate::guide::fill;
     let name = caption_name(args, result);
-    let es = lang == Lang::Es;
+    let t = lang.strings();
     match tool {
         "click" => {
             let double = args.get("doubleClick").and_then(Value::as_bool) == Some(true);
-            match (es, double) {
-                (false, true) => format!("double-click «{name}»"),
-                (false, false) => format!("click «{name}»"),
-                (true, true) => format!("haz doble clic en «{name}»"),
-                (true, false) => format!("haz clic en «{name}»"),
-            }
+            fill(if double { t.double_click } else { t.click }, &[("name", &name)])
         }
-        "type" => {
-            if es {
-                format!("escribe «{{text}}» en «{name}»")
-            } else {
-                format!("type «{{text}}» into «{name}»")
-            }
-        }
+        // `{text}` stays: the page fills in what is typed.
+        "type" => fill(t.type_into, &[("name", &name)]),
         "select" => {
             let vals: Vec<String> = args.get("values").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(|v| clean_text(v, 30, false)).collect()).unwrap_or_default();
-            if es { format!("selecciona «{}» en «{name}»", vals.join(", ")) } else { format!("select «{}» in «{name}»", vals.join(", ")) }
+            fill(t.select, &[("values", &vals.join(", ")), ("name", &name)])
         }
         "press_key" => {
             let key = args.get("key").and_then(Value::as_str).map(|k| clean_text(k, 30, false)).unwrap_or_default();
-            match (es, name.is_empty()) {
-                (false, true) => format!("press «{key}»"),
-                (false, false) => format!("press «{key}» in «{name}»"),
-                (true, true) => format!("pulsa «{key}»"),
-                (true, false) => format!("pulsa «{key}» en «{name}»"),
-            }
+            fill(if name.is_empty() { t.press } else { t.press_in }, &[("key", &key), ("name", &name)])
         }
         "navigate" => {
             let url = args.get("url").and_then(Value::as_str).map(redact_url).map(|u| clean_text(&u, 100, false)).unwrap_or_default();
-            if es { format!("ve a {url}") } else { format!("go to {url}") }
+            fill(t.go_to, &[("url", &url)])
         }
-        "back" => if es { "vuelve atrás" } else { "back" }.into(),
-        "forward" => if es { "avanza" } else { "forward" }.into(),
-        "reload" | "hard_reload" => if es { "recarga la página" } else { "reload" }.into(),
+        "back" => t.back.into(),
+        "forward" => t.forward.into(),
+        "reload" | "hard_reload" => t.reload.into(),
         other => other.to_owned(),
     }
 }
@@ -238,13 +233,15 @@ fn pre_shot_room(taken: usize) -> bool {
 /// Does a field name say it is a password (rather than another secret)?
 fn names_password(name: &str) -> bool {
     let l = name.to_lowercase();
-    ["pass", "contraseñ", "clave"].iter().any(|k| l.contains(k))
+    // The words of every language: a field's name may be in the page's language
+    // rather than the guide's.
+    Lang::ALL.iter().flat_map(|g| g.strings().password_words).any(|k| l.contains(k))
 }
 
 /// Does an `astral.type`/`fill` call type a secret? Conservative: the page
 /// said the field is sensitive, its name says so, the script said so, or the
 /// call failed (a refused password field included).
-fn typed_secret(args: &Value, result: &Result<Value, String>, marked_sensitive: bool) -> bool {
+fn typed_secret(args: &Value, orig: &Value, result: &Result<Value, String>, marked_sensitive: bool) -> bool {
     if marked_sensitive || args.get("secret").and_then(Value::as_bool) == Some(true) || result.is_err() {
         return true;
     }
@@ -257,7 +254,7 @@ fn typed_secret(args: &Value, result: &Result<Value, String>, marked_sensitive: 
             return true;
         }
     }
-    target_desc(args).is_some_and(|d| testrun::names_a_secret(&d))
+    target_desc(args).is_some_and(|d| testrun::names_a_secret(&d)) || target_desc(orig).is_some_and(|d| testrun::names_a_secret(&d))
 }
 
 /// An error as a person reads it in the report: the untrusted-content
@@ -398,7 +395,17 @@ impl<H: Host> Handler<H> {
         };
         // A replay's record mode, when the user or agent picked one, wins.
         let record = s.saved.as_ref().and_then(|sv| sv.record).unwrap_or(record);
-        let guide = crate::guide::parse_option(args.get("guide").unwrap_or(&Value::Null))?;
+        let mut guide = crate::guide::parse_option(args.get("guide").unwrap_or(&Value::Null))?;
+        // A run in a language: its texts from the test's guide.json over the script's.
+        if let (Some(g), Some(plan)) = (guide.as_mut(), s.saved.as_ref().and_then(|sv| sv.guide_plan.clone())) {
+            plan.apply(g)?;
+        }
+        // A run in a language without a sidecar still sets the language of the captions.
+        if let (Some(g), Some(sv)) = (guide.as_mut(), s.saved.as_ref()) {
+            if let (Some(l), None) = (sv.lang, &sv.guide_plan) {
+                l.code().clone_into(&mut g.lang);
+            }
+        }
         // A guide needs a screenshot per action; a recording stays if asked for.
         let record = if guide.is_some() && !record.action_shots() { RecordMode::Actions } else { record };
         let tab = s_of(args, "tabId").or_else(|| default_tab.map(str::to_owned));
@@ -453,6 +460,10 @@ impl<H: Host> Handler<H> {
         write_now(&active, false).await;
         self.live(&active, &format!("test «{}» started: run {id} (resource {})", active.report.name, crate::server::test_run_resource_uri(&id)));
         self.record_via("run_script:test", active.tab.clone(), None, Some(&format!("run_script:{run}")));
+        if let Some(note) = s.saved.as_ref().and_then(|sv| sv.locale_note.clone()) {
+            active.noted.push(note.clone());
+            active.report.notes.push(note);
+        }
         s.active = Some(active);
         if let Some(sv) = &s.saved {
             self.emit_progress(sv, 0, "", "running", None, None, Some(&id));
@@ -469,6 +480,11 @@ impl<H: Host> Handler<H> {
             return Err(format!("a test run records at most {} steps", testrun::MAX_STEPS));
         }
         let name = s_of(args, "name").map(|n| clean_text(&n, 120, false)).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| format!("step {}", r.report.steps.len() + 1));
+        // A guide in a language has a text for every step: one the guide.json
+        // does not know is an error, never another language.
+        if let (Some(plan), true) = (s.saved.as_ref().and_then(|sv| sv.guide_plan.as_ref()), r.report.guide.is_some()) {
+            plan.check_step(&name)?;
+        }
         if let Some(sv) = s.saved.clone() {
             // Step mode (and a pause) stops here, before the step starts.
             let (next, report_id) = (r.report.steps.len() + 1, r.report.id.clone());
@@ -655,8 +671,46 @@ impl<H: Host> Handler<H> {
                 ts: now_ms(),
             });
         }
+        // The report is sealed and on disk. The subtitles and the video are
+        // built after the script is done, outside its time limit (`run_job`).
+        if s.saved.as_ref().is_some_and(|sv| sv.lang.is_some()) && r.report.guide.is_some() && r.report.record == RecordMode::Video {
+            s.pending_media.push(PendingMedia { dir: r.dir.clone(), report: r.report.clone(), secrets: r.secrets.clone() });
+        }
         s.finished.push(brief.clone());
         brief
+    }
+
+    /// Subtitles (and a video when ffmpeg is there) for the guide runs this
+    /// script finished, built from their sealed reports, then the reports (and
+    /// guides) are written again with the links and a note for whatever could
+    /// not be done. Runs after the script, so a slow encode never costs the
+    /// run its report: it was written before this starts.
+    pub(crate) async fn build_pending_media(&self, pending: Vec<PendingMedia>, cancel: &Arc<AtomicBool>) {
+        // One time limit for every encode of this script run, not one each.
+        let deadline = Instant::now() + crate::guide_video::encode_deadline();
+        for mut p in pending {
+            let (dir, rep, secrets, stop) = (p.dir.clone(), p.report.clone(), p.secrets.clone(), Arc::clone(cancel));
+            let media = if cancel.load(Ordering::Relaxed) {
+                None
+            } else {
+                tokio::task::spawn_blocking(move || crate::guide_video::build_with(&rep.sealed(&secrets), &dir, crate::guide_video::find_ffmpeg().as_deref(), deadline, &stop)).await.ok().flatten()
+            };
+            match media {
+                Some(m) => {
+                    p.report.notes.extend(m.warnings.iter().cloned());
+                    if let Some(g) = p.report.guide.as_mut() {
+                        g.media = Some(m);
+                    }
+                }
+                None => p.report.notes.push("no subtitles or guide video: the run was stopped or has no recorded frames (record: 'video' needs an engine that renders pages)".into()),
+            }
+            let (dir, report, secrets) = (p.dir, p.report, p.secrets);
+            match tokio::task::spawn_blocking(move || testrun::write_report(&dir, &report, &secrets, true)).await {
+                Ok(Ok(_)) => {}
+                Ok(Err(e)) => tracing::warn!(error = %e, "devmcp: could not rewrite a guide report"),
+                Err(e) => tracing::warn!(error = %e, "devmcp: could not rewrite a guide report"),
+            }
+        }
     }
 
     /// Page performance of the run's tab: the document the run started on
@@ -904,6 +958,14 @@ impl<H: Host> Handler<H> {
     /// `actions`/`video`) photographed while the marker is on screen.
     #[allow(clippy::too_many_lines, clippy::many_single_char_names)] // mark, act, record, photograph: one sequence
     pub(crate) async fn script_call_in_test(&self, s: &mut TestSession, tool: &str, args: Value, default_tab: Option<&str>, run: &str) -> Result<Value, String> {
+        // A run in a language: accessible names the guide.json translates.
+        let mut args = args;
+        // What the script wrote: the secret checks look at it as well as at the
+        // translated name (a field called "Hasło" in Polish, "Password" in the script).
+        let orig = args.clone();
+        if let Some(plan) = s.saved.as_ref().and_then(|sv| sv.guide_plan.as_ref()) {
+            crate::guide_i18n::localize_names(&plan.names, tool, &mut args);
+        }
         let tool_name = if tool == "fill" { "type" } else { tool };
         let cred = tool_name == "type" && args.get("credential").is_some();
         if let Some(sv) = s.saved.clone() {
@@ -937,12 +999,13 @@ impl<H: Host> Handler<H> {
         let mut guide_shot = None;
         let guided = r.report.guide.is_some();
         let field = caption_name(&args, None);
+        let orig_field = caption_name(&orig, None);
         // A secret known before the page answers (the script said so, the field's
         // name says so, or it is a secret credential): its text never reaches the page.
         let known_secret = tool_name == "type"
-            && (matches!(cred_shown, Some((true, _))) || args.get("secret").and_then(Value::as_bool) == Some(true) || target_desc(&args).is_some_and(|d| testrun::names_a_secret(&d)));
+            && (matches!(cred_shown, Some((true, _))) || args.get("secret").and_then(Value::as_bool) == Some(true) || target_desc(&args).is_some_and(|d| testrun::names_a_secret(&d)) || target_desc(&orig).is_some_and(|d| testrun::names_a_secret(&d)));
         let caption = if guided && known_secret {
-            crate::guide::secret_caption(lang, names_password(&field), &field)
+            crate::guide::secret_caption(lang, names_password(&field) || names_password(&orig_field), &field)
         } else {
             caption
         };
@@ -1008,7 +1071,7 @@ impl<H: Host> Handler<H> {
             detail = Some(if secret { MASK.to_owned() } else { clean_text(shown, 200, false) });
         } else if tool_name == "type" {
             let text = args.get("text").and_then(Value::as_str).unwrap_or_default().to_owned();
-            secret = typed_secret(&args, &result, sensitive);
+            secret = typed_secret(&args, &orig, &result, sensitive);
             if secret {
                 // Only text that reached the page can turn up elsewhere in the
                 // report; a failed call is masked in its action but not hunted.
@@ -1020,6 +1083,8 @@ impl<H: Host> Handler<H> {
                 detail = Some(clean_text(&text, 200, false));
             }
         }
+        // Whether or not a step is open: the run typed a masked value.
+        r.report.secret_typed |= secret;
         if r.step.is_none() {
             return result;
         }
@@ -1034,7 +1099,7 @@ impl<H: Host> Handler<H> {
         let shown_caption = if tool_name == "type" {
             let n = caption_name(&args, result.as_ref().ok());
             let shown = if secret { MASK.to_owned() } else { detail.clone().unwrap_or_default() };
-            Some(if lang == Lang::Es { format!("escribe «{shown}» en «{n}»") } else { format!("type «{shown}» into «{n}»") })
+            Some(crate::guide::fill(lang.strings().type_into, &[("text", &shown), ("name", &n)]))
         } else if marked {
             Some(caption)
         } else {
@@ -1062,7 +1127,7 @@ impl<H: Host> Handler<H> {
                 None
             } else if tool_name == "type" && secret {
                 let n = caption_name(&args, result.as_ref().ok());
-                Some(crate::guide::secret_caption(lang, page_password || names_password(&n), &n))
+                Some(crate::guide::secret_caption(lang, page_password || names_password(&n) || names_password(&orig_field), &n))
             } else if tool_name != "type" && marked && args.get("ref").is_some() {
                 // A ref says nothing to a reader: name the element from the result.
                 Some(caption_with(tool_name, &args, lang, result.as_ref().ok()))
@@ -1847,14 +1912,29 @@ mod tests {
     }
 
     #[test]
+    fn a_secret_is_recognised_on_the_translated_name_and_on_the_one_the_script_wrote() {
+        let ok = Ok(json!({}));
+        // The script says Email; the translation is harmless: not a secret.
+        assert!(!typed_secret(&json!({"locator": {"name": "E-mail"}, "text": "a"}), &json!({"locator": {"name": "Email"}}), &ok, false));
+        // Translated into a Polish password word: a secret even if the script's name is not.
+        for pl in ["Hasło", "Wpisz hasło", "Kod SMS", "PIN", "Kod weryfikacyjny", "Jednorazowy kod"] {
+            assert!(typed_secret(&json!({"locator": {"name": pl}, "text": "x"}), &json!({"locator": {"name": "Field"}}), &ok, false), "{pl}");
+        }
+        // Translated to something harmless, but the script's own name says secret.
+        assert!(typed_secret(&json!({"locator": {"name": "Pole"}, "text": "x"}), &json!({"locator": {"name": "Password"}}), &ok, false));
+        assert!(names_password("Hasło") && names_password("Haslo użytkownika") && !names_password("Email"));
+        assert!(testrun::names_a_secret("PIN karty") && testrun::names_a_secret("Numer karty") && !testrun::names_a_secret("Imię"));
+    }
+
+    #[test]
     fn what_counts_as_a_typed_secret() {
         let ok = Ok(json!({"typed": 4, "target": {"role": "textbox", "name": "Usuario"}}));
-        assert!(!typed_secret(&json!({"locator": {"name": "Usuario"}, "text": "demo"}), &ok, false));
-        assert!(typed_secret(&json!({"ref": "e3", "text": "x"}), &ok, true), "the page said sensitive");
-        assert!(typed_secret(&json!({"ref": "e3", "text": "x"}), &Ok(json!({"sensitive": true})), false));
-        assert!(typed_secret(&json!({"locator": {"name": "Contraseña"}, "text": "x"}), &ok, false));
-        assert!(typed_secret(&json!({"ref": "e3", "text": "x", "secret": true}), &ok, false));
-        assert!(typed_secret(&json!({"ref": "e3", "text": "x"}), &Err("typing into a password field is off".into()), false), "a failed type is masked");
+        assert!(!typed_secret(&json!({"locator": {"name": "Usuario"}, "text": "demo"}), &json!({}), &ok, false));
+        assert!(typed_secret(&json!({"ref": "e3", "text": "x"}), &json!({}), &ok, true), "the page said sensitive");
+        assert!(typed_secret(&json!({"ref": "e3", "text": "x"}), &json!({}), &Ok(json!({"sensitive": true})), false));
+        assert!(typed_secret(&json!({"locator": {"name": "Contraseña"}, "text": "x"}), &json!({}), &ok, false));
+        assert!(typed_secret(&json!({"ref": "e3", "text": "x", "secret": true}), &json!({}), &ok, false));
+        assert!(typed_secret(&json!({"ref": "e3", "text": "x"}), &json!({}), &Err("typing into a password field is off".into()), false), "a failed type is masked");
     }
 
     #[test]

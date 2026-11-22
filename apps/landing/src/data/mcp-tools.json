@@ -1495,6 +1495,22 @@
             "description": "A collection id from collections_list, e.g. \"smoke\"",
             "type": "string"
           },
+          "lang": {
+            "anyOf": [
+              {
+                "description": "one code (\"pl\", case and region ignored: \"PL\", \"pl-PL\") or several separated by commas (\"en,pl\"); supported: en, es, pl",
+                "type": "string"
+              },
+              {
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              }
+            ],
+            "description": "Guide language(s): \"en\", \"es\", \"pl\" or a list. Each language replays the test with no model: captions and labels in that language, the title, intro and step titles from the test's <id>.guide.json next to it (a missing text is an error that lists every missing key, checked before the run), and the browser's locale set to it when the engine can. With one language the run is as usual; with several there is one run (one run folder, one run id) per language and the result lists them. With record 'video' a guide run also gets subtitles.vtt, subtitles.srt and, if ffmpeg is on PATH, guide.mp4"
+          },
           "project": {
             "description": "Which project (its root path or name) when more than one is known; default: your client's first root with .astral/ or a git repo",
             "type": "string"
@@ -2004,6 +2020,22 @@
           "id": {
             "description": "A saved test id from test_list (its slug), e.g. \"login-demo\"",
             "type": "string"
+          },
+          "lang": {
+            "anyOf": [
+              {
+                "description": "one code (\"pl\", case and region ignored: \"PL\", \"pl-PL\") or several separated by commas (\"en,pl\"); supported: en, es, pl",
+                "type": "string"
+              },
+              {
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              }
+            ],
+            "description": "Guide language(s): \"en\", \"es\", \"pl\" or a list. Each language replays the test with no model: captions and labels in that language, the title, intro and step titles from the test's <id>.guide.json next to it (a missing text is an error that lists every missing key, checked before the run), and the browser's locale set to it when the engine can. With one language the run is as usual; with several there is one run (one run folder, one run id) per language and the result lists them. With record 'video' a guide run also gets subtitles.vtt, subtitles.srt and, if ffmpeg is on PATH, guide.mp4"
           },
           "project": {
             "description": "Which project (its root path or name) when more than one is known; default: your client's first root with .astral/ or a git repo",

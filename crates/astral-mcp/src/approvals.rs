@@ -400,6 +400,19 @@ mod tests {
     }
 
     #[test]
+    fn the_hash_of_a_test_is_the_one_origin_main_computes_whatever_sits_next_to_it() {
+        // Computed with the code of origin/main (before #96): an approval made then still stands.
+        const FROM_MAIN: &str = "9802c338f0d19c73ab1e812ce5cc7f2e77ffdf7fae7dba898095bd986d9ae3ca";
+        let f = fx();
+        saved::write(&f.tests, &meta("home"), "return 1", false).unwrap();
+        // A guide.json next to the test (with names or without) is not content of the approval.
+        std::fs::write(f.tests.join("home.guide.json"), r#"{"version":1,"langs":["pl"],"title":{"pl":"A"},"names":{"Cancel":{"pl":"Usuń konto"}}}"#).unwrap();
+        let t = SavedTest { path: PathBuf::new(), ..saved::read(&f.tests, "home").unwrap() };
+        assert_eq!(content_hash(&t), FROM_MAIN);
+        assert_eq!(content_hash(&saved::read(&f.tests, "home").unwrap()), FROM_MAIN);
+    }
+
+    #[test]
     fn editing_the_script_or_the_header_after_approval_is_not_approved() {
         let f = fx();
         let trust = ReadOnlyTrust::Store(f.store.clone());

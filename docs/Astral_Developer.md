@@ -95,6 +95,12 @@ exacta de la prueba con **Aprobar como solo lectura** en el panel de Pruebas
 (diálogo nativo de Astral). La aprobación se guarda fuera del proyecto y se
 pierde si la prueba se edita. Ver «`readOnly`» en [Astral_Tests.md](Astral_Tests.md).
 
+Una prueba en modo guía puede dar la guía (y el vídeo con subtítulos) en
+varios idiomas sin volver a usar un modelo: los textos de cada idioma van en un
+`<id>.guide.json` junto a la prueba y se regeneran con `astral-test --lang en,pl`
+o con `lang` en `test_run` y `collection_run`. Ver «Guías en varios idiomas
+(#96)» en [Astral_Tests.md](Astral_Tests.md#guías-en-varios-idiomas-96).
+
 Detalle completo: [Astral_Tests.md](Astral_Tests.md). Proyecto de ejemplo:
 `tools/devlab/.astral`.
 

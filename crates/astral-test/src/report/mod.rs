@@ -135,9 +135,9 @@ pub(crate) mod testkit {
         let bad_step = StepBrief { step: 1, name: "Sign in".into(), status: StepStatus::Failed, duration_ms: 900, error: Some("URL contains \"/account\" & <more>".into()) };
         vec![
             Event::RunStart(start),
-            Event::TestStart(TestStart { test_id: "home".into(), name: "Home".into(), file: "/p/devlab/.astral/tests/home.astral.js".into(), ticket: None, index: 1, total: 3, viewport: None }),
-            Event::StepStart(StepStart { test_id: "home".into(), step: 1, name: "Open the home page".into(), viewport: None }),
-            Event::StepEnd(StepEnd { test_id: "home".into(), step: 1, name: "Open the home page".into(), status: StepStatus::Passed, duration_ms: 120, error: None, viewport: None }),
+            Event::TestStart(TestStart { test_id: "home".into(), name: "Home".into(), file: "/p/devlab/.astral/tests/home.astral.js".into(), ticket: None, index: 1, total: 3, viewport: None, lang: None }),
+            Event::StepStart(StepStart { test_id: "home".into(), step: 1, name: "Open the home page".into(), viewport: None, lang: None }),
+            Event::StepEnd(StepEnd { test_id: "home".into(), step: 1, name: "Open the home page".into(), status: StepStatus::Passed, duration_ms: 120, error: None, viewport: None, lang: None }),
             Event::TestEnd(TestEnd {
                 test_id: "home".into(),
                 name: "Home".into(),
@@ -152,8 +152,9 @@ pub(crate) mod testkit {
                 warnings: vec![],
                 viewport: None,
                 layout: vec![],
+                lang: None,
             }),
-            Event::TestStart(TestStart { test_id: "login".into(), name: "Login".into(), file: "/p/devlab/.astral/tests/login.astral.js".into(), ticket: Some("Perseusoft/astral#31".into()), index: 2, total: 3, viewport: None }),
+            Event::TestStart(TestStart { test_id: "login".into(), name: "Login".into(), file: "/p/devlab/.astral/tests/login.astral.js".into(), ticket: Some("Perseusoft/astral#31".into()), index: 2, total: 3, viewport: None, lang: None }),
             Event::TestEnd(TestEnd {
                 test_id: "login".into(),
                 name: "Login".into(),
@@ -186,6 +187,7 @@ pub(crate) mod testkit {
                 warnings: vec![],
                 viewport: None,
                 layout: vec![],
+                lang: None,
             }),
             Event::TestEnd(TestEnd {
                 test_id: "prod-only".into(),
@@ -201,6 +203,7 @@ pub(crate) mod testkit {
                 warnings: vec![],
                 viewport: None,
                 layout: vec![],
+                lang: None,
             }),
             Event::RunEnd(RunEnd {
                 status: RunStatus::Failed,
@@ -260,6 +263,7 @@ pub(crate) mod testkit {
                 warnings: vec![],
                 viewport: Some(v),
                 layout: vec![layout],
+                lang: None,
             }
         };
         let fail = Failure {
@@ -285,11 +289,11 @@ pub(crate) mod testkit {
         lite.warnings.push("layout not checked at tablet: the engine does not lay out pages".into());
         vec![
             start,
-            Event::TestStart(TestStart { test_id: "home".into(), name: "Home".into(), file: "/p/devlab/.astral/tests/home.astral.js".into(), ticket: None, index: 1, total: 3, viewport: Some(vp("mobile", false)) }),
+            Event::TestStart(TestStart { test_id: "home".into(), name: "Home".into(), file: "/p/devlab/.astral/tests/home.astral.js".into(), ticket: None, index: 1, total: 3, viewport: Some(vp("mobile", false)), lang: None }),
             Event::TestEnd(end(TestStatus::Failed, vp("mobile", true), failed, Some(fail))),
-            Event::TestStart(TestStart { test_id: "home".into(), name: "Home".into(), file: "/p/devlab/.astral/tests/home.astral.js".into(), ticket: None, index: 2, total: 3, viewport: Some(vp("desktop", false)) }),
+            Event::TestStart(TestStart { test_id: "home".into(), name: "Home".into(), file: "/p/devlab/.astral/tests/home.astral.js".into(), ticket: None, index: 2, total: 3, viewport: Some(vp("desktop", false)), lang: None }),
             Event::TestEnd(end(TestStatus::Passed, vp("desktop", true), passed, None)),
-            Event::TestStart(TestStart { test_id: "home".into(), name: "Home".into(), file: "/p/devlab/.astral/tests/home.astral.js".into(), ticket: None, index: 3, total: 3, viewport: Some(vp("tablet", false)) }),
+            Event::TestStart(TestStart { test_id: "home".into(), name: "Home".into(), file: "/p/devlab/.astral/tests/home.astral.js".into(), ticket: None, index: 3, total: 3, viewport: Some(vp("tablet", false)), lang: None }),
             Event::TestEnd(lite),
             Event::RunEnd(RunEnd { status: RunStatus::Failed, exit_code: 1, totals: Totals { tests: 3, passed: 2, failed: 1, skipped: 0, errors: 0 }, duration_ms: 2000, out: None, junit: None, error: None }),
         ]

@@ -346,7 +346,7 @@ pub struct Summary {
 
 /// Guide mode (`astral.test(..., {guide: {lang, title, intro}})`): the run
 /// also writes `guide.md` and `guide.html` next to its report.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GuideInfo {
     /// File names inside the run folder.
@@ -358,6 +358,53 @@ pub struct GuideInfo {
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub intro: Option<String>,
+    /// The guide's translation of each step title, keyed by the step name as
+    /// written in the script (from the test's `<id>.guide.json`); empty for a
+    /// guide with no sidecar.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub step_titles: std::collections::BTreeMap<String, String>,
+    /// The video and subtitles written next to the guide, when the run asked
+    /// for a language (`--lang` / `lang`) and recorded a video.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media: Option<GuideMedia>,
+    /// Reading-time pacing of the guide video and its subtitles (from the
+    /// sidecar's `pace`); `None`: [`Pace::default`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pace: Option<Pace>,
+}
+
+/// How long the guide video holds each captioned action's frame so that its
+/// subtitle can be read: `min_ms + per_char_ms × characters`, capped at
+/// `max_ms`. The run itself is never slowed down.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Pace {
+    pub min_ms: u64,
+    pub per_char_ms: u64,
+    pub max_ms: u64,
+}
+
+impl Default for Pace {
+    fn default() -> Self {
+        Self { min_ms: 1200, per_char_ms: 55, max_ms: 8000 }
+    }
+}
+
+/// The video and subtitle files of a guide run, file names inside the run
+/// folder.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GuideMedia {
+    /// `guide.mp4`, when `ffmpeg` was available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video: Option<String>,
+    /// `subtitles.vtt`.
+    pub vtt: String,
+    /// `subtitles.srt`.
+    pub srt: String,
+    /// What could not be done (no `ffmpeg`, an encoder failure).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -435,6 +482,16 @@ pub struct Report {
     /// evidence is never compared across repositories (`tasks.rs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_root_id: Option<String>,
+    /// Things about the run as a whole that a reader should know: the engine
+    /// could not apply the guide's locale, no `ffmpeg` for the guide video.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
+    /// A masked value (a password, a code) was typed during the run, in a step
+    /// or outside one. A guide video shows the forms with what was typed, so an
+    /// export that leaves out the pictures of such steps leaves the video out
+    /// too when this is set.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub secret_typed: bool,
 }
 
 impl Report {
@@ -471,6 +528,8 @@ impl Report {
             guide: None,
             git: None,
             project_root_id: None,
+            notes: Vec::new(),
+            secret_typed: false,
         }
     }
 
@@ -785,10 +844,11 @@ fn scrub_value(v: &mut Value, secrets: &[String]) {
 /// was typed must be masked.
 #[must_use]
 pub fn names_a_secret(s: &str) -> bool {
+    // Words of every guide language: a field may be named in the page's language.
+    const WORDS: &[&str] = &["pass", "contraseñ", "clave", "secret", "token", "pin", "otp", "cvv", "cvc", "card number", "tarjeta", "código de verificación", "one-time", "hasł", "haslo", "kod", "jednorazow", "numer karty", "sekret"];
     let l = s.to_lowercase();
-    ["pass", "contraseñ", "clave", "secret", "token", "pin", "otp", "cvv", "cvc", "card number", "tarjeta", "código de verificación", "one-time"]
-        .iter()
-        .any(|k| l.contains(k))
+    WORDS.iter().any(|k| l.contains(k))
+        || crate::guide::Lang::ALL.iter().flat_map(|g| g.strings().password_words).any(|k| l.contains(k))
 }
 
 // ── Names and folders ────────────────────────────────────────────────────────

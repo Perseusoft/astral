@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use astral_mcp::guide::Lang;
 use astral_mcp::headless::{HeadlessRequest, HeadlessRunner, Stage};
 use astral_mcp::layout::Viewport;
 use astral_mcp::savedexec::TestProgress;
@@ -39,6 +40,7 @@ struct Tracker {
     test: String,
     /// The viewport of the run (one test × viewport cell at a time).
     viewport: Option<String>,
+    lang: Option<String>,
     started: HashMap<usize, (String, Instant)>,
     ended: HashSet<usize>,
     secrets: Vec<String>,
@@ -65,7 +67,7 @@ fn on_progress(tracker: &Mutex<Tracker>, emitter: &Emitter, p: &TestProgress) {
         match p.status {
             "running" if p.action.is_none() && !t.started.contains_key(&p.step_index) => {
                 t.started.insert(p.step_index, (p.step_name.clone(), Instant::now()));
-                Some(Event::StepStart(StepStart { test_id: p.test_id.clone(), step: p.step_index, name: p.step_name.clone(), viewport: t.viewport.clone() }))
+                Some(Event::StepStart(StepStart { test_id: p.test_id.clone(), step: p.step_index, name: p.step_name.clone(), viewport: t.viewport.clone(), lang: t.lang.clone() }))
             }
             "passed" | "failed" if !t.ended.contains(&p.step_index) => {
                 t.ended.insert(p.step_index);
@@ -78,6 +80,7 @@ fn on_progress(tracker: &Mutex<Tracker>, emitter: &Emitter, p: &TestProgress) {
                     duration_ms,
                     error: p.error.as_deref().map(|e| failure::scrub(e, &t.secrets)),
                     viewport: t.viewport.clone(),
+                    lang: t.lang.clone(),
                 }))
             }
             _ => None,
@@ -161,6 +164,39 @@ async fn termination() -> bool {
     }
 }
 
+/// With several languages every run goes to `<out>/<lang>/<id>`: a test whose
+/// id is a language code would share a folder name with a language folder.
+fn check_lang_folders(selected: &[Selected<'_>], languages: usize) -> Result<(), Fatal> {
+    if languages < 2 {
+        return Ok(());
+    }
+    match selected.iter().find(|s| Lang::ALL.iter().any(|l| l.code() == s.entry.id())) {
+        Some(s) => Err(Fatal::usage(format!("the test id {:?} is also a language folder: with several --lang languages the artifacts go to <out>/<lang>/<id>, so rename the test or run it with one language", s.entry.id()))),
+        None => Ok(()),
+    }
+}
+
+/// Every language's texts of every selected guide test, before any browser:
+/// all the problems at once (exit 2).
+fn check_guide_texts(selected: &[Selected<'_>], langs: &[Option<Lang>]) -> Result<(), Fatal> {
+    let langs: Vec<Lang> = langs.iter().flatten().copied().collect();
+    if langs.is_empty() {
+        return Ok(());
+    }
+    let mut problems = Vec::new();
+    for s in selected.iter().filter(|s| s.skip.is_none()) {
+        let t = &s.entry.test;
+        if let Err(e) = astral_mcp::guide_i18n::load(&t.path, &t.source, &langs) {
+            problems.extend(e);
+        }
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(Fatal::usage(format!("the guide texts are not ready for --lang {}; nothing was run:\n  {}", langs.iter().map(|l| l.code()).collect::<Vec<_>>().join(","), problems.join("\n  "))).with_hint("write <test-id>.guide.json next to each guide test with a text per language (docs/Astral_Tests.md)"))
+    }
+}
+
 #[allow(clippy::too_many_lines)] // one sequence: preflight, engine, tests, artifacts
 async fn run_inner(args: &RunArgs, emitter: &Arc<Emitter>, out: &Path, t0: Instant, env: discover::Env<'_>) -> Result<Exit, Fatal> {
     args.validate()?;
@@ -168,6 +204,15 @@ async fn run_inner(args: &RunArgs, emitter: &Arc<Emitter>, out: &Path, t0: Insta
     let proj = project::load(&root)?;
     let selected = proj.select(&args.tests, args.collection.as_deref(), args.env.as_deref())?;
     let cells = matrix(&proj, &selected, args.collection.as_deref())?;
+    // One run per test × viewport × language; no `--lang`: one run, as always.
+    let langs: Vec<Option<Lang>> = match args.languages()? {
+        l if l.is_empty() => vec![None],
+        l => l.into_iter().map(Some).collect(),
+    };
+    // Every language's texts are checked before a browser starts: all the
+    // problems at once, nothing falls back to another language.
+    check_guide_texts(&selected, &langs)?;
+    check_lang_folders(&selected, langs.len())?;
     let run_env = proj.check_env(args.env.as_deref())?;
     std::fs::create_dir_all(out).map_err(|e| Fatal::usage(format!("could not create --out {}: {e}", out.display())))?;
     let found = discover::find(env);
@@ -202,8 +247,11 @@ async fn run_inner(args: &RunArgs, emitter: &Arc<Emitter>, out: &Path, t0: Insta
     let mut exit = Exit::Pass;
     let mut stop_reason: Option<String> = None;
     let mut run_dirs: Vec<guides::RunDir> = Vec::new();
-    let total = cells.len();
-    for (i, cell) in cells.iter().enumerate() {
+    let total = cells.len() * langs.len();
+    let multi = langs.len() > 1;
+    let runs: Vec<(&Cell<'_>, Option<Lang>)> = cells.iter().flat_map(|c| langs.iter().map(move |l| (c, *l))).collect();
+    for (i, (cell, lang)) in runs.iter().enumerate() {
+        let (cell, lang) = (*cell, *lang);
         let sel = cell.sel;
         let t = sel.entry;
         if stop_reason.is_none() && interrupted.load(Ordering::SeqCst) {
@@ -218,10 +266,12 @@ async fn run_inner(args: &RunArgs, emitter: &Arc<Emitter>, out: &Path, t0: Insta
             index: i + 1,
             total,
             viewport: vp_ref.clone(),
+            lang: lang.map(|l| l.code().to_owned()),
         };
         if let Some(r) = &stop_reason {
             emitter.emit(&Event::TestStart(start));
-            let end = skipped(t, r.clone(), vp_ref);
+            let mut end = skipped(t, r.clone(), vp_ref);
+            end.lang = lang.map(|l| l.code().to_owned());
             totals.add(end.status);
             emitter.emit(&Event::TestEnd(end));
             continue;
@@ -230,6 +280,7 @@ async fn run_inner(args: &RunArgs, emitter: &Arc<Emitter>, out: &Path, t0: Insta
             // Protected env, test not readOnly: the app's refusal as the reason.
             emitter.emit(&Event::TestStart(start));
             let mut end = skipped(t, why.clone(), vp_ref);
+            end.lang = lang.map(|l| l.code().to_owned());
             if sel.explicit {
                 // Asked for by name: refusing it is a usage error, not a quiet skip.
                 end.status = TestStatus::Error;
@@ -242,10 +293,10 @@ async fn run_inner(args: &RunArgs, emitter: &Arc<Emitter>, out: &Path, t0: Insta
             continue;
         }
         emitter.emit(&Event::TestStart(start));
-        let end = run_one(args, &proj, t, sel.env.clone(), cell, &eng, &host, &runner, &tracker, emitter, out).await;
+        let end = run_one(args, &proj, t, sel.env.clone(), cell, lang.map(|l| (l, multi)), &eng, &host, &runner, &tracker, emitter, out).await;
         let status = end.status;
         let kind = end.failure.as_ref().map(|f| f.kind);
-        run_dirs.extend(end.report_dir.as_deref().map(|d| guides::RunDir { test_id: t.id().to_owned(), viewport: cell.viewport.as_ref().map(|v| v.name.clone()), dir: PathBuf::from(d) }));
+        run_dirs.extend(end.report_dir.as_deref().map(|d| guides::RunDir { test_id: t.id().to_owned(), viewport: cell.viewport.as_ref().map(|v| v.name.clone()), lang: lang.map(|l| l.code().to_owned()), dir: PathBuf::from(d) }));
         totals.add(status);
         emitter.emit(&Event::TestEnd(end));
         match (status, kind) {
@@ -269,26 +320,33 @@ async fn run_inner(args: &RunArgs, emitter: &Arc<Emitter>, out: &Path, t0: Insta
     if error.is_some() {
         exit = exit.worst(Exit::Usage);
     }
-    if let Some(opts) = guides::Options::from_args(args, absolute) {
-        let (dirs, mut notes) = guides::first_viewport(run_dirs);
-        match guides::export(&dirs, &opts) {
-            Ok(o) => {
-                notes.extend(o.notes);
-                for n in &notes {
-                    eprintln!("astral-test: guide export: {n}");
+    if let Some(base) = guides::Options::from_args(args, absolute) {
+        // One export per language, each into <dir>/<lang>/ when there are several.
+        for (lang, runs) in guides::by_language(run_dirs) {
+            let opts = match (&lang, multi) {
+                (Some(l), true) => base.in_lang_folder(l),
+                _ => base.clone(),
+            };
+            let (dirs, mut notes) = guides::first_viewport(runs);
+            match guides::export(&dirs, &opts) {
+                Ok(o) => {
+                    notes.extend(o.notes);
+                    for n in &notes {
+                        eprintln!("astral-test: guide export: {n}");
+                    }
+                    if let Some(e) = &o.exported {
+                        eprintln!("astral-test: guide export: {} page(s), {} attachment(s) in {}", e.pages.len(), e.attachments, opts.dir.display());
+                    }
+                    if let Some(d) = &o.document {
+                        eprintln!("astral-test: guide export: {} ({} guide(s), {} step(s), {} picture(s), {} KiB)", d.path.display(), d.pages, d.steps, d.images, d.bytes.div_ceil(1024));
+                    }
                 }
-                if let Some(e) = &o.exported {
-                    eprintln!("astral-test: guide export: {} page(s), {} attachment(s) in {}", e.pages.len(), e.attachments, opts.dir.display());
+                Err(e) => {
+                    eprintln!("astral-test: guide export to {} failed: {}", opts.dir.display(), e.message);
+                    let (err, code) = guides::run_error(error.take(), &e, &opts.dir);
+                    exit = exit.worst(code);
+                    error = Some(err);
                 }
-                if let Some(d) = &o.document {
-                    eprintln!("astral-test: guide export: {} ({} guide(s), {} step(s), {} picture(s), {} KiB)", d.path.display(), d.pages, d.steps, d.images, d.bytes.div_ceil(1024));
-                }
-            }
-            Err(e) => {
-                eprintln!("astral-test: guide export to {} failed: {}", opts.dir.display(), e.message);
-                let (err, code) = guides::run_error(error.take(), &e, &opts.dir);
-                exit = exit.worst(code);
-                error = Some(err);
             }
         }
     }
@@ -316,6 +374,7 @@ fn skipped(t: &TestEntry, reason: String, viewport: Option<ViewportRef>) -> Test
         warnings: vec![],
         viewport,
         layout: vec![],
+        lang: None,
     }
 }
 
@@ -381,9 +440,21 @@ async fn final_tree(host: &BrowserHost, tab: &str, secrets: &[String]) -> Option
 
 /// Move the run folder to `<out>/<testId>` (replacing an earlier run's
 /// folder there, never anything else).
-fn settle_dir(out: &Path, report_id: &str, test_id: &str) -> PathBuf {
+///
+/// With several languages the folder is `<out>/<lang>/<testId>`.
+fn settle_dir(out: &Path, report_id: &str, test_id: &str, lang_folder: Option<&str>) -> PathBuf {
     let from = out.join(report_id);
-    let to = out.join(test_id);
+    let base = match lang_folder {
+        Some(l) => {
+            let b = out.join(l);
+            if std::fs::create_dir_all(&b).is_err() {
+                return from;
+            }
+            b
+        }
+        None => out.to_path_buf(),
+    };
+    let to = base.join(test_id);
     if to.exists() {
         let ours = to.join("report.json").is_file();
         if !ours || std::fs::remove_dir_all(&to).is_err() {
@@ -398,12 +469,12 @@ fn settle_dir(out: &Path, report_id: &str, test_id: &str) -> PathBuf {
 }
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)] // one test, its context
-async fn run_one(args: &RunArgs, proj: &Project, t: &TestEntry, env: Option<String>, cell: &Cell<'_>, eng: &Engine, host: &Arc<BrowserHost>, runner: &HeadlessRunner<BrowserHost>, tracker: &Mutex<Tracker>, emitter: &Emitter, out: &Path) -> TestEnd {
+async fn run_one(args: &RunArgs, proj: &Project, t: &TestEntry, env: Option<String>, cell: &Cell<'_>, lang: Option<(Lang, bool)>, eng: &Engine, host: &Arc<BrowserHost>, runner: &HeadlessRunner<BrowserHost>, tracker: &Mutex<Tracker>, emitter: &Emitter, out: &Path) -> TestEnd {
     let t0 = Instant::now();
     let secrets = proj.known_secrets();
     {
         let mut tr = lock(tracker);
-        *tr = Tracker { test: t.id().to_owned(), viewport: cell.viewport.as_ref().map(|v| v.name.clone()), secrets: secrets.clone(), ..Tracker::default() };
+        *tr = Tracker { test: t.id().to_owned(), viewport: cell.viewport.as_ref().map(|v| v.name.clone()), lang: lang.map(|(l, _)| l.code().to_owned()), secrets: secrets.clone(), ..Tracker::default() };
     }
     let mut warnings = proj.credential_warnings(t);
     host.begin_test().await;
@@ -415,6 +486,7 @@ async fn run_one(args: &RunArgs, proj: &Project, t: &TestEntry, env: Option<Stri
         timeout: Duration::from_millis(args.timeout_ms),
         viewport: cell.viewport.clone(),
         layout_check: cell.layout_check,
+        lang: lang.map(|(l, _)| l),
     };
     let outcome = runner.run(&req).await;
     let report = outcome.report_id.as_deref().and_then(|id| testrun::read_report(out, id).ok());
@@ -442,6 +514,7 @@ async fn run_one(args: &RunArgs, proj: &Project, t: &TestEntry, env: Option<Stri
                         duration_ms: s.duration_ms,
                         error: s.error.clone(),
                         viewport: cell.viewport.as_ref().map(|v| v.name.clone()),
+                        lang: lang.map(|(l, _)| l.code().to_owned()),
                     })
                 })
                 .collect()
@@ -468,10 +541,21 @@ async fn run_one(args: &RunArgs, proj: &Project, t: &TestEntry, env: Option<Stri
         warnings,
         viewport: cell.viewport.as_ref().map(|v| ViewportRef { viewport: v.clone(), emulation: report.as_ref().and_then(|(r, _)| r.viewport.as_ref()).map(|r| r.emulation.clone()) }),
         layout: vec![],
+        lang: lang.map(|(l, _)| l.code().to_owned()),
     };
     // One folder per test × viewport: <out>/<testId>, or <out>/<testId>@<viewport>.
     let folder = cell.viewport.as_ref().map_or_else(|| t.id().to_owned(), |v| format!("{}@{}", t.id(), v.name));
-    let dir = outcome.report_id.as_deref().filter(|_| report.is_some()).map(|id| settle_dir(out, id, &folder));
+    let lang_folder = lang.filter(|(_, multi)| *multi).map(|(l, _)| l.code());
+    let dir = outcome.report_id.as_deref().filter(|_| report.is_some()).map(|id| settle_dir(out, id, &folder, lang_folder));
+    // What the run says about itself (the engine could not apply the locale, no
+    // ffmpeg for the guide video): a warning in the report and on the console.
+    if let Some((r, _)) = &report {
+        for n in &r.notes {
+            if !end.warnings.contains(n) {
+                end.warnings.push(n.clone());
+            }
+        }
+    }
     if let Some((r, _)) = &report {
         let base = dir.clone().unwrap_or_else(|| out.to_path_buf());
         end.layout = r
@@ -602,6 +686,62 @@ mod tests {
         assert_eq!(names(&matrix(&p, &all, None).unwrap()), ["a-home@mobile", "a-home@laptop", "a-home@tablet", "b-plain@-+layout"], "no viewports: one run as before");
         let col = p.select(&[], Some("rwd"), None).unwrap();
         assert_eq!(names(&matrix(&p, &col, Some("rwd")).unwrap()), ["a-home@mobile+layout", "a-home@desktop+layout", "b-plain@mobile+layout", "b-plain@desktop+layout"]);
+    }
+
+    #[test]
+    fn a_language_has_its_own_folder_only_when_there_are_several() {
+        let d = tempfile::tempdir().unwrap();
+        for (lang, name) in [(None, "flat"), (Some("pl"), "pl"), (Some("en"), "en")] {
+            let id = format!("20261104-153012-{name}");
+            std::fs::create_dir_all(d.path().join(&id)).unwrap();
+            std::fs::write(d.path().join(&id).join("report.json"), "{}").unwrap();
+            let got = settle_dir(d.path(), &id, "signin", lang);
+            let want = match lang {
+                Some(l) => d.path().join(l).join("signin"),
+                None => d.path().join("signin"),
+            };
+            assert_eq!(got, want);
+            assert!(got.join("report.json").is_file() && !d.path().join(&id).exists());
+        }
+        // A second run of the same test in the same language replaces its own folder.
+        std::fs::create_dir_all(d.path().join("20261104-153013-again")).unwrap();
+        std::fs::write(d.path().join("20261104-153013-again/report.json"), "{\"n\":2}").unwrap();
+        let got = settle_dir(d.path(), "20261104-153013-again", "signin", Some("pl"));
+        assert_eq!(std::fs::read_to_string(got.join("report.json")).unwrap(), "{\"n\":2}");
+    }
+
+    #[test]
+    fn every_missing_guide_text_is_listed_before_a_browser_starts() {
+        let d = project();
+        let tests = d.path().join(".astral/tests");
+        let h = |id: &str| format!("/* astral-test {{\"version\":1,\"id\":\"{id}\",\"name\":\"{id}\",\"createdAt\":1}} */\nawait astral.test('x', async () => {{ await astral.step('Open', async () => {{}}); await astral.step('Pay', async () => {{}}); }}, {{guide: {{lang: 'en'}}}});\n");
+        std::fs::write(tests.join("a-home.astral.js"), h("a-home")).unwrap();
+        std::fs::write(tests.join("b-plain.astral.js"), h("b-plain")).unwrap();
+        std::fs::write(tests.join("a-home.guide.json"), r#"{"version":1,"langs":["en","pl"],"title":{"en":"Home","pl":"Start"},"steps":{"Open":{"en":"Open","pl":"Otwórz"}}}"#).unwrap();
+        let p = project::load(d.path()).unwrap();
+        let sel = p.select(&[], None, None).unwrap();
+        let both = [Some(Lang::En), Some(Lang::Pl)];
+        let e = check_guide_texts(&sel, &both).unwrap_err();
+        assert_eq!(e.exit, Exit::Usage);
+        // a-home lacks "Pay" in both languages; b-plain has no sidecar at all.
+        for want in ["a-home.guide.json: en: steps[\"Pay\"].en has no text", "a-home.guide.json: pl: steps[\"Pay\"].pl has no text", "b-plain.guide.json not found"] {
+            assert!(e.message.contains(want), "{want} in {}", e.message);
+        }
+        assert!(check_guide_texts(&sel, &[None]).is_ok(), "no --lang: nothing to check");
+    }
+
+    #[test]
+    fn a_test_named_like_a_language_cannot_share_a_multi_language_layout() {
+        let d = project();
+        let t = d.path().join(".astral/tests");
+        std::fs::write(t.join("pl.astral.js"), "/* astral-test {\"version\":1,\"id\":\"pl\",\"name\":\"p\",\"createdAt\":1} */\nreturn 1;\n").unwrap();
+        let p = project::load(d.path()).unwrap();
+        let sel = p.select(&["pl".into()], None, None).unwrap();
+        let e = check_lang_folders(&sel, 2).unwrap_err();
+        assert_eq!(e.exit, Exit::Usage);
+        assert!(e.message.contains("\"pl\" is also a language folder"), "{}", e.message);
+        assert!(check_lang_folders(&sel, 1).is_ok(), "one language keeps the flat layout");
+        assert!(check_lang_folders(&p.select(&["b-plain".into()], None, None).unwrap(), 2).is_ok());
     }
 
     #[test]

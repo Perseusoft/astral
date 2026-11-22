@@ -336,7 +336,7 @@ pub async fn tests_run(
         .as_ref()
         .map(astral_mcp::server::McpServer::player)
         .ok_or("tests run through Developer mode: turn it on (with scripts and tests) in Settings → Developer")?;
-    let req = PlayRequest { id, project_root, env, record, slow_mo_ms, step_mode: step_mode.unwrap_or(false), tab_id, viewport: None, layout_check: None };
+    let req = PlayRequest { id, project_root, env, record, slow_mo_ms, step_mode: step_mode.unwrap_or(false), tab_id, viewport: None, layout_check: None, lang: None };
     let (run_id, tab_id) = player.play(req).await?;
     Ok(RunStarted { run_id, tab_id })
 }
@@ -713,6 +713,7 @@ pub async fn tests_collection_run(
         env: env.filter(|e| !e.is_empty()),
         record,
         slow_mo_ms: slow_mo_ms.unwrap_or(savedexec::UI_SLOW_MO_MS).min(savedexec::MAX_SLOW_MO_MS),
+        lang: None,
     };
     Ok(CollectionStarted { collection_run_id: player.play_collection(req).await? })
 }
