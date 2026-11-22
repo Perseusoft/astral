@@ -1,7 +1,7 @@
 {
   "derived": {
     "by": "client",
-    "engine": "prism/0.2.6",
+    "engine": "prism/0.2.7",
     "from": "http://info.cern.ch/hypertext/WWW/TheProject.html",
     "method": "declared",
     "signals": [
