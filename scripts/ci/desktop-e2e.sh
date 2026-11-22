@@ -68,6 +68,7 @@ EXAMPLE_BIN="$ROOT/target/debug/examples/${EXAMPLE}${EXT}"
 test -x "$BRIDGE"
 test -x "$EXAMPLE_BIN"
 
+CLEAN_DIRS=()
 # E2E_HOME is the path bash uses; HOME_NATIVE the one handed to the app.
 if [[ $OS == windows ]]; then
   E2E_HOME="${RUNNER_TEMP:-$TEMP}/astral-e2e-home"
@@ -84,12 +85,27 @@ else
   E2E_HOME="$(mktemp -d "${TMPDIR:-/tmp}/astral-e2e-home.XXXXXX")"
   HOME_NATIVE="$E2E_HOME"
   # Not $TMPDIR: on macOS that is already ~50 bytes deep.
-  DEV_DIR="$(mktemp -d /tmp/ae2e.XXXXXX)/dev"
+  DEV_PARENT="$(mktemp -d /tmp/ae2e.XXXXXX)"
+  DEV_DIR="$DEV_PARENT/dev"
+  CLEAN_DIRS=("$E2E_HOME" "$DEV_PARENT")
   mkdir -p "$E2E_HOME/Library/Application Support"
   if [[ $OS == linux ]]; then
     export XDG_DATA_HOME="$E2E_HOME/Library/Application Support"
   fi
 fi
+
+# On exit (after the reports are copied below): stop DevLab and the D-Bus
+# session, and remove the scratch HOME and dev dir this script created. Never
+# on Windows: there E2E_HOME holds a junction to the real %APPDATA%.
+e2e_cleanup() {
+  devlab_stop
+  if [[ -n "${DBUS_SESSION_BUS_PID:-}" && -n "${STARTED_DBUS:-}" ]]; then
+    kill "$DBUS_SESSION_BUS_PID" 2>/dev/null || true
+  fi
+  local d
+  for d in ${CLEAN_DIRS[@]+"${CLEAN_DIRS[@]}"}; do rm -rf "$d"; done
+}
+trap e2e_cleanup EXIT
 
 if [[ $OS == linux ]]; then
   if [[ -z "${DISPLAY:-}" ]]; then
@@ -100,8 +116,7 @@ if [[ $OS == linux ]]; then
   if [[ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]]; then
     eval "$(dbus-launch --sh-syntax)"
     export DBUS_SESSION_BUS_ADDRESS
-    # shellcheck disable=SC2154 # set by dbus-launch
-    trap 'kill "$DBUS_SESSION_BUS_PID" 2>/dev/null || true; devlab_stop' EXIT
+    STARTED_DBUS=1
   fi
   if command -v gnome-keyring-daemon >/dev/null; then
     # Started unlocked: it creates the default "login" keyring with this

@@ -141,6 +141,16 @@ export const CONTRACT = [
       "synthesis all go through it",
   },
   {
+    path: "/v1/reports",
+    method: "POST",
+    probe: REJECTS_EMPTY_BODY,
+    // `{}` is safe: the body schema (astral-report/1) requires `schema`, `kind`
+    // and more, so it is refused 400 before anything is stored.
+    breaks:
+      "error reports (#94): crashes, abnormal exits and MCP loops stay on the user's machine; " +
+      "the desktop keeps them pending and retries on the next launch, so nothing breaks for the user",
+  },
+  {
     path: "/v1/mark/resolve",
     method: "POST",
     probe: REJECTS_EMPTY_BODY,

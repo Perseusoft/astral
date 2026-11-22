@@ -203,6 +203,7 @@ describe("the open set is stated, not inferred", () => {
         "/v1/mark/resolve",
         "/v1/prism/refract",
         "/v1/quota",
+        "/v1/reports",
         "/v1/tts/voices",
         "/v1/web/search",
       ].sort()
@@ -221,6 +222,12 @@ describe("the open set is stated, not inferred", () => {
       expect(isMeteredRequest(request), `${path} must not spend a paid request`).toBe(false);
       expect(requiresInstallCredential(request), `${path} must require a credential`).toBe(true);
     }
+  });
+
+  it("/v1/reports needs an install credential and spends no paid request", () => {
+    const request = new Request("http://localhost/v1/reports", { method: "POST", body: "{}" });
+    expect(requiresInstallCredential(request)).toBe(true);
+    expect(isMeteredRequest(request)).toBe(false);
   });
 
   it("exempts only the install routes from the credential requirement", () => {

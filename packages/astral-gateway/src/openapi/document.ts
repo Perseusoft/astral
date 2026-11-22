@@ -60,6 +60,7 @@ export const TAG = {
   tts: "tts",
   quota: "quota",
   marks: "marks",
+  reports: "reports",
 } as const;
 
 const tags: OpenAPIV3.TagObject[] = [
@@ -114,6 +115,12 @@ const tags: OpenAPIV3.TagObject[] = [
   {
     name: TAG.marks,
     description: "Brand-mark proxy (§20.3): one route resolves a mark, one serves it.",
+  },
+  {
+    name: TAG.reports,
+    description:
+      "Error reports from installs (astral-report/1). Submitting is signed like " +
+      "`/v1/llm`; reading is operator-only behind `GATEWAY_REPORTS_ADMIN_TOKEN`.",
   },
 ];
 

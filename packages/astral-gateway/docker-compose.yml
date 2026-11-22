@@ -32,6 +32,12 @@ services:
       # nobody is locked out) and, more importantly, undoes every revocation.
       # Another reason the volume below is not optional.
       - GATEWAY_METERING_DB=/var/lib/astral-gateway/metering.sqlite
+      # Error reports from installs (#94): NDJSON per UTC day. A subdirectory of
+      # the SAME named volume, so it survives redeploys, is already chowned to
+      # the gateway user by the deploy workflow, and needs no second volume. The
+      # read routes stay disabled until GATEWAY_REPORTS_ADMIN_TOKEN is set in
+      # .env (32+ characters).
+      - GATEWAY_REPORTS_DIR=/var/lib/astral-gateway/reports
       # Identity on the paid paths. Left at `optional` deliberately: a valid
       # credential is honoured and metered to its install, an absent one still
       # falls back to the old device/IP keying, and a forged one is refused. Flip

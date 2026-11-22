@@ -97,7 +97,18 @@ jobs:
             docker run --rm --user 0 --entrypoint chown -v astral-gateway-metering:/v astral-gateway -R "${GATEWAY_UID}:${GATEWAY_UID}" /v
             docker compose -f packages/astral-gateway/docker-compose.yml up -d --remove-orphans
             # Health check from the VPS itself: the port is published on 127.0.0.1 only.
-            if ! curl -fsS --retry 12 --retry-delay 5 --retry-connrefused --max-time 10 http://127.0.0.1:47893/health >/dev/null; then
+            # A plain loop, not curl --retry: while the container boots, docker's
+            # port proxy accepts and then resets the connection (curl exit 56),
+            # which --retry-connrefused does not retry (the 14-11 deploy failed so).
+            healthy=0
+            for attempt in $(seq 1 24); do
+              if curl -fsS --max-time 5 http://127.0.0.1:47893/health >/dev/null 2>&1; then
+                healthy=1
+                break
+              fi
+              sleep 5
+            done
+            if [ "$healthy" != 1 ]; then
               echo "health check FAILED; last 50 log lines of astral-gateway:"
               docker logs --tail 50 astral-gateway 2>&1 || true
               exit 1

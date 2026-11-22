@@ -49,6 +49,7 @@ pub mod apng;
 pub mod approvals;
 pub mod audit;
 pub mod bridge;
+pub mod bridge_log;
 pub mod capture;
 pub mod cdp;
 pub mod collections;

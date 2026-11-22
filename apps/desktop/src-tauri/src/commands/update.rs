@@ -315,7 +315,15 @@ pub async fn update_install(app: AppHandle, expected_version: String) -> Result<
     let _ = app.emit(INSTALLING_EVENT, ());
     tracing::info!(version = %update.version, bytes = bytes.len(), "installing update");
 
-    update.install(bytes).map_err(|err| err.to_string())?;
+    // Installing replaces or restarts the process without a clean `Exit` event
+    // (Windows: the installer; elsewhere: `restart`), which would leave the
+    // running marker behind and read as a crash next launch (#94). If the
+    // install fails the app keeps running, so the marker goes back.
+    crate::reports::on_exit();
+    if let Err(err) = update.install(bytes) {
+        crate::reports::resume_running();
+        return Err(err.to_string());
+    }
 
     // Windows never reaches this line: `install` replaces the process. macOS and
     // Linux have the new bundle on disk but are still running the old code.

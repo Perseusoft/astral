@@ -91,6 +91,15 @@ fn main() {
                 "whats_new_dismiss",
                 "whats_new_get_enabled",
                 "whats_new_set_enabled",
+                // Error reports (#94): `commands/reports.rs`, main window only.
+                "error_reports_list",
+                "error_reports_view",
+                "error_reports_send",
+                "error_reports_dismiss",
+                "error_reports_get_consent",
+                "error_reports_set_consent",
+                "error_reports_share_logs",
+                "error_reports_prepare_manual",
                 "video_embed_base",
                 // Measured missing on 2026-10-13. Registered in `main.rs`
                 // and read by the frontend

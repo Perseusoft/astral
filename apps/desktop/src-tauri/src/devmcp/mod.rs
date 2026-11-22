@@ -980,12 +980,23 @@ impl Host for DevMcp {
             }
         }
         tracing::info!(session = event.session_id, state = event.state, client = ?event.client_name, "devmcp: MCP client");
+        if event.state == "connected" {
+            crate::reports::mcp_client_connected(event.session_id, event.client_name.clone());
+        }
         self.emit(EVENT_CLIENT, event);
         self.emit_status();
     }
 
     fn on_activity(&self, event: Activity) {
         self.emit(EVENT_ACTIVITY, event);
+    }
+
+    fn on_tool_call(&self, call: astral_mcp::server::ToolCall) {
+        crate::reports::mcp_tool_call(&call);
+    }
+
+    fn on_session_end(&self, end: astral_mcp::server::SessionEnd) {
+        crate::reports::mcp_session_end(&end);
     }
 
     /// The agent's log is kept only for tabs an agent can reach — not for a

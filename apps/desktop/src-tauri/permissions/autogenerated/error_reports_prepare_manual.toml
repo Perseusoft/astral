@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-error-reports-prepare-manual"
+description = "Enables the error_reports_prepare_manual command without any pre-configured scope."
+commands.allow = ["error_reports_prepare_manual"]
+
+[[permission]]
+identifier = "deny-error-reports-prepare-manual"
+description = "Denies the error_reports_prepare_manual command without any pre-configured scope."
+commands.deny = ["error_reports_prepare_manual"]
