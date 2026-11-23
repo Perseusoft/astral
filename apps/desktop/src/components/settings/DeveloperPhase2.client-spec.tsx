@@ -117,7 +117,7 @@ beforeEach(() => {
       }
       case 'devmcp_client_install_skills':
         targets = targets.map((t) => (t.id === args!.target ? { ...t, skills: 'installed', skillsPath: '/Users/me/.claude' } : t));
-        return Promise.resolve({ target: args!.target, action: 'installed', method: 'file' });
+        return Promise.resolve({ target: args!.target, action: 'added', method: 'file' });
       case 'devmcp_client_uninstall':
         return Promise.resolve({ target: args!.target, action: 'removed', method: 'cli', cliCommand: ['claude', 'mcp', 'remove', '--scope', 'user', 'astral'] });
       case 'browser_profiles_list':
@@ -221,7 +221,7 @@ describe('Astral skill and subagent for Claude Code', () => {
     expect(calls('devmcp_client_install_skills')).toEqual([['devmcp_client_install_skills', { target: 'claudeCode' }]]);
     expect(q('[data-devmcp-skills-action="claudeCode"]')).toBeNull();
     expect(q('[data-devmcp-skills-installed]')!.textContent).toContain('/Users/me/.claude');
-    expect(q('[data-devmcp-skills-result="installed"]')).not.toBeNull();
+    expect(q('[data-devmcp-skills-result="added"]')).not.toBeNull();
   });
 
   it('outdated: the button says Update', async () => {

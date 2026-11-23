@@ -662,7 +662,7 @@ export interface McpClientTarget {
 /** `clients.rs` `ClientChange`. */
 export interface McpClientChange {
   target: McpClientId;
-  action: 'added' | 'updated' | 'removed' | 'unchanged' | 'absent' | 'installed';
+  action: 'added' | 'updated' | 'removed' | 'unchanged' | 'absent';
   method: 'cli' | 'file';
   configPath?: string;
   backupPath?: string;
