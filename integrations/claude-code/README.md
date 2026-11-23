@@ -35,4 +35,7 @@ astral-mcp setup --client claude-code --project .     # this repo (.mcp.json)
 astral-mcp setup --client claude-code                 # prints the user-scope command
 ```
 
+Use either this plugin or `astral-mcp setup --client claude-code --skills`, not
+both: each installs its own copy of the skill and the subagent.
+
 See `docs/Astral_Integrations.md` for every supported client.
