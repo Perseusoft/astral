@@ -543,6 +543,7 @@ export default {
   'welcome.try.3': 'Busca auriculares por menos de 50 $ en Amazon',
   'welcome.try.4': 'Enséñame las noticias principales de hoy',
 
+  'welcome.hide_at_startup': 'No mostrar al iniciar',
   'welcome.skip': 'Saltar',
   'welcome.back': 'Atrás',
   'welcome.next': 'Siguiente',

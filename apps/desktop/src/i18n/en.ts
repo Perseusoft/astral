@@ -566,6 +566,7 @@ export default {
   'welcome.try.3': 'Find headphones under $50 on Amazon',
   'welcome.try.4': 'Show me today\'s top news',
 
+  'welcome.hide_at_startup': 'Don\'t show this at startup',
   'welcome.skip': 'Skip',
   'welcome.back': 'Back',
   'welcome.next': 'Next',

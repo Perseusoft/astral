@@ -418,6 +418,18 @@ const WelcomeDialog: Component = () => {
             </Button>
           </div>
 
+          <label style={{
+            display: 'flex', "align-items": 'center', gap: '6px', cursor: 'pointer',
+            "font-size": 'var(--font-caption)', color: 'var(--text-muted)',
+          }}>
+            <input
+              type="checkbox"
+              checked={welcomeStore.hideAtStartup}
+              onChange={(e) => welcomeStore.setHideAtStartup(e.currentTarget.checked)}
+            />
+            {t('welcome.hide_at_startup')}
+          </label>
+
           <div style={{ display: 'flex', gap: '8px' }}>
             <Show when={step() > 0}>
               <Button
