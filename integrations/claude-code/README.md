@@ -1,9 +1,18 @@
 # Astral plugin for Claude Code
 
-A Claude Code plugin with one skill, `astral-testing` (`/astral:astral-testing`):
-when to use Astral, how to write, save and run reproducible browser tests over
-Astral's MCP server, how to read their reports and evidence, and the credential
-rules (never ask for or print secrets).
+A Claude Code plugin with:
+
+- the skill `astral-testing` (`/astral:astral-testing`): when to use Astral,
+  the Developer settings each tool needs, how to write, save and run
+  reproducible browser tests over Astral's MCP server, how to read their
+  reports and evidence, page performance checks, and the credential rules
+  (never ask for or print secrets);
+- the subagent `astral-tester` (`agents/astral-tester.md`): Claude delegates
+  browser verification to it (check a change, reproduce a bug as a saved
+  test, run tests or collections and explain failures, compare page
+  performance). It loads the skill, inherits every tool including the
+  `mcp__astral__*` ones, and returns pass or fail, the report path, the failed
+  steps and the evidence.
 
 ## Install
 
