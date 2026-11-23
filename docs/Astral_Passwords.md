@@ -90,6 +90,7 @@ El modelo está listo: ids estables, `updatedAt` en cada cambio y *tombstones*. 
 - **Envío sin gesto del usuario.** `form.requestSubmit()` desde un script de la página dispara un `submit` con `isTrusted` verdadero, así que una página puede provocar una oferta de "¿Guardar contraseña?" sin que el usuario pulse nada. Solo puede ofrecer lo que ella misma ya tiene en sus campos, la oferta es siempre una pregunta y lleva `offerId` de un solo uso.
 - **`http` en localhost.** Se acepta porque ahí se desarrolla; pero el origen es esquema + host + puerto, así que otro servicio local que escuche en el mismo puerto (otra app en `localhost:3000`) comparte origen y puede recibir un relleno. No se distingue.
 - Lo que el relleno deja en el DOM lo puede leer la página, como con cualquier gestor.
+- **La elegibilidad se comprueba al rellenar, no después.** Una pestaña elegible se rellena y, más tarde, el usuario puede compartirla con un agente, vincularla a un chat en modo Browse o activar Developer mode con alcance de navegador. Lo rellenado sigue en el DOM: el usuario siempre, y la contraseña también en un sitio con botón de "mostrar contraseña" (el campo pasa a `type=text`, que la instantánea no trata como sensible, ver abajo). En cuanto el agente puede llegar a la pestaña, puede leerlo. El gestor no lo evita: no vuelve a vaciar los campos ni cierra la pestaña al cambiar su elegibilidad. Para trabajar con un agente en una pestaña ya rellenada, recarga la página antes de compartirla.
 
 ### Developer mode y valores de contraseña
 
