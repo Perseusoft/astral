@@ -506,6 +506,14 @@ impl<H: InProcessHost> InProcess<H> {
         }
     }
 
+    /// Does any caller's grant hold this tab right now (the chat's Browse mode
+    /// bound it)? Such a tab is reachable by an agent even when Developer mode
+    /// is off, so the password manager must treat it as shared.
+    #[must_use]
+    pub fn holds_tab(&self, tab_id: &str) -> bool {
+        self.chats().values().any(|e| e.grant().tabs.contains(tab_id))
+    }
+
     /// A tab closed: no grant holds it any more (its sites stay granted).
     pub fn tab_closed(&self, tab_id: &str) {
         for e in self.chats().values() {
@@ -1362,6 +1370,21 @@ mod tests {
         // A closed tab leaves the grant.
         ip.tab_closed("panel-chat-1");
         assert!(ip.grant(&c).tabs.is_empty());
+    }
+
+    #[tokio::test]
+    async fn holds_tab_follows_the_grant_bind_and_close() {
+        let (_host, ip, _d) = setup();
+        let c = Caller::chat("c1");
+        assert!(!ip.holds_tab("panel-a"));
+        ip.bind_tab(&c, "panel-a").await.unwrap();
+        assert!(ip.holds_tab("panel-a"));
+        assert!(!ip.holds_tab("panel-b"));
+        ip.tab_closed("panel-a");
+        assert!(!ip.holds_tab("panel-a"));
+        ip.bind_tab(&c, "panel-a").await.unwrap();
+        ip.forget(&c);
+        assert!(!ip.holds_tab("panel-a"));
     }
 
     #[tokio::test]

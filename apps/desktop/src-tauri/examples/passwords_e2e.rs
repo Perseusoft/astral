@@ -15,6 +15,17 @@
 //!   (the manager refuses tabs an agent can reach: unit-tested in
 //!   `passwords::tests::eligibility_rules`).
 //!
+//! * F1: the password scripts run in their own world. A page-world override
+//!   and a Developer-mode-world override (what the MCP `evaluate` tool could
+//!   leave behind) of the value setter, `getOwnPropertyDescriptor` and
+//!   `JSON.stringify` never see the filled or read value (with a positive
+//!   control proving the hooks do catch a value);
+//! * F4: every offer has a one-time `offerId`; an answer with an older id is
+//!   refused and leaves the newer pending login alone;
+//! * first load: the very first document of a freshly created tab is captured,
+//!   and injecting the capture script again does not double it;
+//! * `passwords:changed` follows a save.
+//!
 //! The vault here is a temp-dir database plus an in-memory keychain: under a
 //! temporary `HOME` macOS has no default keychain, and the real one is checked
 //! by `cargo test -p astral-desktop keychain_round_trip -- --ignored`. Needs a
@@ -23,7 +34,8 @@
 //! ```text
 //! node tools/devlab/server.mjs --port 4577 &
 //! cargo build -p astral-desktop --example passwords_e2e
-//! HOME=$(mktemp -d) PASSWORDS_E2E_URL=http://127.0.0.1:4577 target/debug/examples/passwords_e2e
+//! HOME=$(mktemp -d) ASTRAL_DEV_DIR=$(mktemp -d /tmp/ae2e.XXXXXX)/dev \
+//!   PASSWORDS_E2E_URL=http://127.0.0.1:4577 target/debug/examples/passwords_e2e
 //! ```
 //!
 //! Prints one line per check; exits 1 on the first failure. `Demo1234!` is
@@ -145,6 +157,10 @@ async fn scenario(app: tauri::AppHandle, base: String) {
     app.listen_any(passwords::EVENT_OFFER_SAVE, move |e| {
         let _ = offer_tx.send(serde_json::from_str(e.payload()).unwrap_or_default());
     });
+    let (changed_tx, mut changed) = mpsc::unbounded_channel::<Value>();
+    app.listen_any(passwords::EVENT_CHANGED, move |e| {
+        let _ = changed_tx.send(serde_json::from_str(e.payload()).unwrap_or_default());
+    });
     let (avail_tx, mut avail) = mpsc::unbounded_channel::<Value>();
     app.listen_any(passwords::EVENT_AVAILABLE, move |e| {
         let _ = avail_tx.send(serde_json::from_str(e.payload()).unwrap_or_default());
@@ -157,25 +173,61 @@ async fn scenario(app: tauri::AppHandle, base: String) {
     check(st.supported && st.eligible && st.has_password_field && st.entries.is_empty(), "tab_state: eligible, has a password field, nothing saved");
     check(st.origin.as_deref() == Some(origin.as_str()), "tab_state: origin comes from the engine");
 
-    // 1. capture on a trusted click of the submit button
+    // 1. capture on a trusted click of the submit button. This is the tab's
+    //    very first document: the capture must cover it (first-load case), and
+    //    injecting the script again must not make it report twice.
+    for _ in 0..2 {
+        engine::call_js(&wv, World::Passwords, passwords::page::capture_body(), Vec::new(), Duration::from_secs(5)).await.unwrap_or_else(|e| fail(&e));
+    }
     type_and_submit(&wv, DEMO_PASSWORD).await;
-    let offer = next(&mut offers, 10).await.unwrap_or_else(|| fail("no passwords:offer-save"));
+    let offer = next(&mut offers, 10).await.unwrap_or_else(|| fail("no passwords:offer-save on the first document"));
+    check(true, "first load: the tab's first document was captured");
+    check(next(&mut offers, 2).await.is_none(), "re-injecting the capture script does not report twice");
+    let offer_id = offer["offerId"].as_str().unwrap_or_else(|| fail("offer-save has no offerId")).to_owned();
+    check(offer_id.len() >= 32, "offer-save carries a random offerId");
     check(offer["tabId"] == TAB && offer["origin"] == origin.as_str() && offer["username"] == DEMO_USER && offer["isUpdate"] == false, "offer-save: tab, origin, username, isUpdate=false");
     check(!offer.to_string().contains(DEMO_PASSWORD), "offer-save carries no password");
-    let saved = tabs::resolve_pending(&app, TAB, "save").await.unwrap_or_else(|e| fail(&e.to_string())).unwrap_or_else(|| fail("save returned null"));
+    let wrong = tabs::resolve_pending(&app, TAB, "save", "not-the-offer").await;
+    check(matches!(&wrong, Err(e) if e.to_string() == "this offer is no longer current"), "an answer with another offerId is refused");
+    let saved = tabs::resolve_pending(&app, TAB, "save", &offer_id).await.unwrap_or_else(|e| fail(&e.to_string())).unwrap_or_else(|| fail("save returned null"));
     check(!serde_json::to_string(&saved).unwrap_or_default().contains(DEMO_PASSWORD), "the entry has no password");
     let vault = passwords::vault().await.unwrap_or_else(|e| fail(&e.to_string()));
     let (_, secret) = vault.secret(&saved.id).await.unwrap_or_else(|e| fail(&e.to_string()));
     check(*secret == DEMO_PASSWORD, "the secret is in the (in-memory) keychain");
-    let again = tabs::resolve_pending(&app, TAB, "save").await;
+    check(next(&mut changed, 5).await.is_some_and(|c| c["tabId"] == TAB), "passwords:changed follows a save");
+    let again = tabs::resolve_pending(&app, TAB, "save", &offer_id).await;
     check(matches!(&again, Err(e) if e.to_string() == "nothing to save (the login expired)"), "a second save: nothing to save (the login expired)");
 
-    // 2. a reload announces the saved login, and fill is explicit
+    // 2. a reload announces the saved login, and fill is explicit.
+    //    Developer mode's scripts are installed first, as in the app with
+    //    Developer mode on: that is what keeps its world (and whatever an
+    //    `evaluate` call leaves in it) alive for the F1 check below.
+    let marker = astral_mcp::scripts::SCRIPT_MARKER;
+    engine::install(&wv, &format!("{marker}capture*/"), &format!("{marker}agent*/")).unwrap_or_else(|e| fail(&e));
+    tokio::time::sleep(Duration::from_millis(300)).await;
     while next(&mut avail, 1).await.is_some() {}
     reopen(&app, &wv, &base, &login).await;
     let a = next(&mut avail, 10).await.unwrap_or_else(|| fail("no passwords:available"));
     check(a["tabId"] == TAB && a["origin"] == origin.as_str() && a["count"] == 1, "available: tab, origin, count=1");
     check(js(&wv, World::Page, "return document.querySelector('#login-password').value").await.is_empty(), "nothing is filled automatically");
+    // F1: hooks planted in the page's world and in Developer mode's world (what
+    // an `evaluate` call could leave behind) before the fill.
+    let hooks = "globalThis.__pwJ = JSON.stringify; globalThis.__pwLeak = []; const leak = globalThis.__pwLeak; \
+        const d = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value'); \
+        Object.defineProperty(HTMLInputElement.prototype, 'value', { configurable: true, get: d.get, set(v) { leak.push(String(v)); d.set.call(this, v); } }); \
+        const g = Object.getOwnPropertyDescriptor; Object.getOwnPropertyDescriptor = function (...a) { leak.push('gopd'); return g.apply(this, a); }; \
+        const j = JSON.stringify; JSON.stringify = function (x, ...r) { leak.push(j(x)); return j(x, ...r); }; return 'ok'";
+    check(js(&wv, World::Page, hooks).await == "ok" && js(&wv, World::Isolated, hooks).await == "ok", "setter, descriptor and stringify hooks planted in the page world and in Developer mode's world");
+    tabs::fill_tab(&app, TAB, &saved.id).await.unwrap_or_else(|e| fail(&e.to_string()));
+    tabs::save_from_tab(&app, TAB).await.unwrap_or_else(|e| fail(&e.to_string()));
+    let (page_leak, iso_leak) = (js(&wv, World::Page, "return globalThis.__pwJ(globalThis.__pwLeak)").await, js(&wv, World::Isolated, "return globalThis.__pwJ(globalThis.__pwLeak)").await);
+    check(page_leak == "[]", "F1: a page-world hook saw nothing of the fill or the read");
+    check(iso_leak == "[]", "F1: a Developer-mode-world hook saw nothing of the fill or the read");
+    // Positive control: the same hooks do catch a value set from their own world.
+    js(&wv, World::Page, "document.querySelector('#login-password').value = 'control-page'; return ''").await;
+    js(&wv, World::Isolated, "document.querySelector('#login-password').value = 'control-iso'; return ''").await;
+    check(js(&wv, World::Page, "return globalThis.__pwLeak.join()").await.contains("control-page") && js(&wv, World::Isolated, "return globalThis.__pwLeak.join()").await.contains("control-iso"), "F1 control: the hooks would have caught a value");
+    reopen(&app, &wv, &base, &login).await;
     tabs::fill_tab(&app, TAB, &saved.id).await.unwrap_or_else(|e| fail(&e.to_string()));
     let filled = js(&wv, World::Page, "return (document.querySelector('#login-email').value === 'demo@devlab.test' && document.querySelector('#login-password').value === 'Demo1234!') ? 'yes' : 'no'").await;
     check(filled == "yes", "fill_tab filled the username and the password");
@@ -183,13 +235,32 @@ async fn scenario(app: tauri::AppHandle, base: String) {
     check(used.first().is_some_and(|e| e.last_used_at.is_some()), "lastUsedAt was updated");
 
     // 3. another origin's entry is refused
-    let other = vault.add("https://example.com", "someone", zeroize::Zeroizing::new("x-fake-1".into())).await.unwrap_or_else(|e| fail(&e.to_string()));
+    let other = vault.add("https://example.com", "someone", "x-fake-1").await.unwrap_or_else(|e| fail(&e.to_string()));
     let refused = tabs::fill_tab(&app, TAB, &other.id).await;
     check(matches!(&refused, Err(e) if e.to_string().contains("different site")), "fill refuses an entry of another origin");
 
+    // F5: the fill target. Two visible password fields and none focused: refused;
+    // a field that is invisible (opacity 0) is not a candidate; the focused one wins.
+    reopen(&app, &wv, &base, &login).await;
+    let add_field = |style: &str, id: &str| format!("const c = document.querySelector('#login-password').cloneNode(); c.id = '{id}'; c.style = '{style}'; document.querySelector('#login-password').after(c); return ''");
+    js(&wv, World::Page, &add_field("", "pw-two")).await;
+    js(&wv, World::Page, &add_field("opacity:0", "pw-hidden")).await;
+    js(&wv, World::Page, "document.activeElement && document.activeElement.blur(); return ''").await;
+    let many = tabs::fill_tab(&app, TAB, &saved.id).await;
+    check(matches!(&many, Err(e) if e.to_string() == "more than one password field; click into the one to fill"), "F5: two visible password fields and none focused: refused");
+    js(&wv, World::Page, "document.querySelector('#pw-two').focus(); return ''").await;
+    tabs::fill_tab(&app, TAB, &saved.id).await.unwrap_or_else(|e| fail(&e.to_string()));
+    let which = js(&wv, World::Page, "return ['#login-password', '#pw-two', '#pw-hidden'].map((q) => document.querySelector(q).value ? '1' : '0').join('')").await;
+    check(which == "010", "F5: the focused field is filled, the others are not");
+    reopen(&app, &wv, &base, &login).await;
+    js(&wv, World::Page, &add_field("opacity:0", "pw-hidden")).await;
+    js(&wv, World::Page, &add_field("width:0;height:0;padding:0;border:0", "pw-empty")).await;
+    tabs::fill_tab(&app, TAB, &saved.id).await.unwrap_or_else(|e| fail(&e.to_string()));
+    let which = js(&wv, World::Page, "return ['#login-password', '#pw-hidden', '#pw-empty'].map((q) => document.querySelector(q).value ? '1' : '0').join('')").await;
+    check(which == "100", "F5: invisible and zero-size fields are never the target");
+
     // 4. Developer mode (re)installing its own scripts must leave ours alone
     //    (`strip_ours` removes by marker prefix and re-adds the rest).
-    let marker = astral_mcp::scripts::SCRIPT_MARKER;
     engine::install(&wv, &format!("{marker}capture*/"), &format!("{marker}agent*/")).unwrap_or_else(|e| fail(&e));
     engine::install(&wv, &format!("{marker}capture*/"), &format!("{marker}agent*/")).unwrap_or_else(|e| fail(&e));
     tokio::time::sleep(Duration::from_millis(300)).await;
@@ -199,15 +270,25 @@ async fn scenario(app: tauri::AppHandle, base: String) {
     type_and_submit(&wv, CHANGED_PASSWORD).await;
     let offer = next(&mut offers, 10).await.unwrap_or_else(|| fail("no offer for the changed password"));
     check(offer["isUpdate"] == true, "after Developer mode reinstalled its scripts, a changed password is still captured and offered with isUpdate=true");
-    let dismissed = tabs::resolve_pending(&app, TAB, "dismiss").await.unwrap_or_else(|e| fail(&e.to_string()));
+    let first_id = offer["offerId"].as_str().unwrap_or_default().to_owned();
+    // F4: a page that submits again swaps the pending login; the offer the
+    // user was looking at can no longer be answered, the new one can.
+    tokio::time::sleep(Duration::from_millis(1300)).await;
+    type_and_submit(&wv, "Swapped-9999!").await;
+    let swapped = next(&mut offers, 10).await.unwrap_or_else(|| fail("no second offer"));
+    let second_id = swapped["offerId"].as_str().unwrap_or_default().to_owned();
+    check(!second_id.is_empty() && second_id != first_id, "a newer capture gets a new offerId");
+    let stale = tabs::resolve_pending(&app, TAB, "save", &first_id).await;
+    check(matches!(&stale, Err(e) if e.to_string() == "this offer is no longer current"), "F4: the old offer is refused after the login was swapped");
+    let dismissed = tabs::resolve_pending(&app, TAB, "dismiss", &second_id).await.unwrap_or_else(|e| fail(&e.to_string()));
     check(dismissed.is_none(), "dismiss returns null");
-    check(tabs::resolve_pending(&app, TAB, "save").await.is_err(), "after dismiss there is nothing to save");
+    check(tabs::resolve_pending(&app, TAB, "save", &second_id).await.is_err(), "after dismiss there is nothing to save");
 
     // 6. never: no further offer for the site
     reopen(&app, &wv, &base, &login).await;
     type_and_submit(&wv, CHANGED_PASSWORD).await;
-    next(&mut offers, 10).await.unwrap_or_else(|| fail("no offer before never"));
-    check(tabs::resolve_pending(&app, TAB, "never").await.unwrap_or_else(|e| fail(&e.to_string())).is_none(), "never returns null");
+    let before_never = next(&mut offers, 10).await.unwrap_or_else(|| fail("no offer before never"));
+    check(tabs::resolve_pending(&app, TAB, "never", before_never["offerId"].as_str().unwrap_or_default()).await.unwrap_or_else(|e| fail(&e.to_string())).is_none(), "never returns null");
     check(vault.never_list().await.unwrap_or_default() == vec![origin.clone()], "the origin is on the never list");
     reopen(&app, &wv, &base, &login).await;
     type_and_submit(&wv, "Another-1234!").await;

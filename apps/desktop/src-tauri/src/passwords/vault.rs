@@ -141,25 +141,38 @@ impl Vault {
     }
 
     /// Save a login; if `(origin, username)` is already saved, replace its
-    /// password and keep its id.
+    /// password and keep its id. A concurrent save of the same pair (the unique
+    /// index refuses the second insert) is retried once as an update.
     ///
     /// # Errors
     ///
     /// Invalid input, the keychain, or storage.
-    pub async fn add(&self, origin: &str, username: &str, password: Zeroizing<String>) -> Result<PasswordEntry> {
+    pub async fn add(&self, origin: &str, username: &str, password: &str) -> Result<PasswordEntry> {
         let origin = normalize_origin(origin)?;
         let username = clean_username(username)?;
-        check_password(&password)?;
+        check_password(password)?;
+        match self.add_once(&origin, &username, password).await {
+            Err(PasswordsError::Conflict) => self.add_once(&origin, &username, password).await,
+            other => other,
+        }
+    }
+
+    async fn add_once(&self, origin: &str, username: &str, password: &str) -> Result<PasswordEntry> {
         let now = now_ms();
-        let existing = self.store.find(&origin, &username).await?;
+        let existing = self.store.find(origin, username).await?;
         let id = existing.as_ref().map_or_else(|| uuid::Uuid::new_v4().to_string(), |e| e.id.clone());
         let previous = if existing.is_some() { self.get_secret(&id).await? } else { None };
 
-        self.put_secret(&id, &password).await?;
+        // `SecretStore::set` writes the secret and then its index: a failure
+        // may have left either behind, so undo on any error.
+        if let Err(e) = self.put_secret(&id, password).await {
+            self.restore_secret(&id, previous).await;
+            return Err(e);
+        }
         let stored = match &existing {
             Some(e) => self.store.touch(&e.id, None, now).await,
             None => {
-                let e = PasswordEntry { id: id.clone(), origin, username, created_at: now, updated_at: now, last_used_at: None };
+                let e = PasswordEntry { id: id.clone(), origin: origin.to_owned(), username: username.to_owned(), created_at: now, updated_at: now, last_used_at: None };
                 self.store.insert(&e).await.map(|()| e)
             }
         };
@@ -181,10 +194,10 @@ impl Vault {
     ///
     /// [`PasswordsError::NotFound`], [`PasswordsError::Conflict`], invalid
     /// input, the keychain, or storage.
-    pub async fn update(&self, id: &str, username: Option<&str>, password: Option<Zeroizing<String>>) -> Result<PasswordEntry> {
+    pub async fn update(&self, id: &str, username: Option<&str>, password: Option<&str>) -> Result<PasswordEntry> {
         let current = self.store.get(id).await?.ok_or(PasswordsError::NotFound)?;
         let username = username.map(clean_username).transpose()?;
-        if let Some(p) = &password {
+        if let Some(p) = password {
             check_password(p)?;
         }
         if let Some(u) = username.as_deref() {
@@ -193,8 +206,11 @@ impl Vault {
             }
         }
         let previous = if password.is_some() { self.get_secret(id).await? } else { None };
-        if let Some(p) = &password {
-            self.put_secret(id, p).await?;
+        if let Some(p) = password {
+            if let Err(e) = self.put_secret(id, p).await {
+                self.restore_secret(id, previous).await;
+                return Err(e);
+            }
         }
         match self.store.touch(id, username.as_deref(), now_ms()).await {
             Ok(e) => Ok(e),
@@ -207,17 +223,27 @@ impl Vault {
         }
     }
 
-    /// Delete an entry: tombstone it, then remove its secret. Calling it again
-    /// for a tombstone retries the keychain removal.
+    /// Delete an entry: remove its secret **first**, then tombstone the row.
+    ///
+    /// The order matters for what a failure leaves: if the keychain removal
+    /// fails nothing changed (the entry is still there and the user can try
+    /// again); if the tombstone then fails the entry is still listed without a
+    /// secret, and a retry finishes it (the removal is idempotent). Deleting
+    /// an already deleted entry succeeds and re-runs the removal, so a stray
+    /// item left by an older version is swept the same way.
     ///
     /// # Errors
     ///
     /// [`PasswordsError::NotFound`] for an unknown id, the keychain, or storage.
     pub async fn delete(&self, id: &str) -> Result<()> {
-        if !self.store.tombstone(id, now_ms()).await? && !self.store.exists_any(id).await? {
+        let live = self.store.get(id).await?.is_some();
+        if !live && !self.store.exists_any(id).await? {
             return Err(PasswordsError::NotFound);
         }
         self.drop_secret(id).await?;
+        if live {
+            self.store.tombstone(id, now_ms()).await?;
+        }
         tracing::info!(id, "passwords: deleted");
         Ok(())
     }
@@ -299,27 +325,45 @@ impl Vault {
 pub(crate) mod testing {
     use super::*;
     use std::collections::HashMap;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Mutex;
+
+    type Hook = Box<dyn Fn() + Send + Sync>;
 
     /// An in-memory keychain that can be told to fail.
     #[derive(Default)]
     pub struct MemorySecrets {
         pub map: Mutex<HashMap<String, String>>,
-        pub fail_set: std::sync::atomic::AtomicBool,
+        pub fail_set: AtomicBool,
+        /// `set` stores the value and then reports an error, like
+        /// `SecretStore::set` failing on its index after the secret.
+        pub fail_set_after_write: AtomicBool,
+        pub fail_delete: AtomicBool,
+        /// Runs inside `set`, before it stores: a concurrent writer.
+        pub on_set: Mutex<Option<Hook>>,
     }
 
     impl SecretBackend for MemorySecrets {
         fn set(&self, id: &str, value: &str) -> std::result::Result<(), String> {
-            if self.fail_set.load(std::sync::atomic::Ordering::SeqCst) {
+            if self.fail_set.load(Ordering::SeqCst) {
                 return Err("keychain locked".into());
             }
+            if let Some(h) = self.on_set.lock().unwrap().as_ref() {
+                h();
+            }
             self.map.lock().unwrap().insert(id.to_owned(), value.to_owned());
+            if self.fail_set_after_write.load(Ordering::SeqCst) {
+                return Err("index write failed".into());
+            }
             Ok(())
         }
         fn get(&self, id: &str) -> std::result::Result<Option<Zeroizing<String>>, String> {
             Ok(self.map.lock().unwrap().get(id).cloned().map(Zeroizing::new))
         }
         fn delete(&self, id: &str) -> std::result::Result<(), String> {
+            if self.fail_delete.load(Ordering::SeqCst) {
+                return Err("keychain locked".into());
+            }
             self.map.lock().unwrap().remove(id);
             Ok(())
         }
@@ -340,8 +384,8 @@ mod tests {
     use super::*;
     use std::sync::atomic::Ordering;
 
-    fn pw(s: &str) -> Zeroizing<String> {
-        Zeroizing::new(s.to_owned())
+    fn pw(s: &str) -> &str {
+        s
     }
 
     #[tokio::test]
@@ -429,6 +473,73 @@ mod tests {
         assert!(matches!(v.add("https://example.com", "ana", pw("one")).await, Err(PasswordsError::Keychain(_))));
         assert!(v.list(None).await.unwrap().is_empty());
         assert!(v.store().raw_rows().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_keychain_write_that_fails_part_way_leaves_nothing_behind() {
+        let (v, secrets, _d) = vault().await;
+        // New entry: the secret was written, then the call failed: it is removed.
+        secrets.fail_set_after_write.store(true, Ordering::SeqCst);
+        assert!(matches!(v.add("https://example.com", "ana", pw("one")).await, Err(PasswordsError::Keychain(_))));
+        assert!(secrets.map.lock().unwrap().is_empty(), "the half-written secret must be removed");
+        assert!(v.store().raw_rows().await.is_empty());
+        // Existing entry: the previous value is restored, on add and on update.
+        secrets.fail_set_after_write.store(false, Ordering::SeqCst);
+        let a = v.add("https://example.com", "ana", pw("original")).await.unwrap();
+        secrets.fail_set_after_write.store(true, Ordering::SeqCst);
+        assert!(v.add("https://example.com", "ana", pw("replacement")).await.is_err());
+        assert_eq!(secrets.map.lock().unwrap().get(&a.id).map(String::as_str), Some("original"));
+        assert!(v.update(&a.id, None, Some(pw("replacement"))).await.is_err());
+        assert_eq!(secrets.map.lock().unwrap().get(&a.id).map(String::as_str), Some("original"));
+    }
+
+    #[tokio::test]
+    async fn a_failed_keychain_delete_changes_nothing_and_a_retry_finishes() {
+        let (v, secrets, _d) = vault().await;
+        let a = v.add("https://example.com", "ana", pw("one")).await.unwrap();
+        secrets.fail_delete.store(true, Ordering::SeqCst);
+        assert!(matches!(v.delete(&a.id).await, Err(PasswordsError::Keychain(_))));
+        // Still listed, secret intact: the user can try again.
+        assert_eq!(v.list(None).await.unwrap().len(), 1);
+        assert!(secrets.map.lock().unwrap().contains_key(&a.id));
+        secrets.fail_delete.store(false, Ordering::SeqCst);
+        v.delete(&a.id).await.unwrap();
+        assert!(v.list(None).await.unwrap().is_empty());
+        assert!(secrets.map.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn deleting_a_tombstone_sweeps_a_stray_secret() {
+        let (v, secrets, _d) = vault().await;
+        let a = v.add("https://example.com", "ana", pw("one")).await.unwrap();
+        v.delete(&a.id).await.unwrap();
+        // A stray item (say, from an older run that tombstoned first and crashed).
+        secrets.map.lock().unwrap().insert(a.id.clone(), "stray".into());
+        v.delete(&a.id).await.unwrap();
+        assert!(secrets.map.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_concurrent_save_of_the_same_pair_is_retried_as_an_update() {
+        let (v, secrets, _d) = vault().await;
+        // While our add is inside the keychain write (after it looked for an
+        // existing entry), another save of the same pair lands.
+        let pool = v.store().pool_for_tests();
+        let rival = "rival-id";
+        *secrets.on_set.lock().unwrap() = Some(Box::new(move || {
+            let pool = pool.clone();
+            let _ = tokio::runtime::Handle::current().block_on(async move {
+                sqlx::query("INSERT OR IGNORE INTO passwords (id, origin, username, created_at, updated_at) VALUES (?1, 'https://example.com', 'ana', 1, 1)")
+                    .bind(rival)
+                    .execute(&pool)
+                    .await
+            });
+        }));
+        let e = v.add("https://example.com", "ana", pw("mine")).await.unwrap();
+        assert_eq!(e.id, rival, "the retry updated the rival's row instead of failing");
+        assert_eq!(v.list(None).await.unwrap().len(), 1);
+        assert_eq!(secrets.map.lock().unwrap().get(rival).map(String::as_str), Some("mine"));
+        assert_eq!(secrets.map.lock().unwrap().len(), 1, "no secret is left under the id that lost");
     }
 
     #[tokio::test]

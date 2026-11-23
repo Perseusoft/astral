@@ -2,9 +2,11 @@
  * The key button in a browser panel's address bar and its menu (#103).
  *
  * Shown only when `passwords_tab_state` says the tab is supported and eligible
- * and there is something to offer (saved accounts, or a password field on the
- * page). Otherwise nothing is rendered. The state is re-read on
- * `browser:page-loaded` and `passwords:available` for this tab.
+ * (otherwise nothing is rendered). The state is re-read on
+ * `browser:page-loaded`, `passwords:available` and `passwords:changed` for this
+ * tab, and when the key is clicked (a single-page app draws its login form
+ * after the page loaded, so the click re-probes the page before the menu opens).
+ * Fill and save results are announced in a polite live region.
  *
  * Filling happens only on a click here, never automatically, and no password
  * passes through this file: the menu lists usernames.
@@ -24,6 +26,7 @@ import { OPEN_SETTINGS_EVENT } from '../../lib/tour-steps';
 import {
   displayOrigin,
   onAvailable,
+  onChanged,
   passwordsErrorMessage,
   passwordsFillTab,
   passwordsSaveFromTab,
@@ -56,15 +59,19 @@ export const PasswordsKey: Component<{ tabId: string; disabled?: boolean }> = (p
   const [state, setState] = createSignal<PasswordTabState | null>(null);
   const [open, setOpen] = createSignal(false);
   const [message, setMessage] = createSignal<string | null>(null);
+  const [notice, setNotice] = createSignal<string | null>(null);
   const unlisten: Array<() => void> = [];
   let disposed = false;
+  // Only the newest refresh may write: a slow older answer must not undo it.
+  let latest = 0;
 
   async function refresh() {
+    const mine = ++latest;
     try {
       const next = await passwordsTabState(props.tabId);
-      if (!disposed) setState(next);
+      if (!disposed && mine === latest) setState(next);
     } catch {
-      if (!disposed) setState(null);
+      if (!disposed && mine === latest) setState(null);
     }
   }
 
@@ -75,10 +82,16 @@ export const PasswordsKey: Component<{ tabId: string; disabled?: boolean }> = (p
         setOpen(false);
         void refresh();
       }
-    }).then((u) => (disposed ? u() : unlisten.push(u)));
+    }).then((u) => (disposed ? u() : unlisten.push(u)))
+      .catch(() => {}); // no event bridge (tests, a torn-down webview): nothing to listen to
     void onAvailable((p) => {
       if (p.tabId === props.tabId) void refresh();
-    }).then((u) => (disposed ? u() : unlisten.push(u)));
+    }).then((u) => (disposed ? u() : unlisten.push(u)))
+      .catch(() => {}); // no event bridge (tests, a torn-down webview): nothing to listen to
+    void onChanged((p) => {
+      if (p.tabId === props.tabId) void refresh();
+    }).then((u) => (disposed ? u() : unlisten.push(u)))
+      .catch(() => {}); // no event bridge (tests, a torn-down webview): nothing to listen to
   });
   onCleanup(() => {
     disposed = true;
@@ -93,12 +106,18 @@ export const PasswordsKey: Component<{ tabId: string; disabled?: boolean }> = (p
       return;
     }
     setMessage(null);
+    setNotice(null);
     await refresh();
+    // The refresh may have hidden the key (the tab stopped being eligible):
+    // do not open a menu for a button that is gone.
+    if (!shouldShowKey(state())) return;
     setOpen(true);
   }
 
   async function fill(id: string) {
     setOpen(false);
+    setMessage(null);
+    setNotice(null);
     try {
       await passwordsFillTab(props.tabId, id);
     } catch (e) {
@@ -108,8 +127,11 @@ export const PasswordsKey: Component<{ tabId: string; disabled?: boolean }> = (p
 
   async function saveFromPage() {
     setOpen(false);
+    setMessage(null);
+    setNotice(null);
     try {
       await passwordsSaveFromTab(props.tabId);
+      setNotice(t('passwords.menu.saved'));
       await refresh();
     } catch (e) {
       setMessage(passwordsErrorMessage(e));
@@ -153,6 +175,15 @@ export const PasswordsKey: Component<{ tabId: string; disabled?: boolean }> = (p
           <path d="M10.7 12.3 21 2m-4 4 3 3m-6-1 2 2" />
         </svg>
       </button>
+      {/* Announces a fill or save result (error or "Login saved."). */}
+      <span
+        role="status"
+        aria-live="polite"
+        data-passwords-live={props.tabId}
+        style={{ position: 'absolute', width: '1px', height: '1px', overflow: 'hidden', clip: 'rect(0 0 0 0)', 'white-space': 'nowrap' }}
+      >
+        {message() ? t('passwords.error', { error: message()! }) : (notice() ?? '')}
+      </span>
       <Show when={open() ? state() : null} keyed>
         {(s) => (
           <KeyMenu

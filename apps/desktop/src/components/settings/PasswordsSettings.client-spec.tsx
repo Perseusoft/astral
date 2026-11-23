@@ -13,10 +13,12 @@ const entries = [
   { id: 'b', origin: 'https://other.test', username: 'bob', createdAt: 1, updatedAt: 1, lastUsedAt: 1_700_000_000_000 },
 ];
 let store = [...entries];
+let supported = true;
 const calls: Array<[string, unknown]> = [];
 const invoke = vi.fn(async (cmd: string, args?: unknown) => {
   calls.push([cmd, args]);
   if (cmd === 'passwords_list') return store;
+  if (cmd === 'passwords_supported') return supported;
   if (cmd === 'passwords_never_list') return ['https://never.test'];
   if (cmd === 'passwords_delete') store = store.filter((e) => e.id !== (args as { id: string }).id);
   return null;
@@ -42,6 +44,7 @@ function type(el: HTMLInputElement, value: string) {
 beforeEach(async () => {
   setLanguage('en');
   store = [...entries];
+  supported = true;
   calls.length = 0;
   host = document.createElement('div');
   document.body.appendChild(host);
@@ -116,5 +119,19 @@ describe('PasswordsSettings', () => {
     q<HTMLButtonElement>('[data-passwords-add-open]')!.click();
     await settle();
     expect(q<HTMLInputElement>('[data-passwords-password]')!.value).toBe('');
+  });
+
+  it('promises "Astral asks" only where tabs can capture and fill', async () => {
+    expect(host.textContent).toContain('fills them only when you ask');
+    dispose?.();
+    host.remove();
+    supported = false;
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    dispose = render(() => <PasswordsSettings />, host);
+    await settle();
+    expect(calls.some(([c]) => c === 'passwords_supported')).toBe(true);
+    expect(host.textContent).not.toContain('fills them only when you ask');
+    expect(host.textContent).toContain('not available on this platform yet');
   });
 });

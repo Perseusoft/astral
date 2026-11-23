@@ -25,6 +25,7 @@ import {
   passwordsList,
   passwordsNeverList,
   passwordsNeverRemove,
+  passwordsSupported,
   passwordsUpdate,
   type PasswordEntry,
 } from '../../lib/passwords';
@@ -68,6 +69,9 @@ const PasswordsSettings: Component = () => {
   const [entries, setEntries] = createSignal<PasswordEntry[]>([]);
   const [never, setNever] = createSignal<string[]>([]);
   const [loaded, setLoaded] = createSignal(false);
+  // Can tabs capture and fill on this platform? The copy only promises "Astral
+  // asks whether to save" where that is true.
+  const [supported, setSupported] = createSignal(true);
   const [query, setQuery] = createSignal('');
   const [error, setError] = createSignal<string | null>(null);
   const [busy, setBusy] = createSignal(false);
@@ -98,7 +102,10 @@ const PasswordsSettings: Component = () => {
       setLoaded(true);
     }
   }
-  onMount(() => void reload());
+  onMount(() => {
+    void reload();
+    void passwordsSupported().then(setSupported).catch(() => {});
+  });
 
   /** Run a mutation, then reload; shows Rust's message on failure. */
   async function run(action: () => Promise<unknown>): Promise<boolean> {
@@ -182,7 +189,7 @@ const PasswordsSettings: Component = () => {
     <div data-passwords-settings style={{ padding: '20px 24px', display: 'flex', 'flex-direction': 'column', gap: '14px', 'max-width': '720px' }}>
       <div>
         <h2 style={{ ...TITLE, 'font-size': 'var(--font-body)' }}>{t('passwords.title')}</h2>
-        <p style={{ ...HINT, margin: '4px 0 0' }}>{t('passwords.intro')}</p>
+        <p style={{ ...HINT, margin: '4px 0 0' }}>{t(supported() ? 'passwords.intro' : 'passwords.intro_unsupported')}</p>
       </div>
 
       <Show when={error()}>
@@ -237,7 +244,7 @@ const PasswordsSettings: Component = () => {
           fallback={
             <div data-passwords-empty style={{ ...CARD, display: 'flex', 'flex-direction': 'column', gap: '4px' }}>
               <span style={TITLE}>{t('passwords.empty_title')}</span>
-              <span style={HINT}>{t('passwords.empty_body')}</span>
+              <span style={HINT}>{t(supported() ? 'passwords.empty_body' : 'passwords.empty_body_unsupported')}</span>
             </div>
           }
         >

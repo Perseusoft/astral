@@ -48,6 +48,9 @@ pub const SCOPE: &str = "passwords";
 
 /// Event: a login was captured and the user is asked whether to save it.
 pub const EVENT_OFFER_SAVE: &str = "passwords:offer-save";
+/// Event: the saved logins of a tab changed (a save through the banner or the
+/// key); the key button refreshes on it.
+pub const EVENT_CHANGED: &str = "passwords:changed";
 /// Event: the page has a password field and saved entries exist for its origin.
 pub const EVENT_AVAILABLE: &str = "passwords:available";
 
@@ -80,6 +83,10 @@ pub enum PasswordsError {
     OriginMismatch,
     #[error("no password field found on this page")]
     NoField,
+    #[error("more than one password field; click into the one to fill")]
+    AmbiguousField,
+    #[error("this offer is no longer current")]
+    StaleOffer,
     #[error("nothing to save (the login expired)")]
     NothingPending,
     #[error("no username and password are filled in on this page")]
@@ -245,6 +252,13 @@ pub fn check_eligible(
     Ok(())
 }
 
+/// A tab is reachable by an agent when Developer mode lets MCP clients reach it
+/// **or** the in-app chat's Browse mode holds it.
+#[must_use]
+pub fn agent_reach(developer_mode: bool, chat_holds: bool) -> bool {
+    developer_mode || chat_holds
+}
+
 /// [`check_eligible`] for a live tab, reading the profile and Developer mode's
 /// reachability from the app.
 ///
@@ -354,6 +368,63 @@ mod tests {
         assert_eq!(check_eligible("panel-1", &default, true), Err(Ineligible::SharedWithAgent));
         // The id rules win over everything else.
         assert_eq!(check_eligible("panel-chat-1", &TabProfile::Ephemeral, true), Err(Ineligible::ChatPanel));
+    }
+
+    fn keys_of(v: &serde_json::Value, out: &mut std::collections::BTreeSet<String>) {
+        match v {
+            serde_json::Value::Object(m) => {
+                for (k, v) in m {
+                    out.insert(k.clone());
+                    keys_of(v, out);
+                }
+            }
+            serde_json::Value::Array(a) => a.iter().for_each(|v| keys_of(v, out)),
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn ipc_types_carry_no_password_field() {
+        let entry = PasswordEntry { id: "i".into(), origin: "https://a.example".into(), username: "u".into(), created_at: 1, updated_at: 2, last_used_at: Some(3) };
+        let state = PasswordTabState {
+            supported: true,
+            eligible: true,
+            reason: None,
+            origin: Some("https://a.example".into()),
+            has_password_field: true,
+            entries: vec![entry.clone()],
+        };
+        let mut keys = std::collections::BTreeSet::new();
+        keys_of(&serde_json::to_value(&entry).unwrap(), &mut keys);
+        let want: std::collections::BTreeSet<String> =
+            ["id", "origin", "username", "createdAt", "updatedAt", "lastUsedAt"].into_iter().map(String::from).collect();
+        assert_eq!(keys, want, "PasswordEntry is exactly the contract: any new field is a decision");
+        let mut keys = std::collections::BTreeSet::new();
+        keys_of(&serde_json::to_value(&state).unwrap(), &mut keys);
+        let want: std::collections::BTreeSet<String> = [
+            "supported", "eligible", "reason", "origin", "hasPasswordField", "entries", "id", "username", "createdAt", "updatedAt", "lastUsedAt",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        assert_eq!(keys, want);
+        // The one name with "password" in it is the boolean "has a field".
+        for k in keys.iter().filter(|k| k.to_lowercase().contains("pass") || k.to_lowercase().contains("secret")) {
+            assert_eq!(k, "hasPasswordField");
+        }
+        assert!(serde_json::to_value(&state).unwrap()["hasPasswordField"].is_boolean());
+    }
+
+    #[test]
+    fn a_chat_bound_tab_is_not_eligible() {
+        // Browse mode bound `panel-1` to a grant: Developer mode may be off, but
+        // the chat's agent holds the tab, so it counts as reachable.
+        assert!(!agent_reach(false, false));
+        assert!(agent_reach(false, true));
+        assert!(agent_reach(true, false));
+        let default = astral_mcp::server::TabProfile::Default;
+        assert_eq!(check_eligible("panel-1", &default, agent_reach(false, false)), Ok(()));
+        assert_eq!(check_eligible("panel-1", &default, agent_reach(false, true)), Err(Ineligible::SharedWithAgent));
     }
 
     #[test]

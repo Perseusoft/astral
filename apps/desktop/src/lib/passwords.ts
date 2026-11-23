@@ -37,6 +37,8 @@ export interface OfferSavePayload {
   origin: string;
   username: string;
   isUpdate: boolean;
+  /** One-time id; the answer must quote it, and Rust refuses a stale one. */
+  offerId: string;
 }
 
 export interface AvailablePayload {
@@ -45,7 +47,12 @@ export interface AvailablePayload {
   count: number;
 }
 
+export interface ChangedPayload {
+  tabId: string;
+}
+
 export const OFFER_SAVE_EVENT = 'passwords:offer-save';
+export const CHANGED_EVENT = 'passwords:changed';
 export const AVAILABLE_EVENT = 'passwords:available';
 
 export const passwordsList = (origin?: string) =>
@@ -68,8 +75,11 @@ export const passwordsSaveFromTab = (tabId: string) =>
 export const passwordsFillTab = (tabId: string, id: string) =>
   invoke<void>('passwords_fill_tab', { tabId, id });
 
-export const passwordsPendingResolve = (tabId: string, action: PendingAction) =>
-  invoke<PasswordEntry | null>('passwords_pending_resolve', { tabId, action });
+export const passwordsPendingResolve = (tabId: string, action: PendingAction, offerId: string) =>
+  invoke<PasswordEntry | null>('passwords_pending_resolve', { tabId, action, offerId });
+
+/** Can browser tabs capture and fill on this platform (the settings list works everywhere). */
+export const passwordsSupported = () => invoke<boolean>('passwords_supported');
 
 export const passwordsNeverList = () => invoke<string[]>('passwords_never_list');
 
@@ -77,6 +87,9 @@ export const passwordsNeverRemove = (origin: string) => invoke<void>('passwords_
 
 export const onOfferSave = (handler: (payload: OfferSavePayload) => void): Promise<UnlistenFn> =>
   listen<OfferSavePayload>(OFFER_SAVE_EVENT, (e) => handler(e.payload));
+
+export const onChanged = (handler: (payload: ChangedPayload) => void): Promise<UnlistenFn> =>
+  listen<ChangedPayload>(CHANGED_EVENT, (e) => handler(e.payload));
 
 export const onAvailable = (handler: (payload: AvailablePayload) => void): Promise<UnlistenFn> =>
   listen<AvailablePayload>(AVAILABLE_EVENT, (e) => handler(e.payload));
@@ -89,10 +102,14 @@ export function passwordsErrorMessage(raw: unknown): string {
   return text.startsWith(PREFIX) ? text.slice(PREFIX.length) : text;
 }
 
-/** Whether the key button shows for a tab: supported, eligible, and something to offer. */
+/**
+ * Whether the key button shows for a tab: supported and eligible (Rust says a
+ * site it does not serve is not eligible). It does not wait for a password
+ * field: a single-page app draws its login form after the page loaded, so the
+ * key re-reads the page when it is clicked.
+ */
 export function shouldShowKey(state: PasswordTabState | null): boolean {
-  if (!state || !state.supported || !state.eligible) return false;
-  return state.entries.length > 0 || state.hasPasswordField;
+  return !!state && state.supported && state.eligible;
 }
 
 /** `https://example.com:8443` -> `example.com:8443`; anything unparsable comes back as is. */

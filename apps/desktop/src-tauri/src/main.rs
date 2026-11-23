@@ -532,6 +532,7 @@ fn main() {
             commands::passwords::passwords_save_from_tab,
             commands::passwords::passwords_fill_tab,
             commands::passwords::passwords_pending_resolve,
+            commands::passwords::passwords_supported,
             commands::passwords::passwords_never_list,
             commands::passwords::passwords_never_remove,
         ])

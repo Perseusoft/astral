@@ -1,7 +1,8 @@
 //! The page side: the scripts and the engine calls that run them.
 //!
-//! Everything runs in the engine's **isolated JS world** (`World::Isolated`),
-//! main frame only. The tab's origin always comes from the engine
+//! Everything runs in the password manager's **own JS world**
+//! (`World::Passwords`, never Developer mode's `World::Isolated`, where the MCP
+//! `evaluate` tool runs agent code), main frame only. The tab's origin always comes from the engine
 //! (`engine::page_state`, i.e. the webview's own URL), never from the page.
 //! Values travel as call arguments (`args`), never interpolated into source.
 
@@ -12,6 +13,8 @@ use zeroize::Zeroizing;
 use super::{normalize_origin, PasswordsError, Result};
 use crate::devmcp::engine::{self, World};
 
+const WORLD: World = World::Passwords;
+
 /// Shared helpers every script starts with.
 pub const COMMON_JS: &str = include_str!("js/common.js");
 /// The user script that reports a submitted login (macOS capture).
@@ -19,6 +22,13 @@ pub const CAPTURE_JS: &str = include_str!("js/capture.js");
 const PROBE_JS: &str = include_str!("js/probe.js");
 const READ_JS: &str = include_str!("js/read.js");
 const FILL_JS: &str = include_str!("js/fill.js");
+
+/// The capture script as a call body, to inject it into a document that is
+/// already loaded (it is idempotent).
+#[must_use]
+pub fn capture_body() -> String {
+    capture_source()
+}
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -49,7 +59,7 @@ pub async fn current_origin(webview: &tauri::Webview) -> Result<String> {
 
 /// Whether the page has a visible password field.
 pub async fn has_password_field(webview: &tauri::Webview) -> bool {
-    let out = engine::call_js(webview, World::Isolated, body(PROBE_JS), Vec::new(), CALL_TIMEOUT).await;
+    let out = engine::call_js(webview, WORLD, body(PROBE_JS), Vec::new(), CALL_TIMEOUT).await;
     matches!(out, Ok(Some(ref s)) if s == "1")
 }
 
@@ -60,7 +70,7 @@ pub async fn has_password_field(webview: &tauri::Webview) -> bool {
 /// [`PasswordsError::NothingToSave`] when there is no filled password field or
 /// no username before it, or the engine's error.
 pub async fn read_credentials(webview: &tauri::Webview) -> Result<(String, Zeroizing<String>)> {
-    let raw = engine::call_js(webview, World::Isolated, body(READ_JS), Vec::new(), CALL_TIMEOUT)
+    let raw = engine::call_js(webview, WORLD, body(READ_JS), Vec::new(), CALL_TIMEOUT)
         .await
         .map_err(engine_err)?
         .map(Zeroizing::new)
@@ -94,11 +104,12 @@ pub async fn read_credentials(webview: &tauri::Webview) -> Result<(String, Zeroi
 /// engine's error.
 pub async fn fill(webview: &tauri::Webview, origin: &str, username: &str, password: &str) -> Result<()> {
     let args = vec![("origin", origin.to_owned()), ("u", username.to_owned()), ("p", password.to_owned())];
-    let out = engine::call_js(webview, World::Isolated, body(FILL_JS), args, CALL_TIMEOUT).await.map_err(engine_err)?;
+    let out = engine::call_js(webview, WORLD, body(FILL_JS), args, CALL_TIMEOUT).await.map_err(engine_err)?;
     match out.as_deref() {
         Some("ok") => Ok(()),
         Some("origin" | "frame") => Err(PasswordsError::OriginMismatch),
         Some("nofield") => Err(PasswordsError::NoField),
+        Some("many") => Err(PasswordsError::AmbiguousField),
         _ => Err(PasswordsError::Engine("the page gave an unexpected answer".into())),
     }
 }
@@ -119,11 +130,33 @@ mod tests {
         assert!(FILL_JS.contains("AP.setValue(pw, p)"));
         assert!(!FILL_JS.contains("{p}") && !FILL_JS.contains("${"));
         assert!(FILL_JS.contains("location.origin !== origin"));
+        assert!(!FILL_JS.contains("getOwnPropertyDescriptor"), "natives come from common.js, captured once");
+    }
+
+    #[test]
+    fn every_script_runs_in_the_password_world_never_developer_modes() {
+        let src = include_str!("page.rs");
+        let code = &src[..src.find("#[cfg(test)]").unwrap()];
+        assert!(!code.contains("World::Isolated)") && !code.contains("World::Isolated,"), "no password script may run in Developer mode's world");
+        assert_eq!(code.matches("engine::call_js(").count(), code.matches("WORLD,").count());
+        // The natives are captured defensively, once, in common.js.
+        assert!(COMMON_JS.contains("getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set"));
+        assert!(COMMON_JS.contains("const stringify = JSON.stringify"));
+    }
+
+    #[test]
+    fn the_fill_target_must_be_on_screen_and_unambiguous() {
+        for needle in ["AP.onscreen", "document.activeElement", "return 'many'"] {
+            assert!(FILL_JS.contains(needle), "{needle}");
+        }
+        for needle in ["r.width <= 0", "innerWidth", "opacity", "'hidden'"] {
+            assert!(COMMON_JS.contains(needle), "{needle}");
+        }
     }
 
     #[test]
     fn the_capture_script_hooks_submit_enter_and_submit_buttons() {
-        for needle in ["'submit'", "'keydown'", "'click'", "astralPasswords", "isTrusted"] {
+        for needle in ["'submit'", "'keydown'", "'click'", "astralPasswords", "isTrusted", "e.isTrusted && e.target instanceof HTMLFormElement", "__astralPwCapture"] {
             assert!(CAPTURE_JS.contains(needle), "{needle}");
         }
     }

@@ -6,9 +6,15 @@ const { createSignal } = await import('solid-js');
 /** The per-tab "save password?" banner and its three actions. Runs under `vitest.solid.config.ts`. */
 
 const calls: Array<[string, unknown]> = [];
+let failNext: string | null = null;
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: vi.fn(async (c: string, a?: unknown) => {
     calls.push([c, a]);
+    if (failNext) {
+      const message = failNext;
+      failNext = null;
+      throw message;
+    }
     return null;
   }),
 }));
@@ -26,6 +32,7 @@ const { setLanguage } = await import('../../store/language');
 let dispose: (() => void) | undefined;
 let host: HTMLDivElement;
 let setUrl: (u: string) => void;
+let setHidden: (h: boolean) => void;
 const settle = async () => {
   for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 0));
 };
@@ -33,19 +40,22 @@ const emit = async (payload: unknown) => {
   handlers.forEach((h) => h({ payload }));
   await settle();
 };
-const offer = (over: object = {}) => ({ tabId: 't1', origin: 'https://example.com', username: 'ana', isUpdate: false, ...over });
-const q = (sel: string) => host.querySelector<HTMLElement>(sel);
+const offer = (over: object = {}) => ({ tabId: 't1', origin: 'https://example.com', username: 'ana', isUpdate: false, offerId: 'offer-1', ...over });
+const q = <T extends HTMLElement = HTMLElement>(sel: string) => host.querySelector<T>(sel);
 
 beforeEach(async () => {
   setLanguage('en');
   calls.length = 0;
+  failNext = null;
   handlers.length = 0;
   host = document.createElement('div');
   document.body.appendChild(host);
   dispose = render(() => {
     const [url, set] = createSignal('https://example.com/login');
+    const [hidden, hide] = createSignal(false);
     setUrl = set;
-    return <PasswordOfferBanner tabId="t1" url={url()} />;
+    setHidden = hide;
+    return <PasswordOfferBanner tabId="t1" url={url()} hidden={hidden()} />;
   }, host);
   await settle();
 });
@@ -70,7 +80,7 @@ describe('PasswordOfferBanner', () => {
     expect(q('[data-passwords-offer]')?.textContent).toContain('Save password for ana on example.com?');
     q('[data-passwords-offer-save]')!.click();
     await settle();
-    expect(calls).toContainEqual(['passwords_pending_resolve', { tabId: 't1', action: 'save' }]);
+    expect(calls).toContainEqual(['passwords_pending_resolve', { tabId: 't1', action: 'save', offerId: 'offer-1' }]);
     expect(q('[data-passwords-offer]')).toBeNull();
   });
 
@@ -79,11 +89,11 @@ describe('PasswordOfferBanner', () => {
     expect(q('[data-passwords-offer]')?.textContent).toContain('Update password for ana on example.com?');
     q('[data-passwords-offer-never]')!.click();
     await settle();
-    expect(calls).toContainEqual(['passwords_pending_resolve', { tabId: 't1', action: 'never' }]);
+    expect(calls).toContainEqual(['passwords_pending_resolve', { tabId: 't1', action: 'never', offerId: 'offer-1' }]);
     await emit(offer());
     q('[data-passwords-offer-dismiss]')!.click();
     await settle();
-    expect(calls).toContainEqual(['passwords_pending_resolve', { tabId: 't1', action: 'dismiss' }]);
+    expect(calls).toContainEqual(['passwords_pending_resolve', { tabId: 't1', action: 'dismiss', offerId: 'offer-1' }]);
   });
 
   it('goes away when the tab navigates to another origin, not within the same one', async () => {
@@ -94,5 +104,46 @@ describe('PasswordOfferBanner', () => {
     setUrl('https://evil.test/');
     await settle();
     expect(q('[data-passwords-offer]')).toBeNull();
+  });
+
+  it('answers with the offerId of the latest offer: a swapped login replaces the one shown', async () => {
+    await emit(offer({ username: 'ana', offerId: 'offer-1' }));
+    await emit(offer({ username: 'mallory', offerId: 'offer-2' }));
+    expect(q('[data-passwords-offer]')?.textContent).toContain('mallory');
+    q('[data-passwords-offer-save]')!.click();
+    await settle();
+    expect(calls).toContainEqual(['passwords_pending_resolve', { tabId: 't1', action: 'save', offerId: 'offer-2' }]);
+    expect(calls).not.toContainEqual(['passwords_pending_resolve', { tabId: 't1', action: 'save', offerId: 'offer-1' }]);
+  });
+
+  it('keeps the offer and shows Rust\'s message when the answer fails, so the user can retry', async () => {
+    await emit(offer());
+    failNext = 'passwords: keychain: locked';
+    q('[data-passwords-offer-save]')!.click();
+    await settle();
+    expect(q('[data-passwords-offer]')).not.toBeNull();
+    expect(q('[data-passwords-offer]')?.textContent).toContain('Passwords: keychain: locked');
+    expect(q<HTMLButtonElement>('[data-passwords-offer-save]')!.disabled).toBe(false);
+    q('[data-passwords-offer-save]')!.click();
+    await settle();
+    expect(calls.filter(([c]) => c === 'passwords_pending_resolve')).toHaveLength(2);
+    expect(q('[data-passwords-offer]')).toBeNull();
+  });
+
+  it('keeps the offer while the panel is minimised and shows it again when restored', async () => {
+    await emit(offer());
+    expect(q('[data-passwords-offer]')).not.toBeNull();
+    setHidden(true);
+    await settle();
+    expect(q('[data-passwords-offer]')).toBeNull();
+    // An offer that arrives while minimised is kept too.
+    await emit(offer({ username: 'bob', offerId: 'offer-9' }));
+    expect(q('[data-passwords-offer]')).toBeNull();
+    setHidden(false);
+    await settle();
+    expect(q('[data-passwords-offer]')?.textContent).toContain('bob');
+    q('[data-passwords-offer-save]')!.click();
+    await settle();
+    expect(calls).toContainEqual(['passwords_pending_resolve', { tabId: 't1', action: 'save', offerId: 'offer-9' }]);
   });
 });

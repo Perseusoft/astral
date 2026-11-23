@@ -170,6 +170,7 @@
     "allow-passwords-save-from-tab",
     "allow-passwords-fill-tab",
     "allow-passwords-pending-resolve",
+    "allow-passwords-supported",
     "allow-passwords-never-list",
     "allow-passwords-never-remove"
   ]

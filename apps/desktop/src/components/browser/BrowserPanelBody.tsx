@@ -403,9 +403,8 @@ export const BrowserPanelBody: Component<Props> = (props) => {
         </div>
       </Show>
 
-      <Show when={!props.minimized}>
-        <PasswordOfferBanner tabId={props.panelId} url={panelState()?.history[panelState()!.current] ?? null} />
-      </Show>
+      {/* Stays mounted while minimised (hidden): the offer lives in the component. */}
+      <PasswordOfferBanner tabId={props.panelId} url={panelState()?.history[panelState()!.current] ?? null} hidden={props.minimized} />
 
       <Show when={!props.minimized && panelState()?.error}>
         <div

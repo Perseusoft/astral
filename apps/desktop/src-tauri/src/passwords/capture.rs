@@ -18,6 +18,8 @@ struct OfferSave<'a> {
     origin: &'a str,
     username: &'a str,
     is_update: bool,
+    /// One-time: the answer (`passwords_pending_resolve`) must quote it.
+    offer_id: &'a str,
 }
 
 /// The decision for a captured login, from what is already known.
@@ -73,12 +75,13 @@ pub async fn handle(app: &tauri::AppHandle, tab_id: &str, origin: &str, username
     if store.same_as_at(tab_id, &origin, &username, &password, std::time::Instant::now()) {
         return Ok(()); // the same attempt, seen twice
     }
-    store.put(tab_id, Pending { origin: origin.clone(), username: username.clone(), password, is_update });
+    let offer_id = uuid::Uuid::new_v4().to_string();
+    store.put_with_timer(tab_id, Pending { origin: origin.clone(), username: username.clone(), password, is_update, offer_id: offer_id.clone() });
     tracing::info!(tab = tab_id, origin = %origin, is_update, "passwords: offering to save");
     app.emit_to(
         EventTarget::webview(MAIN_WINDOW),
         EVENT_OFFER_SAVE,
-        OfferSave { tab_id, origin: &origin, username: &username, is_update },
+        OfferSave { tab_id, origin: &origin, username: &username, is_update, offer_id: &offer_id },
     )
     .map_err(|e| PasswordsError::Engine(e.to_string()))
 }
@@ -105,6 +108,14 @@ pub fn accept_message(is_main_frame: bool, frame_origin: &str, webview_url: &str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_offer_event_is_camel_case_with_an_offer_id_and_no_password() {
+        let v = serde_json::to_value(OfferSave { tab_id: "t", origin: "https://a.example", username: "u", is_update: false, offer_id: "abc" }).unwrap();
+        let mut keys: Vec<_> = v.as_object().unwrap().keys().cloned().collect();
+        keys.sort();
+        assert_eq!(keys, ["isUpdate", "offerId", "origin", "tabId", "username"]);
+    }
 
     #[test]
     fn decide_table() {

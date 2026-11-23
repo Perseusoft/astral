@@ -246,6 +246,7 @@ fn main() {
                 "passwords_save_from_tab",
                 "passwords_fill_tab",
                 "passwords_pending_resolve",
+                "passwords_supported",
                 "passwords_never_list",
                 "passwords_never_remove",
             ]),

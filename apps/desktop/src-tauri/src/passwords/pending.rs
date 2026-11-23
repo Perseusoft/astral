@@ -22,6 +22,10 @@ pub struct Pending {
     pub password: Zeroizing<String>,
     /// Same origin and username already saved, with a different password.
     pub is_update: bool,
+    /// A one-time random id sent with the offer. The answer must quote it, so
+    /// a page that swaps the pending login (a newer capture overwrites the
+    /// older one and gets a new id) cannot have the user's "Save" land on it.
+    pub offer_id: String,
 }
 
 // No derive: the password must never reach a log line.
@@ -55,12 +59,76 @@ impl PendingStore {
 
     /// Take the tab's pending login, unless it expired (then it is dropped).
     pub fn take_at(&self, tab_id: &str, now: Instant) -> Option<Pending> {
-        let (at, p) = self.lock().remove(tab_id)?;
-        (now.saturating_duration_since(at) < TTL).then_some(p)
+        self.take_entry_at(tab_id, now).map(|(_, p)| p)
     }
 
     pub fn take(&self, tab_id: &str) -> Option<Pending> {
         self.take_at(tab_id, Instant::now())
+    }
+
+    /// Like [`Self::take_at`], with the instant the login was captured so a
+    /// failed save can [`Self::put_back_at`] it with its original clock.
+    pub fn take_entry_at(&self, tab_id: &str, now: Instant) -> Option<(Instant, Pending)> {
+        let (at, p) = self.lock().remove(tab_id)?;
+        (now.saturating_duration_since(at) < TTL).then_some((at, p))
+    }
+
+    /// Take the pending login only when its offer id is `offer_id`.
+    ///
+    /// * `Ok(None)`: nothing (unexpired) pending.
+    /// * `Ok(Some(..))`: taken.
+    /// * `Err(())`: something is pending under another id; it is left alone.
+    ///
+    /// # Errors
+    ///
+    /// `Err(())` on an offer id mismatch.
+    #[allow(clippy::result_unit_err)]
+    pub fn take_offer_at(&self, tab_id: &str, offer_id: &str, now: Instant) -> Result<Option<(Instant, Pending)>, ()> {
+        let mut m = self.lock();
+        match m.get(tab_id) {
+            None => Ok(None),
+            Some((at, _)) if now.saturating_duration_since(*at) >= TTL => {
+                m.remove(tab_id);
+                Ok(None)
+            }
+            Some((_, p)) if p.offer_id != offer_id => Err(()),
+            Some(_) => Ok(m.remove(tab_id)),
+        }
+    }
+
+    /// Put a login back after a transient failure, with its original capture
+    /// time. Does nothing when a newer capture arrived meanwhile or the login
+    /// has expired.
+    pub fn put_back_at(&self, tab_id: &str, at: Instant, p: Pending, now: Instant) {
+        if now.saturating_duration_since(at) >= TTL {
+            return;
+        }
+        self.lock().entry(tab_id.to_owned()).or_insert((at, p));
+    }
+
+    /// Drop the tab's login if it is still the one captured at `at` (the timer
+    /// that enforces [`TTL`] without waiting for the next access).
+    pub fn expire_if(&self, tab_id: &str, at: Instant) -> bool {
+        let mut m = self.lock();
+        if m.get(tab_id).is_some_and(|(t, _)| *t == at) {
+            m.remove(tab_id);
+            return true;
+        }
+        false
+    }
+
+    /// Keep `p` for `tab_id` and schedule its removal after [`TTL`], unless a
+    /// newer capture replaced it by then.
+    pub fn put_with_timer(&'static self, tab_id: &str, p: Pending) {
+        let at = Instant::now();
+        self.put_at(tab_id, p, at);
+        let tab = tab_id.to_owned();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(TTL).await;
+            if self.expire_if(&tab, at) {
+                tracing::debug!(tab = %tab, "passwords: pending login expired");
+            }
+        });
     }
 
     /// Whether the tab has an unexpired pending login with this exact
@@ -73,6 +141,19 @@ impl PendingStore {
 
     pub fn clear(&self, tab_id: &str) {
         self.lock().remove(tab_id);
+    }
+
+    /// A page finished loading in the tab: a pending login belongs to the
+    /// origin it was typed on, so one captured elsewhere is dropped. `origin`
+    /// is the loaded page's origin, or `None` when it has none the manager
+    /// serves. Returns whether something was dropped.
+    pub fn clear_unless_origin(&self, tab_id: &str, origin: Option<&str>) -> bool {
+        let mut m = self.lock();
+        if m.get(tab_id).is_some_and(|(_, p)| Some(p.origin.as_str()) != origin) {
+            m.remove(tab_id);
+            return true;
+        }
+        false
     }
 
     #[cfg(test)]
@@ -92,7 +173,13 @@ mod tests {
     use super::*;
 
     fn p(user: &str, pw: &str) -> Pending {
-        Pending { origin: "https://example.com".into(), username: user.into(), password: Zeroizing::new(pw.into()), is_update: false }
+        Pending {
+            origin: "https://example.com".into(),
+            username: user.into(),
+            password: Zeroizing::new(pw.into()),
+            is_update: false,
+            offer_id: format!("offer-{user}"),
+        }
     }
 
     #[test]
@@ -157,6 +244,70 @@ mod tests {
         assert!(s.same_as_at("t1", "https://example.com", "ana", "x", t0));
         assert!(!s.same_as_at("t1", "https://example.com", "ana", "z", t0));
         assert!(!s.same_as_at("t1", "https://example.com", "ana", "x", t0 + TTL));
+    }
+
+    #[test]
+    fn an_offer_id_mismatch_refuses_and_keeps_the_login() {
+        let s = PendingStore::default();
+        let t0 = Instant::now();
+        s.put_at("t1", p("ana", "x"), t0);
+        assert!(s.take_offer_at("t1", "offer-bob", t0).is_err());
+        assert!(s.take_offer_at("t1", "", t0).is_err());
+        assert!(matches!(s.take_offer_at("t2", "offer-ana", t0), Ok(None)));
+        let (at, got) = s.take_offer_at("t1", "offer-ana", t0).unwrap().unwrap();
+        assert_eq!((at, got.username.as_str()), (t0, "ana"));
+        assert!(matches!(s.take_offer_at("t1", "offer-ana", t0), Ok(None)), "an offer answers once");
+    }
+
+    #[test]
+    fn a_swapped_login_gets_a_new_offer_id() {
+        let s = PendingStore::default();
+        let t0 = Instant::now();
+        s.put_at("t1", p("ana", "x"), t0);
+        s.put_at("t1", p("evil", "y"), t0);
+        assert!(s.take_offer_at("t1", "offer-ana", t0).is_err(), "the old offer no longer matches");
+    }
+
+    #[test]
+    fn put_back_restores_the_original_clock_and_never_overwrites() {
+        let s = PendingStore::default();
+        let t0 = Instant::now();
+        s.put_at("t1", p("ana", "x"), t0);
+        let (at, got) = s.take_entry_at("t1", t0 + Duration::from_secs(10)).unwrap();
+        s.put_back_at("t1", at, got, t0 + Duration::from_secs(11));
+        // Original timestamp: it still expires TTL after the capture.
+        assert!(s.take_at("t1", t0 + TTL).is_none());
+        // A newer capture wins over a put-back.
+        s.put_at("t1", p("new", "n"), t0);
+        s.put_back_at("t1", t0, p("old", "o"), t0);
+        assert_eq!(s.take_at("t1", t0).unwrap().username, "new");
+        // An expired login is not put back.
+        s.put_back_at("t1", t0, p("old", "o"), t0 + TTL);
+        assert!(s.take_at("t1", t0 + TTL).is_none());
+    }
+
+    #[test]
+    fn the_timer_removes_only_the_login_it_was_set_for() {
+        let s = PendingStore::default();
+        let t0 = Instant::now();
+        s.put_at("t1", p("ana", "x"), t0);
+        assert!(!s.expire_if("t1", t0 + Duration::from_secs(1)), "a different capture time is left alone");
+        assert!(s.expire_if("t1", t0));
+        assert_eq!(s.len(), 0);
+        assert!(!s.expire_if("t1", t0));
+    }
+
+    #[test]
+    fn a_page_load_at_another_origin_drops_the_pending_login() {
+        let s = PendingStore::default();
+        let t0 = Instant::now();
+        s.put_at("t1", p("ana", "x"), t0);
+        assert!(!s.clear_unless_origin("t1", Some("https://example.com")), "same origin: kept");
+        assert!(s.clear_unless_origin("t1", Some("https://evil.example")));
+        assert!(s.take_at("t1", t0).is_none());
+        s.put_at("t1", p("ana", "x"), t0);
+        assert!(s.clear_unless_origin("t1", None), "a page the manager does not serve drops it too");
+        assert!(!s.clear_unless_origin("t2", None));
     }
 
     #[test]

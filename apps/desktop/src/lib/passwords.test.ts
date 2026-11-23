@@ -62,7 +62,7 @@ describe('passwords wrappers', () => {
     await passwordsTabState('t1');
     await passwordsSaveFromTab('t1');
     await passwordsFillTab('t1', 'i1');
-    await passwordsPendingResolve('t1', 'never');
+    await passwordsPendingResolve('t1', 'never', 'offer-1');
     await passwordsNeverList();
     await passwordsNeverRemove('https://a.test');
     expect(invoke.mock.calls).toEqual([
@@ -74,7 +74,7 @@ describe('passwords wrappers', () => {
       ['passwords_tab_state', { tabId: 't1' }],
       ['passwords_save_from_tab', { tabId: 't1' }],
       ['passwords_fill_tab', { tabId: 't1', id: 'i1' }],
-      ['passwords_pending_resolve', { tabId: 't1', action: 'never' }],
+      ['passwords_pending_resolve', { tabId: 't1', action: 'never', offerId: 'offer-1' }],
       ['passwords_never_list'],
       ['passwords_never_remove', { origin: 'https://a.test' }],
     ]);
@@ -98,11 +98,12 @@ describe('helpers', () => {
     expect(passwordsErrorMessage(undefined)).toBe('');
   });
 
-  it('shows the key only when supported, eligible and useful', () => {
+  it('shows the key when supported and eligible, with or without a password field yet', () => {
     expect(shouldShowKey(null)).toBe(false);
     expect(shouldShowKey(state({ supported: false, hasPasswordField: true }))).toBe(false);
     expect(shouldShowKey(state({ eligible: false, hasPasswordField: true }))).toBe(false);
-    expect(shouldShowKey(state({}))).toBe(false);
+    // A single-page app may draw its form later: the key is there to re-probe.
+    expect(shouldShowKey(state({}))).toBe(true);
     expect(shouldShowKey(state({ hasPasswordField: true }))).toBe(true);
     expect(shouldShowKey(state({ entries: [entry({})] }))).toBe(true);
   });

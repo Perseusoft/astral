@@ -2536,6 +2536,8 @@ export default {
   'settings.tab.passwords_tip': 'Inicios de sesión guardados en este equipo para los sitios que visitas',
   'passwords.title': 'Contraseñas',
   'passwords.intro': 'Inicios de sesión que guardas desde las pestañas del navegador. Astral los rellena solo cuando lo pides y nunca deja que un agente o un test los lea.',
+  'passwords.intro_unsupported': 'Los accesos que añadas aquí se quedan en este equipo, en el llavero del sistema. Guardar y rellenar accesos en las pestañas del navegador aún no está disponible en esta plataforma.',
+  'passwords.empty_body_unsupported': 'Las contraseñas se quedan en este equipo, en el llavero del sistema. Capturar y rellenar accesos en las pestañas aún no está disponible en esta plataforma, pero puedes añadir un acceso a mano.',
   'passwords.empty_title': 'Aún no hay contraseñas guardadas',
   'passwords.empty_body': 'Las contraseñas se quedan en este equipo, en el llavero del sistema. Cuando inicies sesión en un sitio, Astral te preguntará si quieres guardar el acceso.',
   'passwords.search': 'Buscar por sitio o usuario',

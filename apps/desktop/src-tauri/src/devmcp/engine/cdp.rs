@@ -162,10 +162,13 @@ async fn within<T>(timeout: Duration, f: impl std::future::Future<Output = Resul
     tokio::time::timeout(timeout, f).await.unwrap_or_else(|_| Err(format!("the page did not answer within {} s", timeout.as_secs())))
 }
 
-fn world(w: World) -> cdp::World {
+fn world(w: World) -> Result<cdp::World, String> {
     match w {
-        World::Page => cdp::World::Page,
-        World::Isolated => cdp::World::Isolated,
+        World::Page => Ok(cdp::World::Page),
+        World::Isolated => Ok(cdp::World::Isolated),
+        // The password manager does not run on WebView2 yet; never fall back to
+        // Developer mode's world for it.
+        World::Passwords => Err("the password manager's script world is not available on this platform yet".into()),
     }
 }
 
@@ -186,7 +189,7 @@ impl super::Engine for Cdp {
     async fn call_js(webview: &tauri::Webview, w: World, body: String, args: Vec<(&'static str, String)>, timeout: Duration) -> Result<Option<String>, String> {
         within(timeout, async {
             let (s, _) = session(webview).await?;
-            s.call_function(world(w), &body, &args).await
+            s.call_function(world(w)?, &body, &args).await
         })
         .await
     }

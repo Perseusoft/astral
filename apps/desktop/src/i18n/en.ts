@@ -2588,6 +2588,8 @@ export default {
   'settings.tab.passwords_tip': 'Logins saved on this device for the sites you browse',
   'passwords.title': 'Passwords',
   'passwords.intro': 'Logins you save from browser tabs. Astral fills them only when you ask, and never lets an agent or a test read them.',
+  'passwords.intro_unsupported': 'Logins you add here stay on this device, in the system keychain. Saving and filling logins in browser tabs is not available on this platform yet.',
+  'passwords.empty_body_unsupported': 'Passwords stay on this device, in the system keychain. Capturing and filling logins in tabs is not available on this platform yet, but you can add a login by hand.',
   'passwords.empty_title': 'No saved passwords yet',
   'passwords.empty_body': 'Passwords stay on this device, in the system keychain. When you sign in to a site, Astral asks whether to save the login.',
   'passwords.search': 'Search by site or username',

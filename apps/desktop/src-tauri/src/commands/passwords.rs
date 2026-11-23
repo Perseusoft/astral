@@ -17,11 +17,14 @@
 //! passwords_tab_state({ tabId })                 -> PasswordTabState
 //! passwords_save_from_tab({ tabId })             -> PasswordEntry
 //! passwords_fill_tab({ tabId, id })              -> void
-//! passwords_pending_resolve({ tabId, action })   -> PasswordEntry | null   action: save | never | dismiss
+//! passwords_pending_resolve({ tabId, action, offerId }) -> PasswordEntry | null   action: save | never | dismiss;
+//!                                                 offerId is the one `passwords:offer-save` carried (a stale one is refused)
+//! passwords_supported()                          -> boolean   can tabs capture and fill on this platform
 //! passwords_never_list()                         -> string[]
 //! passwords_never_remove({ origin })             -> void
 //! events (main window only):
-//!   passwords:offer-save { tabId, origin, username, isUpdate }
+//!   passwords:offer-save { tabId, origin, username, isUpdate, offerId }
+//!   passwords:changed    { tabId }
 //!   passwords:available  { tabId, origin, count }
 //! ```
 
@@ -52,7 +55,7 @@ pub async fn passwords_list(webview: tauri::Webview, origin: Option<String>) -> 
 pub async fn passwords_add(webview: tauri::Webview, origin: String, username: String, password: String) -> Result<PasswordEntry, String> {
     main_only(&webview)?;
     let password = Zeroizing::new(password);
-    Ok(passwords::vault().await?.add(&origin, &username, password).await?)
+    Ok(passwords::vault().await?.add(&origin, &username, &password).await?)
 }
 
 #[tauri::command]
@@ -63,7 +66,8 @@ pub async fn passwords_update(
     password: Option<String>,
 ) -> Result<PasswordEntry, String> {
     main_only(&webview)?;
-    Ok(passwords::vault().await?.update(&id, username.as_deref(), password.map(Zeroizing::new)).await?)
+    let password = password.map(Zeroizing::new);
+    Ok(passwords::vault().await?.update(&id, username.as_deref(), password.as_deref().map(String::as_str)).await?)
 }
 
 #[tauri::command]
@@ -96,9 +100,18 @@ pub async fn passwords_pending_resolve(
     webview: tauri::Webview,
     tab_id: String,
     action: String,
+    offer_id: String,
 ) -> Result<Option<PasswordEntry>, String> {
     main_only(&webview)?;
-    Ok(passwords::tabs::resolve_pending(&app, &tab_id, &action).await?)
+    Ok(passwords::tabs::resolve_pending(&app, &tab_id, &action, &offer_id).await?)
+}
+
+/// Whether tabs can capture and fill on this platform (the manager itself,
+/// the store and the settings list, works everywhere).
+#[tauri::command]
+pub async fn passwords_supported(webview: tauri::Webview) -> Result<bool, String> {
+    main_only(&webview)?;
+    Ok(passwords::TAB_SUPPORTED)
 }
 
 #[tauri::command]
@@ -115,10 +128,11 @@ pub async fn passwords_never_remove(webview: tauri::Webview, origin: String) -> 
 
 #[cfg(test)]
 mod tests {
-    /// No command in this file may return a password: no signature mentions
-    /// one in its return type.
+    /// No command in this file returns a password: no signature mentions one in
+    /// its return type. (The exact JSON shape of what they return is asserted in
+    /// `passwords::tests::ipc_types_carry_no_password_field`.)
     #[test]
-    fn no_command_returns_a_secret() {
+    fn no_command_signature_returns_a_secret() {
         let src = include_str!("passwords.rs");
         for line in src.lines().filter(|l| l.contains("-> Result<")) {
             assert!(!line.to_lowercase().contains("password>") && !line.contains("Zeroizing"), "{line}");

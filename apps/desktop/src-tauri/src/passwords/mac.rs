@@ -29,8 +29,9 @@ use zeroize::Zeroizing;
 use super::capture;
 use super::page::capture_source;
 
-/// The content world the capture script and its handler live in.
-const WORLD: &str = "astral-passwords";
+/// The content world the capture script and its handler live in, and where
+/// every other password script runs too (`engine::World::Passwords`).
+const WORLD: &str = crate::devmcp::engine::PASSWORDS_WORLD;
 /// The handler's name in that world (`webkit.messageHandlers.<name>`).
 const HANDLER: &str = "astralPasswords";
 /// A larger message is not a login form.
@@ -45,6 +46,7 @@ define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
     #[ivars = Ivars]
+    #[name = "AstralPasswordsCaptureHandler"]
     pub struct CaptureHandler;
 
     unsafe impl NSObjectProtocol for CaptureHandler {}

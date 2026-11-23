@@ -9,7 +9,7 @@ use tauri::{Emitter, EventTarget, Manager};
 use super::pending;
 use super::{
     eligibility_of, normalize_origin, page, vault, PasswordEntry, PasswordTabState, PasswordsError, Result, EVENT_AVAILABLE,
-    TAB_SUPPORTED,
+    EVENT_CHANGED, TAB_SUPPORTED,
 };
 use crate::commands::browser::{label_for, MAIN_WINDOW};
 
@@ -40,6 +40,27 @@ pub fn install_capture(app: &tauri::AppHandle, webview: &tauri::Webview, tab_id:
     }
     #[cfg(not(target_os = "macos"))]
     let _ = (app, webview);
+    // The user script covers every later document; a first document that
+    // began loading before it was added gets the same (idempotent) script now.
+    // `with_webview` runs in order, so this lands after the install above.
+    #[cfg(target_os = "macos")]
+    {
+        let webview = webview.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = crate::devmcp::engine::call_js(&webview, crate::devmcp::engine::World::Passwords, page::capture_body(), Vec::new(), std::time::Duration::from_secs(5)).await;
+        });
+    }
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Changed<'a> {
+    tab_id: &'a str,
+}
+
+/// Tell the UI the saved logins of a tab changed.
+fn emit_changed(app: &tauri::AppHandle, tab_id: &str) {
+    let _ = app.emit_to(EventTarget::webview(MAIN_WINDOW), EVENT_CHANGED, Changed { tab_id });
 }
 
 /// What the UI shows for a tab.
@@ -81,8 +102,9 @@ pub async fn save_from_tab(app: &tauri::AppHandle, tab_id: &str) -> Result<Passw
     if page::current_origin(&webview).await? != origin {
         return Err(PasswordsError::OriginMismatch);
     }
-    let entry = vault().await?.add(&origin, &username, password).await?;
+    let entry = vault().await?.add(&origin, &username, &password).await?;
     pending::global().clear(tab_id);
+    emit_changed(app, tab_id);
     Ok(entry)
 }
 
@@ -113,29 +135,53 @@ pub async fn fill_tab(app: &tauri::AppHandle, tab_id: &str, id: &str) -> Result<
 
 /// The user's answer to "Save password?".
 ///
+/// `offer_id` is the one the `passwords:offer-save` event carried: the answer
+/// is refused ([`PasswordsError::StaleOffer`], the pending login untouched)
+/// when it is not the offer now pending, so a page that swapped the login
+/// after the offer was shown cannot have the user's click land on it.
+///
 /// * `save`: store the pending login (an error when none is pending: it
-///   expired or the tab was closed).
+///   expired or the tab was closed). After a failure that may be transient
+///   (keychain, storage) the login is put back with its original clock.
 /// * `never`: stop offering for that origin; when nothing is pending, the
 ///   tab's current origin if it can be read.
 /// * `dismiss`: forget it.
 ///
 /// # Errors
 ///
-/// An unknown action, [`PasswordsError::NothingPending`] for `save`, not
-/// eligible, the keychain or storage.
-pub async fn resolve_pending(app: &tauri::AppHandle, tab_id: &str, action: &str) -> Result<Option<PasswordEntry>> {
-    let taken = pending::global().take(tab_id);
+/// An unknown action, a stale offer, [`PasswordsError::NothingPending`] for
+/// `save`, not eligible, the keychain or storage.
+pub async fn resolve_pending(app: &tauri::AppHandle, tab_id: &str, action: &str, offer_id: &str) -> Result<Option<PasswordEntry>> {
+    if !matches!(action, "save" | "never" | "dismiss") {
+        return Err(PasswordsError::Invalid("unknown action"));
+    }
+    let taken = pending::global()
+        .take_offer_at(tab_id, offer_id, std::time::Instant::now())
+        .map_err(|()| PasswordsError::StaleOffer)?;
     match action {
         "save" => {
-            let p = taken.ok_or(PasswordsError::NothingPending)?;
-            eligibility_of(tab_id)?;
-            let pending::Pending { origin, username, password, .. } = p;
-            Ok(Some(vault().await?.add(&origin, &username, password).await?))
+            let (at, p) = taken.ok_or(PasswordsError::NothingPending)?;
+            if let Err(i) = eligibility_of(tab_id) {
+                return Err(i.into());
+            }
+            let saved = vault().await?.add(&p.origin, &p.username, &p.password).await;
+            match saved {
+                Ok(entry) => {
+                    emit_changed(app, tab_id);
+                    Ok(Some(entry))
+                }
+                Err(e) => {
+                    if matches!(e, PasswordsError::Keychain(_) | PasswordsError::Storage) {
+                        pending::global().put_back_at(tab_id, at, p, std::time::Instant::now());
+                    }
+                    Err(e)
+                }
+            }
         }
         "dismiss" => Ok(None),
-        "never" => {
+        _ => {
             let origin = match taken {
-                Some(p) => Some(p.origin.clone()),
+                Some((_, p)) => Some(p.origin.clone()),
                 None => current_eligible_origin(app, tab_id).await,
             };
             if let Some(o) = origin {
@@ -143,7 +189,6 @@ pub async fn resolve_pending(app: &tauri::AppHandle, tab_id: &str, action: &str)
             }
             Ok(None)
         }
-        _ => Err(PasswordsError::Invalid("unknown action")),
     }
 }
 
@@ -166,6 +211,8 @@ struct Available<'a> {
 /// A page finished loading in a tab: tell the UI when saved logins exist for
 /// it and it has a password field. Carries no secret, no username.
 pub fn on_page_loaded(app: &tauri::AppHandle, webview: tauri::Webview, tab_id: String, url: &str) {
+    // A login captured on another origin is not offered on this page.
+    pending::global().clear_unless_origin(&tab_id, normalize_origin(url).ok().as_deref());
     if !TAB_SUPPORTED || eligibility_of(&tab_id).is_err() {
         return;
     }

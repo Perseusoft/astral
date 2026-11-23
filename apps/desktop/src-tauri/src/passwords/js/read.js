@@ -6,4 +6,4 @@ for (const pw of AP.filled(null)) {
 if (groups.length === 0) return '';
 const pw = AP.pick(groups[0].fields);
 const user = AP.usernameFor(pw);
-return JSON.stringify({ u: user ? user.value : '', p: pw.value });
+return AP.stringify({ u: user ? user.value : '', p: pw.value });

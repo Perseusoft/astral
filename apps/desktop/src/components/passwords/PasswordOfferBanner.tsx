@@ -4,9 +4,14 @@
  * Rust raises `passwords:offer-save` after the user submits a login form; this
  * shows it above that tab's page (in flow, so the native webview is resized
  * rather than covered). Save / Never for this site / Not now resolve the
- * pending value in Rust. It goes away on navigation to another origin and when
- * the tab closes (the component unmounts with the panel). It is a polite live
- * region and carries no password.
+ * pending value in Rust, quoting the offer's one-time `offerId` (Rust refuses a
+ * stale one, so a page that swapped the login cannot have a click land on it).
+ *
+ * The component stays mounted while its panel is minimised (`hidden`): the
+ * offer is state of this component, so unmounting would lose it. It goes away
+ * on navigation to another origin (and Rust drops the pending login on a page
+ * load at another origin too) and when the tab closes (the component unmounts
+ * with the panel). It is a polite live region and carries no password.
  */
 
 import { type Component, Show, createEffect, createSignal, onCleanup, onMount } from 'solid-js';
@@ -34,7 +39,7 @@ const BTN = {
   cursor: 'pointer',
 } as const;
 
-export const PasswordOfferBanner: Component<{ tabId: string; url: string | null }> = (props) => {
+export const PasswordOfferBanner: Component<{ tabId: string; url: string | null; hidden?: boolean }> = (props) => {
   const [offer, setOffer] = createSignal<OfferSavePayload | null>(null);
   const [error, setError] = createSignal<string | null>(null);
   const [busy, setBusy] = createSignal(false);
@@ -46,7 +51,8 @@ export const PasswordOfferBanner: Component<{ tabId: string; url: string | null 
       if (p.tabId !== props.tabId) return;
       setError(null);
       setOffer(p);
-    }).then((u) => (disposed ? u() : (unlisten = u)));
+    }).then((u) => (disposed ? u() : (unlisten = u)))
+      .catch(() => {}); // no event bridge (tests, a torn-down webview): nothing to listen to
   });
   onCleanup(() => {
     disposed = true;
@@ -54,12 +60,13 @@ export const PasswordOfferBanner: Component<{ tabId: string; url: string | null 
   });
 
   // Navigating to another origin drops the offer: the pending value belongs to
-  // the page it was typed on. Rust also forgets it; this only hides the banner.
+  // the page it was typed on. Rust forgets it on a page load at another origin
+  // too (`passwords::tabs::on_page_loaded`); this hides the banner at once.
   createEffect(() => {
     const current = offer();
     const origin = originOf(props.url);
     if (current && origin && origin !== current.origin) {
-      void passwordsPendingResolve(current.tabId, 'dismiss').catch(() => {});
+      void passwordsPendingResolve(current.tabId, 'dismiss', current.offerId).catch(() => {});
       setOffer(null);
     }
   });
@@ -69,7 +76,7 @@ export const PasswordOfferBanner: Component<{ tabId: string; url: string | null 
     if (!current || busy()) return;
     setBusy(true);
     try {
-      await passwordsPendingResolve(current.tabId, action);
+      await passwordsPendingResolve(current.tabId, action, current.offerId);
       setOffer(null);
     } catch (e) {
       setError(passwordsErrorMessage(e));
@@ -80,7 +87,7 @@ export const PasswordOfferBanner: Component<{ tabId: string; url: string | null 
 
   return (
     <div role="status" aria-live="polite" data-passwords-offer-region={props.tabId}>
-      <Show when={offer()}>
+      <Show when={props.hidden ? null : offer()}>
         {(o) => (
           <div
             data-passwords-offer={props.tabId}

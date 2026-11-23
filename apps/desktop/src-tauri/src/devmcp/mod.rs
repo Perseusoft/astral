@@ -1245,12 +1245,14 @@ pub fn page_load_started(tab_id: &str) {
     tauri::async_runtime::spawn(async move { server::refresh_capture(&*st, &tab).await });
 }
 
-/// Can an AI agent reach this tab right now (Developer mode on, and the tab
-/// shared or in scope)? The password manager refuses such tabs. Before
+/// Can an AI agent reach this tab right now? True when Developer mode lets MCP
+/// clients reach it (on, and the tab shared or in scope) **or** when Astral's
+/// own chat holds it (Browse mode bound it to a grant), which works with
+/// Developer mode off. The password manager refuses such tabs. Before
 /// Developer mode is initialised nothing is reachable.
 #[must_use]
 pub fn tab_reachable_by_agent(tab_id: &str) -> bool {
-    state().is_ok_and(|st| st.agent_reachable(tab_id))
+    state().is_ok_and(|st| crate::passwords::agent_reach(st.agent_reachable(tab_id), st.in_process.get().is_some_and(|ip| ip.holds_tab(tab_id))))
 }
 
 /// A tab is gone: drop its buffers, its share flag and its install record.
