@@ -6,6 +6,9 @@
 //! 'reset' }` to the main window; the frontend decides the new factor and calls
 //! `browser_tab_set_zoom`.
 //!
+//! Labels are English: the app has no Rust-side locale (the UI language lives in
+//! the frontend).
+//!
 //! Only macOS has an application menu today (Tauri installs its default one
 //! there; Windows and Linux have none). The items are appended to that default
 //! menu's View submenu, so the app, Edit (copy/paste inside webviews) and
@@ -74,7 +77,7 @@ fn try_install(app: &AppHandle) -> tauri::Result<()> {
 pub fn on_menu_event(app: &AppHandle, event: &MenuEvent) {
     if let Some(action) = action_for(event.id().as_ref()) {
         let _ = app.emit_to(
-            crate::commands::browser::MAIN_WINDOW,
+            tauri::EventTarget::webview(crate::commands::browser::MAIN_WINDOW),
             "browser:zoom-shortcut",
             serde_json::json!({ "action": action }),
         );

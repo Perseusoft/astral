@@ -549,6 +549,12 @@ pub async fn browser_tab_open(
                 // Developer mode / DevTools drawer: drain the capture while
                 // the old document is still there.
                 crate::devmcp::page_load_started(&tab_id_for_handler);
+                // Lets the UI apply a site's zoom before the page paints.
+                let _ = app_for_handler.emit_to(
+                    EventTarget::webview(MAIN_WINDOW),
+                    "browser:page-loading",
+                    PageLoadedPayload { tab_id: tab_id_for_handler.clone(), url: payload.url().to_string() },
+                );
             }
             if matches!(payload.event(), PageLoadEvent::Finished) {
                 let url = payload.url().to_string();
@@ -881,12 +887,14 @@ fn clamp_zoom(factor: f64) -> Result<f64, String> {
 /// A non-finite factor, an unknown tab, or the platform refusing the zoom.
 #[tauri::command]
 pub async fn browser_tab_set_zoom(
-    window: Window,
+    caller: tauri::Webview,
     app: AppHandle,
     tab_id: String,
     factor: f64,
 ) -> Result<f64, String> {
-    if window.label() != MAIN_WINDOW {
+    // Tab webviews are children of the main window, so the window label alone
+    // would let a page's own webview through; check the calling webview.
+    if caller.label() != MAIN_WINDOW {
         return Err("browser_tab_set_zoom is only available to the main window".into());
     }
     let applied = clamp_zoom(factor)?;
