@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-devmcp-client-install-skills"
+description = "Enables the devmcp_client_install_skills command without any pre-configured scope."
+commands.allow = ["devmcp_client_install_skills"]
+
+[[permission]]
+identifier = "deny-devmcp-client-install-skills"
+description = "Denies the devmcp_client_install_skills command without any pre-configured scope."
+commands.deny = ["devmcp_client_install_skills"]

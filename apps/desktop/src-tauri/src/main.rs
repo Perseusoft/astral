@@ -448,6 +448,7 @@ fn main() {
             devmcp::clients::devmcp_client_targets,
             devmcp::clients::devmcp_client_install,
             devmcp::clients::devmcp_client_uninstall,
+            devmcp::clients::devmcp_client_install_skills,
             devmcp::devtools_errors_list,
             devmcp::devtools_errors_clear,
             devmcp::devtools_errors_summary,

@@ -922,7 +922,7 @@ read_page gives structured content and readable text; network_requests/network_s
 errors(tabId) is the tab's Error Inbox: console errors, uncaught exceptions, unhandled rejections, failed (>= 400), failed-to-connect and slow API calls and failed resources, grouped, each with the user action that triggered it and a source-mapped location; error_detail(id) has the stack, headers and a redacted response preview. \
 Check errors after acting when something may have failed silently. For live updates, subscribe to the resource astral://tabs/<tabId>/errors: Astral sends notifications/resources/updated when a group appears or recurs (read the resource, or call errors with sinceSeq). \
 Prefer snapshot over screenshot. \
-When run_script is listed (the user enabled scripts), prefer it for multi-step work: it runs JavaScript in Astral's sandbox where every tool is an async function on astral (astral.click({locator}), astral.network({status:'error'}), astral.errors(), …) under the same permissions, and only what the script returns comes back — far fewer tokens than calling tools one by one. astral.help() lists the functions. In code mode the list shows only run_script, list_tabs, open_tab, snapshot, screenshot, errors and test_run_get; the other tools are reached through run_script. \
+When run_script is listed (the user enabled scripts), prefer it for multi-step work: it runs JavaScript in Astral's sandbox where every tool is an async function on astral (astral.click({locator}), astral.network({status:'error'}), astral.errors(), …) under the same permissions, and only what the script returns comes back — far fewer tokens than calling tools one by one. astral.help() lists the functions. In code mode the list shows only run_script, list_tabs, open_tab, snapshot, screenshot, errors, test_run_get, test_run and test_open_in_astral; the other tools are reached through run_script. \
 To test a flow (login, reset password, checkout) and leave evidence, wrap it in astral.test(name, async () => {...}, {continueOnFailure, record}) with astral.step(name, fn) and astral.expect.visible/text/url/request/noErrors (astral.help('test')): each step gets a screenshot, its requests, console errors and Error Inbox groups, and the run is saved as a report.html the user can open (test_runs_list, test_run_get; follow a run live with a progressToken or by subscribing to astral://test-runs/<id>). Write test names, step names and expectations in English, whatever language the user or the page uses. \
 Saved tests: when you have tested a flow for a ticket, offer the user to save it as a reproducible test linked to the ticket (test_save({name, script, ticket: \"owner/repo#123\"}); temporary: true for a throwaway one) and then offer test_open_in_astral({id}): Astral shows it in its Tests panel and the user presses Play to watch it run in a visible tab, slowed down, with pause and step (you start that run only with play: true, when the user wants you to drive a demo, recording or live review; test_run is for you). \
 Collections (collections_list, collection_run) run a project's saved tests in order against one env and return a pass/fail summary with a report; test_history shows a test's earlier runs. On a protected env (e.g. production) only readOnly tests a person approved in Astral may run (your readOnly: true is a request, not an unlock): never mark a test readOnly if it creates, changes or deletes anything. \
@@ -1422,5 +1422,21 @@ mod call_outcome_tests {
         let c: Map<String, Value> = serde_json::from_str(r#"{"tabId":"p1","ref":"e4"}"#).unwrap();
         assert_eq!(args_hash(&a), args_hash(&b));
         assert_ne!(args_hash(&a), args_hash(&c));
+    }
+}
+
+#[cfg(test)]
+mod instructions_tests {
+    use super::INSTRUCTIONS;
+
+    #[test]
+    fn the_code_mode_list_matches_the_compact_tools() {
+        let start = INSTRUCTIONS.find("In code mode the list shows only ").expect("code mode sentence") + "In code mode the list shows only ".len();
+        let sentence = &INSTRUCTIONS[start..INSTRUCTIONS.find("; the other tools").expect("end of the list")];
+        let mut named: Vec<&str> = sentence.split([',', ' ']).filter(|w| w.contains('_') || ["errors", "snapshot", "screenshot", "list_tabs"].contains(w)).collect();
+        named.sort_unstable();
+        let mut want = crate::policy::COMPACT_TOOLS.to_vec();
+        want.sort_unstable();
+        assert_eq!(named, want, "INSTRUCTIONS' code-mode tool list drifted from COMPACT_TOOLS");
     }
 }

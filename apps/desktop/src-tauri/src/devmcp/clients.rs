@@ -19,6 +19,10 @@
 //!   upToDate: boolean;            // installed and pointing at this Astral's bridge
 //!   pathDocumented: boolean;      // configPath comes from the client's current docs (false: best-known location)
 //!   error?: string;               // e.g. the config file is not valid JSON
+//!   skills: 'unsupported' | 'missing' | 'outdated' | 'installed' | 'conflict';
+//!                                 // the astral-testing skill + astral-tester subagent (Claude Code only);
+//!                                 // 'conflict': a file of the user's own sits at one of the paths
+//!   skillsPath?: string;          // the ~/.claude directory they go into
 //! }
 //! interface McpClientChange {
 //!   target: McpClientId;
@@ -32,6 +36,9 @@
 //! await invoke<McpClientTarget[]>('devmcp_client_targets');
 //! await invoke<McpClientChange>('devmcp_client_install', { target });
 //! await invoke<McpClientChange>('devmcp_client_uninstall', { target });
+//! // User scope (~/.claude); action 'added' | 'updated' | 'unchanged'; configPath is the
+//! // ~/.claude directory, backupPath the first replaced file's backup; `note` names files left alone.
+//! await invoke<McpClientChange>('devmcp_client_install_skills', { target });
 //! ```
 //!
 //! ## Where each client keeps its servers (checked 2026-11-02)
@@ -63,6 +70,8 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use serde_json::{json, Value};
+
+use astral_mcp::setup::{fsops, skills};
 
 /// The server name Astral registers under.
 pub const SERVER_NAME: &str = "astral";
@@ -509,6 +518,34 @@ pub struct ClientTarget {
     pub path_documented: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    pub skills: SkillsState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skills_path: Option<String>,
+}
+
+/// Whether Astral's skill and subagent are installed for a client.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SkillsState {
+    /// The client has no skills (only Claude Code does).
+    Unsupported,
+    Missing,
+    Outdated,
+    Installed,
+    /// A file that is not Astral's sits at one of the paths.
+    Conflict,
+}
+
+impl From<astral_mcp::setup::skills::State> for SkillsState {
+    fn from(s: astral_mcp::setup::skills::State) -> Self {
+        use astral_mcp::setup::skills::State;
+        match s {
+            State::Missing => Self::Missing,
+            State::Outdated => Self::Outdated,
+            State::Installed => Self::Installed,
+            State::Conflict => Self::Conflict,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -548,7 +585,14 @@ fn inspect(id: ClientId, d: &Dirs, bridge: Option<&str>) -> ClientTarget {
         up_to_date: false,
         path_documented: id.path_documented(),
         error: None,
+        skills: SkillsState::Unsupported,
+        skills_path: None,
     };
+    if id == ClientId::ClaudeCode {
+        let dir = skills::claude_dir(&d.home);
+        t.skills = skills::overall(&skills::status(&dir)).into();
+        t.skills_path = Some(dir.display().to_string());
+    }
     match read_optional(&file).and_then(|o| parse(o.as_deref(), id.servers_key()).map_err(|e| e.to_string())) {
         Ok(p) => {
             if let Some(entry) = entry_value(&p.servers) {
@@ -650,6 +694,44 @@ pub async fn change(id: ClientId, d: &Dirs, bridge: Option<&str>, install: bool)
     file_change(id, &file, plan, note)
 }
 
+/// Install or refresh the Astral skill and subagent in Claude Code's user
+/// scope (`<home>/.claude`). Files that are not Astral's are left alone.
+///
+/// # Errors
+///
+/// A client without skills, a write failure, or every file being the user's own.
+pub fn install_skills(id: ClientId, d: &Dirs, stamp: &str) -> Result<ClientChange, String> {
+    use astral_mcp::setup::skills::Action as A;
+    if id != ClientId::ClaudeCode {
+        return Err(format!("{} has no skills; only Claude Code does", id.name()));
+    }
+    let dir = skills::claude_dir(&d.home);
+    let changes = skills::install(&dir, false, stamp).map_err(|e| e.to_string())?;
+    let skipped: Vec<String> = changes.iter().filter(|c| c.action == A::Skipped).map(|c| c.path.display().to_string()).collect();
+    let created = changes.iter().any(|c| c.action == A::Created);
+    let updated = changes.iter().any(|c| c.action == A::Updated);
+    if !created && !updated && !skipped.is_empty() {
+        return Err(format!("{} is not managed by Astral, so it was left alone. Move or delete it, then try again.", skipped.join(", ")));
+    }
+    Ok(ClientChange {
+        target: id,
+        action: if updated {
+            Action::Updated
+        } else if created {
+            Action::Added
+        } else {
+            Action::Unchanged
+        },
+        method: Method::File,
+        config_path: Some(dir.display().to_string()),
+        backup_path: changes.iter().find_map(|c| c.backup.as_ref()).map(|b| b.display().to_string()),
+        before: None,
+        after: None,
+        cli_command: None,
+        note: (!skipped.is_empty()).then(|| format!("Left alone, not managed by Astral: {}", skipped.join(", "))),
+    })
+}
+
 fn add_args(bridge: &str) -> Vec<String> {
     ["mcp", "add", "--scope", "user", SERVER_NAME, "--", bridge].iter().map(|s| (*s).to_owned()).collect()
 }
@@ -709,6 +791,23 @@ pub async fn devmcp_client_install(webview: tauri::Webview, target: ClientId) ->
     let bridge = bridge_string()?;
     let out = change(target, &d, bridge.as_deref(), true).await;
     tracing::info!(client = ?target, result = ?out.as_ref().map(|c| c.action), "devmcp: client install");
+    out
+}
+
+/// Install the Astral skill and subagent into Claude Code's user scope
+/// (`~/.claude`; user button only).
+///
+/// # Errors
+///
+/// See [`install_skills`].
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned values
+#[allow(clippy::unused_async)] // async so Tauri runs the file writes off the main thread
+pub async fn devmcp_client_install_skills(webview: tauri::Webview, target: ClientId) -> Result<ClientChange, String> {
+    super::main_only(&webview)?;
+    let d = dirs_or_err()?;
+    let out = install_skills(target, &d, &fsops::timestamp(std::time::SystemTime::now()));
+    tracing::info!(client = ?target, result = ?out.as_ref().map(|c| c.action), "devmcp: client skills install");
     out
 }
 
@@ -923,5 +1022,32 @@ mod tests {
         let back: Value = serde_json::from_str(&std::fs::read_to_string(d.home.join(".cursor/mcp.json")).unwrap()).unwrap();
         assert_eq!(back, serde_json::from_str::<Value>(EXISTING).unwrap());
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn skills_install_once_and_report_their_state() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = Dirs { home: tmp.path().join("home"), config: tmp.path().join("cfg") };
+        let state = |d: &Dirs| targets(d, None).into_iter().find(|t| t.id == ClientId::ClaudeCode).unwrap();
+        assert_eq!(state(&d).skills, SkillsState::Missing);
+        assert!(targets(&d, None).iter().filter(|t| t.id != ClientId::ClaudeCode).all(|t| t.skills == SkillsState::Unsupported && t.skills_path.is_none()));
+        assert_eq!(install_skills(ClientId::ClaudeCode, &d, "S").unwrap().action, Action::Added);
+        assert_eq!(state(&d).skills, SkillsState::Installed);
+        assert_eq!(install_skills(ClientId::ClaudeCode, &d, "S").unwrap().action, Action::Unchanged);
+        assert!(install_skills(ClientId::Cursor, &d, "S").is_err());
+        // A user's own file is a conflict and is never overwritten.
+        let agent = d.home.join(".claude/agents/astral-tester.md");
+        std::fs::write(&agent, "mine").unwrap();
+        assert_eq!(state(&d).skills, SkillsState::Conflict);
+        assert!(install_skills(ClientId::ClaudeCode, &d, "S").unwrap_err().contains("left alone"));
+        // With something else to do, the rest is installed and the file is named in the note.
+        let skill = d.home.join(".claude/skills/astral-testing/SKILL.md");
+        std::fs::write(&skill, format!("---\nname: x\n---\n{}\nold\n", skills::MARKER)).unwrap();
+        let c = install_skills(ClientId::ClaudeCode, &d, "S").unwrap();
+        assert_eq!(c.action, Action::Updated);
+        assert!(c.backup_path.is_some() && c.note.is_some());
+        assert_eq!(std::fs::read_to_string(&agent).unwrap(), "mine");
+        let json = serde_json::to_value(state(&d)).unwrap();
+        assert_eq!(json["skills"], "conflict");
     }
 }

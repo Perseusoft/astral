@@ -233,3 +233,25 @@ fn relative_project_dirs_and_binaries_resolve_against_the_cwd() {
     assert_eq!(v["mcpServers"]["astral"]["command"], f.ctx.cwd.join("bin/astral-mcp").to_string_lossy().as_ref());
     assert!(out.contains("does not exist"), "{out}");
 }
+
+#[test]
+fn skills_install_into_claude_dir_once_and_other_clients_are_pointed_elsewhere() {
+    let f = Fixture::new();
+    let skill = f.ctx.home.join(".claude/skills/astral-testing/SKILL.md");
+    let agent = f.ctx.home.join(".claude/agents/astral-tester.md");
+    let (ok, out) = f.run(&["--client", "claude-code", "--global", "--skills", "--dry-run"]);
+    assert!(ok && out.contains("would create"), "{out}");
+    assert!(!skill.exists());
+    let (ok, out) = f.run(&["--client", "claude-code", "--global", "--skills"]);
+    assert!(ok && skill.is_file() && agent.is_file(), "{out}");
+    assert!(fs::read_to_string(&skill).unwrap().starts_with("---\n"));
+    let (_, again) = f.run(&["--client", "claude-code", "--global", "--skills"]);
+    assert_eq!(again.matches("already up to date").count(), 2, "{again}");
+    // Project scope goes under <project>/.claude.
+    let (ok, _) = f.run(&["--client", "claude-code", "--project", "--skills"]);
+    assert!(ok && f.ctx.cwd.join(".claude/agents/astral-tester.md").is_file());
+    let (_, out) = f.run(&["--client", "cursor", "--global", "--skills"]);
+    assert!(out.contains("Claude Code only") && out.contains("--instructions"), "{out}");
+    let (_, out) = f.run(&["--client", "claude-code", "--global", "--skills", "--print"]);
+    assert!(out.contains("Write to") && out.contains("name: astral-tester"), "{out}");
+}

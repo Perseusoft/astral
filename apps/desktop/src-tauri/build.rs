@@ -155,6 +155,7 @@ fn main() {
                 "devmcp_client_targets",
                 "devmcp_client_install",
                 "devmcp_client_uninstall",
+                "devmcp_client_install_skills",
                 // Error Inbox (`src/devmcp/mod.rs`), main window only.
                 "devtools_errors_list",
                 "devtools_errors_clear",

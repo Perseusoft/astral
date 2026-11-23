@@ -28,7 +28,7 @@ sólo se puede usar desde un checkout del repositorio.
 
 ```bash
 astral-mcp setup --client <cliente>[,<cliente>…] [--project [DIR] | --global] \
-                 [--print] [--dry-run] [--instructions] [--binary RUTA]
+                 [--print] [--dry-run] [--instructions] [--skills] [--binary RUTA]
 astral-mcp setup --client all-detected --dry-run
 astral-mcp setup --list
 ```
@@ -41,6 +41,7 @@ astral-mcp setup --list
 | `--print` | Muestra el fragmento y dónde va; no escribe nada |
 | `--dry-run` | Muestra el diff; no escribe nada |
 | `--instructions` | Además añade la sección de Astral al `AGENTS.md` del proyecto (`GEMINI.md` para Gemini CLI) |
+| `--skills` | Además instala el skill `astral-testing` y el subagente `astral-tester` en `.claude/` (sólo Claude Code; con otro cliente avisa y remite a `--instructions`) |
 | `--binary RUTA` | Registra ese `astral-mcp` en vez del que se está ejecutando |
 | `--list` | Lista los clientes, sus archivos y si se detectan en esta máquina |
 
@@ -177,6 +178,40 @@ escribe nada. Marcadores desbalanceados o repetidos son un error y el archivo
 no se toca. El texto va embebido en el binario (`include_str!`) y un test
 comprueba que las herramientas MCP principales que cita existen en el catálogo
 (`policy::spec`).
+
+### Skill y subagente de Claude Code (`--skills`)
+
+Los mismos `integrations/claude-code/skills/astral-testing/SKILL.md` y
+`integrations/claude-code/agents/astral-tester.md` del plugin van embebidos en
+`astral-mcp` (`include_str!`, `setup/skills.rs`), así que se instalan sin
+clonar el repositorio ni usar el plugin:
+
+| Ámbito | Archivos |
+|---|---|
+| `--global` (usuario, por defecto para Claude Code) | `~/.claude/skills/astral-testing/SKILL.md` y `~/.claude/agents/astral-tester.md` |
+| `--project [DIR]` | `<DIR>/.claude/skills/astral-testing/SKILL.md` y `<DIR>/.claude/agents/astral-tester.md` |
+
+```bash
+astral-mcp setup --client claude-code --global --skills
+astral-mcp setup --client claude-code --project . --skills --dry-run
+```
+
+- **Marca de gestión**: tras el frontmatter (que sigue empezando en la línea 1)
+  se añade el comentario `<!-- Managed by `astral-mcp setup --skills` (Astral): … -->`.
+  Sólo un archivo con esa marca se reemplaza.
+- **Estados**: `missing` (no existe), `installed` (igual que el embebido),
+  `outdated` (con la marca pero distinto; también un conjunto a medias),
+  `conflict` (existe sin la marca: es del usuario).
+- Un archivo del usuario nunca se sobrescribe: se informa y se omite. Antes de
+  reemplazar uno gestionado se copia a `<archivo>.astral-backup-<UTC>`. Volver
+  a ejecutarlo con todo al día no escribe nada. `--dry-run` muestra el diff y
+  `--print` el contenido.
+- **Ajustes de Astral**: en Ajustes → Developer, la fila de Claude Code muestra
+  el estado de "Skill y subagente" (instalado, desactualizado, falta,
+  conflicto) y un botón que ejecuta el comando `devmcp_client_install_skills`
+  (ámbito de usuario, `~/.claude`, sólo desde la ventana principal; sólo tras
+  un clic). Verificado en macOS; las rutas de Windows (`%USERPROFILE%\.claude`)
+  no están verificadas en Windows.
 
 ### Colecciones, entornos protegidos, viewports y layout
 

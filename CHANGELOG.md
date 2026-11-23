@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The Astral testing skill and the `astral-tester` subagent now install into Claude Code with one click from Settings, Developer, or with `astral-mcp setup --client claude-code --skills` (user or project scope): they teach the agent to test a web change, save the test and read its report. Files of your own at the same path are never overwritten, and a replaced file is backed up first. Not verified on Windows.
+
 ## [0.2.7] - 2026-11-22
 
 ### Added
