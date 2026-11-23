@@ -6,7 +6,7 @@
   "body_md": "Jefes de Estado y políticos de todo el mundo están impulsando medidas para protegerse de los deepfakes creados con inteligencia artificial. Algunos promueven normativas que abarcan a todos los funcionarios de sus respectivos países. Otros se limitan a aplicar medidas para evitar que se clonen sus voces. Estas disposiciones echan a andar al tiempo que ha trascendido que al menos 46 diputadas del Parlamento Europeo, una de cada seis, han aparecido en imágenes pornográficas hiperrealistas pero falsas de pornografía creada con inteligencia artificial, según una investigación de la organización Ago… [6589 chars]",
   "derived": {
     "by": "client",
-    "engine": "prism/0.2.7",
+    "engine": "prism/0.2.8",
     "from": "https://elpais.com/tecnologia/2026-10-07/de-sheinbaum-a-meloni-las-lideres-mundiales-impulsan-medidas-para-protegerse-de-los-deepfakes-con-ia.html",
     "method": "declared",
     "signals": [

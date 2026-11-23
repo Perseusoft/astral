@@ -7,7 +7,7 @@
   "body": "«Vous auriez la même en XXXS?»\n\nhttps://actu.epfl.ch/news/l-epfl-fete-ses-1565-diplomees-et-diplomes-2026/\n\n#Plushtodon #EPFL #Graduate",
   "derived": {
     "by": "client",
-    "engine": "prism/0.2.7",
+    "engine": "prism/0.2.8",
     "from": "https://social.epfl.ch/@plushtodon/117398121619382779",
     "method": "declared",
     "signals": [
