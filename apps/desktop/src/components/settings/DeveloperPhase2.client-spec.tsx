@@ -60,6 +60,7 @@ const target = (over: Partial<McpClientTarget>): McpClientTarget => ({
   installed: false,
   upToDate: false,
   pathDocumented: true,
+  skills: 'unsupported',
   ...over,
 });
 
@@ -114,6 +115,9 @@ beforeEach(() => {
         targets = targets.map((t) => (t.id === args!.target ? { ...t, installed: true, upToDate: true } : t));
         return Promise.resolve(change);
       }
+      case 'devmcp_client_install_skills':
+        targets = targets.map((t) => (t.id === args!.target ? { ...t, skills: 'installed', skillsPath: '/Users/me/.claude' } : t));
+        return Promise.resolve({ target: args!.target, action: 'installed', method: 'file' });
       case 'devmcp_client_uninstall':
         return Promise.resolve({ target: args!.target, action: 'removed', method: 'cli', cliCommand: ['claude', 'mcp', 'remove', '--scope', 'user', 'astral'] });
       case 'browser_profiles_list':
@@ -198,6 +202,58 @@ describe('connect your AI tool', () => {
     await settle();
     expect(q('[data-devmcp-client-failure]')!.textContent).toContain('config is not valid JSON');
     expect(q('[data-devmcp-client-change]')).toBeNull();
+  });
+});
+
+describe('Astral skill and subagent for Claude Code', () => {
+  const withSkills = (skills: McpClientTarget['skills'], skillsPath?: string) => {
+    targets = targets.map((t) => (t.id === 'claudeCode' ? { ...t, skills, skillsPath } : t));
+  };
+
+  it('missing: suggests it, installs on click and shows the installed state', async () => {
+    withSkills('missing');
+    await mount(status());
+    const action = q<HTMLButtonElement>('[data-devmcp-skills-action="claudeCode"]')!;
+    expect(action.textContent).toBe('Install');
+    expect(q('[data-devmcp-skills-hint]')!.textContent).toContain('astral-tester subagent');
+    action.click();
+    await settle();
+    expect(calls('devmcp_client_install_skills')).toEqual([['devmcp_client_install_skills', { target: 'claudeCode' }]]);
+    expect(q('[data-devmcp-skills-action="claudeCode"]')).toBeNull();
+    expect(q('[data-devmcp-skills-installed]')!.textContent).toContain('/Users/me/.claude');
+    expect(q('[data-devmcp-skills-result="installed"]')).not.toBeNull();
+  });
+
+  it('outdated: the button says Update', async () => {
+    withSkills('outdated', '/Users/me/.claude');
+    await mount(status());
+    expect(q('[data-devmcp-skills-action="claudeCode"]')!.textContent).toBe('Update');
+  });
+
+  it('conflict: explains the file and offers no button', async () => {
+    withSkills('conflict', '/Users/me/.claude/agents/astral-tester.md');
+    await mount(status());
+    expect(q('[data-devmcp-skills-conflict]')!.textContent).toContain('/Users/me/.claude/agents/astral-tester.md');
+    expect(q('[data-devmcp-skills-conflict]')!.textContent).toContain('nothing was changed');
+    expect(q('[data-devmcp-skills-action="claudeCode"]')).toBeNull();
+  });
+
+  it('unsupported: shows nothing', async () => {
+    await mount(status());
+    expect(q('[data-devmcp-skills]')).toBeNull();
+  });
+
+  it('a refused install shows the error inline', async () => {
+    withSkills('missing');
+    await mount(status());
+    invoke.mockImplementation((cmd: string) => {
+      if (cmd === 'devmcp_client_install_skills') return Promise.reject('permission denied');
+      if (cmd === 'devmcp_client_targets') return Promise.resolve(targets);
+      return Promise.resolve(null);
+    });
+    q<HTMLButtonElement>('[data-devmcp-skills-action="claudeCode"]')!.click();
+    await settle();
+    expect(q('[data-devmcp-skills-failure]')!.textContent).toContain('permission denied');
   });
 });
 

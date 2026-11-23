@@ -3,6 +3,7 @@ import { type Component, For, Show, createSignal, onMount } from 'solid-js';
 import { t } from '../../i18n';
 import {
   devmcpClientInstall,
+  devmcpClientInstallSkills,
   devmcpClientTargets,
   devmcpClientUninstall,
   type McpClientChange,
@@ -52,6 +53,8 @@ export const McpClientsCard: Component<{ bridgeWarning?: string; enabled: boolea
   const [loadError, setLoadError] = createSignal<string | null>(null);
   const [busy, setBusy] = createSignal<McpClientId | null>(null);
   const [change, setChange] = createSignal<{ change: McpClientChange; name: string } | null>(null);
+  const [skillsResult, setSkillsResult] = createSignal<{ id: McpClientId; action: McpClientChange['action'] } | null>(null);
+  const [skillsFailure, setSkillsFailure] = createSignal<{ id: McpClientId; text: string } | null>(null);
   const [failure, setFailure] = createSignal<string | null>(null);
 
   async function load(): Promise<void> {
@@ -76,6 +79,22 @@ export const McpClientsCard: Component<{ bridgeWarning?: string; enabled: boolea
       setChange({ change: result, name: target.name });
     } catch (error) {
       setFailure(t('devmcp.clients.failed', { client: target.name, error: String(error) }));
+    } finally {
+      setBusy(null);
+      await load();
+    }
+  }
+
+  async function runSkills(target: McpClientTarget): Promise<void> {
+    if (busy()) return;
+    setBusy(target.id);
+    setSkillsFailure(null);
+    setSkillsResult(null);
+    try {
+      const result = await devmcpClientInstallSkills(target.id);
+      setSkillsResult({ id: target.id, action: result.action });
+    } catch (error) {
+      setSkillsFailure({ id: target.id, text: t('devmcp.clients.skills.failed', { error: String(error) }) });
     } finally {
       setBusy(null);
       await load();
@@ -197,6 +216,59 @@ export const McpClientsCard: Component<{ bridgeWarning?: string; enabled: boolea
                     </Show>
                     <Show when={target.error}>
                       <div style={{ 'font-size': '10.5px', color: RISK }}>{t('devmcp.clients.config_error', { error: target.error! })}</div>
+                    </Show>
+                    <Show when={(target.skills ?? 'unsupported') !== 'unsupported'}>
+                      <div data-devmcp-skills={target.skills} style={{ 'margin-top': '6px', display: 'flex', 'flex-direction': 'column', gap: '4px' }}>
+                        <Show when={target.skills === 'missing' || target.skills === 'outdated'}>
+                          <div style={{ display: 'flex', gap: '8px', 'align-items': 'center' }}>
+                            <div data-devmcp-skills-hint style={{ flex: '1', 'font-size': 'var(--font-caption)', color: 'var(--text-muted)', 'line-height': '1.5' }}>
+                              {t(target.skills === 'outdated' ? 'devmcp.clients.skills.outdated' : 'devmcp.clients.skills.suggest')}
+                            </div>
+                            <button
+                              type="button"
+                              data-devmcp-skills-action={target.id}
+                              disabled={!!busy()}
+                              onClick={() => void runSkills(target)}
+                              style={{
+                                padding: '4px 10px',
+                                'border-radius': '7px',
+                                border: '1px solid var(--accent)',
+                                background: 'transparent',
+                                color: 'var(--accent)',
+                                opacity: busy() ? '0.45' : '1',
+                                cursor: busy() ? 'not-allowed' : 'pointer',
+                                'font-size': 'var(--font-caption)',
+                                'font-weight': 'var(--font-weight-bold)',
+                                'font-family': 'inherit',
+                                'flex-shrink': '0',
+                              }}
+                            >
+                              {busy() === target.id ? t('devmcp.clients.busy') : t(target.skills === 'outdated' ? 'devmcp.clients.update' : 'devmcp.clients.skills.install')}
+                            </button>
+                          </div>
+                        </Show>
+                        <Show when={target.skills === 'installed'}>
+                          <div data-devmcp-skills-installed style={{ 'font-size': '10.5px', color: OK }}>
+                            {t('devmcp.clients.skills.installed')}
+                            <Show when={target.skillsPath}>
+                              <span class="mono" style={{ color: 'var(--text-ghost)', 'word-break': 'break-all' }}>{' '}{target.skillsPath}</span>
+                            </Show>
+                          </div>
+                        </Show>
+                        <Show when={target.skills === 'conflict'}>
+                          <div data-devmcp-skills-conflict style={{ 'font-size': '10.5px', color: WARN, 'line-height': '1.5' }}>
+                            {t('devmcp.clients.skills.conflict', { path: target.skillsPath ?? '' })}
+                          </div>
+                        </Show>
+                        <Show when={skillsResult()?.id === target.id}>
+                          <div role="status" data-devmcp-skills-result={skillsResult()!.action} style={{ 'font-size': '10.5px', color: OK }}>
+                            {t(skillsResult()!.action === 'unchanged' ? 'devmcp.clients.skills.unchanged' : skillsResult()!.action === 'updated' ? 'devmcp.clients.skills.updated' : 'devmcp.clients.skills.done')}
+                          </div>
+                        </Show>
+                        <Show when={skillsFailure()?.id === target.id}>
+                          <div role="alert" data-devmcp-skills-failure style={{ 'font-size': '10.5px', color: RISK }}>{skillsFailure()!.text}</div>
+                        </Show>
+                      </div>
                     </Show>
                   </div>
                   <button
