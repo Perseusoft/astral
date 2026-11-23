@@ -46,6 +46,7 @@ import {
   toggleBrowseMode,
 } from '../../store/browser-agent';
 import BrowsePrivacyNotice from '../chat/BrowsePrivacyNotice';
+import { LAYER } from '../../lib/layers';
 
 /** Browser mode's accent (#17) — the same cyan the Web mode uses for "the open web". */
 const BROWSE = '#00C9DB';
@@ -708,7 +709,8 @@ const InputBar: Component = () => {
         "justify-content": 'center',
         background: 'transparent',
         position: 'relative',
-        "z-index": '1002',
+        // Shared with the error report notice, which must stack above it (#110).
+        "z-index": String(LAYER.inputRow),
         cursor: 'text',
       }}>
       {/* Ambient glow behind the input */}

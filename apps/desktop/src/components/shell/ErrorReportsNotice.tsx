@@ -12,6 +12,7 @@ import {
   viewNext,
   viewReport,
 } from '../../store/error-reports';
+import { ERROR_NOTICE_BOTTOM_PX, LAYER } from '../../lib/layers';
 
 const BUTTON = {
   padding: '6px 10px',
@@ -30,6 +31,10 @@ const BUTTON = {
  * Send / Always send / Don't send / View, and View shows the exact JSON. Fixed
  * in a corner with `role="dialog"` so native webviews it crosses step aside
  * (see `store/native-occlusion.ts`); nothing else on the page is blocked.
+ *
+ * Stacked above the input row and placed clear of it (`lib/layers.ts`): at
+ * z-index 1000, 16px from the bottom, the transparent input row took every
+ * click on the buttons (#110).
  */
 const ErrorReportsNotice: Component = () => {
   const [error, setError] = createSignal<string | null>(null);
@@ -51,8 +56,8 @@ const ErrorReportsNotice: Component = () => {
           style={{
             position: 'fixed',
             right: '16px',
-            bottom: '16px',
-            'z-index': '1000',
+            bottom: `${ERROR_NOTICE_BOTTOM_PX}px`,
+            'z-index': String(LAYER.errorReportsNotice),
             'max-width': '360px',
             padding: '14px 16px',
             'border-radius': '12px',
@@ -91,10 +96,10 @@ const ErrorReportsNotice: Component = () => {
           style={{
             position: 'fixed',
             right: '16px',
-            bottom: '16px',
-            'z-index': '1001',
+            bottom: `${ERROR_NOTICE_BOTTOM_PX}px`,
+            'z-index': String(LAYER.errorReportsViewer),
             width: 'min(640px, calc(100vw - 32px))',
-            'max-height': '70vh',
+            'max-height': `min(70vh, calc(100vh - ${ERROR_NOTICE_BOTTOM_PX + 32}px))`,
             display: 'flex',
             'flex-direction': 'column',
             gap: '8px',
