@@ -1,7 +1,7 @@
 {
   "derived": {
     "by": "client",
-    "engine": "prism/0.2.7",
+    "engine": "prism/0.2.8",
     "from": "https://users.rust-lang.org/t/welcome-to-the-rust-programming-language-users-forum/77411",
     "method": "declared",
     "signals": [
