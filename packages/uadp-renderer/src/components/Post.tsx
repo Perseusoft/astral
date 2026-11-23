@@ -35,7 +35,7 @@ export const PostComponent: Component<AstralComponentProps> = (props) => {
             <div style={{
               width: '32px', height: '32px', "border-radius": '50%',
               background: accent(), display: 'flex', "align-items": 'center', "justify-content": 'center',
-              "font-size": '11px', "font-weight": '700', color: '#fff', "flex-shrink": '0',
+              "font-size": 'max(min(11px, 10px), calc(11px * var(--uadp-text-scale, 1)))', "font-weight": '700', color: '#fff', "flex-shrink": '0',
             }}>
               {authorName().slice(0, 2).toUpperCase()}
             </div>
@@ -46,22 +46,22 @@ export const PostComponent: Component<AstralComponentProps> = (props) => {
           }} />
         </Show>
         <div style={{ display: 'flex', "flex-direction": 'column', "min-width": '0' }}>
-          <span style={{ "font-size": '13px', "font-weight": '600', color: 'var(--text-primary)' }}>
+          <span style={{ "font-size": 'calc(13px * var(--uadp-text-scale, 1))', "font-weight": '600', color: 'var(--text-primary)' }}>
             {authorName()}
           </span>
           <Show when={handle()}>
-            <span style={{ "font-size": '11px', color: 'var(--text-muted)' }}>{handle()}</span>
+            <span style={{ "font-size": 'max(min(11px, 10px), calc(11px * var(--uadp-text-scale, 1)))', color: 'var(--text-muted)' }}>{handle()}</span>
           </Show>
         </div>
         <Show when={d().ts}>
-          <span style={{ "margin-left": 'auto', "font-size": '10px', color: 'var(--text-muted)', "flex-shrink": '0' }}>
+          <span style={{ "margin-left": 'auto', "font-size": 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))', color: 'var(--text-muted)', "flex-shrink": '0' }}>
             {formatRelativeTime(d().ts as number)}
           </span>
         </Show>
       </div>
 
       {/* Body */}
-      <p style={{ "font-size": '13px', color: 'var(--text-primary)', "line-height": '1.5', margin: '0' }}>
+      <p style={{ "font-size": 'calc(13px * var(--uadp-text-scale, 1))', color: 'var(--text-primary)', "line-height": '1.5', margin: '0' }}>
         {bodyText()}
       </p>
 
@@ -71,7 +71,7 @@ export const PostComponent: Component<AstralComponentProps> = (props) => {
           <For each={tags().slice(0, 5)}>
             {(tag) => (
               <span style={{
-                "font-size": '10px', "font-weight": '500',
+                "font-size": 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))', "font-weight": '500',
                 color: accent(), background: `${accent()}10`,
                 padding: '1px 6px', "border-radius": '4px',
               }}>
@@ -89,7 +89,7 @@ export const PostComponent: Component<AstralComponentProps> = (props) => {
           "border-top": '1px solid var(--border-subtle)', "padding-top": '8px',
         }}>
           <Show when={d().likes !== undefined}>
-            <span style={{ "font-size": '11px', color: 'var(--text-muted)', cursor: 'pointer' }}>
+            <span style={{ "font-size": 'max(min(11px, 10px), calc(11px * var(--uadp-text-scale, 1)))', color: 'var(--text-muted)', cursor: 'pointer' }}>
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" style={{ display: 'inline', "vertical-align": '-2px', "margin-right": '3px' }}>
                 <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>
               </svg>
@@ -97,7 +97,7 @@ export const PostComponent: Component<AstralComponentProps> = (props) => {
             </span>
           </Show>
           <Show when={d().reposts !== undefined}>
-            <span style={{ "font-size": '11px', color: 'var(--text-muted)', cursor: 'pointer' }}>
+            <span style={{ "font-size": 'max(min(11px, 10px), calc(11px * var(--uadp-text-scale, 1)))', color: 'var(--text-muted)', cursor: 'pointer' }}>
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" style={{ display: 'inline', "vertical-align": '-2px', "margin-right": '3px' }}>
                 <path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 014-4h14"/><path d="M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 01-4 4H3"/>
               </svg>
@@ -105,7 +105,7 @@ export const PostComponent: Component<AstralComponentProps> = (props) => {
             </span>
           </Show>
           <Show when={d().replies_count !== undefined}>
-            <span style={{ "font-size": '11px', color: 'var(--text-muted)', cursor: 'pointer' }}>
+            <span style={{ "font-size": 'max(min(11px, 10px), calc(11px * var(--uadp-text-scale, 1)))', color: 'var(--text-muted)', cursor: 'pointer' }}>
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" style={{ display: 'inline', "vertical-align": '-2px', "margin-right": '3px' }}>
                 <path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/>
               </svg>

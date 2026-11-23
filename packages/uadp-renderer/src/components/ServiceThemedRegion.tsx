@@ -20,6 +20,7 @@ import {
 import { currentColorScheme, themeBackground } from '../lib/astral-theme';
 import { createContainerWidth } from '../lib/astral-chrome';
 import { rt } from '../lib/i18n';
+import { textSizeBasePx, textSizeVars } from '../lib/text-size';
 import { attachAmbientRunner } from '../lib/ambient';
 import { ServiceBrandLockup } from './ServiceBrandLockup';
 import { ServiceNavBar } from './ServiceNavBar';
@@ -74,7 +75,13 @@ export interface ServiceThemedRegionProps {
    * disagrees with the rendered result is a resolver whose report is a lie.
    */
   reducedMotion?: boolean;
-  /** The user's base type size in px. The service only picks the ratio. */
+  /**
+   * The user's text size (`UserPreferences.font_size`). Rescales Astral's type
+   * tokens inside this region only, so the app chrome never moves, and is the
+   * base a service's `typography.scale` is applied to. Defaults to `normal`.
+   */
+  textSize?: string;
+  /** Overrides the base type size in px that `textSize` implies. The service only picks the ratio. */
   baseFontPx?: number;
   /**
    * A brand mark a mark proxy has already fetched (§20.3) — a URL belonging to
@@ -175,7 +182,7 @@ export const ServiceThemedRegion: Component<ServiceThemedRegionProps> = (props) 
       reducedMotion: reduced(),
       chromeBackground: themeBackground(),
       density: props.density,
-      baseFontPx: props.baseFontPx,
+      baseFontPx: props.baseFontPx ?? textSizeBasePx(props.textSize),
       markSrc: props.markSrc ?? null,
     }),
   );
@@ -283,7 +290,9 @@ export const ServiceThemedRegion: Component<ServiceThemedRegionProps> = (props) 
           onCleanup(() => runner.dispose());
         }}
         class={`uadp-theme-region${props.class ? ` ${props.class}` : ''}`}
-        style={resolved().vars}
+        // The user's size first, the resolution after: a service's declared scale
+        // is already computed from the same base, so it wins where it speaks.
+        style={{ ...textSizeVars(props.textSize), ...resolved().vars }}
         data-uadp-width={width() > 0 && width() < NARROW_PX ? 'narrow' : 'regular'}
         {...resolved().attrs}
       >

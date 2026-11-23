@@ -39,7 +39,7 @@ export const RefusedLink: Component<RefusedLinkProps> = (props) => {
         gap: '5px',
         'align-self': 'flex-start',
         'max-width': '100%',
-        'font-size': '11px',
+        'font-size': 'max(min(11px, 10px), calc(11px * var(--uadp-text-scale, 1)))',
         color: 'var(--text-muted)',
         cursor: 'not-allowed',
       }}

@@ -228,6 +228,8 @@ export interface ThemeConfig {
 
 `ThemeConfig` es la capa del **usuario**: su acento, su radio, su tamaño de letra. La identidad del **servicio** — paleta por esquema, tipografía, forma y movimiento — se declara en `ai_hints.rendering.theme` (UADP_Flexibility.md §17) en un vocabulario cerrado. El orden de resolución es: preferencias del usuario (`UserPreferences.service_theme`, `ComponentConfig.theme`) → suelo del cliente (`THEME_FLOOR`, *reduced motion*, límite del panel) → `rendering.theme` → `rendering.accent` → tema base. El suelo no es negociable en ningún nivel: el usuario puede pedir menos identidad, nunca menos contraste.
 
+**Tamaño del texto (`preferences.font_size`).** Es el tamaño base de la escala tipográfica del contenido UADP, y se elige en Ajustes, General, "Tamaño del texto" (XS, S, M, L, XL, con vista previa). `small | normal | large` siguen siendo los valores originales del protocolo; `x-small` y `x-large` los amplían y solo los lee el cliente (ningún servicio ve `UserPreferences`; un valor desconocido se trata como `normal`). El renderer lo aplica en los paneles de servicio, dentro de `ServiceThemedRegion` (prop `textSize`): la región define `--uadp-text-scale` (`base / 14`, 1 en `normal`) y su propio `font-size`, cada tamaño en px de los componentes es `calc(Npx * var(--uadp-text-scale, 1))` (un test impide añadir tamaños sueltos), y los tokens `--font-*` se reescalan acotados a 10 a 34 px. Por eso el chrome de la aplicación no cambia y el cambio es inmediato, sin recargar. `normal` no emite nada y es idéntico al comportamiento anterior. La `typography.scale` que declara un servicio sigue eligiendo solo la razón entre pasos y se aplica sobre esta base. No se escalan los paneles de plugins ni los portales (fuera de la región). En el escritorio la preferencia se guarda en local (`astral:text-size`), como `service_theme` y `reduce_motion`; el `font_size` por componente de `ThemeConfig` conserva sus tres valores.
+
 ```
 export interface ExtFieldDisplay {
   visible: boolean;
@@ -494,7 +496,7 @@ export interface UserProfile {
   preferences: {
     language: string;
     theme: 'light' | 'dark' | 'auto';
-    font_size: 'small' | 'normal' | 'large';
+    font_size: 'x-small' | 'small' | 'normal' | 'large' | 'x-large';
     reduce_motion: boolean;
     audio_enabled: boolean;
     audio_voice: string;

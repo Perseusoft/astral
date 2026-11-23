@@ -39,22 +39,22 @@ export const PlaceComponent: Component<AstralComponentProps> = (props) => {
       </div>
 
       <div style={{ flex: '1', "min-width": '0', display: 'flex', "flex-direction": 'column', gap: '3px' }}>
-        <span style={{ "font-size": '13px', "font-weight": '500', color: 'var(--text-primary)' }}>
+        <span style={{ "font-size": 'calc(13px * var(--uadp-text-scale, 1))', "font-weight": '500', color: 'var(--text-primary)' }}>
           {(d().name as string) ?? (d().label as string) ?? ''}
         </span>
         <Show when={d().category}>
-          <span style={{ "font-size": '10px', color: accent(), "text-transform": 'capitalize' }}>
+          <span style={{ "font-size": 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))', color: accent(), "text-transform": 'capitalize' }}>
             {d().category as string}
           </span>
         </Show>
         <Show when={addressStr()}>
-          <span style={{ "font-size": '10px', color: 'var(--text-muted)' }}>{addressStr()}</span>
+          <span style={{ "font-size": 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))', color: 'var(--text-muted)' }}>{addressStr()}</span>
         </Show>
         <Show when={d().rating}>
           <div style={{ display: 'flex', "align-items": 'center', gap: '4px' }}>
-            <span style={{ "font-size": '11px', color: '#f59e0b' }}>{ratingStars()}</span>
+            <span style={{ "font-size": 'max(min(11px, 10px), calc(11px * var(--uadp-text-scale, 1)))', color: '#f59e0b' }}>{ratingStars()}</span>
             <Show when={d().review_count}>
-              <span style={{ "font-size": '10px', color: 'var(--text-muted)' }}>({d().review_count as number})</span>
+              <span style={{ "font-size": 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))', color: 'var(--text-muted)' }}>({d().review_count as number})</span>
             </Show>
           </div>
         </Show>

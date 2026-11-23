@@ -1385,6 +1385,21 @@ export default {
   'settings.link_open.browse_tip': 'Cargar siempre la página real en un panel explorador de Astral',
   'settings.link_open.note':
     '{key}+clic en un enlace para usar el navegador del sistema solo esa vez. Shift+clic para que vuelva a preguntar.',
+  'settings.text_size': 'Tamaño del texto',
+  'settings.text_size.hint':
+    'El tamaño del texto del contenido que te muestran los servicios. Los menús y controles de Astral conservan su tamaño.',
+  'settings.text_size.x-small': 'XS',
+  'settings.text_size.x-small_tip': 'Muy pequeño',
+  'settings.text_size.small': 'S',
+  'settings.text_size.small_tip': 'Pequeño',
+  'settings.text_size.normal': 'M',
+  'settings.text_size.normal_tip': 'Normal',
+  'settings.text_size.large': 'L',
+  'settings.text_size.large_tip': 'Grande',
+  'settings.text_size.x-large': 'XL',
+  'settings.text_size.x-large_tip': 'Muy grande',
+  'settings.text_size.preview_title': 'Vista previa',
+  'settings.text_size.preview_body': 'Así se verá el texto del contenido de un servicio.',
   'settings.service_theme': 'Apariencia del servicio',
   'settings.service_theme.hint':
     'Cuánto de la apariencia propia de un servicio muestra Astral. El contraste legible, el límite de movimiento y las tipografías de Astral se aplican en todos los niveles, y el panel siempre dice de quién son los datos.',

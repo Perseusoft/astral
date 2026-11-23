@@ -54,7 +54,7 @@ export interface ServiceNavigationProps {
  * the panel and keep doing so if the gutter token ever changes.
  */
 const HEADING_STYLE = {
-  'font-size': '10px',
+  'font-size': 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))',
   'font-weight': 'var(--font-weight-medium)',
   'letter-spacing': '0.06em',
   'text-transform': 'uppercase' as const,
@@ -72,7 +72,7 @@ const LanguageMark: Component<{ destination: NavDestination; serviceName: string
       aria-label={rt('render.nav.only_in_tip', { service: props.serviceName, language: name() })}
       style={{
         'flex-shrink': '0',
-        'font-size': '10px',
+        'font-size': 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))',
         'line-height': '1.4',
         padding: '2px 6px',
         'border-radius': '999px',
@@ -245,7 +245,7 @@ export const ServiceNavigation: Component<ServiceNavigationProps> = (props) => {
                 language: rLanguageName(language()),
               })}
               style={{
-                'font-size': '10px',
+                'font-size': 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))',
                 'font-weight': 'var(--font-weight-regular)',
                 'letter-spacing': 'normal',
                 'text-transform': 'none',
@@ -275,7 +275,7 @@ export const ServiceNavigation: Component<ServiceNavigationProps> = (props) => {
               'align-items': 'center',
               gap: '6px',
               padding: '4px 0 6px',
-              'font-size': '10px',
+              'font-size': 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))',
               color: 'var(--text-muted)',
               'min-width': '0',
             }}
@@ -323,7 +323,7 @@ export const ServiceNavigation: Component<ServiceNavigationProps> = (props) => {
       <p
         style={{
           margin: '6px 0 0',
-          'font-size': '10px',
+          'font-size': 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))',
           'line-height': '1.5',
           color: 'var(--text-ghost)',
         }}

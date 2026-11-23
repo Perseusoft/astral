@@ -110,7 +110,7 @@ export const FlowStepComponent: Component<FlowStepProps> = (props) => {
         aria-hidden="true"
         style={{
           'font-family': MONO_STACK,
-          'font-size': '11px',
+          'font-size': 'max(min(11px, 10px), calc(11px * var(--uadp-text-scale, 1)))',
           'font-weight': 'var(--font-weight-semibold)',
           'line-height': '1',
           color: 'var(--uadp-a-ink)',
@@ -171,7 +171,7 @@ export const FlowStepComponent: Component<FlowStepProps> = (props) => {
           display: 'flex',
           'align-items': 'center',
           gap: '5px',
-          'font-size': '10.5px',
+          'font-size': 'max(min(10.5px, 10px), calc(10.5px * var(--uadp-text-scale, 1)))',
           'font-weight': 'var(--font-weight-semibold)',
           'text-transform': 'uppercase',
           'letter-spacing': '0.1em',
@@ -184,7 +184,7 @@ export const FlowStepComponent: Component<FlowStepProps> = (props) => {
       <Show when={title()}>
         <span
           style={{
-            'font-size': '13px',
+            'font-size': 'calc(13px * var(--uadp-text-scale, 1))',
             'font-weight': 'var(--font-weight-medium)',
             'line-height': '1.3',
             color: 'var(--text-primary)',
@@ -198,7 +198,7 @@ export const FlowStepComponent: Component<FlowStepProps> = (props) => {
         <span
           style={{
             'font-family': MONO_STACK,
-            'font-size': '11px',
+            'font-size': 'max(min(11px, 10px), calc(11px * var(--uadp-text-scale, 1)))',
             'line-height': '1.5',
             color: 'var(--text-secondary)',
             'overflow-wrap': 'anywhere',
@@ -212,7 +212,7 @@ export const FlowStepComponent: Component<FlowStepProps> = (props) => {
           title={rt('astral.flow.subsystem')}
           style={{
             'font-family': MONO_STACK,
-            'font-size': '10px',
+            'font-size': 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))',
             'line-height': '1.4',
             color: 'var(--text-muted)',
             'overflow-wrap': 'anywhere',

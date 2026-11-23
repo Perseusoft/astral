@@ -79,7 +79,7 @@ export const ContentSectionComponent: Component<AstralComponentProps> = (props) 
                 margin: '0',
                 // 13px put a section heading half a point above its own body
                 // text. A section of prose needs a step the eye can find.
-                'font-size': '16px',
+                'font-size': 'calc(16px * var(--uadp-text-scale, 1))',
                 'font-weight': 'var(--font-weight-semibold)',
                 'line-height': '1.3',
                 'overflow-wrap': 'anywhere',
@@ -98,7 +98,7 @@ export const ContentSectionComponent: Component<AstralComponentProps> = (props) 
               // — and 16px was neither. 24px is the size the page sets it at in
               // spirit and, not coincidentally, the size at which a service's
               // declared `title` treatment becomes admissible at all.
-              'font-size': '24px',
+              'font-size': 'calc(24px * var(--uadp-text-scale, 1))',
               'font-weight': 'var(--font-weight-semibold)',
               'letter-spacing': '-0.015em',
               'line-height': '1.2',
@@ -123,7 +123,7 @@ export const ContentSectionComponent: Component<AstralComponentProps> = (props) 
               <p
                 style={{
                   margin: '0',
-                  'font-size': '12.5px',
+                  'font-size': 'calc(12.5px * var(--uadp-text-scale, 1))',
                   'line-height': '1.7',
                   color: 'var(--text-secondary)',
                   'max-width': '68ch',
@@ -155,7 +155,7 @@ export const ContentSectionComponent: Component<AstralComponentProps> = (props) 
                     />
                     <span
                       style={{
-                        'font-size': '12.5px',
+                        'font-size': 'calc(12.5px * var(--uadp-text-scale, 1))',
                         'line-height': '1.65',
                         color: 'var(--text-secondary)',
                         'min-width': '0',

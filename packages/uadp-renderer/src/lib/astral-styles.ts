@@ -99,7 +99,7 @@ const CSS = `
 /* The primary download control: accent-filled, and it stays accent. */
 .uadp-astral .uadp-astral-btn-primary {
   padding: 6px 12px;
-  font-size: 11.5px;
+  font-size: max(min(11.5px, 10px), calc(11.5px * var(--uadp-text-scale, 1)));
   font-weight: var(--font-weight-semibold);
   border-color: var(--uadp-a-edge);
   background: var(--uadp-a-soft);
@@ -115,7 +115,7 @@ const CSS = `
   padding: 3px 8px;
   gap: 5px;
   border-radius: 7px;
-  font-size: 10.5px;
+  font-size: max(min(10.5px, 10px), calc(10.5px * var(--uadp-text-scale, 1)));
   font-weight: var(--font-weight-medium);
 }
 

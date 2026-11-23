@@ -51,7 +51,7 @@ import {
   type ContentLanguageReport,
 } from '../../lib/content-language';
 import { elevatedAuthorized } from '../../store/content-language';
-import { motionReduced, serviceTheme } from '../../store/render-prefs';
+import { motionReduced, serviceTheme, textSize } from '../../store/render-prefs';
 import { agentStatus } from '../../store/agent-status';
 import { createDeferredVisibility } from '../../lib/deferred-visibility';
 import { AgenticRenderStrip } from './AgenticRender';
@@ -1322,6 +1322,7 @@ const FloatingPanel: Component<Props> = (props) => {
                     provider={props.panel.provider}
                     theme={declaredTheme()}
                     level={serviceTheme()}
+                    textSize={textSize()}
                     density={baseConfig.density}
                     reducedMotion={motionReduced()}
                     showAttribution={attributable()}

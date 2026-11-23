@@ -31,28 +31,28 @@ export const CardComponent: Component<AstralComponentProps> = (props) => {
       opacity: isFrozen() ? '0.7' : '1',
     }} data-uadp-type="uadp:card">
       <div style={{ display: 'flex', "justify-content": 'space-between', "align-items": 'center' }}>
-        <span style={{ "font-size": '12px', "font-weight": '600', color: accent(), "letter-spacing": '1px' }}>
+        <span style={{ "font-size": 'calc(12px * var(--uadp-text-scale, 1))', "font-weight": '600', color: accent(), "letter-spacing": '1px' }}>
           {networkLogo()}
         </span>
-        <span style={{ "font-size": '9px', "font-weight": '500', color: 'var(--text-muted)', "text-transform": 'uppercase' }}>
+        <span style={{ "font-size": 'max(min(9px, 10px), calc(9px * var(--uadp-text-scale, 1)))', "font-weight": '500', color: 'var(--text-muted)', "text-transform": 'uppercase' }}>
           {(d().type as string) ?? 'card'}
         </span>
       </div>
-      <span style={{ "font-size": '16px', "font-weight": '500', color: 'var(--text-primary)', "letter-spacing": '2px', "font-family": 'monospace' }}>
+      <span style={{ "font-size": 'calc(16px * var(--uadp-text-scale, 1))', "font-weight": '500', color: 'var(--text-primary)', "letter-spacing": '2px', "font-family": 'monospace' }}>
         **** **** **** {(d().last4 as string) ?? '----'}
       </span>
       <div style={{ display: 'flex', "justify-content": 'space-between', "align-items": 'flex-end' }}>
         <div>
-          <span style={{ "font-size": '9px', color: 'var(--text-muted)' }}>EXPIRES</span>
-          <div style={{ "font-size": '11px', color: 'var(--text-secondary)' }}>{(d().expires as string) ?? ''}</div>
+          <span style={{ "font-size": 'max(min(9px, 10px), calc(9px * var(--uadp-text-scale, 1)))', color: 'var(--text-muted)' }}>EXPIRES</span>
+          <div style={{ "font-size": 'max(min(11px, 10px), calc(11px * var(--uadp-text-scale, 1)))', color: 'var(--text-secondary)' }}>{(d().expires as string) ?? ''}</div>
         </div>
         <Show when={isFrozen()}>
-          <span style={{ "font-size": '10px', "font-weight": '600', color: '#ef4444', background: 'rgba(239,68,68,0.1)', padding: '2px 8px', "border-radius": '4px' }}>
+          <span style={{ "font-size": 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))', "font-weight": '600', color: '#ef4444', background: 'rgba(239,68,68,0.1)', padding: '2px 8px', "border-radius": '4px' }}>
             FROZEN
           </span>
         </Show>
         <Show when={d().status === 'active'}>
-          <span style={{ "font-size": '10px', "font-weight": '600', color: '#10b981', background: 'rgba(16,185,129,0.1)', padding: '2px 8px', "border-radius": '4px' }}>
+          <span style={{ "font-size": 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))', "font-weight": '600', color: '#10b981', background: 'rgba(16,185,129,0.1)', padding: '2px 8px', "border-radius": '4px' }}>
             ACTIVE
           </span>
         </Show>

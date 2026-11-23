@@ -74,7 +74,7 @@ export const FeatureComponent: Component<FeatureProps> = (props) => {
         <h4
           style={{
             margin: '0',
-            'font-size': '13px',
+            'font-size': 'calc(13px * var(--uadp-text-scale, 1))',
             'font-weight': 'var(--font-weight-semibold)',
             'letter-spacing': '-0.005em',
             'line-height': '1.3',
@@ -90,7 +90,7 @@ export const FeatureComponent: Component<FeatureProps> = (props) => {
         <p
           style={{
             margin: '0',
-            'font-size': '12px',
+            'font-size': 'calc(12px * var(--uadp-text-scale, 1))',
             'line-height': '1.6',
             color: 'var(--text-secondary)',
             'max-width': '52ch',
@@ -129,7 +129,7 @@ export const FeatureComponent: Component<FeatureProps> = (props) => {
             gap: '5px',
             'align-self': 'flex-start',
             'margin-top': '1px',
-            'font-size': '11px',
+            'font-size': 'max(min(11px, 10px), calc(11px * var(--uadp-text-scale, 1)))',
             'font-weight': 'var(--font-weight-medium)',
             cursor: 'pointer',
           }}

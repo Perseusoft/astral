@@ -128,7 +128,7 @@ export const MusicPlayerComponent: Component<MusicPlayerProps> = (props) => {
       <Show
         when={view()?.item}
         fallback={
-          <div data-music-empty style={{ display: 'flex', 'align-items': 'center', gap: '10px', color: 'var(--text-muted)', 'font-size': '12px' }}>
+          <div data-music-empty style={{ display: 'flex', 'align-items': 'center', gap: '10px', color: 'var(--text-muted)', 'font-size': 'calc(12px * var(--uadp-text-scale, 1))' }}>
             <span style={{ color: accent() }}>{ICON.note()}</span>
             {props.appName ? rt('render.music.nothing_in', { app: props.appName }) : rt('render.music.nothing')}
           </div>
@@ -158,16 +158,16 @@ export const MusicPlayerComponent: Component<MusicPlayerProps> = (props) => {
               )}
             </Show>
             <div style={{ 'min-width': '0', flex: '1' }}>
-              <div data-music-title style={{ 'font-size': compact() ? '12px' : '14px', 'font-weight': '600', color: 'var(--text-primary)', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>
+              <div data-music-title style={{ 'font-size': compact() ? 'calc(12px * var(--uadp-text-scale, 1))' : 'calc(14px * var(--uadp-text-scale, 1))', 'font-weight': '600', color: 'var(--text-primary)', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>
                 {item().title}
               </div>
               <Show when={item().artist}>
-                <div data-music-artist style={{ 'font-size': '12px', color: 'var(--text-secondary)', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>
+                <div data-music-artist style={{ 'font-size': 'calc(12px * var(--uadp-text-scale, 1))', color: 'var(--text-secondary)', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>
                   {item().artist}
                 </div>
               </Show>
               <Show when={item().album && !compact()}>
-                <div style={{ 'font-size': '11px', color: 'var(--text-muted)', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>
+                <div style={{ 'font-size': 'max(min(11px, 10px), calc(11px * var(--uadp-text-scale, 1)))', color: 'var(--text-muted)', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>
                   {item().album}
                 </div>
               </Show>
@@ -178,7 +178,7 @@ export const MusicPlayerComponent: Component<MusicPlayerProps> = (props) => {
 
       <Show when={view() && progressPercent(view()!) !== null}>
         <div style={{ display: 'flex', 'align-items': 'center', gap: '8px' }}>
-          <span style={{ 'font-size': '10px', color: 'var(--text-muted)', 'font-variant-numeric': 'tabular-nums', 'min-width': '32px', 'text-align': 'right' }}>
+          <span style={{ 'font-size': 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))', color: 'var(--text-muted)', 'font-variant-numeric': 'tabular-nums', 'min-width': '32px', 'text-align': 'right' }}>
             {formatClock(view()!.position)}
           </span>
           <div
@@ -200,7 +200,7 @@ export const MusicPlayerComponent: Component<MusicPlayerProps> = (props) => {
           >
             <div style={{ width: `${progressPercent(view()!) ?? 0}%`, height: '100%', background: accent(), 'border-radius': '2px' }} />
           </div>
-          <span style={{ 'font-size': '10px', color: 'var(--text-muted)', 'font-variant-numeric': 'tabular-nums', 'min-width': '32px' }}>
+          <span style={{ 'font-size': 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))', color: 'var(--text-muted)', 'font-variant-numeric': 'tabular-nums', 'min-width': '32px' }}>
             {formatClock(view()!.item?.duration ?? 0)}
           </span>
         </div>
@@ -250,7 +250,7 @@ export const MusicPlayerComponent: Component<MusicPlayerProps> = (props) => {
           </button>
         </div>
         <label
-          style={{ display: 'flex', 'align-items': 'center', gap: '6px', 'font-size': '10px', color: 'var(--text-muted)', opacity: allowed('volume') ? '1' : '0.35' }}
+          style={{ display: 'flex', 'align-items': 'center', gap: '6px', 'font-size': 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))', color: 'var(--text-muted)', opacity: allowed('volume') ? '1' : '0.35' }}
           title={allowed('volume') ? rt('render.music.volume') : rt('render.music.unsupported', { control: rt('render.music.volume') })}
         >
           <span>{rt('render.music.volume')}</span>
@@ -270,7 +270,7 @@ export const MusicPlayerComponent: Component<MusicPlayerProps> = (props) => {
       </div>
 
       <Show when={view()?.device && !compact()}>
-        <div style={{ 'font-size': '10px', color: 'var(--text-muted)' }}>
+        <div style={{ 'font-size': 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))', color: 'var(--text-muted)' }}>
           {rt('render.music.device', { device: view()!.device! })}
         </div>
       </Show>

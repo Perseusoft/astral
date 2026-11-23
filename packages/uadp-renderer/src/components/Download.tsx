@@ -206,7 +206,7 @@ export const DownloadComponent: Component<DownloadComponentProps> = (props) => {
       class="uadp-astral-num"
       style={{
         'font-family': MONO_STACK,
-        'font-size': '10px',
+        'font-size': 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))',
         'line-height': '1.5',
         padding: '1px 6px',
         'border-radius': '5px',
@@ -256,7 +256,7 @@ export const DownloadComponent: Component<DownloadComponentProps> = (props) => {
             <span
               title={rt('astral.download.your_system_tip')}
               style={{
-                'font-size': '9.5px',
+                'font-size': 'max(min(9.5px, 10px), calc(9.5px * var(--uadp-text-scale, 1)))',
                 'font-weight': 'var(--font-weight-semibold)',
                 'text-transform': 'uppercase',
                 'letter-spacing': '0.08em',
@@ -274,7 +274,7 @@ export const DownloadComponent: Component<DownloadComponentProps> = (props) => {
 
         <span
           style={{
-            'font-size': '13.5px',
+            'font-size': 'calc(13.5px * var(--uadp-text-scale, 1))',
             'font-weight': 'var(--font-weight-medium)',
             'line-height': '1.3',
             color: 'var(--text-primary)',
@@ -318,7 +318,7 @@ export const DownloadComponent: Component<DownloadComponentProps> = (props) => {
               title={rt('astral.download.version_tip')}
               style={{
                 'font-family': MONO_STACK,
-                'font-size': '10.5px',
+                'font-size': 'max(min(10.5px, 10px), calc(10.5px * var(--uadp-text-scale, 1)))',
                 color: 'var(--uadp-a-ink)',
                 'white-space': 'nowrap',
               }}
@@ -329,7 +329,7 @@ export const DownloadComponent: Component<DownloadComponentProps> = (props) => {
           <Show when={releaseDate()}>
             <span
               class="uadp-astral-num"
-              style={{ 'font-family': MONO_STACK, 'font-size': '10px', color: 'var(--text-muted)', 'white-space': 'nowrap' }}
+              style={{ 'font-family': MONO_STACK, 'font-size': 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))', color: 'var(--text-muted)', 'white-space': 'nowrap' }}
             >
               {releaseDate()}
             </span>
@@ -341,7 +341,7 @@ export const DownloadComponent: Component<DownloadComponentProps> = (props) => {
             share one manifest — see DownloadGrid in AstralSectionsView. A card
             that names no manifest at all is its own problem, so it says so. */}
         <Show when={state().status === 'error' && !ext().resolve?.manifest_url}>
-          <span style={{ 'font-size': '11px', 'line-height': '1.5', color: 'var(--text-muted)' }}>
+          <span style={{ 'font-size': 'max(min(11px, 10px), calc(11px * var(--uadp-text-scale, 1)))', 'line-height': '1.5', color: 'var(--text-muted)' }}>
             {errorMessage()}
           </span>
         </Show>
@@ -394,7 +394,7 @@ export const DownloadComponent: Component<DownloadComponentProps> = (props) => {
               <ChevronDownIcon size={12} class="uadp-astral-dl-chevron" />
               <span
                 style={{
-                  'font-size': '10px',
+                  'font-size': 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))',
                   'font-weight': 'var(--font-weight-semibold)',
                   'text-transform': 'uppercase',
                   'letter-spacing': '0.08em',
@@ -424,7 +424,7 @@ export const DownloadComponent: Component<DownloadComponentProps> = (props) => {
               id={hintId}
               style={{
                 'font-family': hintIsCommand() ? MONO_STACK : 'inherit',
-                'font-size': hintIsCommand() ? '11px' : '11.5px',
+                'font-size': hintIsCommand() ? 'max(min(11px, 10px), calc(11px * var(--uadp-text-scale, 1)))' : 'max(min(11.5px, 10px), calc(11.5px * var(--uadp-text-scale, 1)))',
                 'line-height': '1.55',
                 color: 'var(--text-secondary)',
                 'overflow-wrap': 'anywhere',

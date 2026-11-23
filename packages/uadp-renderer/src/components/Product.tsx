@@ -42,7 +42,7 @@ export const ProductComponent: Component<AstralComponentProps> = (props) => {
               display: 'flex', "align-items": 'center', "justify-content": 'center',
               background: 'rgba(0,0,0,0.5)',
             }}>
-              <span style={{ "border-radius": '20px', background: '#ef4444', padding: '4px 10px', "font-size": '10px', "font-weight": '700', color: '#fff' }}>
+              <span style={{ "border-radius": '20px', background: '#ef4444', padding: '4px 10px', "font-size": 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))', "font-weight": '700', color: '#fff' }}>
                 Out of stock
               </span>
             </div>
@@ -53,7 +53,7 @@ export const ProductComponent: Component<AstralComponentProps> = (props) => {
       {/* Info */}
       <div style={{ padding: '10px 12px', display: 'flex', "flex-direction": 'column', gap: '4px' }}>
         <h4 style={{
-          "font-size": '13px', "font-weight": '500', color: 'var(--text-primary)',
+          "font-size": 'calc(13px * var(--uadp-text-scale, 1))', "font-weight": '500', color: 'var(--text-primary)',
           "line-height": '1.3', margin: '0',
           display: '-webkit-box', "-webkit-line-clamp": '2', "-webkit-box-orient": 'vertical', overflow: 'hidden',
         }}>
@@ -62,19 +62,19 @@ export const ProductComponent: Component<AstralComponentProps> = (props) => {
 
         <Show when={d().rating}>
           <div style={{ display: 'flex', "align-items": 'center', gap: '4px' }}>
-            <span style={{ "font-size": '11px', color: '#f59e0b' }}>{ratingStars()}</span>
-            <span style={{ "font-size": '10px', color: 'var(--text-muted)' }}>({formatNumber((d().review_count as number) ?? 0)})</span>
+            <span style={{ "font-size": 'max(min(11px, 10px), calc(11px * var(--uadp-text-scale, 1)))', color: '#f59e0b' }}>{ratingStars()}</span>
+            <span style={{ "font-size": 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))', color: 'var(--text-muted)' }}>({formatNumber((d().review_count as number) ?? 0)})</span>
           </div>
         </Show>
 
         <Show when={price()}>
-          <span style={{ "font-size": '16px', "font-weight": '700', color: accent() }}>
+          <span style={{ "font-size": 'calc(16px * var(--uadp-text-scale, 1))', "font-weight": '700', color: accent() }}>
             {formatMoney(price())}
           </span>
         </Show>
 
         <Show when={seller().name}>
-          <span style={{ "font-size": '10px', color: 'var(--text-muted)' }}>
+          <span style={{ "font-size": 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))', color: 'var(--text-muted)' }}>
             by {seller().name as string}
           </span>
         </Show>

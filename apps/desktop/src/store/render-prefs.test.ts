@@ -9,7 +9,10 @@ import {
   serviceTheme,
   setReduceMotion,
   setServiceTheme,
+  setTextSize,
+  textSize,
 } from './render-prefs';
+import { textSizeVars } from '@astral/uadp-renderer';
 
 describe('service_theme', () => {
   it('defaults to full — a service that declares an identity gets to show it', () => {
@@ -82,5 +85,27 @@ describe('the enforcement stylesheet', () => {
     // for the assertions that now cover it.
     expect(RENDER_PREFS_CSS).not.toContain('--astral-own');
     expect(RENDER_PREFS_CSS).not.toContain('.astral-chrome');
+  });
+});
+
+describe('text size (font_size)', () => {
+  it('defaults to normal, which adds no override', () => {
+    expect(textSize()).toBe('normal');
+    expect(textSizeVars(textSize())).toEqual({});
+  });
+
+  it('reaches the renderer as scaled type tokens when changed', () => {
+    setTextSize('x-large');
+    expect(textSize()).toBe('x-large');
+    expect(textSizeVars(textSize())['--font-body']).toBe('18px');
+    setTextSize('small');
+    expect(textSizeVars(textSize())['--font-body']).toBe('13px');
+    setTextSize('normal');
+  });
+
+  it('refuses a value it does not know', () => {
+    setTextSize('x-large');
+    setTextSize('gigantic');
+    expect(textSize()).toBe('normal');
   });
 });

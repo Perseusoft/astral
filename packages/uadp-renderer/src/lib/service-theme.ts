@@ -101,7 +101,7 @@ export const CLIENT_THEME_FLOOR = {
   font_px_max: 34,
 } as const;
 
-/** Astral's own base type size, in px (`index.css`: `body { font-size: 14px }`). */
+/** Astral's own base type size, in px (`index.css`: `body { font-size: calc(14px * var(--uadp-text-scale, 1)) }`). */
 const BASE_FONT_PX = 14;
 
 /**

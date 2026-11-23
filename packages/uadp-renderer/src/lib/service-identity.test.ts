@@ -391,7 +391,7 @@ describe('the themed bar and the lockup stay inside the page’s own box', () =>
     );
     expect(narrow.slice(0, narrow.indexOf('}'))).toMatch(/--uadp-t-mark-size: 40px/);
     const wordmark = SERVICE_THEME_CSS.match(
-      /\[data-uadp-width='narrow'\] \.uadp-t-wordmark \{ font-size: (\d+)px/,
+      /\[data-uadp-width='narrow'\] \.uadp-t-wordmark \{ font-size: calc\((\d+)px \* var\(--uadp-text-scale, 1\)\)/,
     );
     expect(wordmark).not.toBeNull();
     // Still large text at the display weight, so a declared gradient survives
