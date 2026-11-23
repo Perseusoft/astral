@@ -106,6 +106,7 @@
     "allow-devmcp-client-targets",
     "allow-devmcp-client-install",
     "allow-devmcp-client-uninstall",
+    "allow-devmcp-client-install-skills",
     "allow-devtools-errors-list",
     "allow-devtools-errors-clear",
     "allow-devtools-errors-summary",

@@ -32,6 +32,38 @@ pub fn read_existing(path: &Path) -> Result<Option<String>, SetupError> {
     }
 }
 
+/// What sits at a path, without ever blocking on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Probe {
+    /// Nothing there.
+    Missing,
+    /// A regular file (or a symlink to one) with UTF-8 text.
+    Text(String),
+    /// Anything else: a dangling symlink, a directory, a FIFO or socket, an
+    /// unreadable or non-UTF-8 file. Not ours to read or replace.
+    Foreign,
+}
+
+/// Look at `path` with `symlink_metadata` first, and read it only when it is
+/// a regular file (a FIFO is never opened: that would block).
+#[must_use]
+pub fn probe(path: &Path) -> Probe {
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Probe::Missing,
+        Err(_) => return Probe::Foreign,
+        Ok(_) => {}
+    }
+    // Follows a symlink: a dangling one or one to a non-file is Foreign.
+    match fs::metadata(path) {
+        Ok(m) if m.is_file() => {}
+        _ => return Probe::Foreign,
+    }
+    match fs::read(path).ok().and_then(|b| String::from_utf8(b).ok()) {
+        Some(t) => Probe::Text(t),
+        None => Probe::Foreign,
+    }
+}
+
 /// `YYYYMMDDTHHMMSSZ` in UTC.
 #[must_use]
 pub fn timestamp(now: SystemTime) -> String {
@@ -86,42 +118,63 @@ fn write_target(path: &Path) -> Result<PathBuf, SetupError> {
 ///
 /// Any I/O failure; the original file is left untouched in that case.
 pub fn write_with_backup(path: &Path, had_file: bool, new: &str, stamp: &str) -> Result<Option<PathBuf>, SetupError> {
+    let target = write_target(path)?;
+    let backup = had_file.then(|| backup_path(&target, stamp));
+    write_file(&target, had_file, new, backup.as_deref(), 0o600)
+}
+
+/// Like [`write_with_backup`], for a file that is not private (a skill or
+/// subagent): the backup goes to `backup` (any directory, created here) and a
+/// new file gets mode 0644 on Unix.
+///
+/// # Errors
+///
+/// Any I/O failure; the original file is left untouched in that case.
+pub fn write_public(path: &Path, had_file: bool, new: &str, backup: Option<&Path>) -> Result<Option<PathBuf>, SetupError> {
+    let target = write_target(path)?;
+    write_file(&target, had_file, new, if had_file { backup } else { None }, 0o644)
+}
+
+fn write_file(target: &Path, had_file: bool, new: &str, backup: Option<&Path>, mode: u32) -> Result<Option<PathBuf>, SetupError> {
     let io_err = |p: &Path| {
         let p = p.to_owned();
         move |e| SetupError::Io { path: p, source: e }
     };
-    let target = write_target(path)?;
     let dir = target.parent().map_or_else(|| PathBuf::from("."), Path::to_path_buf);
     fs::create_dir_all(&dir).map_err(io_err(&dir))?;
-    let backup = if had_file {
-        let b = backup_path(&target, stamp);
-        fs::copy(&target, &b).map_err(io_err(&b))?;
-        Some(b)
-    } else {
-        None
+    let backup = match backup {
+        Some(b) if had_file => {
+            if let Some(bd) = b.parent() {
+                fs::create_dir_all(bd).map_err(io_err(bd))?;
+            }
+            fs::copy(target, b).map_err(io_err(b))?;
+            Some(b.to_owned())
+        }
+        _ => None,
     };
     let name = target.file_name().map_or_else(|| "config".into(), |n| n.to_string_lossy().into_owned());
     let tmp = dir.join(format!(".{name}.astral-tmp-{}", std::process::id()));
     let result = (|| {
-        write_private(&tmp, new)?;
+        write_private(&tmp, new, mode)?;
         if had_file {
-            let perms = fs::metadata(&target)?.permissions();
+            let perms = fs::metadata(target)?.permissions();
             fs::set_permissions(&tmp, perms)?;
         }
-        fs::rename(&tmp, &target)
+        fs::rename(&tmp, target)
     })();
     if let Err(e) = result {
         let _ = fs::remove_file(&tmp);
-        return Err(SetupError::Io { path: target, source: e });
+        return Err(SetupError::Io { path: target.to_owned(), source: e });
     }
     Ok(backup)
 }
 
-/// Create `path` (never following or reusing a leftover) with mode 0600 on
-/// Unix, then write `content`. A client config can hold other servers' API
-/// keys: the temp file must not be readable by others even for an instant
-/// (the target's own permissions are copied over it afterwards).
-fn write_private(path: &Path, content: &str) -> std::io::Result<()> {
+/// Create `path` (never following or reusing a leftover) with `mode` on
+/// Unix (0600 for a client config, which can hold other servers' API keys:
+/// the temp file must not be readable by others even for an instant; the
+/// target's own permissions are copied over it afterwards), then write
+/// `content`.
+fn write_private(path: &Path, content: &str, mode: u32) -> std::io::Result<()> {
     use std::io::Write as _;
     let _ = fs::remove_file(path);
     let mut opts = fs::OpenOptions::new();
@@ -129,8 +182,10 @@ fn write_private(path: &Path, content: &str) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt as _;
-        opts.mode(0o600);
+        opts.mode(mode);
     }
+    #[cfg(not(unix))]
+    let _ = mode;
     let mut f = opts.open(path)?;
     f.write_all(content.as_bytes())?;
     f.flush()
@@ -198,7 +253,7 @@ mod tests {
         // A leftover with open permissions is replaced, not reused.
         fs::write(&tmp, "old").unwrap();
         fs::set_permissions(&tmp, fs::Permissions::from_mode(0o644)).unwrap();
-        write_private(&tmp, "secret").unwrap();
+        write_private(&tmp, "secret", 0o600).unwrap();
         assert_eq!(fs::metadata(&tmp).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(fs::read_to_string(&tmp).unwrap(), "secret");
         // A new config file ends up private; an existing one keeps its mode.

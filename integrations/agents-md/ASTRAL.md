@@ -7,8 +7,9 @@ open. Use it to check a web change in a real browser, reproduce a ticket, or
 leave a test that proves a fix.
 
 If the `astral` tools are missing: Astral must be running with Settings →
-Developer → MCP on (tests also need the Scripts and Tests switches), and the
-client must be set up (`astral-mcp setup --client <name>`).
+Developer → "Developer mode / MCP" on (the test tools also need "Scripts (code
+mode)" and "Test runs"), and the client must be set up (`astral-mcp setup
+--client <name>`).
 
 ### Reading and acting
 

@@ -635,6 +635,9 @@ export const devmcpStatus = (): Promise<DevMcpStatus> => invoke<DevMcpStatus>('d
 
 /* ── One-click MCP client setup (`devmcp/clients.rs`) ───────────────────── */
 
+/** `clients.rs` skills state: the `astral-testing` skill and `astral-tester` subagent (Claude Code only). */
+export type McpSkillsState = 'unsupported' | 'missing' | 'outdated' | 'installed' | 'conflict';
+
 export type McpClientId = 'claudeCode' | 'cursor' | 'vscode' | 'windsurf' | 'devinDesktop' | 'claudeDesktop';
 
 /** `clients.rs` `ClientTarget`. */
@@ -655,6 +658,12 @@ export interface McpClientTarget {
   pathDocumented: boolean;
   /** e.g. the config file is not valid JSON. */
   error?: string;
+  /** The Astral skill and subagent for this client; `unsupported` for every client but Claude Code. */
+  skills: McpSkillsState;
+  /** The `~/.claude` directory the skill and subagent install under; never a conflicting file. */
+  skillsPath?: string;
+  /** Absolute paths of files that exist without Astral's marker (the user's own). May be empty. */
+  skillsConflicts: string[];
 }
 
 /** `clients.rs` `ClientChange`. */
@@ -675,6 +684,10 @@ export const devmcpClientTargets = (): Promise<McpClientTarget[]> => invoke<McpC
 /** Only ever on a user click. Rejects when the bridge cannot be written into a config. */
 export const devmcpClientInstall = (target: McpClientId): Promise<McpClientChange> =>
   invoke<McpClientChange>('devmcp_client_install', { target });
+
+/** Only ever on a user click. Never overwrites a user's own file of the same name. */
+export const devmcpClientInstallSkills = (target: McpClientId): Promise<McpClientChange> =>
+  invoke<McpClientChange>('devmcp_client_install_skills', { target });
 
 export const devmcpClientUninstall = (target: McpClientId): Promise<McpClientChange> =>
   invoke<McpClientChange>('devmcp_client_uninstall', { target });
