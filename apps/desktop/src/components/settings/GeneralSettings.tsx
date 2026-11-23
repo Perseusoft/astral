@@ -1,4 +1,5 @@
 import { type Component, For, Show } from 'solid-js';
+import { TEXT_SIZES, textSizeVars } from '@astral/uadp-renderer';
 import { demoMode, setDemoMode } from '../../store/demoMode';
 import { LANGUAGES, language, setLanguage } from '../../store/language';
 import {
@@ -14,6 +15,8 @@ import {
   serviceTheme,
   setReduceMotion,
   setServiceTheme,
+  setTextSize,
+  textSize,
 } from '../../store/render-prefs';
 import { LINK_PREFERENCES } from '../../lib/link-open';
 import { linkPreference, setLinkPreference } from '../../store/link-open';
@@ -318,6 +321,29 @@ const GeneralSettings: Component = () => {
         onSelect={setServiceTheme}
         keyPrefix="settings.service_theme"
       />
+
+      {/* Text size of UADP content. The preview is scoped with the same
+          variables the renderer applies inside a themed region; the app's own
+          chrome, this row included, does not change. */}
+      <SegmentedRow
+        title={t('settings.text_size')}
+        hint={t('settings.text_size.hint')}
+        options={TEXT_SIZES}
+        value={textSize}
+        onSelect={setTextSize}
+        keyPrefix="settings.text_size"
+      />
+      <div
+        data-testid="text-size-preview"
+        style={{ ...ROW_STYLE, ...textSizeVars(textSize()), display: 'block' }}
+      >
+        <div style={{ 'font-size': 'var(--font-h2)', 'font-weight': 'var(--font-weight-bold)', color: 'var(--text-primary)' }}>
+          {t('settings.text_size.preview_title')}
+        </div>
+        <div style={{ 'font-size': 'var(--font-body)', color: 'var(--text-secondary)', 'line-height': '1.5' }}>
+          {t('settings.text_size.preview_body')}
+        </div>
+      </div>
 
       {/* Reduce motion. The switch reflects the user's own setting, but the row
           shows the effective answer and says why when the system overrules it:

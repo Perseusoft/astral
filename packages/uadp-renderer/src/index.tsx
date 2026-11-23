@@ -241,6 +241,9 @@ export {
 } from './lib/astral-theme';
 export type { ContrastResult } from './lib/astral-theme';
 
+// The user's text size for UADP content
+export { TEXT_SIZES, DEFAULT_TEXT_SIZE, resolveTextSize, textSizeBasePx, textSizeVars } from './lib/text-size';
+
 // Service visual identity (§17) — a service's declared theme, scoped and floored
 export { ServiceThemedRegion } from './components/ServiceThemedRegion';
 export type { ServiceThemedRegionProps } from './components/ServiceThemedRegion';

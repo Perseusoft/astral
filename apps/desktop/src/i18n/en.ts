@@ -1434,6 +1434,21 @@ export default {
   'settings.link_open.browse_tip': 'Always load the real page in an Astral browser panel',
   'settings.link_open.note':
     '{key}-click a link to use your system browser just that once. Shift-click to be asked again.',
+  'settings.text_size': 'Text size',
+  'settings.text_size.hint':
+    'The size of text in the content services show you. Astral’s own menus and controls keep their size.',
+  'settings.text_size.x-small': 'XS',
+  'settings.text_size.x-small_tip': 'Extra small',
+  'settings.text_size.small': 'S',
+  'settings.text_size.small_tip': 'Small',
+  'settings.text_size.normal': 'M',
+  'settings.text_size.normal_tip': 'Normal',
+  'settings.text_size.large': 'L',
+  'settings.text_size.large_tip': 'Large',
+  'settings.text_size.x-large': 'XL',
+  'settings.text_size.x-large_tip': 'Extra large',
+  'settings.text_size.preview_title': 'Preview',
+  'settings.text_size.preview_body': 'This is how text in a service’s content will look.',
   'settings.service_theme': 'Service appearance',
   'settings.service_theme.hint':
     'How much of a service’s own look Astral shows. Readable contrast, capped motion and Astral’s own fonts are enforced at every level, and the panel always says whose data it is.',

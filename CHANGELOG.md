@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Text size (#106): Settings, General, "Text size" sets the size of the text in the content services show you (extra small to extra large, with a live preview). It applies at once, without reloading, and leaves Astral's own menus and controls at their size; a service's declared type scale keeps its proportions on top of your size.
+
 ## [0.2.7] - 2026-11-22
 
 ### Added
