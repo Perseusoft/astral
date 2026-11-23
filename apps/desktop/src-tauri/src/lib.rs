@@ -14,6 +14,7 @@ pub mod gateway_auth;
 #[cfg(target_os = "linux")]
 pub mod linux_panels;
 pub mod os_media;
+pub mod passwords;
 pub mod pip;
 pub mod reports;
 pub mod sentinel;

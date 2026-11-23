@@ -123,6 +123,7 @@ fn world(w: World, mtm: MainThreadMarker) -> Retained<WKContentWorld> {
         match w {
             World::Page => WKContentWorld::pageWorld(mtm),
             World::Isolated => WKContentWorld::worldWithName(&NSString::from_str(ISOLATED_WORLD), mtm),
+            World::Passwords => WKContentWorld::worldWithName(&NSString::from_str(super::PASSWORDS_WORLD), mtm),
         }
     }
 }

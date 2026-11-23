@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Welcome dialog has a "Don't show this at startup" checkbox (#104). Tick it and the dialog stops opening on every launch; the Help button still opens it, and unticking brings the startup dialog back. If you hid the dialog, Astral still offers the tour once at startup when you have not seen it.
 - Text size (#106): Settings, General, "Text size" sets the size of the text in service panels (extra small to extra large, with a live preview). It applies at once, without reloading, and leaves Astral's own menus and controls at their size (plugin panels and portals are not scaled); a service's declared type scale keeps its proportions on top of your size.
 - Native page zoom for browser tabs (#105): the `browser_tab_set_zoom` command applies the webview's own zoom (clamped to 25%-500%), and on macOS View has Zoom In, Zoom Out and Actual Size (Cmd+=, Cmd+Plus, Cmd+-, Cmd+0) that work even while a page has keyboard focus. Not verified on Windows or Linux.
+- Local password manager (#103): Astral can offer to save the login you submit in a browser tab and fill it on later visits, only when you press the key icon. Passwords are stored in your system keychain and never leave the device; they are kept apart from agent tabs, ephemeral tabs and chat tabs. macOS first: on Windows and Linux you can manage saved logins but not capture or fill yet.
 
 ## [0.2.7] - 2026-11-22
 

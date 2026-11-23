@@ -543,7 +543,7 @@ pub async fn browser_tab_open(
                 NewWindowResponse::Deny
             }
         })
-        .on_page_load(move |_webview, payload| {
+        .on_page_load(move |wv, payload| {
             use tauri::webview::PageLoadEvent;
             if matches!(payload.event(), PageLoadEvent::Started) {
                 // Developer mode / DevTools drawer: drain the capture while
@@ -558,6 +558,8 @@ pub async fn browser_tab_open(
             }
             if matches!(payload.event(), PageLoadEvent::Finished) {
                 let url = payload.url().to_string();
+                // Password manager: saved logins exist for this page (no secret in the event).
+                crate::passwords::tabs::on_page_loaded(&app_for_handler, wv.clone(), tab_id_for_handler.clone(), &url);
                 let tid = tab_id_for_handler.clone();
                 let app = app_for_handler.clone();
                 tauri::async_runtime::spawn(async move {
@@ -649,6 +651,10 @@ pub async fn browser_tab_open(
     // Developer mode: resolve an agent's pending open_tab, and install the
     // capture if this tab is one an agent may reach.
     crate::devmcp::tab_created(&tab_id);
+
+    // Password manager: the capture of submitted logins (macOS), for a tab
+    // that can ever be eligible; eligibility is checked again at capture time.
+    crate::passwords::tabs::install_capture(&app, &webview, &tab_id);
 
     Ok(())
 }
@@ -860,6 +866,7 @@ pub async fn browser_tab_close(app: AppHandle, tab_id: String) -> Result<(), Str
     // An ephemeral tab's jar dies with its webview (and any popup it opened).
     super::browser_profile::forget(&tab_id);
     crate::devmcp::tab_closed(&tab_id);
+    crate::passwords::tab_closed(&tab_id);
     Ok(())
 }
 

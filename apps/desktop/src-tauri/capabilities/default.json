@@ -162,6 +162,17 @@
     "allow-bookmarks-delete",
     "allow-bookmarks-import-sources",
     "allow-bookmarks-import",
-    "allow-bookmarks-export-html"
+    "allow-bookmarks-export-html",
+    "allow-passwords-list",
+    "allow-passwords-add",
+    "allow-passwords-update",
+    "allow-passwords-delete",
+    "allow-passwords-tab-state",
+    "allow-passwords-save-from-tab",
+    "allow-passwords-fill-tab",
+    "allow-passwords-pending-resolve",
+    "allow-passwords-supported",
+    "allow-passwords-never-list",
+    "allow-passwords-never-remove"
   ]
 }

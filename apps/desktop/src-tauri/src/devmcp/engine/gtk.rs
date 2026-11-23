@@ -142,6 +142,7 @@ fn world_name(w: World) -> Option<&'static str> {
     match w {
         World::Page => None,
         World::Isolated => Some(ISOLATED_WORLD),
+        World::Passwords => Some(super::PASSWORDS_WORLD),
     }
 }
 

@@ -12,6 +12,8 @@ import { drawerHeight, forgetTab, isDrawerOpen } from '../../store/devtools-acti
 import { BookmarkStar } from '../bookmarks/BookmarkStar';
 import { ZoomPill } from './ZoomPill';
 import { adoptZoomFocus, forgetTabZoom } from '../../store/browser-zoom';
+import { PasswordsKey } from '../passwords/PasswordsKey';
+import { PasswordOfferBanner } from '../passwords/PasswordOfferBanner';
 
 // The drawer (Network, Console, Performance) loads when first opened.
 const DevtoolsDrawer = lazy(() => import('../dev/DevtoolsDrawer'));
@@ -398,12 +400,19 @@ export const BrowserPanelBody: Component<Props> = (props) => {
             disabled={!panelState()}
           />
 
+          {/* Key: saved logins for this site (#103); renders nothing unless
+              the tab is eligible and has accounts or a password field. */}
+          <PasswordsKey tabId={props.panelId} disabled={!panelState()} />
+
           {/* `<>`: Astral's DevTools drawer (#16), fed by the same capture the
               MCP tools read. The system's own inspector is a secondary action
               inside the drawer. */}
           <DevtoolsButton tabId={props.panelId} disabled={!panelState()} />
         </div>
       </Show>
+
+      {/* Stays mounted while minimised (hidden): the offer lives in the component. */}
+      <PasswordOfferBanner tabId={props.panelId} url={panelState()?.history[panelState()!.current] ?? null} hidden={props.minimized} />
 
       <Show when={!props.minimized && panelState()?.error}>
         <div
