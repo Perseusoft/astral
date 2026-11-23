@@ -468,7 +468,7 @@ const CSS = `
   font-weight: var(--uadp-t-weight-display);
   /* 26px clears the WCAG large-text threshold at every density, which is what
      makes a 3:1 ramp the right floor for it. */
-  font-size: 26px;
+  font-size: calc(26px * var(--uadp-text-scale, 1));
   line-height: 1.1;
   letter-spacing: var(--uadp-t-tracking-display);
   color: var(--uadp-t-ink);
@@ -494,7 +494,7 @@ const CSS = `
   --uadp-t-lockup-air: ${LOCKUP_SIZES.narrow.air}px;
   gap: 6px;
 }
-.uadp-theme-region[data-uadp-width='narrow'] .uadp-t-wordmark { font-size: 20px; }
+.uadp-theme-region[data-uadp-width='narrow'] .uadp-t-wordmark { font-size: calc(20px * var(--uadp-text-scale, 1)); }
 
 /* --- The service's own menu bar (§18, rendered as page content) -----------
    A site's navigation is part of how the page presents itself, so it is drawn
@@ -663,7 +663,7 @@ const CSS = `
   border-left: var(--uadp-t-border-width) solid var(--uadp-t-border-strong);
 }
 .uadp-theme-region .uadp-t-navbar-mark {
-  font-size: 9.5px;
+  font-size: max(min(9.5px, 10px), calc(9.5px * var(--uadp-text-scale, 1)));
   line-height: 1.5;
   padding: 2px 6px;
   border-radius: 999px;
@@ -683,7 +683,7 @@ const CSS = `
   border-radius: 999px;
   background: var(--surface-2);
   color: var(--text-secondary);
-  font-size: 10.5px;
+  font-size: max(min(10.5px, 10px), calc(10.5px * var(--uadp-text-scale, 1)));
   font-weight: var(--font-weight-medium);
   white-space: nowrap;
   cursor: pointer;
@@ -857,7 +857,7 @@ const CSS = `
      left edge of every floating panel, because the one container it was first
      written for happened to supply the inset. See chrome-tokens.ts. */
   padding: 2px var(${CHROME_GUTTER_VAR}, 10px) 6px;
-  font-size: 10.5px;
+  font-size: max(min(10.5px, 10px), calc(10.5px * var(--uadp-text-scale, 1)));
   line-height: 1.5;
   color: var(--text-muted);
 }

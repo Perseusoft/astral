@@ -24,18 +24,18 @@ export const ConversationComponent: Component<AstralComponentProps> = (props) =>
       <div style={{
         width: '36px', height: '36px', "border-radius": '50%', "flex-shrink": '0',
         background: 'var(--accent-bg)', display: 'flex', "align-items": 'center', "justify-content": 'center',
-        "font-size": '13px', "font-weight": '600', color: 'var(--accent)',
+        "font-size": 'calc(13px * var(--uadp-text-scale, 1))', "font-weight": '600', color: 'var(--accent)',
       }}>
         {displayName().slice(0, 2).toUpperCase()}
       </div>
 
       <div style={{ flex: '1', "min-width": '0', display: 'flex', "flex-direction": 'column', gap: '2px' }}>
         <div style={{ display: 'flex', "justify-content": 'space-between', "align-items": 'center' }}>
-          <span style={{ "font-size": '12px', "font-weight": unread() > 0 ? '600' : '400', color: 'var(--text-primary)' }}>
+          <span style={{ "font-size": 'calc(12px * var(--uadp-text-scale, 1))', "font-weight": unread() > 0 ? '600' : '400', color: 'var(--text-primary)' }}>
             {displayName()}
           </span>
           <Show when={lastMsg().ts}>
-            <span style={{ "font-size": '9px', color: 'var(--text-muted)' }}>
+            <span style={{ "font-size": 'max(min(9px, 10px), calc(9px * var(--uadp-text-scale, 1)))', color: 'var(--text-muted)' }}>
               {formatRelativeTime(lastMsg().ts as number)}
             </span>
           </Show>
@@ -43,7 +43,7 @@ export const ConversationComponent: Component<AstralComponentProps> = (props) =>
 
         <div style={{ display: 'flex', "justify-content": 'space-between', "align-items": 'center' }}>
           <span style={{
-            "font-size": '11px', color: 'var(--text-muted)',
+            "font-size": 'max(min(11px, 10px), calc(11px * var(--uadp-text-scale, 1)))', color: 'var(--text-muted)',
             overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap', flex: '1',
           }}>
             {(lastMsg().body ?? lastMsg().text ?? '') as string}
@@ -52,7 +52,7 @@ export const ConversationComponent: Component<AstralComponentProps> = (props) =>
             <span style={{
               "min-width": '16px', height: '16px', "border-radius": '8px',
               background: 'var(--accent)', color: '#fff',
-              "font-size": '9px', "font-weight": '700',
+              "font-size": 'max(min(9px, 10px), calc(9px * var(--uadp-text-scale, 1)))', "font-weight": '700',
               display: 'flex', "align-items": 'center', "justify-content": 'center',
               padding: '0 4px', "flex-shrink": '0', "margin-left": '6px',
             }}>
@@ -62,7 +62,7 @@ export const ConversationComponent: Component<AstralComponentProps> = (props) =>
         </div>
 
         <Show when={d().type === 'group' && members().length > 0}>
-          <span style={{ "font-size": '9px', color: 'var(--text-muted)' }}>
+          <span style={{ "font-size": 'max(min(9px, 10px), calc(9px * var(--uadp-text-scale, 1)))', color: 'var(--text-muted)' }}>
             {members().length} members
           </span>
         </Show>

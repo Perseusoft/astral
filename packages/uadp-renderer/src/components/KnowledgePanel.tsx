@@ -134,7 +134,7 @@ export const KnowledgePanelComponent: Component<AstralComponentProps> = (props) 
             <h2
               style={{
                 margin: '0',
-                'font-size': '26px',
+                'font-size': 'calc(26px * var(--uadp-text-scale, 1))',
                 'font-weight': 'var(--font-weight-semibold)',
                 'letter-spacing': '-0.02em',
                 'line-height': '1.1',
@@ -148,7 +148,7 @@ export const KnowledgePanelComponent: Component<AstralComponentProps> = (props) 
               <span
                 title={rt('astral.hero.status_tip')}
                 style={{
-                  'font-size': '10px',
+                  'font-size': 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))',
                   'font-weight': 'var(--font-weight-semibold)',
                   'text-transform': 'uppercase',
                   'letter-spacing': '0.08em',
@@ -167,7 +167,7 @@ export const KnowledgePanelComponent: Component<AstralComponentProps> = (props) 
           <Show when={descriptor()}>
             <span
               style={{
-                'font-size': '11px',
+                'font-size': 'max(min(11px, 10px), calc(11px * var(--uadp-text-scale, 1)))',
                 'font-weight': 'var(--font-weight-semibold)',
                 'text-transform': 'uppercase',
                 'letter-spacing': '0.1em',
@@ -186,7 +186,7 @@ export const KnowledgePanelComponent: Component<AstralComponentProps> = (props) 
         <p
           style={{
             margin: '2px 0 0',
-            'font-size': '15px',
+            'font-size': 'calc(15px * var(--uadp-text-scale, 1))',
             'font-weight': 'var(--font-weight-medium)',
             'line-height': '1.4',
             'letter-spacing': '-0.01em',
@@ -202,7 +202,7 @@ export const KnowledgePanelComponent: Component<AstralComponentProps> = (props) 
         <p
           style={{
             margin: '0',
-            'font-size': '13px',
+            'font-size': 'calc(13px * var(--uadp-text-scale, 1))',
             'line-height': '1.65',
             color: 'var(--text-secondary)',
             'max-width': '68ch',
@@ -237,7 +237,7 @@ export const KnowledgePanelComponent: Component<AstralComponentProps> = (props) 
               >
                 <dt
                   style={{
-                    'font-size': '10px',
+                    'font-size': 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))',
                     'font-weight': 'var(--font-weight-semibold)',
                     'text-transform': 'uppercase',
                     'letter-spacing': '0.09em',
@@ -252,7 +252,7 @@ export const KnowledgePanelComponent: Component<AstralComponentProps> = (props) 
                   // wide enough to read as "1 4".
                   style={{
                     margin: '0',
-                    'font-size': '12.5px',
+                    'font-size': 'calc(12.5px * var(--uadp-text-scale, 1))',
                     'line-height': '1.45',
                     color: 'var(--text-primary)',
                     'overflow-wrap': 'anywhere',
@@ -299,7 +299,7 @@ export const KnowledgePanelComponent: Component<AstralComponentProps> = (props) 
                 display: 'inline-flex',
                 'align-items': 'center',
                 gap: '6px',
-                'font-size': '12px',
+                'font-size': 'calc(12px * var(--uadp-text-scale, 1))',
                 'font-weight': 'var(--font-weight-medium)',
                 cursor: 'pointer',
               }}
@@ -340,7 +340,7 @@ export const KnowledgePanelComponent: Component<AstralComponentProps> = (props) 
                 display: 'inline-flex',
                 'align-items': 'center',
                 gap: '6px',
-                'font-size': '12px',
+                'font-size': 'calc(12px * var(--uadp-text-scale, 1))',
                 cursor: 'pointer',
               }}
             >

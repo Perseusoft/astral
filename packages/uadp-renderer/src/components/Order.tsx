@@ -28,36 +28,36 @@ export const OrderComponent: Component<AstralComponentProps> = (props) => {
       padding: '12px 14px', display: 'flex', "flex-direction": 'column', gap: '8px',
     }} data-uadp-type="uadp:order">
       <div style={{ display: 'flex', "justify-content": 'space-between', "align-items": 'center' }}>
-        <span style={{ "font-size": '12px', "font-weight": '600', color: 'var(--text-primary)' }}>
+        <span style={{ "font-size": 'calc(12px * var(--uadp-text-scale, 1))', "font-weight": '600', color: 'var(--text-primary)' }}>
           Order #{(d().id as string)?.slice(-8) ?? ''}
         </span>
         <span style={{
-          "font-size": '10px', "font-weight": '600', padding: '2px 8px', "border-radius": '4px',
+          "font-size": 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))', "font-weight": '600', padding: '2px 8px', "border-radius": '4px',
           color: statusStyle().color, background: statusStyle().bg, "text-transform": 'capitalize',
         }}>
           {(d().status as string) ?? 'unknown'}
         </span>
       </div>
       <Show when={items().length > 0}>
-        <div style={{ "font-size": '11px', color: 'var(--text-secondary)' }}>
+        <div style={{ "font-size": 'max(min(11px, 10px), calc(11px * var(--uadp-text-scale, 1)))', color: 'var(--text-secondary)' }}>
           {items().length} item{items().length !== 1 ? 's' : ''}
         </div>
       </Show>
       <div style={{ display: 'flex', "justify-content": 'space-between', "align-items": 'center' }}>
         <Show when={d().placed_ts}>
-          <span style={{ "font-size": '10px', color: 'var(--text-muted)' }}>
+          <span style={{ "font-size": 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))', color: 'var(--text-muted)' }}>
             Placed {formatRelativeTime(d().placed_ts as number)}
           </span>
         </Show>
         <Show when={d().total}>
-          <span style={{ "font-size": '14px', "font-weight": '700', color: accent() }}>
+          <span style={{ "font-size": 'calc(14px * var(--uadp-text-scale, 1))', "font-weight": '700', color: accent() }}>
             {formatMoney(d().total)}
           </span>
         </Show>
       </div>
       <Show when={tracking().length > 0}>
         <div style={{ "border-top": '1px solid var(--border-subtle)', "padding-top": '6px', "margin-top": '2px' }}>
-          <span style={{ "font-size": '10px', color: 'var(--text-muted)' }}>
+          <span style={{ "font-size": 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))', color: 'var(--text-muted)' }}>
             Last update: {(tracking()[tracking().length - 1] as any)?.status ?? ''}
           </span>
         </div>

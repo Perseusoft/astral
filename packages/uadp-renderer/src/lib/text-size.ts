@@ -1,4 +1,5 @@
 import { TextSizeSchema, type TextSize } from '@astral/uadp-core';
+import { CLIENT_THEME_FLOOR } from './service-theme';
 
 /**
  * The user's text size for UADP content, as the base of the type scale.
@@ -43,14 +44,32 @@ export function textSizeBasePx(value: string | null | undefined): number {
   return BASE_PX[resolveTextSize(value)];
 }
 
-/** The `--font-*` overrides for a text size; empty at `normal`. */
+/** The multiplier on every hard-coded size: `base / 14`, so `normal` is exactly 1. */
+export function textScale(value: string | null | undefined): number {
+  return BASE_PX[resolveTextSize(value)] / NORMAL_PX;
+}
+
+/**
+ * The overrides for a text size; empty at `normal`.
+ *
+ * `--uadp-text-scale` is what every `calc(Npx * var(--uadp-text-scale, 1))` in the
+ * renderer reads, `font-size` makes text with no size of its own follow, and the
+ * `--font-*` tokens are clamped to the client floor (10px..34px).
+ */
 export function textSizeVars(value: string | null | undefined): Record<string, string> {
   const size = resolveTextSize(value);
   if (size === DEFAULT_TEXT_SIZE) return {};
-  const k = BASE_PX[size] / NORMAL_PX;
-  const out: Record<string, string> = {};
+  const k = textScale(size);
+  const out: Record<string, string> = {
+    '--uadp-text-scale': String(Math.round(k * 10000) / 10000),
+    'font-size': `calc(${NORMAL_PX}px * var(--uadp-text-scale, 1))`,
+  };
   for (const [name, px] of Object.entries(NORMAL_TOKENS)) {
-    out[name] = `${Math.round(px * k * 10) / 10}px`;
+    const v = Math.min(
+      CLIENT_THEME_FLOOR.font_px_max,
+      Math.max(CLIENT_THEME_FLOOR.font_px_min, Math.round(px * k * 10) / 10),
+    );
+    out[name] = `${v}px`;
   }
   return out;
 }
