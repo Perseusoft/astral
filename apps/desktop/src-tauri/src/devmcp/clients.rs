@@ -21,8 +21,10 @@
 //!   error?: string;               // e.g. the config file is not valid JSON
 //!   skills: 'unsupported' | 'missing' | 'outdated' | 'installed' | 'conflict';
 //!                                 // the astral-testing skill + astral-tester subagent (Claude Code only);
-//!                                 // 'conflict': a file of the user's own sits at one of the paths
+//!                                 // 'conflict': a file of the user's own sits at the skill path
 //!   skillsPath?: string;          // the ~/.claude directory they go into
+//!   skillsConflicts: string[];    // files that exist without the Astral marker (maybe empty);
+//!                                 // only the skill file makes `skills` 'conflict'
 //! }
 //! interface McpClientChange {
 //!   target: McpClientId;
@@ -521,6 +523,10 @@ pub struct ClientTarget {
     pub skills: SkillsState,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skills_path: Option<String>,
+    /// Absolute paths of the skill/subagent files that exist without the
+    /// Astral marker (always present, possibly empty). Only the skill file
+    /// makes `skills` a `conflict`; a subagent file alone is listed here.
+    pub skills_conflicts: Vec<String>,
 }
 
 /// Whether Astral's skill and subagent are installed for a client.
@@ -532,7 +538,7 @@ pub enum SkillsState {
     Missing,
     Outdated,
     Installed,
-    /// A file that is not Astral's sits at one of the paths.
+    /// A file that is not Astral's sits at the skill path.
     Conflict,
 }
 
@@ -587,10 +593,13 @@ fn inspect(id: ClientId, d: &Dirs, bridge: Option<&str>) -> ClientTarget {
         error: None,
         skills: SkillsState::Unsupported,
         skills_path: None,
+        skills_conflicts: Vec::new(),
     };
     if id == ClientId::ClaudeCode {
         let dir = skills::claude_dir(&d.home);
-        t.skills = skills::overall(&skills::status(&dir)).into();
+        let files = skills::status(&dir);
+        t.skills = skills::overall(&files).into();
+        t.skills_conflicts = skills::conflicts(&files).iter().map(|p| p.display().to_string()).collect();
         t.skills_path = Some(dir.display().to_string());
     }
     match read_optional(&file).and_then(|o| parse(o.as_deref(), id.servers_key()).map_err(|e| e.to_string())) {
@@ -699,7 +708,9 @@ pub async fn change(id: ClientId, d: &Dirs, bridge: Option<&str>, install: bool)
 ///
 /// # Errors
 ///
-/// A client without skills, a write failure, or every file being the user's own.
+/// A client without skills, a write failure, or the skill file being the
+/// user's own (then nothing is installed, the subagent included). A subagent
+/// file that is the user's own is left alone and named in `note`.
 pub fn install_skills(id: ClientId, d: &Dirs, stamp: &str) -> Result<ClientChange, String> {
     use astral_mcp::setup::skills::Action as A;
     if id != ClientId::ClaudeCode {
@@ -707,12 +718,10 @@ pub fn install_skills(id: ClientId, d: &Dirs, stamp: &str) -> Result<ClientChang
     }
     let dir = skills::claude_dir(&d.home);
     let changes = skills::install(&dir, false, stamp).map_err(|e| e.to_string())?;
+    // A conflict on the skill file is an Err above; here only the subagent can be skipped.
     let skipped: Vec<String> = changes.iter().filter(|c| c.action == A::Skipped).map(|c| c.path.display().to_string()).collect();
     let created = changes.iter().any(|c| c.action == A::Created);
     let updated = changes.iter().any(|c| c.action == A::Updated);
-    if !created && !updated && !skipped.is_empty() {
-        return Err(format!("{} is not managed by Astral, so it was left alone. Move or delete it, then try again.", skipped.join(", ")));
-    }
     Ok(ClientChange {
         target: id,
         action: if updated {
@@ -1035,19 +1044,34 @@ mod tests {
         assert_eq!(state(&d).skills, SkillsState::Installed);
         assert_eq!(install_skills(ClientId::ClaudeCode, &d, "S").unwrap().action, Action::Unchanged);
         assert!(install_skills(ClientId::Cursor, &d, "S").is_err());
-        // A user's own file is a conflict and is never overwritten.
+        assert!(state(&d).skills_conflicts.is_empty());
+        // A user's own subagent: the skill state is unaffected, the path is listed,
+        // and an install still succeeds with a note.
         let agent = d.home.join(".claude/agents/astral-tester.md");
-        std::fs::write(&agent, "mine").unwrap();
-        assert_eq!(state(&d).skills, SkillsState::Conflict);
-        assert!(install_skills(ClientId::ClaudeCode, &d, "S").unwrap_err().contains("left alone"));
-        // With something else to do, the rest is installed and the file is named in the note.
         let skill = d.home.join(".claude/skills/astral-testing/SKILL.md");
+        std::fs::write(&agent, "mine").unwrap();
+        assert_eq!(state(&d).skills, SkillsState::Installed);
+        assert_eq!(state(&d).skills_conflicts, vec![agent.display().to_string()]);
         std::fs::write(&skill, format!("---\nname: x\n---\n{}\nold\n", skills::MARKER)).unwrap();
+        assert_eq!(state(&d).skills, SkillsState::Outdated);
         let c = install_skills(ClientId::ClaudeCode, &d, "S").unwrap();
         assert_eq!(c.action, Action::Updated);
-        assert!(c.backup_path.is_some() && c.note.is_some());
+        assert!(c.backup_path.as_deref().is_some_and(|b| b.contains(".astral-backups")) && c.note.is_some());
         assert_eq!(std::fs::read_to_string(&agent).unwrap(), "mine");
+        // A user's own skill: conflict, nothing installed, an Err naming the path.
+        std::fs::remove_file(&agent).unwrap();
+        std::fs::write(&skill, "mine").unwrap();
+        let t = state(&d);
+        assert_eq!(t.skills, SkillsState::Conflict);
+        assert_eq!(t.skills_conflicts, vec![skill.display().to_string()]);
+        let e = install_skills(ClientId::ClaudeCode, &d, "S").unwrap_err();
+        assert!(e.contains("SKILL.md"), "{e}");
+        assert!(!agent.exists());
+        assert_eq!(std::fs::read_to_string(&skill).unwrap(), "mine");
         let json = serde_json::to_value(state(&d)).unwrap();
         assert_eq!(json["skills"], "conflict");
+        assert_eq!(json["skillsConflicts"], serde_json::json!([skill.display().to_string()]));
+        let other = serde_json::to_value(targets(&d, None).into_iter().find(|t| t.id == ClientId::Cursor).unwrap()).unwrap();
+        assert_eq!(other["skillsConflicts"], serde_json::json!([]));
     }
 }

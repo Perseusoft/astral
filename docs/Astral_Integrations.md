@@ -201,17 +201,33 @@ astral-mcp setup --client claude-code --project . --skills --dry-run
   Sólo un archivo con esa marca se reemplaza.
 - **Estados**: `missing` (no existe), `installed` (igual que el embebido),
   `outdated` (con la marca pero distinto; también un conjunto a medias),
-  `conflict` (existe sin la marca: es del usuario).
-- Un archivo del usuario nunca se sobrescribe: se informa y se omite. Antes de
-  reemplazar uno gestionado se copia a `<archivo>.astral-backup-<UTC>`. Volver
-  a ejecutarlo con todo al día no escribe nada. `--dry-run` muestra el diff y
-  `--print` el contenido.
+  `conflict` (la skill existe sin la marca: es del usuario).
+- Un archivo del usuario nunca se sobrescribe. Es conflicto cualquier cosa en
+  la ruta sin la marca: un archivo propio, un enlace simbólico roto, un FIFO
+  u otro archivo no regular, o uno ilegible o que no es UTF-8 (no se abre ni
+  falla el listado de clientes).
+- **Regla de conflicto**: si el conflicto es el de la skill, el estado es
+  `conflict` y no se instala nada (el subagente precarga `astral-testing` y no
+  debe quedar sobre la skill de otra persona): el comando falla nombrando la
+  ruta. Si sólo el subagente está en conflicto, el estado se calcula con la
+  skill sola, se instala la skill y el subagente se deja intacto, con un aviso
+  (`note` en la app). `skillsConflicts` (en `devmcp_client_targets`) lista las
+  rutas absolutas en conflicto, siempre presente y a veces vacía.
+- **Copias de seguridad**: antes de reemplazar un archivo gestionado se copia a
+  `<.claude>/.astral-backups/<ruta relativa>.<UTC>` (p. ej.
+  `~/.claude/.astral-backups/skills/astral-testing/SKILL.md.20261109T123456Z`),
+  sin acumular nada dentro de `skills/` ni `agents/`; se conservan las 3 más
+  recientes por archivo. Volver a ejecutarlo con todo al día no escribe nada.
+  `--dry-run` muestra el diff y `--print` el contenido. Los archivos nuevos se
+  crean con modo 0644.
+- **Plugin y `--skills` a la vez**: el plugin de Claude Code trae la misma
+  skill y subagente, así que usar ambos da dos copias. Usa uno u otro.
 - **Ajustes de Astral**: en Ajustes → Developer, la fila de Claude Code muestra
   el estado de "Skill y subagente" (instalado, desactualizado, falta,
   conflicto) y un botón que ejecuta el comando `devmcp_client_install_skills`
   (ámbito de usuario, `~/.claude`, sólo desde la ventana principal; sólo tras
-  un clic). Verificado en macOS; las rutas de Windows (`%USERPROFILE%\.claude`)
-  no están verificadas en Windows.
+  un clic). Probado con pruebas unitarias y con un HOME temporal; no verificado
+  en Windows (`%USERPROFILE%\.claude`).
 
 ### Colecciones, entornos protegidos, viewports y layout
 

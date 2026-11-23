@@ -62,6 +62,8 @@ pub enum SetupError {
     Usage(String),
     #[error("{path}: {detail}. Nothing was written; fix the file or add the entry by hand (--print)")]
     Malformed { path: PathBuf, detail: String },
+    #[error("{path} exists and is not managed by Astral, so nothing was installed. Move or delete it, then run the command again")]
+    Conflict { path: PathBuf },
     #[error("{path}: {source}")]
     Io { path: PathBuf, source: std::io::Error },
 }
@@ -308,7 +310,7 @@ fn configure_skills(dir: &Path, opts: &Options, ctx: &Context, out: &mut String)
         let p = c.path.display();
         let line = match (&c.action, &c.backup) {
             (skills::Action::Unchanged, _) => format!("{p}: already up to date; nothing written"),
-            (skills::Action::Skipped, _) => format!("{p}: exists and is not managed by Astral; left alone (move or delete it, then re-run)"),
+            (skills::Action::Skipped, _) => format!("{p}: exists and is not managed by Astral; left alone, the skill alone was installed (move or delete it, then re-run)"),
             (_, _) if opts.dry_run => format!("{p}: would {} it (dry run, nothing written):\n{}", if c.old.is_some() { "update" } else { "create" }, fsops::diff(&c.path, c.old.as_deref(), &c.new)),
             (_, Some(b)) => format!("{p}: updated (backup: {})", b.display()),
             (_, None) => format!("{p}: created"),

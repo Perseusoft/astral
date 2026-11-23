@@ -255,3 +255,21 @@ fn skills_install_into_claude_dir_once_and_other_clients_are_pointed_elsewhere()
     let (_, out) = f.run(&["--client", "claude-code", "--global", "--skills", "--print"]);
     assert!(out.contains("Write to") && out.contains("name: astral-tester"), "{out}");
 }
+
+#[test]
+fn skills_conflicts_follow_the_rules_in_the_cli() {
+    let f = Fixture::new();
+    let skill = f.ctx.home.join(".claude/skills/astral-testing/SKILL.md");
+    let agent = f.ctx.home.join(".claude/agents/astral-tester.md");
+    fs::create_dir_all(agent.parent().unwrap()).unwrap();
+    fs::write(&agent, "mine").unwrap();
+    let (ok, out) = f.run(&["--client", "claude-code", "--global", "--skills"]);
+    assert!(ok && skill.is_file() && out.contains("left alone"), "{out}");
+    assert_eq!(fs::read_to_string(&agent).unwrap(), "mine");
+    fs::remove_file(&skill).unwrap();
+    fs::remove_file(&agent).unwrap();
+    fs::write(&skill, "mine").unwrap();
+    let (ok, out) = f.run(&["--client", "claude-code", "--global", "--skills"]);
+    assert!(!ok && out.contains("SKILL.md") && out.contains("not managed by Astral"), "{out}");
+    assert!(!agent.exists());
+}
