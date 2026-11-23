@@ -31,7 +31,10 @@ describe('welcomeStore', () => {
     const local = memoryStorage();
     const store = await load(local);
     store.setHideAtStartup(true);
-    expect(local.getItem(KEY)).toBeNull(); // saved on close, not on toggle
+    expect(local.getItem(KEY)).toBe('1'); // saved on toggle, before any close
+    store.setHideAtStartup(false);
+    expect(local.getItem(KEY)).toBeNull();
+    store.setHideAtStartup(true);
     store.dismiss();
     expect(local.getItem(KEY)).toBe('1');
   });

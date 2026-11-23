@@ -39,7 +39,8 @@ import { demoMode } from './store/demoMode';
 import { useBrowserBlocker } from './store/browser';
 import { useNativeOccluderWatch } from './store/native-occlusion';
 import { welcomeStore } from './store/welcome';
-import { tourSeen, tourStore } from './store/tour';
+import { tourStore } from './store/tour';
+import { createTourOffer } from './store/tour-offer';
 import { introduceAstral } from './store/first-run';
 import { notifOpen, setNotifOpen } from './store/notifications';
 import { workspaceOpen, setWorkspaceOpen } from './store/workspace';
@@ -495,17 +496,7 @@ const App: Component = () => {
   // `offered: true` marks it seen the moment it is shown. Offered once, on
   // purpose — whatever the user then does with it, it does not come back by
   // itself, and the welcome dialog keeps a button for anyone who wants it again.
-  let welcomeWasOpen = welcomeStore.open;
-  createEffect(() => {
-    const open = welcomeStore.open;
-    const justClosed = welcomeWasOpen && !open;
-    welcomeWasOpen = open;
-    if (!justClosed || tourSeen() || tourStore.active) return;
-    // One beat, so the dialog's exit is over and the layout underneath has
-    // settled before anything is measured.
-    const id = setTimeout(() => tourStore.start({ offered: true }), 450);
-    onCleanup(() => clearTimeout(id));
-  });
+  createTourOffer();
 
   // Auto-save chat on change (debounced 500ms)
   createEffect(() => {

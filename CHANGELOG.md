@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The Welcome dialog has a "Don't show this at startup" checkbox (#104). Tick it and the dialog stops opening on every launch; the Help button still opens it, and unticking brings the startup dialog back. If you hid the dialog, Astral still offers the tour once at startup when you have not seen it.
+
 ## [0.2.7] - 2026-11-22
 
 ### Added

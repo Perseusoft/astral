@@ -7,11 +7,10 @@ import { createSignal } from 'solid-js';
  * sessionStorage for that (so every new tab or app launch surfaces it again)
  * and localStorage for the explicit, persistent opt-out.
  *
- * Tour interaction: the tour is offered once, when this dialog closes (see the
- * effect in App.tsx). The checkbox lives inside the dialog, so a user can only
- * tick it after having seen the dialog, which means the tour has already been
- * offered by then. Hiding the dialog therefore never strands a first-time user
- * without the tour offer, and no extra trigger is needed.
+ * Tour interaction: the tour is offered once per launch when this dialog
+ * closes, or at startup when the dialog is hidden and the tour has not been
+ * seen (see `createTourOffer` in tour-offer.ts). Hiding the dialog therefore
+ * never keeps a newer tour from reaching the user.
  */
 const SESSION_KEY = 'astral:welcome-dismissed';
 const LEGACY_KEY = 'astral:welcome-dismissed-v2';
@@ -41,14 +40,17 @@ function createWelcomeStore() {
   const [hideAtStartup, setHideAtStartup] = createSignal(readHidden());
   const [open, setOpen] = createSignal(!hideAtStartup() && !wasDismissedThisSession());
 
-  function dismiss() {
-    setOpen(false);
-    try { sessionStorage.setItem(SESSION_KEY, '1'); } catch { /* noop */ }
-    // Persist the checkbox on every close path.
+  function persistHidden() {
     try {
       if (hideAtStartup()) localStorage.setItem(HIDDEN_KEY, '1');
       else localStorage.removeItem(HIDDEN_KEY);
     } catch { /* noop */ }
+  }
+
+  function dismiss() {
+    setOpen(false);
+    try { sessionStorage.setItem(SESSION_KEY, '1'); } catch { /* noop */ }
+    persistHidden(); // every close path, too
   }
 
   function show() {
@@ -60,7 +62,8 @@ function createWelcomeStore() {
     get open() { return open(); },
     /** Checkbox state: true = do not auto-open at startup. */
     get hideAtStartup() { return hideAtStartup(); },
-    setHideAtStartup(value: boolean) { setHideAtStartup(value); },
+    // Saved right away: the tick must survive the app quitting with the dialog open.
+    setHideAtStartup(value: boolean) { setHideAtStartup(value); persistHidden(); },
     dismiss,
     show,
   };
