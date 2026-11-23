@@ -37,6 +37,7 @@
     "allow-browser-tab-set-bounds",
     "allow-browser-tab-navigate",
     "allow-browser-tab-close",
+    "allow-browser-tab-set-zoom",
     "allow-browser-tab-toggle-devtools",
     "allow-browser-profiles-list",
     "allow-browser-profile-delete",

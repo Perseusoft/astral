@@ -27,6 +27,7 @@ const ErrorReportsNotice = lazy(() => import('./components/shell/ErrorReportsNot
 const BookmarksImportDialog = lazy(() => import('./components/bookmarks/BookmarksImportDialog'));
 import { isBookmarkShortcut, toggleStarForPanel } from './components/bookmarks/BookmarkStar';
 import { installBookmarksBridge } from './store/bookmarks';
+import { installBrowserZoomBridge } from './store/browser-zoom';
 const TourGuide = lazy(() => import('./components/shell/TourGuide'));
 import { cartStore } from './store/cart';
 import { chatStore } from './store/chat';
@@ -469,6 +470,9 @@ const App: Component = () => {
 
     // Local bookmarks (#35): the tree, and `bookmarks:changed`.
     onCleanup(installBookmarksBridge());
+
+    // Page zoom (#105): remembered per site, and the native menu's Cmd/Ctrl +/-/0.
+    onCleanup(installBrowserZoomBridge());
 
     // Cmd+D / Ctrl+D — the frontmost browser panel's ☆/★: bookmark the page
     // (Bookmarks bar) and open the edit popover, or open it on the existing

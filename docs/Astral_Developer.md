@@ -142,6 +142,20 @@ panel propio y píldora en la barra superior.
 - Guía para autores, contrato `astral-plugin/1` y suite de conformidad:
   [Astral_Plugins_SDK.md](Astral_Plugins_SDK.md)
 
+### Zoom de las pestañas (#105)
+
+Cada pestaña es un webview nativo, y su zoom es el nativo (`Webview::set_zoom`:
+`pageZoom` en WKWebView, `ZoomFactor` en WebView2, `zoom_level` en WebKitGTK),
+no un escalado del contenedor. El comando `browser_tab_set_zoom { tabId, factor }`
+(sólo ventana principal) devuelve el factor aplicado, limitado a 0,25–5,0 y
+redondeado a 2 decimales. Los atajos (Ver → Acercar, Alejar, Tamaño real:
+Cmd+=, Cmd+Más, Cmd+-, Cmd+0) son aceleradores del menú nativo de macOS, porque
+con el foco dentro de un webview hijo la ventana principal no recibe las
+teclas; emiten `browser:zoom-shortcut` `{ action: 'in' | 'out' | 'reset' }`.
+Windows y Linux no tienen menú de aplicación, así que sin atajo nativo por ahora.
+En macOS y Linux el motor de página ya multiplica por el zoom al traducir
+coordenadas (clic, captura); en Windows (CDP) no está verificado.
+
 ## 9. Matriz de plataformas y capacidades
 
 Fuente única para README, la landing y [Astral_Integrations.md](Astral_Integrations.md):

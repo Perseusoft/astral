@@ -21,6 +21,7 @@ mod os_media;
 mod pip;
 mod reports;
 mod sentinel;
+mod zoom_menu;
 
 use agent_runtime::commands::{
     agent_get_models, agent_send_design_delta, agent_send_text, agent_set_model,
@@ -272,6 +273,10 @@ fn main() {
         default_browser::focus_main_window(app);
     }));
 
+    // View → Zoom items (macOS): shortcuts a focused child webview would swallow.
+    #[cfg(target_os = "macos")]
+    let builder = builder.on_menu_event(|app, event| zoom_menu::on_menu_event(app, &event));
+
     let app = builder
         // Right after single-instance, so a second launch has already exited.
         .plugin(
@@ -312,6 +317,8 @@ fn main() {
         // top-level call because the main window does not exist until here.
         .setup(|app| {
             pip::init(app.handle());
+            #[cfg(target_os = "macos")]
+            zoom_menu::install(app.handle());
             os_media::init(app.handle());
             // Developer mode (MCP). Off by default; starts the socket only if
             // the user left it on.
@@ -357,6 +364,7 @@ fn main() {
             commands::browser::browser_tab_set_bounds,
             commands::browser::browser_tab_navigate,
             commands::browser::browser_tab_close,
+            commands::browser::browser_tab_set_zoom,
             commands::browser::browser_tab_toggle_devtools,
             // Per-panel data profiles and site data (`commands/browser_profile.rs`,
             // `commands/browser_site_data.rs`). The profile list/delete and the
