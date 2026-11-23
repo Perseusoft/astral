@@ -18,6 +18,7 @@ mod gateway_auth;
 #[cfg(target_os = "linux")]
 mod linux_panels;
 mod os_media;
+mod passwords;
 mod pip;
 mod reports;
 mod sentinel;
@@ -521,6 +522,18 @@ fn main() {
             commands::bookmarks::bookmarks_import_sources,
             commands::bookmarks::bookmarks_import,
             commands::bookmarks::bookmarks_export_html,
+            // Local password manager (`commands/passwords.rs`, issue #103). Main
+            // window only; no command returns a password.
+            commands::passwords::passwords_list,
+            commands::passwords::passwords_add,
+            commands::passwords::passwords_update,
+            commands::passwords::passwords_delete,
+            commands::passwords::passwords_tab_state,
+            commands::passwords::passwords_save_from_tab,
+            commands::passwords::passwords_fill_tab,
+            commands::passwords::passwords_pending_resolve,
+            commands::passwords::passwords_never_list,
+            commands::passwords::passwords_never_remove,
         ])
         .build(tauri::generate_context!());
 

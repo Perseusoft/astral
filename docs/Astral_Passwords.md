@@ -1,0 +1,88 @@
+# Gestor de contraseñas local — guardar y rellenar en las pestañas
+
+> Issue #103. Backend en `apps/desktop/src-tauri/src/passwords/` (almacén, bóveda, captura, relleno) y `src/commands/passwords.rs` (IPC). El contrato TypeScript completo está en el doc del módulo `src/commands/passwords.rs`; este documento explica las decisiones.
+
+## 1. Alcance
+
+- **Local, sin cuenta.** Nada sale del equipo. No hay sincronización todavía; el modelo de datos ya está preparado (§7).
+- **macOS primero.** La captura al enviar un formulario y el relleno solo funcionan en macOS. Windows y Linux compilan; allí el almacén y los comandos de gestión (listar, añadir, editar, borrar, lista "nunca guardar") funcionan, y `passwords_tab_state` responde `supported: false` y `passwords_save_from_tab` / `passwords_fill_tab` responden `passwords: not supported on this platform yet`. **Sin verificar en Windows ni en Linux**: se compilan y se prueban unitariamente en CI.
+- La interfaz (Ajustes → Contraseñas, el icono de llave y la pregunta "¿Guardar contraseña?") la construye el frontend. Ver/copiar una contraseña con autenticación del sistema queda para una segunda fase.
+
+## 2. Qué se guarda y dónde
+
+| Dato | Dónde |
+|---|---|
+| **La contraseña** | Llavero del sistema (`identity_broker::SecretStore`), ámbito `passwords`, clave = id de la entrada. |
+| id (UUID v4), origen, usuario, `createdAt`, `updatedAt`, `lastUsedAt`, `deletedAt` | SQLite `<data dir>/astral/passwords.sqlite` (macOS: `~/Library/Application Support/astral/`), una conexión, modo WAL, `PRAGMA user_version`. |
+| Lista "nunca guardar" (origen, fecha) | Misma base, tabla `never_save`. |
+| Un login capturado a la espera de respuesta | **Solo en memoria**, por pestaña (§5). |
+
+Reglas:
+
+- **Ningún comando IPC devuelve una contraseña** ni la recibe de vuelta; solo `passwords_add` y `passwords_update` la reciben (escritura). `passwords` **no** está en `ALLOWED_SCOPES` de `commands/secret.rs`: el frontend no puede leerla por ahí.
+- Orden de escritura: **primero el llavero, después SQLite**; si SQLite falla se deshace el llavero (en una actualización se restaura el valor anterior). Borrar es al revés: la fila pasa a *tombstone* y después se borra el elemento del llavero; si eso falla el comando da error y repetir el borrado lo termina.
+- Un *tombstone* conserva solo el id y las fechas: origen y usuario se vacían, de modo que lo borrado no deja rastro de dónde estaba.
+- Único por (origen, usuario) entre las entradas vivas; `passwords_add` hace *upsert* sobre ese par y conserva el id.
+- El usuario es obligatorio (no vacío) y la contraseña también. Las entradas capturadas sin campo de usuario no se ofrecen.
+- Nunca se escribe un usuario ni una contraseña en el log (solo ids y orígenes). Los errores no llevan valores.
+
+## 3. Origen
+
+Origen = esquema + host + puerto, **coincidencia exacta** (`https://example.com` ≠ `https://www.example.com` ≠ `https://example.com:8443`). Se aceptan `https` y `http` solo en `localhost`, `127.0.0.1` y `::1`; todo lo demás se rechaza (`passwords: only https origins (and http on localhost) are supported`). Rust normaliza el origen de lo que le llegue (URL completa u origen).
+
+## 4. Pestañas elegibles
+
+Una pestaña **no** es elegible si es:
+
+- efímera (`TabProfile::Ephemeral`);
+- `panel-chat-*` (las abre el chat) o `panel-mcp-*` (las abre un agente MCP);
+- un servicio de streaming montado;
+- una pestaña a la que un agente MCP puede llegar ahora mismo (Developer mode activo y la pestaña compartida o dentro del alcance, `devmcp::tab_reachable_by_agent`).
+
+Esto se vuelve a comprobar en cada operación (estado, guardar, rellenar, captura), porque el modo desarrollador puede activarse después de abrir la pestaña. Una pestaña no elegible devuelve `eligible: false` con la razón, y guardar/rellenar se niegan (`passwords: this tab is not eligible (ephemeral)`). Los agentes y los tests nunca leen ni rellenan contraseñas guardadas.
+
+La captura se instala al abrir cualquier pestaña que pueda llegar a ser elegible (no efímera, no de chat/MCP/streaming); la elegibilidad dinámica se comprueba cuando llega un mensaje.
+
+## 5. Captura (macOS)
+
+- Un `WKUserScript` en un **mundo de contenido aislado propio** (`astral-passwords`) y un `WKScriptMessageHandler` registrado **en ese mismo mundo** (`addScriptMessageHandler:contentWorld:name:`): los scripts de la página no ven `webkit.messageHandlers.astralPasswords` ni pueden escribirle.
+- Engancha el evento `submit` de un formulario, **Enter** en un campo de contraseña y el **clic** en un botón de envío de un formulario con contraseña rellena (estos dos últimos solo si `isTrusted`). Campo de usuario = el campo de texto, correo o teléfono visible más cercano antes de la contraseña, en el mismo formulario. Con varias contraseñas rellenas se toma la última (alta y cambio de contraseña).
+- En el manejador: solo marco principal, el origen se toma del `securityOrigin` del marco que envía el mensaje y debe ser igual al origen que muestra el webview; se descartan los orígenes de la lista "nunca guardar" y una credencial idéntica a la ya guardada.
+- El login pendiente vive en memoria, **por pestaña**, caduca a los **120 s**, una captura nueva lo sobrescribe y se borra al cerrar la pestaña y al resolverse. La contraseña va en `Zeroizing<String>` (se borra al soltarla); las copias que hacen WebKit y el paso de mensajes quedan fuera del alcance de Rust (mejor esfuerzo).
+- Después se emite `passwords:offer-save { tabId, origin, username, isUpdate }` a la ventana principal (`isUpdate`: mismo origen y usuario ya guardados con otra contraseña).
+- Convive con los scripts de Developer mode: este no empieza por `astral_mcp::scripts::SCRIPT_MARKER`, así que `strip_ours` no lo toca (lo cubre `examples/passwords_e2e.rs`).
+- `passwords_save_from_tab` (icono de llave) lee ahora lo escrito en la pestaña y lo guarda; el origen sale del motor, no de la página.
+
+`passwords_pending_resolve({ tabId, action })`:
+
+| acción | con login pendiente | sin nada pendiente (caducó o se limpió) |
+|---|---|---|
+| `save` | guarda (upsert) y devuelve la entrada | error `passwords: nothing to save (the login expired)` |
+| `never` | añade el origen a "nunca guardar", devuelve `null` | si se conoce el origen actual de una pestaña elegible, lo añade; devuelve `null` |
+| `dismiss` | lo olvida, devuelve `null` | `null` |
+
+## 6. Relleno
+
+- Solo con el comando explícito `passwords_fill_tab` (el clic del usuario). **Nunca automático.** Solo marco principal.
+- Justo antes de rellenar, Rust lee el origen de la pestaña **del motor** (`devmcp::engine::page_state`, la URL del webview, nunca la página) y se niega si difiere del de la entrada. El propio script lo vuelve a comprobar desde dentro (`location.origin`).
+- Se ejecuta en el mundo JS aislado del motor (`call_js`, `World::Isolated`) y la contraseña es un **argumento de la llamada**, nunca texto interpolado en el JS. Se asigna con el *setter* nativo de `HTMLInputElement.value` y se disparan `input` y `change`.
+- Se actualiza `lastUsedAt`.
+- `passwords:available { tabId, origin, count }`: al terminar de cargar una pestaña elegible con campo de contraseña y `count > 0` entradas para su origen. No lleva secretos ni usuarios.
+
+## 7. Sincronización futura (no implementada)
+
+El modelo está listo: ids estables, `updatedAt` en cada cambio y *tombstones*. El servicio de sync **solo recibirá blobs cifrados en el dispositivo** (E2E): el cliente cifraría cada entrada (metadatos + contraseña) con una clave que nunca sale del equipo y subiría el texto cifrado con el id y `updatedAt`; el servidor no podría leer nada. Los *tombstones* viajan como id + fecha. No hay código de sync todavía.
+
+## 8. Pruebas
+
+- Unitarias en `passwords/` (CRUD, upsert, tombstones, restauración ante fallo, tabla de orígenes, elegibilidad, caducidad y sobrescritura del login pendiente, decisión de captura): `cargo test -p astral-desktop passwords`.
+- `keychain_round_trip` (ignorada, a mano): el llavero real.
+- e2e en macOS contra DevLab: `examples/passwords_e2e.rs` (cabecera con el comando; DevLab en un puerto distinto de 4555, `HOME` temporal). Usa un llavero en memoria porque bajo un `HOME` temporal macOS no tiene llavero por defecto.
+
+## 9. Developer mode y valores de contraseña
+
+Revisado al construir esto (no se corrige aquí):
+
+- La instantánea del DOM (`valueOf` en `crates/astral-mcp/js/agent.js`) omite el valor de los `input[type=password]` y de los campos con `autocomplete` sensible; `html()` los vacía; `verify` se niega a leerlos.
+- **Lagunas**: un campo que la página cambia a `type=text` ("mostrar contraseña") y no tiene `autocomplete` sensible sí entra con su valor en la instantánea; el grupo `evaluate` (JS arbitrario, desactivado por defecto) puede leer `.value`; las capturas de pantalla y el vídeo muestran el texto si la página lo está mostrando; la redacción de cuerpos de red depende del nombre de la clave.
+- El gestor no amplía esa superficie: no rellena pestañas a las que un agente puede llegar (§4).

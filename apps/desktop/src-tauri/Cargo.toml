@@ -77,6 +77,10 @@ semver = "1"
 uuid = { version = "1", features = ["v4"] }
 unicode-normalization = "0.1"
 plist = "1"
+# Local password manager (`src/passwords/`, #103): a captured or typed password
+# sits in memory in a `Zeroizing<String>`, wiped when it is dropped. Already in
+# the lockfile (rustls, keyring), so no new crate.
+zeroize = "1"
 
 # Raising the PiP window above another app's *fullscreen* space is a separate
 # AppKit property from always-on-top (`NSWindowCollectionBehaviorFullScreenAuxiliary`
@@ -152,6 +156,12 @@ objc2-web-kit = { version = "0.3", default-features = false, features = [
     "WKFrameInfo",
     "WKUserScript",
     "WKUserContentController",
+    # `passwords/mac.rs`: the credential capture is a `WKScriptMessageHandler`
+    # registered on its own content world, and it reads the sending frame's
+    # security origin. All already compiled in by wry.
+    "WKScriptMessage",
+    "WKScriptMessageHandler",
+    "WKSecurityOrigin",
     "WKSnapshotConfiguration",
     "WKNavigation",
     "objc2-app-kit",

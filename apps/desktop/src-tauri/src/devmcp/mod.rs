@@ -1245,6 +1245,14 @@ pub fn page_load_started(tab_id: &str) {
     tauri::async_runtime::spawn(async move { server::refresh_capture(&*st, &tab).await });
 }
 
+/// Can an AI agent reach this tab right now (Developer mode on, and the tab
+/// shared or in scope)? The password manager refuses such tabs. Before
+/// Developer mode is initialised nothing is reachable.
+#[must_use]
+pub fn tab_reachable_by_agent(tab_id: &str) -> bool {
+    state().is_ok_and(|st| st.agent_reachable(tab_id))
+}
+
 /// A tab is gone: drop its buffers, its share flag and its install record.
 pub fn tab_closed(tab_id: &str) {
     let Ok(st) = state() else { return };

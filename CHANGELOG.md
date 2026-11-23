@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Local password manager (#103): Astral can offer to save the login you submit in a browser tab and fill it on later visits, only when you press the key icon. Passwords are stored in your system keychain and never leave the device; they are kept apart from agent tabs, ephemeral tabs and chat tabs. macOS first: on Windows and Linux you can manage saved logins but not capture or fill yet.
+
 ## [0.2.7] - 2026-11-22
 
 ### Added

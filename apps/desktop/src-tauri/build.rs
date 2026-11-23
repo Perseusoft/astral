@@ -236,6 +236,18 @@ fn main() {
                 "bookmarks_import_sources",
                 "bookmarks_import",
                 "bookmarks_export_html",
+                // `commands/passwords.rs`: local password manager (#103). Main
+                // window only, re-checked in Rust; none returns a password.
+                "passwords_list",
+                "passwords_add",
+                "passwords_update",
+                "passwords_delete",
+                "passwords_tab_state",
+                "passwords_save_from_tab",
+                "passwords_fill_tab",
+                "passwords_pending_resolve",
+                "passwords_never_list",
+                "passwords_never_remove",
             ]),
         ),
     )
