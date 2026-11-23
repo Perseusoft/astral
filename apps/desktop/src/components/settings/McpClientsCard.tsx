@@ -53,7 +53,7 @@ export const McpClientsCard: Component<{ bridgeWarning?: string; enabled: boolea
   const [loadError, setLoadError] = createSignal<string | null>(null);
   const [busy, setBusy] = createSignal<McpClientId | null>(null);
   const [change, setChange] = createSignal<{ change: McpClientChange; name: string } | null>(null);
-  const [skillsResult, setSkillsResult] = createSignal<{ id: McpClientId; action: McpClientChange['action'] } | null>(null);
+  const [skillsResult, setSkillsResult] = createSignal<{ id: McpClientId; action: McpClientChange['action']; note?: string } | null>(null);
   const [skillsFailure, setSkillsFailure] = createSignal<{ id: McpClientId; text: string } | null>(null);
   const [failure, setFailure] = createSignal<string | null>(null);
 
@@ -92,7 +92,7 @@ export const McpClientsCard: Component<{ bridgeWarning?: string; enabled: boolea
     setSkillsResult(null);
     try {
       const result = await devmcpClientInstallSkills(target.id);
-      setSkillsResult({ id: target.id, action: result.action });
+      setSkillsResult({ id: target.id, action: result.action, note: result.note });
     } catch (error) {
       setSkillsFailure({ id: target.id, text: t('devmcp.clients.skills.failed', { error: String(error) }) });
     } finally {
@@ -255,14 +255,22 @@ export const McpClientsCard: Component<{ bridgeWarning?: string; enabled: boolea
                             </Show>
                           </div>
                         </Show>
-                        <Show when={target.skills === 'conflict'}>
+                        <Show when={(target.skillsConflicts ?? []).length > 0}>
                           <div data-devmcp-skills-conflict style={{ 'font-size': '10.5px', color: WARN, 'line-height': '1.5' }}>
-                            {t('devmcp.clients.skills.conflict', { path: target.skillsPath ?? '' })}
+                            {t('devmcp.clients.skills.conflict')}
+                            <For each={target.skillsConflicts}>
+                              {(path) => (
+                                <div class="mono" data-devmcp-skills-conflict-path style={{ 'font-size': '10px', color: 'var(--text-ghost)', 'word-break': 'break-all' }}>{path}</div>
+                              )}
+                            </For>
                           </div>
                         </Show>
                         <Show when={skillsResult()?.id === target.id}>
                           <div role="status" data-devmcp-skills-result={skillsResult()!.action} style={{ 'font-size': '10.5px', color: OK }}>
                             {t(skillsResult()!.action === 'unchanged' ? 'devmcp.clients.skills.unchanged' : skillsResult()!.action === 'updated' ? 'devmcp.clients.skills.updated' : 'devmcp.clients.skills.done')}
+                            <Show when={skillsResult()!.note}>
+                              <div data-devmcp-skills-note style={{ color: 'var(--text-muted)' }}>{skillsResult()!.note}</div>
+                            </Show>
                           </div>
                         </Show>
                         <Show when={skillsFailure()?.id === target.id}>

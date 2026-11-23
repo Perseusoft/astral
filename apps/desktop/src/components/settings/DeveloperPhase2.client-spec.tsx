@@ -61,10 +61,12 @@ const target = (over: Partial<McpClientTarget>): McpClientTarget => ({
   upToDate: false,
   pathDocumented: true,
   skills: 'unsupported',
+  skillsConflicts: [],
   ...over,
 });
 
 let current: DevMcpStatus;
+let installNote: string | undefined;
 let targets: McpClientTarget[];
 let profiles: BrowserProfileInfo[];
 let deleteResult: BrowserProfileDeleted | Error;
@@ -85,6 +87,7 @@ async function mount(s: DevMcpStatus): Promise<void> {
 }
 
 beforeEach(() => {
+  installNote = undefined;
   setLanguage('en');
   targets = [
     target({ id: 'claudeCode', name: 'Claude Code', method: 'cli', configPath: '/Users/me/.claude.json', cliPath: '/usr/local/bin/claude' }),
@@ -117,7 +120,7 @@ beforeEach(() => {
       }
       case 'devmcp_client_install_skills':
         targets = targets.map((t) => (t.id === args!.target ? { ...t, skills: 'installed', skillsPath: '/Users/me/.claude' } : t));
-        return Promise.resolve({ target: args!.target, action: 'added', method: 'file' });
+        return Promise.resolve({ target: args!.target, action: 'added', method: 'file', note: installNote });
       case 'devmcp_client_uninstall':
         return Promise.resolve({ target: args!.target, action: 'removed', method: 'cli', cliCommand: ['claude', 'mcp', 'remove', '--scope', 'user', 'astral'] });
       case 'browser_profiles_list':
@@ -206,8 +209,8 @@ describe('connect your AI tool', () => {
 });
 
 describe('Astral skill and subagent for Claude Code', () => {
-  const withSkills = (skills: McpClientTarget['skills'], skillsPath?: string) => {
-    targets = targets.map((t) => (t.id === 'claudeCode' ? { ...t, skills, skillsPath } : t));
+  const withSkills = (skills: McpClientTarget['skills'], skillsPath?: string, skillsConflicts: string[] = []) => {
+    targets = targets.map((t) => (t.id === 'claudeCode' ? { ...t, skills, skillsPath, skillsConflicts } : t));
   };
 
   it('missing: suggests it, installs on click and shows the installed state', async () => {
@@ -230,12 +233,29 @@ describe('Astral skill and subagent for Claude Code', () => {
     expect(q('[data-devmcp-skills-action="claudeCode"]')!.textContent).toBe('Update');
   });
 
-  it('conflict: explains the file and offers no button', async () => {
-    withSkills('conflict', '/Users/me/.claude/agents/astral-tester.md');
+  it('conflict: lists the real files and offers no button', async () => {
+    withSkills('conflict', '/Users/me/.claude', ['/Users/me/.claude/skills/astral-testing/SKILL.md']);
     await mount(status());
-    expect(q('[data-devmcp-skills-conflict]')!.textContent).toContain('/Users/me/.claude/agents/astral-tester.md');
-    expect(q('[data-devmcp-skills-conflict]')!.textContent).toContain('nothing was changed');
+    const box = q('[data-devmcp-skills-conflict]')!;
+    expect(box.textContent).toContain('/Users/me/.claude/skills/astral-testing/SKILL.md');
+    expect(box.textContent).toContain('These files are yours');
     expect(q('[data-devmcp-skills-action="claudeCode"]')).toBeNull();
+  });
+
+  it('agent-only conflict: still offers Install and lists the agent file', async () => {
+    withSkills('missing', '/Users/me/.claude', ['/Users/me/.claude/agents/astral-tester.md']);
+    await mount(status());
+    expect(q<HTMLButtonElement>('[data-devmcp-skills-action="claudeCode"]')!.textContent).toBe('Install');
+    expect(q('[data-devmcp-skills-conflict]')!.textContent).toContain('/Users/me/.claude/agents/astral-tester.md');
+  });
+
+  it('shows the note returned by the install', async () => {
+    installNote = 'Left your astral-tester.md alone.';
+    withSkills('missing', '/Users/me/.claude', ['/Users/me/.claude/agents/astral-tester.md']);
+    await mount(status());
+    q<HTMLButtonElement>('[data-devmcp-skills-action="claudeCode"]')!.click();
+    await settle();
+    expect(q('[data-devmcp-skills-note]')!.textContent).toContain('Left your astral-tester.md alone.');
   });
 
   it('unsupported: shows nothing', async () => {

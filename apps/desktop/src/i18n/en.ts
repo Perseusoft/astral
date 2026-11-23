@@ -1831,7 +1831,7 @@ export default {
   'devmcp.clients.skills.outdated': 'The Astral skill and the astral-tester subagent for Claude Code have a newer version.',
   'devmcp.clients.skills.install': 'Install',
   'devmcp.clients.skills.installed': 'Astral skill and astral-tester subagent installed.',
-  'devmcp.clients.skills.conflict': 'A file of yours already exists at {path}, so nothing was changed.',
+  'devmcp.clients.skills.conflict': "These files are yours, so Astral left them alone. Move or rename them to install Astral's version.",
   'devmcp.clients.skills.done': 'Installed. Claude Code will pick them up in its next session.',
   'devmcp.clients.skills.updated': 'Updated. Claude Code will pick them up in its next session.',
   'devmcp.clients.skills.unchanged': 'Already up to date; nothing changed.',

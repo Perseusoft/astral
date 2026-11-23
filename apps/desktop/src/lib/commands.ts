@@ -655,8 +655,10 @@ export interface McpClientTarget {
   error?: string;
   /** The Astral skill and subagent for this client; `unsupported` for every client but Claude Code. */
   skills: McpSkillsState;
-  /** Where the skill lives (or the file in conflict). */
+  /** The `~/.claude` directory the skill and subagent install under; never a conflicting file. */
   skillsPath?: string;
+  /** Absolute paths of files that exist without Astral's marker (the user's own). May be empty. */
+  skillsConflicts: string[];
 }
 
 /** `clients.rs` `ClientChange`. */
