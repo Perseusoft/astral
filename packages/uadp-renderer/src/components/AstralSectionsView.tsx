@@ -68,13 +68,13 @@ const FallbackItem: Component<{ item: UadpObject }> = (props) => {
   const body = () => (d().body ?? d().description ?? d().body_md ?? '') as string;
   return (
     <div style={{ display: 'flex', 'flex-direction': 'column', gap: '3px', 'min-width': '0' }}>
-      <span style={{ 'font-size': '12.5px', 'font-weight': 'var(--font-weight-medium)', color: 'var(--text-primary)' }}>
+      <span style={{ 'font-size': 'calc(12.5px * var(--uadp-text-scale, 1))', 'font-weight': 'var(--font-weight-medium)', color: 'var(--text-primary)' }}>
         {props.item.label}
       </span>
       <Show when={body()}>
-        <span style={{ 'font-size': '12px', 'line-height': '1.6', color: 'var(--text-secondary)' }}>{body()}</span>
+        <span style={{ 'font-size': 'calc(12px * var(--uadp-text-scale, 1))', 'line-height': '1.6', color: 'var(--text-secondary)' }}>{body()}</span>
       </Show>
-      <span style={{ 'font-family': MONO_STACK, 'font-size': '10px', color: 'var(--text-muted)' }}>
+      <span style={{ 'font-family': MONO_STACK, 'font-size': 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))', color: 'var(--text-muted)' }}>
         {props.item.uadp_type}
       </span>
     </div>
@@ -124,7 +124,7 @@ export const AstralSectionsView: Component<AstralSectionsViewProps> = (props) =>
       <h3
         style={{
           margin: '0',
-          'font-size': '10.5px',
+          'font-size': 'max(min(10.5px, 10px), calc(10.5px * var(--uadp-text-scale, 1)))',
           'font-weight': 'var(--font-weight-semibold)',
           'text-transform': 'uppercase',
           'letter-spacing': '0.12em',
@@ -138,7 +138,7 @@ export const AstralSectionsView: Component<AstralSectionsViewProps> = (props) =>
       <Show when={p.group.items.length > 1}>
         <span
           class="uadp-astral-num"
-          style={{ 'font-family': MONO_STACK, 'font-size': '10px', color: 'var(--text-muted)' }}
+          style={{ 'font-family': MONO_STACK, 'font-size': 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))', color: 'var(--text-muted)' }}
         >
           {p.group.items.length}
         </span>
@@ -271,7 +271,7 @@ export const AstralSectionsView: Component<AstralSectionsViewProps> = (props) =>
               display: 'flex',
               'align-items': 'flex-start',
               gap: '8px',
-              'font-size': '11.5px',
+              'font-size': 'max(min(11.5px, 10px), calc(11.5px * var(--uadp-text-scale, 1)))',
               'line-height': '1.55',
               color: 'var(--text-muted)',
               'max-width': '68ch',
@@ -295,7 +295,7 @@ export const AstralSectionsView: Component<AstralSectionsViewProps> = (props) =>
                 'align-items': 'center',
                 gap: '10px',
                 'flex-wrap': 'wrap',
-                'font-size': '11.5px',
+                'font-size': 'max(min(11.5px, 10px), calc(11.5px * var(--uadp-text-scale, 1)))',
                 'line-height': '1.55',
                 color: 'var(--text-muted)',
                 'max-width': '68ch',

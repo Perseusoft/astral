@@ -10,6 +10,10 @@ import { followPanelMotion, isPanelTransformAnimating, panelFrameOf, type PanelM
 import { DevtoolsButton } from '../dev/DevtoolsButton';
 import { drawerHeight, forgetTab, isDrawerOpen } from '../../store/devtools-activity';
 import { BookmarkStar } from '../bookmarks/BookmarkStar';
+import { ZoomPill } from './ZoomPill';
+import { adoptZoomFocus, forgetTabZoom } from '../../store/browser-zoom';
+import { PasswordsKey } from '../passwords/PasswordsKey';
+import { PasswordOfferBanner } from '../passwords/PasswordOfferBanner';
 
 // The drawer (Network, Console, Performance) loads when first opened.
 const DevtoolsDrawer = lazy(() => import('../dev/DevtoolsDrawer'));
@@ -183,6 +187,7 @@ export const BrowserPanelBody: Component<Props> = (props) => {
   }
 
   onMount(() => {
+    adoptZoomFocus(props.panelId);
     if (placeholderRef) {
       observer = new ResizeObserver(() => syncBounds());
       observer.observe(placeholderRef);
@@ -197,6 +202,7 @@ export const BrowserPanelBody: Component<Props> = (props) => {
       motion?.dispose();
       nativeOcclusion.reportSurface(surfaceKey(), null);
       forgetTab(props.panelId);
+      forgetTabZoom(props.panelId);
       occlusionLog.forget(props.panelId);
       browserStore.close(props.panelId);
     });
@@ -299,7 +305,7 @@ export const BrowserPanelBody: Component<Props> = (props) => {
   }
 
   return (
-    <div style={{
+    <div data-browser-panel={props.panelId} style={{
       display: 'flex',
       'flex-direction': 'column',
       height: '100%',
@@ -382,6 +388,10 @@ export const BrowserPanelBody: Component<Props> = (props) => {
             onFocusOut={(e) => { e.currentTarget.style.borderColor = 'var(--border-subtle)'; }}
           />
 
+          {/* "110 %" while the page is zoomed (#105); Cmd/Ctrl +/-/0 zoom the
+              page when pressed in this panel (store/browser-zoom.ts). */}
+          <ZoomPill panelId={props.panelId} />
+
           {/* ☆/★: bookmark this page (#35). Cmd/Ctrl+D does the same for the
               frontmost panel (App.tsx). */}
           <BookmarkStar
@@ -390,12 +400,19 @@ export const BrowserPanelBody: Component<Props> = (props) => {
             disabled={!panelState()}
           />
 
+          {/* Key: saved logins for this site (#103); renders nothing unless
+              the tab is eligible and has accounts or a password field. */}
+          <PasswordsKey tabId={props.panelId} disabled={!panelState()} />
+
           {/* `<>`: Astral's DevTools drawer (#16), fed by the same capture the
               MCP tools read. The system's own inspector is a secondary action
               inside the drawer. */}
           <DevtoolsButton tabId={props.panelId} disabled={!panelState()} />
         </div>
       </Show>
+
+      {/* Stays mounted while minimised (hidden): the offer lives in the component. */}
+      <PasswordOfferBanner tabId={props.panelId} url={panelState()?.history[panelState()!.current] ?? null} hidden={props.minimized} />
 
       <Show when={!props.minimized && panelState()?.error}>
         <div

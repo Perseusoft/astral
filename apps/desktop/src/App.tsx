@@ -27,6 +27,7 @@ const ErrorReportsNotice = lazy(() => import('./components/shell/ErrorReportsNot
 const BookmarksImportDialog = lazy(() => import('./components/bookmarks/BookmarksImportDialog'));
 import { isBookmarkShortcut, toggleStarForPanel } from './components/bookmarks/BookmarkStar';
 import { installBookmarksBridge } from './store/bookmarks';
+import { installBrowserZoomBridge } from './store/browser-zoom';
 const TourGuide = lazy(() => import('./components/shell/TourGuide'));
 import { cartStore } from './store/cart';
 import { chatStore } from './store/chat';
@@ -39,7 +40,8 @@ import { demoMode } from './store/demoMode';
 import { useBrowserBlocker } from './store/browser';
 import { useNativeOccluderWatch } from './store/native-occlusion';
 import { welcomeStore } from './store/welcome';
-import { tourSeen, tourStore } from './store/tour';
+import { tourStore } from './store/tour';
+import { createTourOffer } from './store/tour-offer';
 import { introduceAstral } from './store/first-run';
 import { notifOpen, setNotifOpen } from './store/notifications';
 import { workspaceOpen, setWorkspaceOpen } from './store/workspace';
@@ -469,6 +471,9 @@ const App: Component = () => {
     // Local bookmarks (#35): the tree, and `bookmarks:changed`.
     onCleanup(installBookmarksBridge());
 
+    // Page zoom (#105): remembered per site, and the native menu's Cmd/Ctrl +/-/0.
+    onCleanup(installBrowserZoomBridge());
+
     // Cmd+D / Ctrl+D — the frontmost browser panel's ☆/★: bookmark the page
     // (Bookmarks bar) and open the edit popover, or open it on the existing
     // bookmark; pressed again, close it. Like the other tab shortcuts, only
@@ -495,17 +500,7 @@ const App: Component = () => {
   // `offered: true` marks it seen the moment it is shown. Offered once, on
   // purpose — whatever the user then does with it, it does not come back by
   // itself, and the welcome dialog keeps a button for anyone who wants it again.
-  let welcomeWasOpen = welcomeStore.open;
-  createEffect(() => {
-    const open = welcomeStore.open;
-    const justClosed = welcomeWasOpen && !open;
-    welcomeWasOpen = open;
-    if (!justClosed || tourSeen() || tourStore.active) return;
-    // One beat, so the dialog's exit is over and the layout underneath has
-    // settled before anything is measured.
-    const id = setTimeout(() => tourStore.start({ offered: true }), 450);
-    onCleanup(() => clearTimeout(id));
-  });
+  createTourOffer();
 
   // Auto-save chat on change (debounced 500ms)
   createEffect(() => {

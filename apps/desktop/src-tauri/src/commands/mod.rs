@@ -11,6 +11,7 @@ pub mod byok;
 pub mod default_browser;
 pub mod fetch_url;
 pub mod gateway;
+pub mod passwords;
 pub mod ping;
 pub mod plugins;
 pub mod prism;

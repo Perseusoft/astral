@@ -38,7 +38,7 @@ export const EmailCompose: Component<Props> = (props) => {
     width: '100%', padding: '8px 10px',
     "border-radius": '6px', border: '1px solid var(--border-subtle)',
     background: 'var(--bg)', color: 'var(--text-primary)',
-    "font-size": '12px', outline: 'none',
+    "font-size": 'calc(12px * var(--uadp-text-scale, 1))', outline: 'none',
     transition: 'border-color 150ms ease',
   };
 
@@ -59,13 +59,13 @@ export const EmailCompose: Component<Props> = (props) => {
             <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/>
             <polyline points="22,6 12,13 2,6"/>
           </svg>
-          <span style={{ "font-size": '12px', "font-weight": '600', color: 'var(--text-primary)' }}>
+          <span style={{ "font-size": 'calc(12px * var(--uadp-text-scale, 1))', "font-weight": '600', color: 'var(--text-primary)' }}>
             New Email
           </span>
         </div>
         <button
           onClick={props.onDiscard}
-          style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', "font-size": '16px', padding: '0 4px' }}
+          style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', "font-size": 'calc(16px * var(--uadp-text-scale, 1))', padding: '0 4px' }}
         >
           &times;
         </button>
@@ -81,8 +81,8 @@ export const EmailCompose: Component<Props> = (props) => {
             <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/>
             <polyline points="22 4 12 14.01 9 11.01"/>
           </svg>
-          <span style={{ "font-size": '13px', "font-weight": '600', color: '#10b981' }}>Email sent</span>
-          <span style={{ "font-size": '11px', color: 'var(--text-muted)' }}>to {to()}</span>
+          <span style={{ "font-size": 'calc(13px * var(--uadp-text-scale, 1))', "font-weight": '600', color: '#10b981' }}>Email sent</span>
+          <span style={{ "font-size": 'max(min(11px, 10px), calc(11px * var(--uadp-text-scale, 1)))', color: 'var(--text-muted)' }}>to {to()}</span>
         </div>
       </Show>
 
@@ -91,7 +91,7 @@ export const EmailCompose: Component<Props> = (props) => {
         <div style={{ padding: '12px 14px', display: 'flex', "flex-direction": 'column', gap: '8px' }}>
           {/* To */}
           <div>
-            <label style={{ "font-size": '10px', color: 'var(--text-muted)', "margin-bottom": '3px', display: 'block' }}>To</label>
+            <label style={{ "font-size": 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))', color: 'var(--text-muted)', "margin-bottom": '3px', display: 'block' }}>To</label>
             <input
               type="email"
               placeholder="recipient@email.com"
@@ -105,7 +105,7 @@ export const EmailCompose: Component<Props> = (props) => {
 
           {/* Subject */}
           <div>
-            <label style={{ "font-size": '10px', color: 'var(--text-muted)', "margin-bottom": '3px', display: 'block' }}>Subject</label>
+            <label style={{ "font-size": 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))', color: 'var(--text-muted)', "margin-bottom": '3px', display: 'block' }}>Subject</label>
             <input
               type="text"
               placeholder="Email subject"
@@ -119,7 +119,7 @@ export const EmailCompose: Component<Props> = (props) => {
 
           {/* Body */}
           <div>
-            <label style={{ "font-size": '10px', color: 'var(--text-muted)', "margin-bottom": '3px', display: 'block' }}>Message</label>
+            <label style={{ "font-size": 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))', color: 'var(--text-muted)', "margin-bottom": '3px', display: 'block' }}>Message</label>
             <textarea
               placeholder="Write your message..."
               value={body()}
@@ -138,7 +138,7 @@ export const EmailCompose: Component<Props> = (props) => {
               style={{
                 padding: '6px 14px', "border-radius": '6px',
                 background: 'none', border: '1px solid var(--border-subtle)',
-                color: 'var(--text-muted)', cursor: 'pointer', "font-size": '11px',
+                color: 'var(--text-muted)', cursor: 'pointer', "font-size": 'max(min(11px, 10px), calc(11px * var(--uadp-text-scale, 1)))',
               }}
             >
               Discard
@@ -150,7 +150,7 @@ export const EmailCompose: Component<Props> = (props) => {
                 padding: '6px 16px', "border-radius": '6px',
                 background: canSend() && !sending() ? accent() : 'var(--border-subtle)',
                 border: 'none', color: '#fff', cursor: canSend() ? 'pointer' : 'not-allowed',
-                "font-size": '11px', "font-weight": '600',
+                "font-size": 'max(min(11px, 10px), calc(11px * var(--uadp-text-scale, 1)))', "font-weight": '600',
                 display: 'flex', "align-items": 'center', gap: '4px',
                 opacity: sending() ? '0.7' : '1',
               }}

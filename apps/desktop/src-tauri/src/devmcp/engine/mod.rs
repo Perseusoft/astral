@@ -41,9 +41,17 @@ pub mod stub;
 pub enum World {
     /// The page's own world (only for the capture script).
     Page,
-    /// `astral_mcp::scripts::ISOLATED_WORLD`.
+    /// `astral_mcp::scripts::ISOLATED_WORLD`: Developer mode's world, where the
+    /// MCP `evaluate` tool also runs. Nothing that touches a password may run
+    /// here: use [`World::Passwords`].
     Isolated,
+    /// [`PASSWORDS_WORLD`]: a world only the password manager's own scripts
+    /// run in (capture, fill, read, probe). No agent tool ever runs code there.
+    Passwords,
 }
+
+/// The name of [`World::Passwords`].
+pub const PASSWORDS_WORLD: &str = "astral-passwords";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum History {

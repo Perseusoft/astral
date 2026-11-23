@@ -27,6 +27,7 @@ const GeneralSettings = lazy(() => import('../settings/GeneralSettings'));
 const ServicesSettings = lazy(() => import('../settings/ServicesSettings'));
 const PluginsSettings = lazy(() => import('../settings/PluginsSettings'));
 const DeveloperSettings = lazy(() => import('../settings/DeveloperSettings'));
+const PasswordsSettings = lazy(() => import('../settings/PasswordsSettings'));
 import { DevMcpTopbarIndicator } from './DevMcpTopbarIndicator';
 import ConnectorsMenu from './ConnectorsMenu';
 import { StreamingNowPlayingPill } from './StreamingNowPlaying';
@@ -766,6 +767,7 @@ const Topbar: Component<Props> = (props) => {
           <Show when={settingsTab() === 'services'}><ServicesSettings /></Show>
           <Show when={settingsTab() === 'plugins'}><PluginsSettings /></Show>
           <Show when={settingsTab() === 'keys'}><ByokSettings /></Show>
+          <Show when={settingsTab() === 'passwords'}><PasswordsSettings /></Show>
           <Show when={settingsTab() === 'developer'}><DeveloperSettings /></Show>
           </Suspense>
         </div>

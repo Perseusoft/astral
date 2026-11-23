@@ -28,7 +28,7 @@ export const TransactionComponent: Component<AstralComponentProps> = (props) => 
       <div style={{
         width: '28px', height: '28px', "flex-shrink": '0',
         "border-radius": '50%', display: 'flex', "align-items": 'center', "justify-content": 'center',
-        "font-size": '12px',
+        "font-size": 'calc(12px * var(--uadp-text-scale, 1))',
         background: isOutgoing() ? 'rgba(239,68,68,0.1)' : 'rgba(16,185,129,0.1)',
         color: isOutgoing() ? '#ef4444' : '#10b981',
       }}>
@@ -38,17 +38,17 @@ export const TransactionComponent: Component<AstralComponentProps> = (props) => 
       {/* Label + category + time */}
       <div style={{ flex: '1', "min-width": '0', display: 'flex', "flex-direction": 'column' }}>
         <span style={{
-          "font-size": '13px', "font-weight": '500', color: 'var(--text-primary)',
+          "font-size": 'calc(13px * var(--uadp-text-scale, 1))', "font-weight": '500', color: 'var(--text-primary)',
           overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap',
         }}>
           {label()}
         </span>
         <div style={{ display: 'flex', "align-items": 'center', gap: '6px' }}>
           <Show when={d().category}>
-            <span style={{ "font-size": '10px', color: 'var(--text-muted)' }}>{d().category as string}</span>
+            <span style={{ "font-size": 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))', color: 'var(--text-muted)' }}>{d().category as string}</span>
           </Show>
           <Show when={d().ts}>
-            <span style={{ "font-size": '10px', color: 'var(--text-muted)' }}>{formatRelativeTime(d().ts as number)}</span>
+            <span style={{ "font-size": 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))', color: 'var(--text-muted)' }}>{formatRelativeTime(d().ts as number)}</span>
           </Show>
         </div>
       </div>
@@ -56,14 +56,14 @@ export const TransactionComponent: Component<AstralComponentProps> = (props) => 
       {/* Amount */}
       <div style={{ display: 'flex', "flex-direction": 'column', "align-items": 'flex-end', "flex-shrink": '0' }}>
         <span style={{
-          "font-size": '13px', "font-weight": '600',
+          "font-size": 'calc(13px * var(--uadp-text-scale, 1))', "font-weight": '600',
           color: isOutgoing() ? '#ef4444' : '#10b981',
         }}>
           {isOutgoing() ? '-' : '+'}{amount() ? formatMoney(amount()) : ''}
         </span>
         <Show when={d().status && d().status !== 'completed'}>
           <span style={{
-            "font-size": '9px', "font-weight": '500',
+            "font-size": 'max(min(9px, 10px), calc(9px * var(--uadp-text-scale, 1)))', "font-weight": '500',
             padding: '1px 5px', "border-radius": '4px', "margin-top": '2px',
             background: d().status === 'pending' ? 'rgba(245,158,11,0.1)' : 'rgba(239,68,68,0.1)',
             color: d().status === 'pending' ? '#f59e0b' : '#ef4444',

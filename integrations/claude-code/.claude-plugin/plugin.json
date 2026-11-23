@@ -1,8 +1,8 @@
 {
   "name": "astral",
   "displayName": "Astral",
-  "version": "0.1.0",
-  "description": "Write, save and run reproducible browser tests in Astral over MCP, and read their evidence",
+  "version": "0.2.0",
+  "description": "Write, save and run reproducible browser tests in Astral over MCP and read their evidence: a skill and the astral-tester subagent",
   "author": {
     "name": "PerseuSoft",
     "email": "info@perseusoft.tech",

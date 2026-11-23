@@ -64,7 +64,7 @@ export const ArticleComponent: Component<AstralComponentProps> = (props) => {
         <div style={{ display: 'flex', "align-items": 'center', gap: '6px' }}>
           <Show when={sourceName()}>
             <span style={{
-              "font-size": '10px', "font-weight": '600',
+              "font-size": 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))', "font-weight": '600',
               color: config().theme.accent,
               background: `${config().theme.accent}12`,
               padding: '1px 6px', "border-radius": '4px',
@@ -74,7 +74,7 @@ export const ArticleComponent: Component<AstralComponentProps> = (props) => {
             </span>
           </Show>
           <Show when={d().ts}>
-            <span style={{ "font-size": '10px', color: 'var(--text-muted)' }}>
+            <span style={{ "font-size": 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))', color: 'var(--text-muted)' }}>
               {formatRelativeTime(d().ts as number)}
             </span>
           </Show>
@@ -82,7 +82,7 @@ export const ArticleComponent: Component<AstralComponentProps> = (props) => {
 
         {/* Title */}
         <h3 style={{
-          "font-size": '14px', "font-weight": '600',
+          "font-size": 'calc(14px * var(--uadp-text-scale, 1))', "font-weight": '600',
           color: 'var(--text-primary)',
           "line-height": '1.3', margin: '0',
           display: '-webkit-box',
@@ -96,7 +96,7 @@ export const ArticleComponent: Component<AstralComponentProps> = (props) => {
         {/* Body preview */}
         <Show when={bodyPreview()}>
           <p style={{
-            "font-size": '12px', color: 'var(--text-secondary)',
+            "font-size": 'calc(12px * var(--uadp-text-scale, 1))', color: 'var(--text-secondary)',
             "line-height": '1.5', margin: '0',
             display: '-webkit-box',
             "-webkit-line-clamp": '3',
@@ -110,12 +110,12 @@ export const ArticleComponent: Component<AstralComponentProps> = (props) => {
         {/* Meta row */}
         <div style={{ display: 'flex', "align-items": 'center', gap: '8px', "margin-top": '2px' }}>
           <Show when={authorName()}>
-            <span style={{ "font-size": '11px', "font-weight": '500', color: 'var(--text-secondary)' }}>
+            <span style={{ "font-size": 'max(min(11px, 10px), calc(11px * var(--uadp-text-scale, 1)))', "font-weight": '500', color: 'var(--text-secondary)' }}>
               {authorName()}
             </span>
           </Show>
           <Show when={readTime()}>
-            <span style={{ "font-size": '10px', color: 'var(--text-muted)' }}>
+            <span style={{ "font-size": 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))', color: 'var(--text-muted)' }}>
               {readTime()}
             </span>
           </Show>
@@ -127,7 +127,7 @@ export const ArticleComponent: Component<AstralComponentProps> = (props) => {
             <For each={tags().slice(0, 4)}>
               {(tag) => (
                 <span style={{
-                  "font-size": '9px', "font-weight": '500',
+                  "font-size": 'max(min(9px, 10px), calc(9px * var(--uadp-text-scale, 1)))', "font-weight": '500',
                   color: config().theme.accent,
                   background: `${config().theme.accent}10`,
                   padding: '1px 6px', "border-radius": '3px',

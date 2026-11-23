@@ -39,6 +39,7 @@ fn main() {
                 "browser_tab_set_bounds",
                 "browser_tab_navigate",
                 "browser_tab_close",
+                "browser_tab_set_zoom",
                 "browser_tab_toggle_devtools",
                 // `commands/browser_profile.rs` and `commands/browser_site_data.rs`.
                 "browser_profiles_list",
@@ -155,6 +156,7 @@ fn main() {
                 "devmcp_client_targets",
                 "devmcp_client_install",
                 "devmcp_client_uninstall",
+                "devmcp_client_install_skills",
                 // Error Inbox (`src/devmcp/mod.rs`), main window only.
                 "devtools_errors_list",
                 "devtools_errors_clear",
@@ -236,6 +238,19 @@ fn main() {
                 "bookmarks_import_sources",
                 "bookmarks_import",
                 "bookmarks_export_html",
+                // `commands/passwords.rs`: local password manager (#103). Main
+                // window only, re-checked in Rust; none returns a password.
+                "passwords_list",
+                "passwords_add",
+                "passwords_update",
+                "passwords_delete",
+                "passwords_tab_state",
+                "passwords_save_from_tab",
+                "passwords_fill_tab",
+                "passwords_pending_resolve",
+                "passwords_supported",
+                "passwords_never_list",
+                "passwords_never_remove",
             ]),
         ),
     )

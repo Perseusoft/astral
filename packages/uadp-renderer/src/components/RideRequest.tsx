@@ -61,12 +61,12 @@ export const RideRequestComponent: Component<AstralComponentProps> = (props) => 
               <path d={typeIcon()} />
             </svg>
           </div>
-          <span style={{ "font-size": '12px', "font-weight": '600', color: 'var(--text-primary)', "text-transform": 'capitalize' }}>
+          <span style={{ "font-size": 'calc(12px * var(--uadp-text-scale, 1))', "font-weight": '600', color: 'var(--text-primary)', "text-transform": 'capitalize' }}>
             {(d().type as string) ?? 'Ride'}
           </span>
         </div>
         <span style={{
-          "font-size": '10px', "font-weight": '600', padding: '2px 8px', "border-radius": '4px',
+          "font-size": 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))', "font-weight": '600', padding: '2px 8px', "border-radius": '4px',
           color: statusStyle().color, background: statusStyle().bg,
         }}>
           {statusStyle().label}
@@ -85,15 +85,15 @@ export const RideRequestComponent: Component<AstralComponentProps> = (props) => 
         <div style={{ flex: '1', display: 'flex', "flex-direction": 'column', gap: '8px' }}>
           {/* From */}
           <div>
-            <span style={{ "font-size": '9px', "font-weight": '600', color: '#10b981', "text-transform": 'uppercase', "letter-spacing": '0.5px' }}>From</span>
-            <div style={{ "font-size": '12px', color: 'var(--text-primary)' }}>
+            <span style={{ "font-size": 'max(min(9px, 10px), calc(9px * var(--uadp-text-scale, 1)))', "font-weight": '600', color: '#10b981', "text-transform": 'uppercase', "letter-spacing": '0.5px' }}>From</span>
+            <div style={{ "font-size": 'calc(12px * var(--uadp-text-scale, 1))', color: 'var(--text-primary)' }}>
               {(from().name ?? from().address ?? d().from ?? '') as string}
             </div>
           </div>
           {/* To */}
           <div>
-            <span style={{ "font-size": '9px', "font-weight": '600', color: accent(), "text-transform": 'uppercase', "letter-spacing": '0.5px' }}>To</span>
-            <div style={{ "font-size": '12px', color: 'var(--text-primary)' }}>
+            <span style={{ "font-size": 'max(min(9px, 10px), calc(9px * var(--uadp-text-scale, 1)))', "font-weight": '600', color: accent(), "text-transform": 'uppercase', "letter-spacing": '0.5px' }}>To</span>
+            <div style={{ "font-size": 'calc(12px * var(--uadp-text-scale, 1))', color: 'var(--text-primary)' }}>
               {(to().name ?? to().address ?? d().to ?? '') as string}
             </div>
           </div>
@@ -104,7 +104,7 @@ export const RideRequestComponent: Component<AstralComponentProps> = (props) => 
       <div style={{ display: 'flex', "justify-content": 'space-between', "align-items": 'center', "padding-top": '4px', "border-top": '1px solid var(--border-subtle)' }}>
         <div style={{ display: 'flex', gap: '12px' }}>
           <Show when={durationMinutes()}>
-            <span style={{ "font-size": '11px', color: 'var(--text-muted)', display: 'flex', "align-items": 'center', gap: '3px' }}>
+            <span style={{ "font-size": 'max(min(11px, 10px), calc(11px * var(--uadp-text-scale, 1)))', color: 'var(--text-muted)', display: 'flex', "align-items": 'center', gap: '3px' }}>
               <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
                 <circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>
               </svg>
@@ -112,18 +112,18 @@ export const RideRequestComponent: Component<AstralComponentProps> = (props) => 
             </span>
           </Show>
           <Show when={distanceKm()}>
-            <span style={{ "font-size": '11px', color: 'var(--text-muted)' }}>
+            <span style={{ "font-size": 'max(min(11px, 10px), calc(11px * var(--uadp-text-scale, 1)))', color: 'var(--text-muted)' }}>
               {distanceKm()}
             </span>
           </Show>
           <Show when={d().seats}>
-            <span style={{ "font-size": '11px', color: 'var(--text-muted)' }}>
+            <span style={{ "font-size": 'max(min(11px, 10px), calc(11px * var(--uadp-text-scale, 1)))', color: 'var(--text-muted)' }}>
               {d().seats as number} seats
             </span>
           </Show>
         </div>
         <Show when={price()}>
-          <span style={{ "font-size": '14px', "font-weight": '700', color: accent() }}>
+          <span style={{ "font-size": 'calc(14px * var(--uadp-text-scale, 1))', "font-weight": '700', color: accent() }}>
             {formatMoney(price())}
           </span>
         </Show>
@@ -131,7 +131,7 @@ export const RideRequestComponent: Component<AstralComponentProps> = (props) => 
 
       {/* Departure time */}
       <Show when={d().departs_ts}>
-        <div style={{ "font-size": '10px', color: 'var(--text-muted)' }}>
+        <div style={{ "font-size": 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))', color: 'var(--text-muted)' }}>
           Departs: {new Date(((d().departs_ts as number) < 1e12 ? (d().departs_ts as number) * 1000 : (d().departs_ts as number))).toLocaleString(rlocale())}
         </div>
       </Show>

@@ -119,10 +119,20 @@ export type SavedLayout = z.infer<typeof SavedLayoutSchema>;
 // UserPreferences — global user preferences
 // ---------------------------------------------------------------------------
 
+/**
+ * The user's text size for UADP content. `small | normal | large` are the
+ * original protocol values and stay valid; `x-small` and `x-large` widen the
+ * range. Client-side only: no service sees UserPreferences, and the per-component
+ * `ThemeConfig.font_size` keeps its three values (relative to this base).
+ */
+export const TextSizeSchema = z.enum(['x-small', 'small', 'normal', 'large', 'x-large']);
+
+export type TextSize = z.infer<typeof TextSizeSchema>;
+
 export const UserPreferencesSchema = z.object({
   language: z.string(),
   theme: z.enum(['light', 'dark', 'auto']),
-  font_size: z.enum(['small', 'normal', 'large']).optional(),
+  font_size: TextSizeSchema.optional(),
   reduce_motion: z.boolean().optional(),
   // How much of a service's declared identity (rendering.theme) to honour.
   // Taste, not safety: the client floor applies at every level.

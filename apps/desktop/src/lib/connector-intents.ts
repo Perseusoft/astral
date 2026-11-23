@@ -91,6 +91,9 @@ export const SETTINGS_TABS = [
   // this machine Astral talks to, so it sits beside Services.
   { id: 'plugins' as const, labelKey: 'settings.tab.plugins' },
   { id: 'keys' as const, labelKey: 'settings.tab.keys' },
+  // Saved logins (#103): secrets that stay on this machine, so it sits beside
+  // the provider keys.
+  { id: 'passwords' as const, labelKey: 'settings.tab.passwords' },
   // Last: it is for developers, and the one tab whose switch hands a page to
   // someone else.
   { id: 'developer' as const, labelKey: 'settings.tab.developer' },

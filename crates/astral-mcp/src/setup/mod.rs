@@ -13,6 +13,7 @@
 //! | [`jsonmerge`] | merging into `mcpServers` / `servers` JSON, order and bytes preserved |
 //! | [`tomlmerge`] | merging into Codex's `config.toml`, comments preserved |
 //! | [`instructions`] | the managed Astral section of `AGENTS.md` / `GEMINI.md` |
+//! | [`skills`] | the Astral skill and subagent for Claude Code (`--skills`) |
 //! | [`fsops`] | reading, backup, atomic write, the redacted `--dry-run` diff |
 //!
 //! It only ever writes the path of the `astral-mcp` binary: no tokens, no
@@ -23,6 +24,7 @@ pub mod clients;
 pub mod fsops;
 pub mod instructions;
 pub mod jsonmerge;
+pub mod skills;
 pub mod tomlmerge;
 
 use std::collections::HashMap;
@@ -35,7 +37,7 @@ use jsonmerge::Outcome;
 
 pub const HELP: &str = "astral-mcp setup — add Astral's MCP server to a coding agent's config.
 
-Usage: astral-mcp setup --client <name>[,<name>…] [--project [DIR] | --global] [--print] [--dry-run] [--instructions] [--binary PATH]
+Usage: astral-mcp setup --client <name>[,<name>…] [--project [DIR] | --global] [--print] [--dry-run] [--instructions] [--skills] [--binary PATH]
 
 Clients: claude-code, codex, vscode (VS Code / GitHub Copilot agent mode), cursor, windsurf,
          antigravity, jetbrains, gemini-cli, orca, or all-detected.
@@ -45,6 +47,7 @@ Clients: claude-code, codex, vscode (VS Code / GitHub Copilot agent mode), curso
   --print          print the snippet and where it goes; write nothing
   --dry-run        show the diff; write nothing
   --instructions   also add the Astral section to the project's AGENTS.md (GEMINI.md for gemini-cli)
+  --skills         also install the Astral skill and the astral-tester subagent into .claude/ (Claude Code only)
   --binary PATH    register this astral-mcp instead of the running one
   --list           list the clients and their config files
 
@@ -59,6 +62,8 @@ pub enum SetupError {
     Usage(String),
     #[error("{path}: {detail}. Nothing was written; fix the file or add the entry by hand (--print)")]
     Malformed { path: PathBuf, detail: String },
+    #[error("{path} exists and is not managed by Astral, so nothing was installed. Move or delete it, then run the command again")]
+    Conflict { path: PathBuf },
     #[error("{path}: {source}")]
     Io { path: PathBuf, source: std::io::Error },
 }
@@ -92,6 +97,7 @@ pub struct Options {
     pub print: bool,
     pub dry_run: bool,
     pub instructions: bool,
+    pub skills: bool,
     pub binary: Option<PathBuf>,
     pub list: bool,
 }
@@ -151,7 +157,7 @@ pub fn parse_args(args: &[String]) -> Result<Options, SetupError> {
     let usage = |m: String| SetupError::Usage(m);
     let mut clients = None;
     let mut scope = ScopeArg::Default;
-    let mut o = Options { clients: Selection::Clients(Vec::new()), scope: ScopeArg::Default, print: false, dry_run: false, instructions: false, binary: None, list: false };
+    let mut o = Options { clients: Selection::Clients(Vec::new()), scope: ScopeArg::Default, print: false, dry_run: false, instructions: false, skills: false, binary: None, list: false };
     let mut it = args.iter().peekable();
     while let Some(a) = it.next() {
         let (flag, inline) = match a.split_once('=') {
@@ -190,6 +196,7 @@ pub fn parse_args(args: &[String]) -> Result<Options, SetupError> {
             "--print" => o.print = true,
             "--dry-run" => o.dry_run = true,
             "--instructions" => o.instructions = true,
+            "--skills" => o.skills = true,
             "--list" => o.list = true,
             "--binary" => {
                 let v = inline.or_else(|| it.next().cloned()).ok_or_else(|| usage("--binary needs a path".into()))?;
@@ -279,6 +286,36 @@ fn configure(client: Client, scope: &Scope, opts: &Options, ctx: &Context, out: 
                 }
             }
         }
+    }
+    if opts.skills {
+        if client == Client::ClaudeCode {
+            let base = match scope {
+                Scope::Project(d) => d.clone(),
+                Scope::Global => ctx.home.clone(),
+            };
+            configure_skills(&skills::claude_dir(&base), opts, ctx, out)?;
+        } else {
+            let _ = writeln!(out, "Skills and subagents are Claude Code only; {} has none. Use --instructions to add the Astral section to its AGENTS.md instead.", client.name());
+        }
+    }
+    Ok(())
+}
+
+fn configure_skills(dir: &Path, opts: &Options, ctx: &Context, out: &mut String) -> Result<(), SetupError> {
+    if opts.print {
+        let _ = writeln!(out, "{}", skills::print(dir).trim_end());
+        return Ok(());
+    }
+    for c in skills::install(dir, opts.dry_run, &fsops::timestamp(ctx.now))? {
+        let p = c.path.display();
+        let line = match (&c.action, &c.backup) {
+            (skills::Action::Unchanged, _) => format!("{p}: already up to date; nothing written"),
+            (skills::Action::Skipped, _) => format!("{p}: exists and is not managed by Astral; left alone, the skill alone was installed (move or delete it, then re-run)"),
+            (_, _) if opts.dry_run => format!("{p}: would {} it (dry run, nothing written):\n{}", if c.old.is_some() { "update" } else { "create" }, fsops::diff(&c.path, c.old.as_deref(), &c.new)),
+            (_, Some(b)) => format!("{p}: updated (backup: {})", b.display()),
+            (_, None) => format!("{p}: created"),
+        };
+        let _ = writeln!(out, "{line}");
     }
     Ok(())
 }

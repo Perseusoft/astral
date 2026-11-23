@@ -37,6 +37,7 @@
     "allow-browser-tab-set-bounds",
     "allow-browser-tab-navigate",
     "allow-browser-tab-close",
+    "allow-browser-tab-set-zoom",
     "allow-browser-tab-toggle-devtools",
     "allow-browser-profiles-list",
     "allow-browser-profile-delete",
@@ -105,6 +106,7 @@
     "allow-devmcp-client-targets",
     "allow-devmcp-client-install",
     "allow-devmcp-client-uninstall",
+    "allow-devmcp-client-install-skills",
     "allow-devtools-errors-list",
     "allow-devtools-errors-clear",
     "allow-devtools-errors-summary",
@@ -161,6 +163,17 @@
     "allow-bookmarks-delete",
     "allow-bookmarks-import-sources",
     "allow-bookmarks-import",
-    "allow-bookmarks-export-html"
+    "allow-bookmarks-export-html",
+    "allow-passwords-list",
+    "allow-passwords-add",
+    "allow-passwords-update",
+    "allow-passwords-delete",
+    "allow-passwords-tab-state",
+    "allow-passwords-save-from-tab",
+    "allow-passwords-fill-tab",
+    "allow-passwords-pending-resolve",
+    "allow-passwords-supported",
+    "allow-passwords-never-list",
+    "allow-passwords-never-remove"
   ]
 }

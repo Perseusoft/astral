@@ -543,15 +543,23 @@ pub async fn browser_tab_open(
                 NewWindowResponse::Deny
             }
         })
-        .on_page_load(move |_webview, payload| {
+        .on_page_load(move |wv, payload| {
             use tauri::webview::PageLoadEvent;
             if matches!(payload.event(), PageLoadEvent::Started) {
                 // Developer mode / DevTools drawer: drain the capture while
                 // the old document is still there.
                 crate::devmcp::page_load_started(&tab_id_for_handler);
+                // Lets the UI apply a site's zoom before the page paints.
+                let _ = app_for_handler.emit_to(
+                    EventTarget::webview(MAIN_WINDOW),
+                    "browser:page-loading",
+                    PageLoadedPayload { tab_id: tab_id_for_handler.clone(), url: payload.url().to_string() },
+                );
             }
             if matches!(payload.event(), PageLoadEvent::Finished) {
                 let url = payload.url().to_string();
+                // Password manager: saved logins exist for this page (no secret in the event).
+                crate::passwords::tabs::on_page_loaded(&app_for_handler, wv.clone(), tab_id_for_handler.clone(), &url);
                 let tid = tab_id_for_handler.clone();
                 let app = app_for_handler.clone();
                 tauri::async_runtime::spawn(async move {
@@ -643,6 +651,10 @@ pub async fn browser_tab_open(
     // Developer mode: resolve an agent's pending open_tab, and install the
     // capture if this tab is one an agent may reach.
     crate::devmcp::tab_created(&tab_id);
+
+    // Password manager: the capture of submitted logins (macOS), for a tab
+    // that can ever be eligible; eligibility is checked again at capture time.
+    crate::passwords::tabs::install_capture(&app, &webview, &tab_id);
 
     Ok(())
 }
@@ -854,7 +866,50 @@ pub async fn browser_tab_close(app: AppHandle, tab_id: String) -> Result<(), Str
     // An ephemeral tab's jar dies with its webview (and any popup it opened).
     super::browser_profile::forget(&tab_id);
     crate::devmcp::tab_closed(&tab_id);
+    crate::passwords::tab_closed(&tab_id);
     Ok(())
+}
+
+/// Smallest and largest page zoom a tab accepts (Safari's own range).
+const ZOOM_MIN: f64 = 0.25;
+const ZOOM_MAX: f64 = 5.0;
+
+/// The factor a tab is actually given: clamped to `[0.25, 5.0]` and rounded to
+/// two decimals so repeated steps do not drift (`0.1 + 0.2` style).
+fn clamp_zoom(factor: f64) -> Result<f64, String> {
+    if !factor.is_finite() {
+        return Err("zoom factor must be a finite number".into());
+    }
+    Ok((factor.clamp(ZOOM_MIN, ZOOM_MAX) * 100.0).round() / 100.0)
+}
+
+/// Set a tab's native page zoom (`1.0` is 100%). Returns the factor applied.
+///
+/// Uses the webview's own zoom (WKWebView `pageZoom`, WebView2 `ZoomFactor`,
+/// WebKitGTK `zoom_level`), so layout reflows like a browser's zoom rather than
+/// scaling a bitmap. Main window only.
+///
+/// # Errors
+///
+/// A non-finite factor, an unknown tab, or the platform refusing the zoom.
+#[tauri::command]
+pub async fn browser_tab_set_zoom(
+    caller: tauri::Webview,
+    app: AppHandle,
+    tab_id: String,
+    factor: f64,
+) -> Result<f64, String> {
+    // Tab webviews are children of the main window, so the window label alone
+    // would let a page's own webview through; check the calling webview.
+    if caller.label() != MAIN_WINDOW {
+        return Err("browser_tab_set_zoom is only available to the main window".into());
+    }
+    let applied = clamp_zoom(factor)?;
+    let webview = app
+        .get_webview(&label_for(&tab_id))
+        .ok_or_else(|| format!("Tab {tab_id} not found"))?;
+    webview.set_zoom(applied).map_err(|e| format!("set_zoom: {e}"))?;
+    Ok(applied)
 }
 
 /// Toggle DevTools on a specific tab's webview.
@@ -909,8 +964,21 @@ fn inspector_opens_detached() {}
 
 #[cfg(test)]
 mod tests {
-    use super::{browser_ua, chat_profile_for, plist_short_version, FALLBACK_SAFARI_VERSION, WEBKIT_UA_PREFIX};
+    use super::{browser_ua, chat_profile_for, clamp_zoom, plist_short_version, FALLBACK_SAFARI_VERSION, WEBKIT_UA_PREFIX};
     use astral_mcp::server::TabProfile;
+
+    #[test]
+    fn zoom_is_clamped_and_rounded() {
+        assert_eq!(clamp_zoom(1.0), Ok(1.0));
+        assert_eq!(clamp_zoom(0.1), Ok(0.25));
+        assert_eq!(clamp_zoom(9.0), Ok(5.0));
+        assert_eq!(clamp_zoom(1.0 + 0.1 + 0.1 + 0.1), Ok(1.3));
+        assert_eq!(clamp_zoom(1.2345), Ok(1.23));
+        assert_eq!(clamp_zoom(-3.0), Ok(0.25));
+        assert!(clamp_zoom(f64::NAN).is_err());
+        assert!(clamp_zoom(f64::INFINITY).is_err());
+        assert!(clamp_zoom(f64::NEG_INFINITY).is_err());
+    }
 
     #[test]
     fn chat_tabs_default_to_an_ephemeral_profile() {

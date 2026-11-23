@@ -176,7 +176,7 @@ export const ObjectLinks: Component<ObjectLinksProps> = (props) => {
         >
           <span
             style={{
-              'font-size': '10px',
+              'font-size': 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))',
               'letter-spacing': '0.06em',
               'text-transform': 'uppercase',
               color: 'var(--text-ghost)',

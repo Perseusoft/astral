@@ -32,10 +32,10 @@ export const PlaylistComponent: Component<AstralComponentProps> = (props) => {
           </svg>
         </div>
         <div style={{ flex: '1', "min-width": '0' }}>
-          <div style={{ "font-size": '13px', "font-weight": '600', color: 'var(--text-primary)', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>
+          <div style={{ "font-size": 'calc(13px * var(--uadp-text-scale, 1))', "font-weight": '600', color: 'var(--text-primary)', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>
             {(d().name as string) ?? (d().label as string) ?? 'Playlist'}
           </div>
-          <div style={{ display: 'flex', gap: '6px', "font-size": '10px', color: 'var(--text-muted)' }}>
+          <div style={{ display: 'flex', gap: '6px', "font-size": 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))', color: 'var(--text-muted)' }}>
             <Show when={owner().name ?? owner().display_name}>
               <span>{(owner().name ?? owner().display_name) as string}</span>
             </Show>
@@ -56,7 +56,7 @@ export const PlaylistComponent: Component<AstralComponentProps> = (props) => {
             {(item, i) => (
               <div style={{
                 display: 'flex', "align-items": 'center', gap: '8px',
-                padding: '6px 14px', "font-size": '11px',
+                padding: '6px 14px', "font-size": 'max(min(11px, 10px), calc(11px * var(--uadp-text-scale, 1)))',
               }}>
                 <span style={{ width: '16px', color: 'var(--text-muted)', "text-align": 'right', "flex-shrink": '0' }}>
                   {i() + 1}
@@ -65,7 +65,7 @@ export const PlaylistComponent: Component<AstralComponentProps> = (props) => {
                   {(item.title ?? item.name ?? '') as string}
                 </span>
                 <Show when={item.duration_s}>
-                  <span style={{ color: 'var(--text-muted)', "font-size": '10px', "flex-shrink": '0' }}>
+                  <span style={{ color: 'var(--text-muted)', "font-size": 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))', "flex-shrink": '0' }}>
                     {formatDuration(item.duration_s as number)}
                   </span>
                 </Show>
@@ -73,7 +73,7 @@ export const PlaylistComponent: Component<AstralComponentProps> = (props) => {
             )}
           </For>
           <Show when={items().length > 4}>
-            <div style={{ padding: '4px 14px', "font-size": '10px', color: 'var(--text-muted)' }}>
+            <div style={{ padding: '4px 14px', "font-size": 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))', color: 'var(--text-muted)' }}>
               +{items().length - 4} more tracks
             </div>
           </Show>

@@ -112,18 +112,18 @@ export const CalendarGrid: Component<Props> = (props) => {
         "border-bottom": '1px solid var(--border-subtle)',
       }}>
         <div style={{ display: 'flex', "align-items": 'center', gap: '8px' }}>
-          <button onClick={prevMonth} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-secondary)', "font-size": '14px', padding: '2px 6px' }}>
+          <button onClick={prevMonth} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-secondary)', "font-size": 'calc(14px * var(--uadp-text-scale, 1))', padding: '2px 6px' }}>
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg>
           </button>
-          <span style={{ "font-size": '13px', "font-weight": '600', color: 'var(--text-primary)', "min-width": '140px', "text-align": 'center' }}>
+          <span style={{ "font-size": 'calc(13px * var(--uadp-text-scale, 1))', "font-weight": '600', color: 'var(--text-primary)', "min-width": '140px', "text-align": 'center' }}>
             {MONTHS[month()]} {year()}
           </span>
-          <button onClick={nextMonth} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-secondary)', "font-size": '14px', padding: '2px 6px' }}>
+          <button onClick={nextMonth} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-secondary)', "font-size": 'calc(14px * var(--uadp-text-scale, 1))', padding: '2px 6px' }}>
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18l6-6-6-6"/></svg>
           </button>
         </div>
         <button onClick={goToday} style={{
-          "font-size": '10px', "font-weight": '500', color: accent(),
+          "font-size": 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))', "font-weight": '500', color: accent(),
           background: `${accent()}10`, border: 'none', padding: '3px 8px',
           "border-radius": '4px', cursor: 'pointer',
         }}>
@@ -137,7 +137,7 @@ export const CalendarGrid: Component<Props> = (props) => {
           {(day) => (
             <div style={{
               "text-align": 'center', padding: '6px 0',
-              "font-size": '9px', "font-weight": '600', color: 'var(--text-muted)',
+              "font-size": 'max(min(9px, 10px), calc(9px * var(--uadp-text-scale, 1)))', "font-weight": '600', color: 'var(--text-muted)',
               "text-transform": 'uppercase', "letter-spacing": '0.5px',
             }}>
               {day}
@@ -172,7 +172,7 @@ export const CalendarGrid: Component<Props> = (props) => {
                 }}
               >
                 <div style={{
-                  "font-size": '10px', "text-align": 'right', "padding-right": '2px',
+                  "font-size": 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))', "text-align": 'right', "padding-right": '2px',
                   "font-weight": today() ? '700' : '400',
                   color: !cell.inMonth ? 'var(--text-muted)' : today() ? accent() : 'var(--text-secondary)',
                 }}>
@@ -180,7 +180,7 @@ export const CalendarGrid: Component<Props> = (props) => {
                     <span style={{
                       display: 'inline-flex', "align-items": 'center', "justify-content": 'center',
                       width: '18px', height: '18px', "border-radius": '50%',
-                      background: accent(), color: '#fff', "font-size": '9px',
+                      background: accent(), color: '#fff', "font-size": 'max(min(9px, 10px), calc(9px * var(--uadp-text-scale, 1)))',
                     }}>
                       {cell.day}
                     </span>
@@ -201,7 +201,7 @@ export const CalendarGrid: Component<Props> = (props) => {
                       )}
                     </For>
                     <Show when={dayEvents().length > 3}>
-                      <span style={{ "font-size": '7px', color: 'var(--text-muted)' }}>+{dayEvents().length - 3}</span>
+                      <span style={{ "font-size": 'max(min(7px, 10px), calc(7px * var(--uadp-text-scale, 1)))', color: 'var(--text-muted)' }}>+{dayEvents().length - 3}</span>
                     </Show>
                   </div>
                 </Show>
@@ -217,7 +217,7 @@ export const CalendarGrid: Component<Props> = (props) => {
           padding: '8px 10px', "border-top": '1px solid var(--border-subtle)',
           "max-height": '120px', overflow: 'auto',
         }}>
-          <div style={{ "font-size": '10px', "font-weight": '600', color: 'var(--text-muted)', "margin-bottom": '6px', "text-transform": 'uppercase' }}>
+          <div style={{ "font-size": 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))', "font-weight": '600', color: 'var(--text-muted)', "margin-bottom": '6px', "text-transform": 'uppercase' }}>
             Events on {MONTHS[month()]} {selectedDay()}
           </div>
           <For each={selectedDayEvents()}>
@@ -237,11 +237,11 @@ export const CalendarGrid: Component<Props> = (props) => {
                     background: eventColors[i() % eventColors.length],
                   }} />
                   <div style={{ flex: '1', "min-width": '0' }}>
-                    <div style={{ "font-size": '11px', "font-weight": '500', color: 'var(--text-primary)' }}>
+                    <div style={{ "font-size": 'max(min(11px, 10px), calc(11px * var(--uadp-text-scale, 1)))', "font-weight": '500', color: 'var(--text-primary)' }}>
                       {(e.title ?? e.label ?? '') as string}
                     </div>
                     <Show when={e.start_ts}>
-                      <span style={{ "font-size": '9px', color: 'var(--text-muted)' }}>
+                      <span style={{ "font-size": 'max(min(9px, 10px), calc(9px * var(--uadp-text-scale, 1)))', color: 'var(--text-muted)' }}>
                         {formatEventTime(e.start_ts as number)}
                         <Show when={e.location}>
                           {' '}&middot; {e.location as string}
@@ -259,7 +259,7 @@ export const CalendarGrid: Component<Props> = (props) => {
       {/* Empty state for selected day */}
       <Show when={selectedDay() !== null && selectedDayEvents().length === 0}>
         <div style={{ padding: '12px', "text-align": 'center' }}>
-          <span style={{ "font-size": '11px', color: 'var(--text-muted)' }}>
+          <span style={{ "font-size": 'max(min(11px, 10px), calc(11px * var(--uadp-text-scale, 1)))', color: 'var(--text-muted)' }}>
             No events on {MONTHS[month()]} {selectedDay()}
           </span>
         </div>

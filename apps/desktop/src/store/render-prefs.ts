@@ -1,9 +1,11 @@
 import { createEffect, createRoot, createSignal } from 'solid-js';
 import {
   ensureAstralChromeStyles,
+  resolveTextSize,
   setRendererLocale,
   type ServiceThemeLevel,
 } from '@astral/uadp-renderer';
+import type { TextSize } from '@astral/uadp-core';
 import { language } from './language';
 
 /**
@@ -72,6 +74,37 @@ export function setServiceTheme(value: string): void {
 }
 
 export { serviceTheme };
+
+/* ────────────────────────────────────────────────────────────────────
+ * font_size — the text size of UADP content
+ * ──────────────────────────────────────────────────────────────────── */
+
+const LS_TEXT_SIZE = 'astral:text-size';
+
+function readTextSize(): TextSize {
+  try {
+    return resolveTextSize(localStorage.getItem(LS_TEXT_SIZE));
+  } catch {
+    return resolveTextSize(null);
+  }
+}
+
+/**
+ * `UserPreferences.font_size`. It is the base of the type scale inside themed
+ * regions only (UADP content); app chrome keeps its own sizes. Local like the
+ * other render preferences: the desktop keeps no synced UserProfile for them.
+ */
+const [textSize, setTextSizeSignal] = createSignal<TextSize>(readTextSize());
+
+export function setTextSize(value: string): void {
+  const next = resolveTextSize(value);
+  setTextSizeSignal(next);
+  try {
+    localStorage.setItem(LS_TEXT_SIZE, next);
+  } catch {}
+}
+
+export { textSize };
 
 /* ────────────────────────────────────────────────────────────────────
  * reduce_motion

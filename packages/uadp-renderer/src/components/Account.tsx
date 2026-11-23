@@ -42,11 +42,11 @@ export const AccountComponent: Component<AstralComponentProps> = (props) => {
             </svg>
           </div>
           <div>
-            <span style={{ "font-size": '13px', "font-weight": '500', color: 'var(--text-primary)' }}>
+            <span style={{ "font-size": 'calc(13px * var(--uadp-text-scale, 1))', "font-weight": '500', color: 'var(--text-primary)' }}>
               {(d().name as string) ?? (d().label as string)}
             </span>
             <Show when={d().iban_masked}>
-              <p style={{ "font-size": '10px', color: 'var(--text-muted)', margin: '0', "font-family": 'monospace' }}>
+              <p style={{ "font-size": 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))', color: 'var(--text-muted)', margin: '0', "font-family": 'monospace' }}>
                 {d().iban_masked as string}
               </p>
             </Show>
@@ -54,7 +54,7 @@ export const AccountComponent: Component<AstralComponentProps> = (props) => {
         </div>
         <Show when={d().status}>
           <span style={{
-            "font-size": '9px', "font-weight": '500', padding: '2px 6px', "border-radius": '4px',
+            "font-size": 'max(min(9px, 10px), calc(9px * var(--uadp-text-scale, 1)))', "font-weight": '500', padding: '2px 6px', "border-radius": '4px',
             color: d().status === 'active' ? '#10b981' : '#ef4444',
             background: d().status === 'active' ? 'rgba(16,185,129,0.1)' : 'rgba(239,68,68,0.1)',
           }}>
@@ -63,11 +63,11 @@ export const AccountComponent: Component<AstralComponentProps> = (props) => {
         </Show>
       </div>
 
-      <span style={{ "font-size": '22px', "font-weight": '700', color: 'var(--text-primary)' }}>
+      <span style={{ "font-size": 'calc(22px * var(--uadp-text-scale, 1))', "font-weight": '700', color: 'var(--text-primary)' }}>
         {d().balance ? formatMoney(d().balance) : '\u2014'}
       </span>
 
-      <span style={{ "font-size": '10px', color: 'var(--text-muted)', "text-transform": 'capitalize' }}>
+      <span style={{ "font-size": 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))', color: 'var(--text-muted)', "text-transform": 'capitalize' }}>
         {typeLabel()}{d().currency ? ` \u00B7 ${d().currency}` : ''}
       </span>
     </div>

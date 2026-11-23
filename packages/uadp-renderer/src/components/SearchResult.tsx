@@ -19,7 +19,7 @@ export const SearchResultComponent: Component<AstralComponentProps> = (props) =>
       data-uadp-type="uadp:search_result"
     >
       <Show when={d().site_name || d().url}>
-        <div style={{ display: 'flex', "align-items": 'center', gap: '4px', "font-size": '10px', color: 'var(--text-muted)' }}>
+        <div style={{ display: 'flex', "align-items": 'center', gap: '4px', "font-size": 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))', color: 'var(--text-muted)' }}>
           <Show when={d().site_name}>
             <span style={{ "font-weight": '500', color: 'var(--text-secondary)' }}>{d().site_name as string}</span>
             <span style={{ margin: '0 2px' }}>&middot;</span>
@@ -28,13 +28,13 @@ export const SearchResultComponent: Component<AstralComponentProps> = (props) =>
         </div>
       </Show>
 
-      <h3 style={{ "font-size": '14px', "font-weight": '500', color: accent(), margin: '0', cursor: 'pointer', "line-height": '1.3' }}>
+      <h3 style={{ "font-size": 'calc(14px * var(--uadp-text-scale, 1))', "font-weight": '500', color: accent(), margin: '0', cursor: 'pointer', "line-height": '1.3' }}>
         {title()}
       </h3>
 
       <Show when={snippet()}>
         <p style={{
-          "font-size": '12px', color: 'var(--text-secondary)', margin: '0', "line-height": '1.5',
+          "font-size": 'calc(12px * var(--uadp-text-scale, 1))', color: 'var(--text-secondary)', margin: '0', "line-height": '1.5',
           display: '-webkit-box', "-webkit-line-clamp": '2', "-webkit-box-orient": 'vertical', overflow: 'hidden',
         }}>
           {snippet()}
@@ -42,7 +42,7 @@ export const SearchResultComponent: Component<AstralComponentProps> = (props) =>
       </Show>
 
       <Show when={d().ts}>
-        <span style={{ "font-size": '10px', color: 'var(--text-muted)' }}>{formatRelativeTime(d().ts as number)}</span>
+        <span style={{ "font-size": 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))', color: 'var(--text-muted)' }}>{formatRelativeTime(d().ts as number)}</span>
       </Show>
     </div>
   );

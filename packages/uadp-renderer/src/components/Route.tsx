@@ -59,10 +59,10 @@ export const RouteComponent: Component<AstralComponentProps> = (props) => {
             </svg>
           </div>
           <div>
-            <span style={{ "font-size": '12px', "font-weight": '600', color: 'var(--text-primary)', "text-transform": 'capitalize' }}>
+            <span style={{ "font-size": 'calc(12px * var(--uadp-text-scale, 1))', "font-weight": '600', color: 'var(--text-primary)', "text-transform": 'capitalize' }}>
               {(d().transport_mode as string) ?? 'Route'}
             </span>
-            <div style={{ display: 'flex', gap: '8px', "font-size": '10px', color: 'var(--text-muted)' }}>
+            <div style={{ display: 'flex', gap: '8px', "font-size": 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))', color: 'var(--text-muted)' }}>
               <Show when={distanceStr()}>
                 <span>{distanceStr()}</span>
               </Show>
@@ -70,7 +70,7 @@ export const RouteComponent: Component<AstralComponentProps> = (props) => {
           </div>
         </div>
         <Show when={durationStr()}>
-          <span style={{ "font-size": '16px', "font-weight": '700', color: accent() }}>
+          <span style={{ "font-size": 'calc(16px * var(--uadp-text-scale, 1))', "font-weight": '700', color: accent() }}>
             {durationStr()}
           </span>
         </Show>
@@ -85,14 +85,14 @@ export const RouteComponent: Component<AstralComponentProps> = (props) => {
         </div>
         <div style={{ flex: '1', display: 'flex', "flex-direction": 'column', "justify-content": 'space-between', gap: '16px' }}>
           <div>
-            <span style={{ "font-size": '9px', "font-weight": '600', color: '#10b981', "text-transform": 'uppercase' }}>Origin</span>
-            <div style={{ "font-size": '12px', color: 'var(--text-primary)' }}>
+            <span style={{ "font-size": 'max(min(9px, 10px), calc(9px * var(--uadp-text-scale, 1)))', "font-weight": '600', color: '#10b981', "text-transform": 'uppercase' }}>Origin</span>
+            <div style={{ "font-size": 'calc(12px * var(--uadp-text-scale, 1))', color: 'var(--text-primary)' }}>
               {(origin().name ?? origin().address ?? d().origin ?? d().label ?? '') as string}
             </div>
           </div>
           <div>
-            <span style={{ "font-size": '9px', "font-weight": '600', color: accent(), "text-transform": 'uppercase' }}>Destination</span>
-            <div style={{ "font-size": '12px', color: 'var(--text-primary)' }}>
+            <span style={{ "font-size": 'max(min(9px, 10px), calc(9px * var(--uadp-text-scale, 1)))', "font-weight": '600', color: accent(), "text-transform": 'uppercase' }}>Destination</span>
+            <div style={{ "font-size": 'calc(12px * var(--uadp-text-scale, 1))', color: 'var(--text-primary)' }}>
               {(dest().name ?? dest().address ?? d().destination ?? '') as string}
             </div>
           </div>
@@ -104,7 +104,7 @@ export const RouteComponent: Component<AstralComponentProps> = (props) => {
         <div style={{ padding: '0 14px 10px', "border-top": '1px solid var(--border-subtle)', "padding-top": '8px' }}>
           <For each={steps().slice(0, 3)}>
             {(step, i) => (
-              <div style={{ display: 'flex', "align-items": 'center', gap: '6px', padding: '3px 0', "font-size": '10px', color: 'var(--text-muted)' }}>
+              <div style={{ display: 'flex', "align-items": 'center', gap: '6px', padding: '3px 0', "font-size": 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))', color: 'var(--text-muted)' }}>
                 <span style={{ width: '14px', "text-align": 'center', color: 'var(--text-muted)', "font-weight": '600' }}>
                   {i() + 1}
                 </span>
@@ -113,7 +113,7 @@ export const RouteComponent: Component<AstralComponentProps> = (props) => {
             )}
           </For>
           <Show when={steps().length > 3}>
-            <span style={{ "font-size": '10px', color: accent(), cursor: 'pointer' }}>
+            <span style={{ "font-size": 'max(min(10px, 10px), calc(10px * var(--uadp-text-scale, 1)))', color: accent(), cursor: 'pointer' }}>
               +{steps().length - 3} more steps
             </span>
           </Show>
