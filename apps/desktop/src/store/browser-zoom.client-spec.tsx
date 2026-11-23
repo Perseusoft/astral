@@ -141,6 +141,14 @@ describe('races and propagation', () => {
     expect(zoom.tabZoom('a')).toBe(1.1);
   });
 
+  it('applies the remembered zoom of a page that starts loading', async () => {
+    setPanels([panel('a')]);
+    localStorage.setItem(ZOOM_STORAGE_KEY, JSON.stringify({ 'https://example.com': 2 }));
+    handlers.get('browser:page-loading')!({ payload: { tab_id: 'a', url: 'https://example.com/p' } });
+    await flush();
+    expect(zoomCalls()).toEqual([{ tabId: 'a', factor: 2 }]);
+  });
+
   it('carries the zoom to other persistable tabs of the same origin only', async () => {
     setPanels([panel('a'), panel('b'), panel('e', { browserProfile: { kind: 'ephemeral' } })]);
     urls.a = 'https://example.com/x';

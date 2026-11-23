@@ -189,6 +189,10 @@ export function installBrowserZoomBridge(): () => void {
   add(listen<{ tab_id: string; url: string }>('browser:page-loaded', (event) => {
     onPageLoaded(event.payload.tab_id, event.payload.url);
   }));
+  // Fired when the load starts, so the site's zoom lands before the page paints.
+  add(listen<{ tab_id: string; url: string }>('browser:page-loading', (event) => {
+    onPageLoaded(event.payload.tab_id, event.payload.url);
+  }));
   add(listen<{ action: ZoomAction }>('browser:zoom-shortcut', (event) => {
     const action = event.payload.action;
     if (action !== 'in' && action !== 'out' && action !== 'reset') return;
