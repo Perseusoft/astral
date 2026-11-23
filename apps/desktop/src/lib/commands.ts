@@ -220,6 +220,11 @@ export async function browserTabClose(tabId: string): Promise<void> {
   await invoke('browser_tab_close', { tabId });
 }
 
+/** Sets a tab's page zoom; resolves to the factor Rust applied (clamped to 0.25-5). */
+export async function browserTabSetZoom(tabId: string, factor: number): Promise<number> {
+  return invoke<number>('browser_tab_set_zoom', { tabId, factor });
+}
+
 export async function browserTabToggleDevtools(tabId: string): Promise<void> {
   await invoke('browser_tab_toggle_devtools', { tabId });
 }
