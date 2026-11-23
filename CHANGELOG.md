@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Native page zoom for browser tabs (#105): the `browser_tab_set_zoom` command applies the webview's own zoom (clamped to 25%-500%), and on macOS View has Zoom In, Zoom Out and Actual Size (Cmd+=, Cmd+Plus, Cmd+-, Cmd+0) that work even while a page has keyboard focus. Not verified on Windows or Linux.
+
 ## [0.2.7] - 2026-11-22
 
 ### Added

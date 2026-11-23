@@ -857,6 +857,46 @@ pub async fn browser_tab_close(app: AppHandle, tab_id: String) -> Result<(), Str
     Ok(())
 }
 
+/// Smallest and largest page zoom a tab accepts (Safari's own range).
+const ZOOM_MIN: f64 = 0.25;
+const ZOOM_MAX: f64 = 5.0;
+
+/// The factor a tab is actually given: clamped to `[0.25, 5.0]` and rounded to
+/// two decimals so repeated steps do not drift (`0.1 + 0.2` style).
+fn clamp_zoom(factor: f64) -> Result<f64, String> {
+    if !factor.is_finite() {
+        return Err("zoom factor must be a finite number".into());
+    }
+    Ok((factor.clamp(ZOOM_MIN, ZOOM_MAX) * 100.0).round() / 100.0)
+}
+
+/// Set a tab's native page zoom (`1.0` is 100%). Returns the factor applied.
+///
+/// Uses the webview's own zoom (WKWebView `pageZoom`, WebView2 `ZoomFactor`,
+/// WebKitGTK `zoom_level`), so layout reflows like a browser's zoom rather than
+/// scaling a bitmap. Main window only.
+///
+/// # Errors
+///
+/// A non-finite factor, an unknown tab, or the platform refusing the zoom.
+#[tauri::command]
+pub async fn browser_tab_set_zoom(
+    window: Window,
+    app: AppHandle,
+    tab_id: String,
+    factor: f64,
+) -> Result<f64, String> {
+    if window.label() != MAIN_WINDOW {
+        return Err("browser_tab_set_zoom is only available to the main window".into());
+    }
+    let applied = clamp_zoom(factor)?;
+    let webview = app
+        .get_webview(&label_for(&tab_id))
+        .ok_or_else(|| format!("Tab {tab_id} not found"))?;
+    webview.set_zoom(applied).map_err(|e| format!("set_zoom: {e}"))?;
+    Ok(applied)
+}
+
 /// Toggle DevTools on a specific tab's webview.
 #[tauri::command]
 pub async fn browser_tab_toggle_devtools(app: AppHandle, tab_id: String) -> Result<(), String> {
@@ -909,8 +949,21 @@ fn inspector_opens_detached() {}
 
 #[cfg(test)]
 mod tests {
-    use super::{browser_ua, chat_profile_for, plist_short_version, FALLBACK_SAFARI_VERSION, WEBKIT_UA_PREFIX};
+    use super::{browser_ua, chat_profile_for, clamp_zoom, plist_short_version, FALLBACK_SAFARI_VERSION, WEBKIT_UA_PREFIX};
     use astral_mcp::server::TabProfile;
+
+    #[test]
+    fn zoom_is_clamped_and_rounded() {
+        assert_eq!(clamp_zoom(1.0), Ok(1.0));
+        assert_eq!(clamp_zoom(0.1), Ok(0.25));
+        assert_eq!(clamp_zoom(9.0), Ok(5.0));
+        assert_eq!(clamp_zoom(1.0 + 0.1 + 0.1 + 0.1), Ok(1.3));
+        assert_eq!(clamp_zoom(1.2345), Ok(1.23));
+        assert_eq!(clamp_zoom(-3.0), Ok(0.25));
+        assert!(clamp_zoom(f64::NAN).is_err());
+        assert!(clamp_zoom(f64::INFINITY).is_err());
+        assert!(clamp_zoom(f64::NEG_INFINITY).is_err());
+    }
 
     #[test]
     fn chat_tabs_default_to_an_ephemeral_profile() {

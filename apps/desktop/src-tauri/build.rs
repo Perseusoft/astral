@@ -39,6 +39,7 @@ fn main() {
                 "browser_tab_set_bounds",
                 "browser_tab_navigate",
                 "browser_tab_close",
+                "browser_tab_set_zoom",
                 "browser_tab_toggle_devtools",
                 // `commands/browser_profile.rs` and `commands/browser_site_data.rs`.
                 "browser_profiles_list",
