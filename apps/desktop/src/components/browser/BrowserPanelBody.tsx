@@ -11,7 +11,7 @@ import { DevtoolsButton } from '../dev/DevtoolsButton';
 import { drawerHeight, forgetTab, isDrawerOpen } from '../../store/devtools-activity';
 import { BookmarkStar } from '../bookmarks/BookmarkStar';
 import { ZoomPill } from './ZoomPill';
-import { handleZoomKey } from '../../store/browser-zoom';
+import { adoptZoomFocus, forgetTabZoom } from '../../store/browser-zoom';
 
 // The drawer (Network, Console, Performance) loads when first opened.
 const DevtoolsDrawer = lazy(() => import('../dev/DevtoolsDrawer'));
@@ -185,6 +185,7 @@ export const BrowserPanelBody: Component<Props> = (props) => {
   }
 
   onMount(() => {
+    adoptZoomFocus(props.panelId);
     if (placeholderRef) {
       observer = new ResizeObserver(() => syncBounds());
       observer.observe(placeholderRef);
@@ -199,6 +200,7 @@ export const BrowserPanelBody: Component<Props> = (props) => {
       motion?.dispose();
       nativeOcclusion.reportSurface(surfaceKey(), null);
       forgetTab(props.panelId);
+      forgetTabZoom(props.panelId);
       occlusionLog.forget(props.panelId);
       browserStore.close(props.panelId);
     });
@@ -284,7 +286,6 @@ export const BrowserPanelBody: Component<Props> = (props) => {
   let urlInputRef: HTMLInputElement | undefined;
 
   function onUrlKeyDown(e: KeyboardEvent) {
-    if (handleZoomKey(props.panelId, e)) return;
     if (e.key === 'Enter' && urlInputRef) {
       e.preventDefault();
       browserStore.navigate(props.panelId, urlInputRef.value);
@@ -302,7 +303,7 @@ export const BrowserPanelBody: Component<Props> = (props) => {
   }
 
   return (
-    <div style={{
+    <div data-browser-panel={props.panelId} style={{
       display: 'flex',
       'flex-direction': 'column',
       height: '100%',
@@ -386,7 +387,7 @@ export const BrowserPanelBody: Component<Props> = (props) => {
           />
 
           {/* "110 %" while the page is zoomed (#105); Cmd/Ctrl +/-/0 zoom the
-              page while the address bar has focus, the native menu otherwise. */}
+              page when pressed in this panel (store/browser-zoom.ts). */}
           <ZoomPill panelId={props.panelId} />
 
           {/* ☆/★: bookmark this page (#35). Cmd/Ctrl+D does the same for the

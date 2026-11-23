@@ -101,3 +101,17 @@ export function saveZoomFor(
     // Private mode or a full disk: the zoom still applies, it just is not remembered.
   }
 }
+
+/**
+ * Which browser panel a zoom shortcut acts on: the one whose chrome or page
+ * the user last used (`focusedId`), provided it is still open and visible.
+ * Never "the frontmost one": a panel the user is not looking at must not zoom.
+ */
+export function resolveZoomTarget(
+  focusedId: string | null,
+  panels: readonly { id: string; kind?: string; hidden?: boolean; minimized: boolean }[],
+): string | null {
+  if (!focusedId) return null;
+  const p = panels.find((x) => x.id === focusedId);
+  return p && p.kind === 'browser' && !p.hidden && !p.minimized ? p.id : null;
+}

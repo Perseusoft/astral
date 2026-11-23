@@ -94,3 +94,21 @@ describe('per-origin memory', () => {
     expect(loadZoomFor('https://b.com/', s)).toBe(5);
   });
 });
+
+import { resolveZoomTarget } from './browser-zoom';
+
+describe('resolveZoomTarget', () => {
+  const panels = [
+    { id: 'a', kind: 'browser', minimized: false },
+    { id: 'b', kind: 'browser', minimized: true },
+    { id: 'c', kind: 'browser', minimized: false, hidden: true },
+    { id: 'd', kind: 'data', minimized: false },
+  ];
+  it('is the focused panel when it is an open, visible browser panel', () => {
+    expect(resolveZoomTarget('a', panels)).toBe('a');
+  });
+  it('is null with no focus, or when the focused panel is minimized, hidden, gone or not a browser', () => {
+    expect(resolveZoomTarget(null, panels)).toBeNull();
+    for (const id of ['b', 'c', 'd', 'zzz']) expect(resolveZoomTarget(id, panels)).toBeNull();
+  });
+});

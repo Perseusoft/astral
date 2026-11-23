@@ -3,8 +3,8 @@
  * this mirrors the factor per tab for the address-bar pill, remembers it per
  * origin (`lib/browser-zoom.ts`) and re-applies it when a tab loads a page.
  *
- * Triggers: the pill, Cmd/Ctrl + =/-/0 while Astral's chrome has focus
- * (`handleZoomKey`), and `browser:zoom-shortcut` from the native menu, which
+ * Triggers: the pill, Cmd/Ctrl + =/-/0 pressed in a panel's chrome (a window
+ * keydown; the only route on Windows and Linux), and `browser:zoom-shortcut` from the native menu, which
  * works while the page has focus. Both keyboard routes can fire for one key
  * press, so `shouldApply` drops the second one.
  */
@@ -12,8 +12,10 @@
 import { createStore } from 'solid-js/store';
 import { listen } from '@tauri-apps/api/event';
 import { browserTabSetZoom } from '../lib/commands';
-import { clampZoom, loadZoomFor, saveZoomFor, stepZoom, zoomActionForKey, type ZoomAction } from '../lib/browser-zoom';
-import { dataStore, frontmostBrowserPanelId } from './data';
+import {
+  clampZoom, loadZoomFor, resolveZoomTarget, saveZoomFor, stepZoom, zoomActionForKey, zoomOriginOf, type ZoomAction,
+} from '../lib/browser-zoom';
+import { dataStore, persistablePanels } from './data';
 import { browserStore } from './browser';
 
 const [zoomState, setZoomState] = createStore<Record<string, number>>({});
@@ -38,45 +40,143 @@ export function resetZoomGuard(): void {
   lastKeyboard = null;
 }
 
-/** Applies `factor` to a tab and remembers it for the tab's current origin. */
+/**
+ * Whether a tab's zoom may be written to or read from the per-origin memory.
+ * Ephemeral tabs follow `persistablePanels` ("nothing persisted"), and a tab
+ * that is not a panel of ours (chat Browse tabs) is never remembered either.
+ * Their zoom still works, for the life of the tab.
+ */
+function isPersistable(panelId: string): boolean {
+  return persistablePanels(dataStore.panels).some((p) => p.id === panelId && p.kind === 'browser');
+}
+
+// Per-tab sequencing: the state moves at once (so fast clicks keep their
+// steps), calls to Rust run one after another, and only the latest request of
+// a tab is sent: a request that was overtaken is skipped.
+const latest = new Map<string, number>();
+const chain = new Map<string, Promise<unknown>>();
+let seq = 0;
+
+function inFlight(panelId: string): boolean {
+  return chain.has(panelId);
+}
+
+function send(panelId: string, factor: number): Promise<number | null> {
+  const id = ++seq;
+  latest.set(panelId, id);
+  const prev = chain.get(panelId) ?? Promise.resolve();
+  const run: Promise<number | null> = prev.then(async () => {
+    if (latest.get(panelId) !== id) return null;
+    try {
+      const applied = clampZoom(await browserTabSetZoom(panelId, factor));
+      if (latest.get(panelId) === id) setZoomState(panelId, applied);
+      return applied;
+    } catch (e) {
+      console.warn('[browser] zoom failed:', e);
+      if (latest.get(panelId) === id) setZoomState(panelId, undefined as never);
+      return null;
+    }
+  });
+  chain.set(panelId, run);
+  void run.finally(() => {
+    if (chain.get(panelId) === run) {
+      chain.delete(panelId);
+      latest.delete(panelId);
+    }
+  });
+  return run;
+}
+
+/**
+ * Applies a zoom the user chose to a tab, remembers it for the tab's origin and
+ * carries it to the other open tabs of that origin (persistable ones only).
+ */
 export async function setTabZoom(panelId: string, factor: number): Promise<number | null> {
-  try {
-    const applied = clampZoom(await browserTabSetZoom(panelId, clampZoom(factor)));
-    setZoomState(panelId, applied);
-    const url = browserStore.currentUrl(panelId);
-    if (url) saveZoomFor(url, applied);
-    return applied;
-  } catch (e) {
-    console.warn('[browser] zoom failed:', e);
-    return null;
+  const wanted = clampZoom(factor);
+  setZoomState(panelId, wanted); // optimistic
+  const applied = await send(panelId, wanted);
+  if (applied === null) return null;
+  const url = browserStore.currentUrl(panelId);
+  if (url && isPersistable(panelId)) {
+    saveZoomFor(url, applied);
+    const origin = zoomOriginOf(url);
+    for (const p of persistablePanels(dataStore.panels)) {
+      if (p.kind !== 'browser' || p.id === panelId) continue;
+      const other = browserStore.currentUrl(p.id);
+      if (!other || zoomOriginOf(other) !== origin || tabZoom(p.id) === applied) continue;
+      setZoomState(p.id, applied);
+      void send(p.id, applied);
+    }
   }
+  return applied;
 }
 
 export function zoomTab(panelId: string, action: ZoomAction): Promise<number | null> {
   return setTabZoom(panelId, stepZoom(tabZoom(panelId), action));
 }
 
+/** The tab closed: drop what was held for it. */
+export function forgetTabZoom(panelId: string): void {
+  setZoomState(panelId, undefined as never);
+  latest.delete(panelId);
+  chain.delete(panelId);
+  if (focusedPanel === panelId) focusedPanel = null;
+}
+
 /**
- * Keydown inside a panel's address bar. Returns true when it was a zoom key
- * (the caller has already had `preventDefault` called).
+ * Focus rule for the shortcuts. A tab's page is a native webview, so the main
+ * window never sees where focus is inside it; what it does see is the last
+ * pointer or focus event inside Astral's own DOM. `focusedPanel` is the browser
+ * panel (`[data-browser-panel]`, or the floating frame around one) where that
+ * last event landed, and null when it landed anywhere else (chat, a sheet, the
+ * canvas). Clicks on the page itself are native and leave it as it was, which
+ * is right: the user is still in that panel. Both the menu event and the
+ * keydown act on it, so a panel the user is not using is never zoomed.
  */
-export function handleZoomKey(panelId: string, e: KeyboardEvent): boolean {
+let focusedPanel: string | null = null;
+
+function panelIdOf(target: EventTarget | null): string | null {
+  if (!(target instanceof Element)) return null;
+  const own = target.closest<HTMLElement>('[data-browser-panel]');
+  if (own) return own.dataset.browserPanel ?? null;
+  const frame = target.closest('.astral-floating-panel');
+  return frame?.querySelector<HTMLElement>('[data-browser-panel]')?.dataset.browserPanel ?? null;
+}
+
+/** A freshly mounted browser panel has focus until the user goes elsewhere. */
+export function adoptZoomFocus(panelId: string): void {
+  if (focusedPanel === null) focusedPanel = panelId;
+}
+
+/** Test hook. */
+export function resetZoomFocus(): void {
+  focusedPanel = null;
+}
+
+/** A zoom key pressed inside a browser panel's chrome. Returns whether it was handled. */
+function onKeyDown(e: KeyboardEvent): void {
   const action = zoomActionForKey(e);
-  if (!action) return false;
+  if (!action) return;
+  const id = resolveZoomTarget(panelIdOf(e.target), dataStore.panels);
+  if (!id) return;
   e.preventDefault();
-  if (shouldApply('dom', action)) void zoomTab(panelId, action);
-  return true;
+  if (shouldApply('dom', action)) void zoomTab(id, action);
+}
+
+function onFocusEvent(e: Event): void {
+  focusedPanel = panelIdOf(e.target);
 }
 
 /** Re-applies the remembered zoom of the page a tab just loaded. */
 function onPageLoaded(panelId: string, url: string): void {
-  const remembered = loadZoomFor(url);
-  // A webview may start a new document at 100 %, so a remembered zoom is
+  // The user zoomed after this page started loading: theirs is newer.
+  if (inFlight(panelId)) return;
+  const target = isPersistable(panelId) ? loadZoomFor(url) : tabZoom(panelId);
+  // A webview may start a new document at 100 %, so a zoom other than 1 is
   // always sent; 1 only when the tab is known to be off it.
-  if (remembered === 1 && tabZoom(panelId) === 1) return;
-  void browserTabSetZoom(panelId, remembered)
-    .then((applied) => setZoomState(panelId, clampZoom(applied)))
-    .catch((e) => console.warn('[browser] zoom restore failed:', e));
+  if (target === 1 && tabZoom(panelId) === 1) return;
+  setZoomState(panelId, target);
+  void send(panelId, target);
 }
 
 /** Installs the Tauri listeners; returns the cleanup. Called once from App. */
@@ -92,11 +192,20 @@ export function installBrowserZoomBridge(): () => void {
   add(listen<{ action: ZoomAction }>('browser:zoom-shortcut', (event) => {
     const action = event.payload.action;
     if (action !== 'in' && action !== 'out' && action !== 'reset') return;
-    const id = frontmostBrowserPanelId(dataStore.panels);
+    const id = resolveZoomTarget(focusedPanel, dataStore.panels);
     if (!id || !shouldApply('menu', action)) return;
     void zoomTab(id, action);
   }));
+  // The macOS menu accelerator takes the key before the page sees it; Windows
+  // and Linux have no menu, so this keydown is their only route. One handler
+  // serves both (`shouldApply` drops a duplicate if both fire).
+  window.addEventListener('keydown', onKeyDown);
+  document.addEventListener('pointerdown', onFocusEvent, true);
+  document.addEventListener('focusin', onFocusEvent, true);
   return () => {
+    window.removeEventListener('keydown', onKeyDown);
+    document.removeEventListener('pointerdown', onFocusEvent, true);
+    document.removeEventListener('focusin', onFocusEvent, true);
     disposed = true;
     unlisten.splice(0).forEach((u) => u());
   };
