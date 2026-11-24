@@ -94,6 +94,52 @@ pub(crate) struct SavedCtx {
     pub(crate) lang: Option<crate::guide::Lang>,
     /// Said in the report when the engine could not apply the locale.
     pub(crate) locale_note: Option<String>,
+    /// The protection this run keeps while it navigates (#115).
+    pub(crate) nav_guard: Option<Arc<NavGuard>>,
+}
+
+/// What a replay needs to re-apply the protected-env rule to the page it is
+/// on, before each acting call and after each navigation (#115): a redirect,
+/// the test's own `astral.navigate` or a concurrent navigation can leave the
+/// origin `prepare` checked. The first refusal is kept: a script that
+/// swallows the error is refused again at every later acting call.
+pub(crate) struct NavGuard {
+    cfg: ProjectConfig,
+    test_id: String,
+    read_only: bool,
+    claim: project::ReadOnlyClaim,
+    refused: std::sync::Mutex<Option<String>>,
+}
+
+impl NavGuard {
+    /// The refusal already issued to this run, if any.
+    pub(crate) fn sticky(&self) -> Option<String> {
+        self.refused.lock().ok().and_then(|g| g.clone())
+    }
+
+    /// Re-check `url` (the tab's current one, or a destination) for this run.
+    /// A refusal is remembered.
+    pub(crate) fn check(&self, url: &str, sv: &SavedCtx, destination: bool) -> Result<(), String> {
+        let names = sv.lang.zip(sv.guide_plan.as_deref()).map(|(l, p)| (p, l));
+        let refuse = |m: String| {
+            if let Ok(mut g) = self.refused.lock() {
+                g.get_or_insert_with(|| m.clone());
+            }
+            m
+        };
+        if destination {
+            // The URL the way the tool will open it (a bare host gets https://).
+            let dest = crate::urls::agent_url(url).map_err(|e| refuse(format!("the run was stopped before any further action: it was about to navigate to a URL that cannot be checked ({e})")))?;
+            let TabSite::Origin(mut env) = tab_site(dest.as_str()) else { return Ok(()) };
+            let host = env.base_url.host_str().unwrap_or_default().to_owned();
+            env.name.clone_from(&host);
+            return project::check_protected_claim(&self.cfg, Some(&env), &self.test_id, self.read_only, self.claim)
+                .and_then(|()| names.map_or(Ok(()), |(p, lang)| names_refusal(&self.cfg, &env, &self.test_id, p, lang)))
+                .map_err(|e| refuse(format!("the run was stopped before any further action: it was about to navigate to {host}, a protected host. {e}")));
+        }
+        check_tab_origin(&self.cfg, url, &self.test_id, self.read_only, self.claim, names)
+            .map_err(|e| refuse(format!("the run was stopped before any further action: the page moved to a protected or unknown origin: {e}")))
+    }
 }
 
 // ── Run control ──────────────────────────────────────────────────────────────
@@ -579,7 +625,7 @@ fn tab_site(tab_url: &str) -> TabSite {
 /// given is already there (#97), whatever env the run chose: the readOnly
 /// rule, and the guide's `names` rule when the run has a language (`names`).
 /// Fails closed: a tab whose origin cannot be determined counts as protected.
-/// Checked once, when the run starts, not on later navigation.
+/// Checked when the run starts and again by [`NavGuard`] as the run navigates.
 fn check_tab_origin(cfg: &ProjectConfig, tab_url: &str, test_id: &str, read_only: bool, claim: project::ReadOnlyClaim, names: Option<(&crate::guide_i18n::LangPlan, crate::guide::Lang)>) -> Result<(), String> {
     match tab_site(tab_url) {
         TabSite::Blank => Ok(()),
@@ -1085,7 +1131,8 @@ impl<H: Host> Handler<H> {
             None => None,
         };
         let ctx = Arc::new(ProjectCtx { root, config: cfg, env: env.clone() });
-        let saved = SavedCtx { test_id: t.meta.id.clone(), ticket: t.meta.ticket.clone(), env_name: env.map(|e| e.name), record, control, collection_run: None, viewport, layout_check, guide_plan, lang: req.lang, locale_note };
+        let nav_guard = Some(Arc::new(NavGuard { cfg: cfg_for_tab.clone(), test_id: t.meta.id.clone(), read_only: trust.runs_on_protected(ctx_root.as_deref(), &t), claim: trust.claim(&t), refused: std::sync::Mutex::new(None) }));
+        let saved = SavedCtx { test_id: t.meta.id.clone(), ticket: t.meta.ticket.clone(), env_name: env.map(|e| e.name), record, control, collection_run: None, viewport, layout_check, guide_plan, lang: req.lang, locale_note, nav_guard };
         Ok(Prepared { code, tab, ctx, saved, timeout })
     }
 
