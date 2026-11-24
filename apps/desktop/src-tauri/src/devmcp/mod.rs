@@ -950,9 +950,15 @@ impl Host for DevMcp {
             // Return once the page has its own size back: the resize is
             // asynchronous (on WebKitGTK the allocation lands on a later
             // frame), and the next call may measure or screenshot the page.
-            if let (Some(from), Some((w, _))) = (viewport_width, restored) {
-                if (w.round() - from).abs() >= 1.0 {
-                    let _ = width_changed_from(from, VIEWPORT_RESTORE_TIMEOUT, Duration::from_millis(50), || page_width(&wv)).await;
+            if let (Some(from), Some(resize)) = (viewport_width, restored) {
+                if resize.changes_width() {
+                    let read = || async {
+                        if self.webview(tab_id).is_err() {
+                            return WidthRead::Gone;
+                        }
+                        page_width(&wv).await.map_or(WidthRead::Unknown, WidthRead::Width)
+                    };
+                    let _ = width_changed_from(from, VIEWPORT_RESTORE_TIMEOUT, Duration::from_millis(50), read).await;
                 }
             }
             use astral_mcp::layout::{Applied, Emulation};
@@ -1740,21 +1746,31 @@ async fn page_width(wv: &tauri::Webview) -> Option<f64> {
     raw.trim().parse::<f64>().ok().filter(|w| w.is_finite())
 }
 
+/// One poll of the page's width while a viewport is restored.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum WidthRead {
+    Width(f64),
+    /// Not readable this time (the page is navigating, say): poll again.
+    Unknown,
+    /// The tab was closed: stop waiting.
+    Gone,
+}
+
 /// Poll `read` every `step` until it reports a width other than `from`, for
-/// at most `timeout`. Returns the new width, or `None` on timeout. "Other
-/// than the viewport's" rather than "equal to the panel's": a zoomed page's
-/// CSS width is not the panel's logical one.
+/// at most `timeout`, or until the tab is gone. Returns the new width, or
+/// `None`. "Other than the viewport's" rather than "equal to the panel's":
+/// a zoomed page's CSS width is not the panel's logical one.
 async fn width_changed_from<F, Fut>(from: f64, timeout: Duration, step: Duration, mut read: F) -> Option<f64>
 where
     F: FnMut() -> Fut,
-    Fut: std::future::Future<Output = Option<f64>>,
+    Fut: std::future::Future<Output = WidthRead>,
 {
     let deadline = tokio::time::Instant::now() + timeout;
     loop {
-        if let Some(w) = read().await {
-            if (w - from).abs() >= 1.0 {
-                return Some(w);
-            }
+        match read().await {
+            WidthRead::Width(w) if (w - from).abs() >= 1.0 => return Some(w),
+            WidthRead::Gone => return None,
+            WidthRead::Width(_) | WidthRead::Unknown => {}
         }
         if tokio::time::Instant::now() >= deadline {
             return None;
@@ -1773,7 +1789,7 @@ mod tests {
         let reads = std::sync::atomic::AtomicUsize::new(0);
         let read = || {
             let n = reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            async move { if n < 3 { Some(390.0) } else { Some(1000.0) } }
+            async move { WidthRead::Width(if n < 3 { 390.0 } else { 1000.0 }) }
         };
         let got = width_changed_from(390.0, Duration::from_secs(2), Duration::from_millis(1), read).await;
         assert_eq!(got, Some(1000.0));
@@ -1782,10 +1798,38 @@ mod tests {
 
     #[tokio::test]
     async fn the_viewport_restore_gives_up_after_its_timeout() {
-        let unread = || async { None::<f64> };
+        let unread = || async { WidthRead::Unknown };
         assert_eq!(width_changed_from(390.0, Duration::from_millis(20), Duration::from_millis(5), unread).await, None);
-        let stuck = || async { Some(390.4) };
+        let stuck = || async { WidthRead::Width(390.4) };
         assert_eq!(width_changed_from(390.0, Duration::from_millis(20), Duration::from_millis(5), stuck).await, None);
+    }
+
+    #[tokio::test]
+    async fn the_viewport_restore_stops_when_the_tab_is_gone() {
+        let reads = std::sync::atomic::AtomicUsize::new(0);
+        let read = || {
+            reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            async { WidthRead::Gone }
+        };
+        let started = std::time::Instant::now();
+        assert_eq!(width_changed_from(390.0, Duration::from_secs(5), Duration::from_millis(50), read).await, None);
+        assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn the_viewport_restore_waits_only_when_the_panel_width_changes() {
+        use crate::commands::browser::ViewportResize;
+        // Page zoom 1.25: the panel keeps 800 logical px, its innerWidth is
+        // 640 CSS px. Comparing logical widths: nothing to wait for.
+        assert!(!ViewportResize { from: (800.0, 600.0), to: (800.0, 700.0) }.changes_width());
+        // Page zoom 2: a 1000 px viewport (innerWidth 500) back to a 500 px
+        // panel (innerWidth 250). The width changes: wait.
+        assert!(ViewportResize { from: (1000.0, 800.0), to: (500.0, 800.0) }.changes_width());
+        // The e2e case: 390 back to 1000.
+        assert!(ViewportResize { from: (390.0, 844.0), to: (1000.0, 700.0) }.changes_width());
+        // Sub-pixel differences round away.
+        assert!(!ViewportResize { from: (999.6, 1.0), to: (1000.4, 1.0) }.changes_width());
     }
 
     #[test]

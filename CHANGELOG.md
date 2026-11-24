@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Protected environments (#97): a test run on a tab that is already on a protected origin is now refused unless the test is `readOnly`, even when no environment (or an unprotected one) was chosen. A collection checks this before each test, since each test starts where the previous one ended.
 - Protected environments (#98): an address written with a trailing dot (`https://app.example.com./`) or an explicit default port is now recognised as the same protected origin. An IP address is still a different origin from the host name; configure the origin you actually use.
+- Viewport checks on Linux (#39): `layout_check` at a viewport, and a saved test run at one, moved the tab's panel to the window's top-left corner, which could also bring a hidden tab back on screen; the panel now keeps its place. Giving the panel its own size back now waits (up to 2 s) until the page sees it, so the next call no longer measures the viewport's width. Verified in an Ubuntu 24.04 arm64 container under Xvfb; not verified on Windows.
 
 ## [0.2.9] - 2026-11-24
 

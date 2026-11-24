@@ -759,39 +759,69 @@ fn viewport_override_bounds(label: &str, asked: (f64, f64)) -> (f64, f64) {
     }
 }
 
+/// A panel resize done by [`set_viewport_override`], in logical pixels: the
+/// size the panel is leaving and the one it was given.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ViewportResize {
+    pub from: (f64, f64),
+    pub to: (f64, f64),
+}
+
+impl ViewportResize {
+    /// Whether the page's width changes, so a caller has something to wait
+    /// for. Compared in the panel's logical pixels, not against the page's
+    /// `innerWidth`: on a zoomed page the two differ even when the panel
+    /// keeps its width.
+    #[must_use]
+    pub fn changes_width(&self) -> bool {
+        (self.from.0.max(1.0).round() - self.to.0.max(1.0).round()).abs() >= 1.0
+    }
+}
+
 /// Size a browser panel to a viewport's CSS size (`Some`), or give it back
 /// the size the layout wants (`None`). Only the size changes: the panel keeps
 /// its position, and its device pixel ratio, touch and user agent stay the
 /// system's (the caller reports them as not emulated).
 ///
-/// Returns the size asked of the panel, `None` when nothing changed. The
-/// resize is asynchronous: on WebKitGTK the allocation lands on a later
-/// frame and the page sees it later still, so the caller waits for it.
-pub(crate) fn set_viewport_override(app: &AppHandle, tab_id: &str, size: Option<(f64, f64)>) -> Result<Option<(f64, f64)>, String> {
+/// Returns the resize it asked for, `None` when there was no size to restore
+/// or apply. The resize is asynchronous: on WebKitGTK the allocation lands
+/// on a later frame and the page sees it later still, so the caller waits.
+pub(crate) fn set_viewport_override(app: &AppHandle, tab_id: &str, size: Option<(f64, f64)>) -> Result<Option<ViewportResize>, String> {
     let label = label_for(tab_id);
     let webview = app.get_webview(&label).ok_or_else(|| format!("Tab {tab_id} not found"))?;
     let scale = webview.window().scale_factor().unwrap_or(1.0);
-    let current = webview.size().ok().map(|s| {
-        let l = s.to_logical::<f64>(scale);
-        (l.width, l.height)
+    // On Linux the size the layout asked for (`linux_panels`), which is the
+    // panel's own even while GTK has not allocated it yet.
+    #[cfg(target_os = "linux")]
+    let asked = crate::linux_panels::bounds(&label).map(|b| (b.w, b.h));
+    #[cfg(not(target_os = "linux"))]
+    let asked: Option<(f64, f64)> = None;
+    let current = asked.or_else(|| {
+        webview.size().ok().map(|s| {
+            let l = s.to_logical::<f64>(scale);
+            (l.width, l.height)
+        })
     });
-    let target = {
+    let resize = {
         let mut m = viewport_overrides().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         match size {
             Some(vp) => {
-                let own = m.get(&label).and_then(|(_, own)| *own).or(current);
+                let previous = m.get(&label).copied();
+                let own = previous.and_then(|(_, own)| own).or(current);
                 m.insert(label.clone(), (vp, own));
-                Some(vp)
+                previous.map(|(prev_vp, _)| prev_vp).or(current).map(|from| ViewportResize { from, to: vp })
             }
-            None => m.remove(&label).and_then(|(_, own)| own),
+            None => m.remove(&label).and_then(|(vp, own)| own.map(|to| ViewportResize { from: vp, to })),
         }
     };
-    let Some((w, h)) = target else { return Ok(None) };
-    webview.set_size(LogicalSize::new(w.max(1.0), h.max(1.0))).map_err(|e| format!("set_size: {e}"))?;
+    let Some(ViewportResize { to: (w, h), .. }) = resize else { return Ok(None) };
+    let (w, h) = (w.max(1.0), h.max(1.0));
+    webview.set_size(LogicalSize::new(w, h)).map_err(|e| format!("set_size: {e}"))?;
     #[cfg(target_os = "linux")]
     {
         // `Webview::position()` is always (0, 0) on Linux (see
-        // `linux_panels`): keep the position the layout asked for.
+        // `linux_panels`): keep the position the layout asked for, parked
+        // off-screen included.
         let (x, y) = match crate::linux_panels::bounds(&label) {
             Some(b) => (b.x, b.y),
             None => {
@@ -799,9 +829,9 @@ pub(crate) fn set_viewport_override(app: &AppHandle, tab_id: &str, size: Option<
                 (p.x, p.y)
             }
         };
-        crate::linux_panels::set_bounds(&webview, x, y, w.max(1.0), h.max(1.0));
+        crate::linux_panels::set_bounds(&webview, x, y, w, h);
     }
-    Ok(Some((w.max(1.0), h.max(1.0))))
+    Ok(resize.map(|r| ViewportResize { to: (w, h), ..r }))
 }
 
 /// Resize / reposition the active tab to new bounds.
