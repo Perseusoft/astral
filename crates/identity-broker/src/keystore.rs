@@ -220,9 +220,23 @@ mod stub_impl {
     }
 }
 
-/// Environment switch for the in-memory store, honoured in debug builds only.
+/// Opt-out for the in-memory store: `ASTRAL_E2E_MEMORY_SECRETS=0` makes an
+/// example use the real OS keychain (the Linux CI leg that exercises it).
+/// The variable never turns the memory store on by itself.
 #[cfg(debug_assertions)]
 pub const MEMORY_STORE_ENV: &str = "ASTRAL_E2E_MEMORY_SECRETS";
+
+#[cfg(debug_assertions)]
+static MEMORY_REQUESTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Called by the desktop examples (`keep_examples_offline`) and by nothing
+/// else: from then on `SecretStore` keeps secrets in process memory, unless
+/// `ASTRAL_E2E_MEMORY_SECRETS=0` opts out. A stray shell export cannot enable
+/// it for `cargo tauri dev`, only code that calls this can.
+#[cfg(debug_assertions)]
+pub fn enable_memory_store_for_examples() {
+    MEMORY_REQUESTED.store(true, std::sync::atomic::Ordering::SeqCst);
+}
 
 /// Whether `SecretStore` is backed by process memory instead of the OS
 /// keychain. The first call that sees it on prints one line to stderr
@@ -230,16 +244,19 @@ pub const MEMORY_STORE_ENV: &str = "ASTRAL_E2E_MEMORY_SECRETS";
 ///
 /// The switch exists only under `cfg(debug_assertions)`: a release build has
 /// neither the env lookup nor the in-memory backend (`stub_impl` is not
-/// compiled in), so it cannot be redirected away from the keychain. Examples
-/// and `cargo run` build in debug; installers do not.
+/// compiled in), so it cannot be redirected away from the keychain.
 #[cfg(debug_assertions)]
 pub fn memory_store_active() -> bool {
+    use std::sync::atomic::Ordering;
     use std::sync::OnceLock;
+    if !MEMORY_REQUESTED.load(Ordering::SeqCst) {
+        return false;
+    }
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var(MEMORY_STORE_ENV).is_ok_and(|v| v == "1");
+        let on = std::env::var(MEMORY_STORE_ENV).map_or(true, |v| v != "0");
         if on {
-            eprintln!("identity-broker: {MEMORY_STORE_ENV}=1, secrets are held in process memory; the OS keychain is not used");
+            eprintln!("identity-broker: in-memory secret store active (desktop example); the OS keychain is not used");
         }
         on
     })
@@ -355,7 +372,7 @@ mod tests {
         assert_eq!(keys, vec!["b"]);
     }
 
-    /// Release builds ignore the env switch: the keychain is always used.
+    /// Release builds have no switch at all: always the OS keychain.
     #[cfg(not(debug_assertions))]
     #[test]
     fn release_ignores_memory_switch() {
@@ -363,12 +380,35 @@ mod tests {
         assert!(!memory_store_active());
     }
 
+    /// The env var alone never enables the memory store (L3): only the
+    /// explicit call from an example does.
     #[cfg(debug_assertions)]
     #[test]
-    fn debug_without_env_uses_keychain_path() {
-        // The test binary never sets the env, so the switch is off.
-        if std::env::var_os(MEMORY_STORE_ENV).is_none() {
-            assert!(!memory_store_active());
+    fn env_alone_does_not_enable_memory_store() {
+        std::env::set_var(MEMORY_STORE_ENV, "1");
+        assert!(!memory_store_active());
+    }
+
+    /// Source guard: every piece of the switch sits under `cfg(debug_assertions)`.
+    #[test]
+    fn switch_is_debug_only_in_source() {
+        let src = include_str!("keystore.rs");
+        let prod = &src[..src.find("#[cfg(test)]\nmod tests").unwrap()];
+        for needle in [
+            "pub const MEMORY_STORE_ENV",
+            "static MEMORY_REQUESTED",
+            "pub fn enable_memory_store_for_examples",
+            "pub fn memory_store_active() -> bool {\n    use",
+        ] {
+            let at = prod.find(needle).unwrap_or_else(|| panic!("{needle} missing"));
+            let before = &prod[..at];
+            let attr = before.trim_end().rsplit('\n').next().unwrap();
+            assert_eq!(attr, "#[cfg(debug_assertions)]", "{needle} must be debug-only");
         }
+        let route = &prod[prod.find("macro_rules! route").unwrap()..];
+        let mem = route.find("return stub_impl::$f($($a),*);\n            }").expect("memory branch");
+        let guard = route.rfind("#[cfg(debug_assertions)]").expect("guard");
+        assert!(guard < mem && mem - guard < 120, "the memory branch of route! is under cfg(debug_assertions)");
+        assert!(prod.contains("#[cfg(any(not(feature = \"real-keystore\"), test, debug_assertions))]\nmod stub_impl"));
     }
 }

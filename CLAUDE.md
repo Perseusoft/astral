@@ -17,7 +17,7 @@ Astral is an AI-agent-driven browser — not a traditional web browser. It uses 
 - **The repository is private.** Do not write "open source", "MIT" or similar claims in public copy (landing, README, store listings, release notes).
 - **Report unverified platforms honestly.** There is no Windows runtime environment: Windows code is compiled and unit-tested in CI only (#34), and its CI jobs are `continue-on-error`. Say "not verified on Windows" instead of implying it works.
 - **Never write a secret** into code, tests, configs, logs, issues or messages. Never bypass gitleaks (`.gitleaks.toml`, `.gitleaksignore`), `--no-verify`, or any hook or CI gate.
-- **Desktop e2e examples need a temporary `HOME`** (and a short `ASTRAL_DEV_DIR`) **and `ASTRAL_E2E_MEMORY_SECRETS=1`**. Without the first they write into the real `~/Library/Application Support/astral`; without the second they read the real macOS login keychain and prompt on every run (a temporary `HOME` does not isolate the keychain). `scripts/ci/desktop-e2e.sh` sets both for `collections_e2e` and `saved_tests_e2e`; for `engine_e2e` and the others see "Saved tests and end-to-end" below.
+- **Desktop e2e examples need a temporary `HOME`** (and a short `ASTRAL_DEV_DIR`). Without it they write into the real `~/Library/Application Support/astral`; a debug example now refuses to start when its data directory is not under a temp dir. Examples use an in-memory secret store, never the real keychain (a temporary `HOME` does not isolate the macOS keychain). `scripts/ci/desktop-e2e.sh` sets both for `collections_e2e` and `saved_tests_e2e`; for `engine_e2e` and the others see "Saved tests and end-to-end" below.
 
 ## Orchestration Model (MANDATORY)
 
@@ -174,13 +174,14 @@ ASTRAL_TEST_DEVLAB_DEMO_PASSWORD='Demo1234!' scripts/ci/astral-test-e2e.sh targe
 # and a short ASTRAL_DEV_DIR: run bare, it writes into the real
 # ~/Library/Application Support/astral. The script sets both for
 # collections_e2e and saved_tests_e2e (the examples that read SAVED_TESTS_E2E_*)
-# and also sets ASTRAL_E2E_MEMORY_SECRETS=1: identity-broker's SecretStore then
-# lives in process memory and never touches the OS keychain (#114). The switch
-# exists only in debug builds (cfg(debug_assertions)); a release build has no
-# env lookup and no in-memory backend. Examples call keep_examples_offline(),
-# which defaults it on, and the process logs one line saying so; a bare run
-# should still set it explicitly, as below. Credentials a test needs are
-# seeded by the example itself (engine_e2e) or come from secrets.local.json.
+# plus engine_e2e (ENGINE_E2E_*). Every example calls keep_examples_offline(),
+# which switches identity-broker's SecretStore to process memory and never
+# touches the OS keychain (#114). That exists only in debug builds
+# (cfg(debug_assertions); release.yml greps the built app for it) and only
+# examples turn it on: a shell export cannot enable it for `cargo tauri dev`.
+# ASTRAL_E2E_MEMORY_SECRETS=0 opts back in to the real keychain (the Linux CI
+# leg of engine_e2e); that WILL prompt on macOS, do not use it there. Credentials
+# a test needs are seeded by the example (engine_e2e) or secrets.local.json.
 scripts/ci/desktop-e2e.sh collections_e2e                 # macOS
 xvfb-run -a scripts/ci/desktop-e2e.sh collections_e2e     # Linux
 
@@ -190,7 +191,6 @@ xvfb-run -a scripts/ci/desktop-e2e.sh collections_e2e     # Linux
 node tools/devlab/server.mjs --port 4555 &
 cargo build -p astral-mcp && cargo build -p astral-desktop --example engine_e2e
 HOME=$(mktemp -d) ASTRAL_DEV_DIR=$(mktemp -d /tmp/ae2e.XXXXXX)/dev \
-  ASTRAL_E2E_MEMORY_SECRETS=1 \
   ENGINE_E2E_URL=http://127.0.0.1:4555 ENGINE_E2E_BRIDGE=$PWD/target/debug/astral-mcp \
   target/debug/examples/engine_e2e
 ```
