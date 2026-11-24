@@ -28,7 +28,7 @@ vi.mock('@tauri-apps/api/event', () => ({
 const { default: ErrorReportsNotice } = await import('./ErrorReportsNotice');
 const store = await import('../../store/error-reports');
 const { setLanguage } = await import('../../store/language');
-const { LAYER, ERROR_NOTICE_BOTTOM_PX } = await import('../../lib/layers');
+const { LAYER, NOTICE_CORNER_BOTTOM_PX } = await import('../../lib/layers');
 
 const REPORT = { id: 'aaaa-1111', kind: 'abnormal_exit', occurredAt: '2026-11-22T10:00:00Z', summary: 'the previous session ended without a clean exit' };
 
@@ -93,10 +93,13 @@ describe('ErrorReportsNotice', () => {
   });
 
   it('stacks above the input row and sits clear of it, so its buttons receive clicks (#110)', () => {
-    const style = notice()!.style;
-    expect(Number(style.zIndex)).toBeGreaterThan(LAYER.inputRow);
-    expect(Number(style.zIndex)).toBeLessThan(LAYER.modal);
-    expect(style.bottom).toBe(`${ERROR_NOTICE_BOTTOM_PX}px`);
+    const host = notice()!.closest<HTMLElement>('[data-notice-corner]')!;
+    expect(Number(host.style.zIndex)).toBeGreaterThan(LAYER.inputRow);
+    expect(Number(host.style.zIndex)).toBeLessThan(LAYER.modal);
+    expect(host.style.position).toBe('fixed');
+    expect(host.style.left).toBe('16px');
+    expect(host.style.right).toBe('');
+    expect(host.style.bottom).toBe(`${NOTICE_CORNER_BOTTOM_PX}px`);
   });
 
   it("Don't send deletes the report on screen and hides the notice", async () => {
@@ -140,7 +143,8 @@ describe('ErrorReportsNotice', () => {
     const viewer = document.querySelector<HTMLElement>('[aria-label="Exactly what would be sent"]');
     expect(viewer?.textContent).toContain('"kind": "abnormal_exit"');
     expect(Number(viewer!.style.zIndex)).toBeGreaterThan(LAYER.inputRow);
-    expect(viewer!.style.bottom).toBe(`${ERROR_NOTICE_BOTTOM_PX}px`);
+    expect(viewer!.style.left).toBe('16px');
+    expect(viewer!.style.bottom).toBe(`${NOTICE_CORNER_BOTTOM_PX}px`);
   });
 
   it('comes back when Rust announces a new report after a dismissal', async () => {

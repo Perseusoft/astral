@@ -92,6 +92,13 @@ const [progress, setProgress] = createSignal<{ downloaded: number; total: number
 );
 const [lastError, setLastError] = createSignal<string | null>(null);
 
+/**
+ * The version the user pressed "Later" on in the corner notice. In memory only:
+ * it lasts until the next launch, and a check that finds a different version
+ * shows the notice again.
+ */
+const [laterVersion, setLaterVersion] = createSignal<string | null>(null);
+
 export { status as updateStatus, phase as updatePhase, progress as updateProgress, lastError as updateError };
 
 /**
@@ -102,6 +109,19 @@ export { status as updateStatus, phase as updatePhase, progress as updateProgres
  * ate the request, has nothing to act on and does not need a badge about it.
  */
 export const updateAvailable = (): boolean => status()?.state === 'available';
+
+/** True while the corner notice should be on screen: an update is on offer and "Later" was not pressed for it. */
+export const updateNoticeVisible = (): boolean => {
+  const offered = status()?.state === 'available' ? status()?.available : null;
+  return !!offered && offered.version !== laterVersion();
+};
+
+/** "Later" on the corner notice: hide it for this version until the next launch. Ignored mid-install. */
+export function dismissUpdateNotice(): void {
+  if (phase() === 'downloading' || phase() === 'installing') return;
+  const offered = status()?.available;
+  if (offered) setLaterVersion(offered.version);
+}
 
 /** The running version, once known. Empty string until the first check lands. */
 export const currentVersion = (): string => status()?.current_version ?? '';
@@ -117,6 +137,7 @@ export function resetUpdateStore(): void {
   setPhase('idle');
   setProgress(null);
   setLastError(null);
+  setLaterVersion(null);
 }
 
 /**
