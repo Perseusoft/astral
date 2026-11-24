@@ -133,6 +133,8 @@ mod tests {
         assert!(call_body_for("readerText").len() < AGENT_JS.len(), "the reader body does not carry the agent library");
         assert_eq!(call_body_for("snapshot"), agent_call_body());
         assert!(READER_JS.contains("__astralReader"));
+        // The licence ships inside the binary with the code it covers.
+        assert!(READER_JS.starts_with("/*!") && READER_JS.contains("Copyright (c) 2010 Arc90 Inc") && READER_JS.contains("Apache License") && READER_JS.contains("END OF TERMS AND CONDITIONS"));
     }
 
     #[test]
