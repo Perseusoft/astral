@@ -1680,8 +1680,8 @@ export interface AstralEnv {
   /** The base URL's origin (where keychain secrets may be typed). */
   origin: string;
   /**
-   * Only `readOnly` tests may run here (#36). Rust also treats an env that
-   * shares a protected env's origin as protected: see `isEnvProtected` in
+   * Only `readOnly` tests may run here (#36). Rust also treats an env on the
+   * same host (any scheme or port) as a protected env as protected: see `isEnvProtected` in
    * `lib/saved-tests.ts`.
    */
   protected: boolean;

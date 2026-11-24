@@ -216,13 +216,14 @@ con **cualquier esquema y cualquier puerto**. Un entorno protegido
 `https://app.example.com:8443`, pero **no** `https://staging.example.com`:
 varios entornos en un mismo dominio son lo habitual y cada uno se protege por
 separado. Las **credenciales siguen siendo estrictas**: un secreto sólo se
-escribe en el origen exacto en que se guardó. El *dominio registrable* (sufijo
-público más una etiqueta, de la Public Suffix List) se usa para los datos de
-sitio y las sesiones (`web_session.rs`, `browser_site_data.rs`): `evil-example.co.uk`
-no es `example.co.uk`, `a.github.io` y `b.github.io` son sitios distintos (la
-sección privada de la lista) y un sufijo público nunca es «el padre» de un
-dominio. El código está en `crates/astral-mcp/src/site.rs` (`same_host`,
-`registrable_domain`, `same_site`, `is_public_suffix`).
+escribe en el origen exacto en que se guardó. Los datos de sitio y las
+sesiones (`web_session.rs`, `browser_site_data.rs`) usan la comprobación de
+sufijo público de la Public Suffix List (`is_public_suffix`): un sufijo público
+(`co.uk`, `github.io`, sección privada incluida) nunca es «el padre» de un
+dominio, así que `a.github.io` no recibe los datos de `github.io`. El dominio
+registrable (`registrable_domain`, `same_site`) es interno y nunca decide
+credenciales. El código está en `crates/astral-mcp/src/site.rs` (`same_host`,
+`is_public_suffix`, y los internos `registrable_domain`, `same_site`).
 
 *Licencias.* La lista la usa el crate `psl` (licencia MIT o Apache-2.0, a
 elección) con la lista compilada dentro del binario: no se descarga nada en

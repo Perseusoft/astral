@@ -430,14 +430,25 @@ export function resolveEnv(
   return envs[0] ?? null;
 }
 
+/** The host as Rust compares it for protection: lower case, trailing dots stripped. */
+function protectedHost(baseUrl: string): string | null {
+  try {
+    return new URL(baseUrl).hostname.toLowerCase().replace(/\.+$/, '') || null;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Protected as Rust decides: marked so, or sharing its origin with an env
- * that is (the same site under another name is the same site).
+ * Protected as Rust decides (#115): marked so, or on the same host (any
+ * scheme, any port) as an env that is. A sibling subdomain is another env.
  */
 export function isEnvProtected(env: AstralEnv | null | undefined, envs: readonly AstralEnv[]): boolean {
   if (!env) return false;
   if (env.protected === true) return true;
-  return envs.some((e) => e.protected === true && !!e.origin && e.origin === env.origin);
+  const host = protectedHost(env.baseUrl);
+  if (!host) return false;
+  return envs.some((e) => e.protected === true && protectedHost(e.baseUrl) === host);
 }
 
 /** On a protected env only `readOnly` tests may run: is this one blocked there? */

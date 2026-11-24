@@ -1588,6 +1588,12 @@ mod tests {
         for u in ["https://staging.example.co.uk/", "https://example.co.uk/", "https://evil-example.co.uk/", "https://93.184.216.34/"] {
             assert!(!c.is_protected(&env(u)), "{u}");
         }
+        // IP spellings of one address are one host; so are IPv6 forms.
+        let ip = parse_config(r#"{"envs": {"l": {"baseUrl": "http://127.0.0.1:4555", "protected": true}, "v6": {"baseUrl": "http://[2001:db8:0:0:0:0:0:1]:80", "protected": true}}}"#).unwrap();
+        for u in ["http://0x7f.1:9000/", "http://2130706433/", "http://127.1/", "https://[2001:db8::1]:8443/"] {
+            assert!(ip.is_protected(&env(u)), "{u}");
+        }
+        assert!(!ip.is_protected(&env("http://127.0.0.2/")));
         // The exact origin (credentials) is unchanged.
         assert_ne!(env("http://app.example.co.uk/").origin(), env("https://app.example.co.uk/").origin());
     }

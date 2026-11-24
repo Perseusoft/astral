@@ -347,6 +347,13 @@ describe('protected envs', () => {
     expect(isEnvProtected(null, ENVS)).toBe(false);
   });
 
+  it('protection is host-level: any scheme or port, not a sibling subdomain', () => {
+    const list = [env('prod', 'https://app.example.com', true), env('http', 'http://App.Example.com.:8443/x'), env('staging', 'https://staging.example.com'), env('other', 'https://app.example.org')];
+    expect(isEnvProtected(list[1], list)).toBe(true);
+    expect(isEnvProtected(list[2], list)).toBe(false);
+    expect(isEnvProtected(list[3], list)).toBe(false);
+  });
+
   it('blocks only tests that are not readOnly, and plans a collection', () => {
     const ro = test({ id: 'ro', readOnly: true });
     const rw = test({ id: 'rw' });

@@ -8,7 +8,7 @@
 //! download; it is refreshed by bumping the crate). Licences: see
 //! `docs/Astral_Tests.md`.
 //!
-//! This is the *loose* notion (host level, any scheme or port). Anything that
+//! Never use these to gate a credential. This is the *loose* notion (host level, any scheme or port). Anything that
 //! gates a secret keeps matching exact origins ([`crate::project::origin_of`]).
 
 use url::Host;
@@ -47,7 +47,7 @@ fn host_string(h: &Host<String>) -> String {
 /// - A host that is itself a public suffix (`co.uk`, `github.io`) has no
 ///   registrable domain: `None`.
 #[must_use]
-pub fn registrable_domain(host: &str) -> Option<String> {
+pub(crate) fn registrable_domain(host: &str) -> Option<String> {
     let h = normalize(host)?;
     match &h {
         Host::Domain(d) if d.contains('.') => psl::domain(d.as_bytes()).and_then(|dom| std::str::from_utf8(dom.as_bytes()).ok()).map(str::to_owned),
@@ -68,7 +68,7 @@ pub fn is_public_suffix(host: &str) -> bool {
 /// Do two hosts belong to the same site? Same registrable domain; hosts with
 /// none (a bare public suffix, a malformed name) match only themselves.
 #[must_use]
-pub fn same_site(a: &str, b: &str) -> bool {
+pub(crate) fn same_site(a: &str, b: &str) -> bool {
     let (Some(na), Some(nb)) = (normalize(a), normalize(b)) else {
         return false;
     };
@@ -98,7 +98,7 @@ pub fn same_host_url(a: &url::Url, b: &url::Url) -> bool {
 /// [`same_site`] on two URLs: the scheme, port, path and userinfo are ignored.
 /// `false` when either has no host.
 #[must_use]
-pub fn same_site_url(a: &url::Url, b: &url::Url) -> bool {
+pub(crate) fn same_site_url(a: &url::Url, b: &url::Url) -> bool {
     match (a.host_str(), b.host_str()) {
         (Some(x), Some(y)) => same_site(x, y),
         _ => false,
