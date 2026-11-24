@@ -65,7 +65,7 @@ pub async fn handle(app: &tauri::AppHandle, tab_id: &str, origin: &str, username
     let never = v.never_has(&origin).await?;
     let is_update = match decide(never, exists, identical) {
         Verdict::Never => {
-            tracing::debug!(tab = tab_id, origin = %origin, "passwords: capture skipped (never save)");
+            tracing::debug!(tab = tab_id, "passwords: capture skipped (never save)");
             return Ok(());
         }
         Verdict::Identical => return Ok(()),
@@ -77,7 +77,8 @@ pub async fn handle(app: &tauri::AppHandle, tab_id: &str, origin: &str, username
     }
     let offer_id = uuid::Uuid::new_v4().to_string();
     store.put_with_timer(tab_id, Pending { origin: origin.clone(), username: username.clone(), password, is_update, offer_id: offer_id.clone() });
-    tracing::info!(tab = tab_id, origin = %origin, is_update, "passwords: offering to save");
+    // No origin or username: shared logs keep scheme and host (`reports::redact`).
+    tracing::info!(tab = tab_id, is_update, "passwords: offering to save");
     app.emit_to(
         EventTarget::webview(MAIN_WINDOW),
         EVENT_OFFER_SAVE,

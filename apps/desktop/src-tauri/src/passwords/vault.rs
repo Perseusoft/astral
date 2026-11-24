@@ -181,7 +181,7 @@ impl Vault {
         };
         match stored {
             Ok(e) => {
-                tracing::info!(id = %e.id, origin = %e.origin, "passwords: saved");
+                tracing::info!(id = %e.id, "passwords: saved");
                 Ok(e)
             }
             Err(err) => {

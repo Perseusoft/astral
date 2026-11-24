@@ -25,7 +25,7 @@ Reglas:
 - Un *tombstone* conserva solo el id y las fechas: origen y usuario se vacían, de modo que lo borrado no deja rastro de dónde estaba.
 - Único por (origen, usuario) entre las entradas vivas; `passwords_add` hace *upsert* sobre ese par y conserva el id.
 - El usuario es obligatorio (no vacío) y la contraseña también. Las entradas capturadas sin campo de usuario no se ofrecen.
-- Nunca se escribe un usuario ni una contraseña en el log (solo ids y orígenes). Los errores no llevan valores.
+- Nunca se escribe en el log un usuario, una contraseña ni un origen: solo ids de entrada y de pestaña. «Compartir registros» (`reports::redact`) conserva esquema, host y ruta de una URL, así que un origen en el log acabaría en el zip. Los errores no llevan valores.
 
 ## 3. Origen
 
@@ -116,7 +116,7 @@ Un `blur` provocado por pulsar dentro de la lista no la cierra. Un `blur` seguid
 
 **Ajuste.** Ajustes → Contraseñas → «Sugerir accesos guardados al hacer clic en un campo de inicio de sesión», activo por defecto (`passwords_suggest_get` / `passwords_suggest_set`, tabla `settings` de `passwords.sqlite`, esquema v2). Apagado, la página sigue enviando las señales, pero Rust no hace nada. La llave funciona igual.
 
-**Registro.** Las sugerencias y el relleno se registran a nivel `debug` y sin el origen: «Compartir registros» (`reports::redact`) solo quita usuario, consulta y fragmento de una URL, y conserva esquema, host y ruta.
+**Registro.** Las sugerencias y el relleno se registran a nivel `debug` y sin el origen (§2): «Compartir registros» (`reports::redact`) solo quita usuario, consulta y fragmento de una URL, y conserva esquema, host y ruta.
 
 ## 7. Sincronización futura (no implementada)
 
