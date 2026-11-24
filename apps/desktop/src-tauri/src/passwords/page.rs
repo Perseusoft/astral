@@ -140,6 +140,7 @@ pub fn fill_answer(out: Option<&str>) -> Result<()> {
         Some("nofield") => Err(PasswordsError::NoField),
         Some("many") => Err(PasswordsError::AmbiguousField),
         Some("action") => Err(PasswordsError::FieldRefused("the form sends the login to another site")),
+        Some("method") => Err(PasswordsError::FieldRefused("the form would send the login in the address (GET)")),
         Some("newpw") => Err(PasswordsError::FieldRefused("the field expects a new password")),
         Some("filled") => Err(PasswordsError::FieldRefused("the field already holds a password")),
         Some("typed") => Err(PasswordsError::FieldRefused("another username is already typed")),
@@ -184,6 +185,7 @@ mod tests {
         assert!(fill_answer(Some("ok")).is_ok());
         for (word, text) in [
             ("action", "another site"),
+            ("method", "in the address"),
             ("newpw", "new password"),
             ("filled", "already holds a password"),
             ("typed", "another username"),
@@ -209,20 +211,32 @@ mod tests {
         assert!(FILL_JS.contains("window !== window.top") && FILL_JS.contains("location.origin !== origin"));
         assert!(FOCUSED_JS.contains("window !== window.top"));
         // form action origin, new-password, existing value: one shared veto
-        for needle in ["actionOrigin(pw.form) !== g.location.origin", "ap.newPassword(pw)", "pw.value !== ''", "attrOf.call(form, 'action')", "document.baseURI", "'new-password'"] {
+        for needle in ["ap.actionOrigin(form) !== g.location.origin", "ap.newPassword(pw)", "pw.value !== ''", "attrOf.call(form, 'action')", "'formaction'", "'formmethod'", "baseOf.call(document)", "'new-password'", "submittersOf(form)"] {
             assert!(COMMON_JS.contains(needle), "{needle}");
         }
         assert!(FILL_JS.contains("AP.passwordVeto(pw)") && FOCUSED_JS.contains("AP.passwordVeto(pw)"));
         // maxlength, typed username, changed type
-        for needle in ["pw.maxLength >= 0 && p.length > pw.maxLength", "user.maxLength >= 0 && u.length > user.maxLength", "user.value !== '' && user.value !== u", "rec.pw && !AP.isPassword(el)"] {
+        for needle in ["pw.maxLength >= 0 && p.length > pw.maxLength", "user.maxLength >= 0 && u.length > user.maxLength", "field.value !== '' && field.value !== u", "AP.userFieldAny(pw)", "rec.pw && !AP.isPassword(el)"] {
             assert!(FILL_JS.contains(needle), "{needle}");
         }
         assert!(FOCUS_JS.contains("reported.pw = AP.isPassword(el)"));
+        // A page can shadow `form.elements` or `document.querySelectorAll` by naming
+        // an element: the scripts reach them only through the captured natives.
+        for (name, src) in [("fill", FILL_JS), ("focused", FOCUSED_JS), ("focus", FOCUS_JS), ("probe", PROBE_JS)] {
+            for banned in ["document.activeElement", "document.querySelectorAll", ".elements", "document.baseURI", "form.action"] {
+                assert!(!src.contains(banned), "{name}.js uses {banned}");
+            }
+        }
+        let common_code = COMMON_JS.replace("//", "\n//");
+        let uses: Vec<&str> = common_code.lines().filter(|l| !l.trim_start().starts_with("//")).collect();
+        for banned in ["document.activeElement", "document.querySelectorAll", ".form.elements", "document.baseURI", "form.action"] {
+            assert!(!uses.iter().any(|l| l.contains(banned)), "common.js uses {banned}");
+        }
     }
 
     #[test]
     fn the_fill_target_must_be_on_screen_and_unambiguous() {
-        for needle in ["AP.onscreen", "document.activeElement", "return 'many'"] {
+        for needle in ["AP.onscreen", "AP.active()", "return 'many'"] {
             assert!(FILL_JS.contains(needle), "{needle}");
         }
         for needle in ["r.width <= 0", "innerWidth", "opacity", "'hidden'"] {
@@ -267,7 +281,7 @@ mod tests {
     #[test]
     fn the_focused_probe_refuses_frames_and_unusable_fields() {
         assert!(FOCUSED_JS.contains("window !== window.top) return '0'"));
-        assert!(FOCUSED_JS.contains("AP.usableLoginField(el)") && FOCUSED_JS.contains("document.activeElement"));
+        assert!(FOCUSED_JS.contains("AP.usableLoginField(el)") && FOCUSED_JS.contains("AP.active()"));
         for needle in [
             "ap.onscreen(el)",
             "!el.disabled",

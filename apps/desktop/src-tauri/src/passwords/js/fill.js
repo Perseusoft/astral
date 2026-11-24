@@ -4,9 +4,9 @@
 if (window !== window.top) return 'frame';
 if (location.origin !== origin) return 'origin';
 const usable = (e) => AP.onscreen(e) && !e.disabled && !e.readOnly;
-const all = Array.from(document.querySelectorAll('input[type=password]')).filter(usable);
+const all = AP.qsa('input[type=password]').filter(usable);
 if (all.length === 0) return 'nofield';
-const focused = document.activeElement;
+const focused = AP.active();
 let pool = all;
 if (bound === '1') {
   // A pick from the suggestion list fills the login of the field the user
@@ -39,10 +39,12 @@ if (veto) return veto;
 if (pw.maxLength >= 0 && p.length > pw.maxLength) return 'maxlen';
 const user = AP.usernameFor(pw);
 const fillUser = !!user && !user.disabled && !user.readOnly;
-if (fillUser) {
-  if (user.maxLength >= 0 && u.length > user.maxLength) return 'maxlen';
-  if (user.value !== '' && user.value !== u) return 'typed';
+// A username field that is there (read-only, disabled or out of sight too)
+// holding a different value is never contradicted.
+for (const field of [user, AP.userFieldAny(pw)]) {
+  if (field && field.value !== '' && field.value !== u) return 'typed';
 }
+if (fillUser && user.maxLength >= 0 && u.length > user.maxLength) return 'maxlen';
 if (fillUser) AP.setValue(user, u);
 AP.setValue(pw, p);
 return 'ok';

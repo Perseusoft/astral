@@ -59,7 +59,7 @@
   // The element natively next (or previous) in tab order from `from`, or null
   // when it cannot be told (a positive tabindex somewhere).
   const nextInTabOrder = (from, back) => {
-    const all = Array.from(document.querySelectorAll(FOCUSABLE)).filter(tabbable);
+    const all = AP.qsa(FOCUSABLE).filter(tabbable);
     if (all.some((e) => tabIndexOf(e) > 0)) return null;
     const i = all.indexOf(from);
     if (i < 0) return back ? all[all.length - 1] || null : all[0] || null;
@@ -70,7 +70,7 @@
     if (!e.isTrusted || e.button !== 0) return;
     press = { el: e.target, at: now() };
     // A press on the field that already has focus opens the list again.
-    if (e.target === document.activeElement && document.hasFocus()) report(e.target);
+    if (e.target === AP.active() && document.hasFocus()) report(e.target);
   }, true);
   document.addEventListener('keydown', (e) => {
     if (!e.isTrusted) return;
