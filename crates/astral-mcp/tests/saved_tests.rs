@@ -62,6 +62,8 @@ struct Fake {
     cues: Mutex<Option<astral_mcp::policy::CueConfig>>,
     /// `cue`, `focusField`, `page_state` and `type`, in the order they happened.
     order: Mutex<Vec<String>>,
+    /// Tabs `open_tab` opened.
+    opened: std::sync::atomic::AtomicUsize,
 }
 
 /// A tiny but well-formed PNG.
@@ -151,10 +153,14 @@ impl Host for Fake {
     async fn drain_page(&self, _tab_id: &str) -> Result<Option<String>, String> {
         Ok(None)
     }
-    async fn navigate(&self, _tab_id: &str, _action: NavAction) -> Result<(), String> {
+    async fn navigate(&self, _tab_id: &str, action: NavAction) -> Result<(), String> {
+        if let NavAction::Url(u) = action {
+            self.page.lock().unwrap().url = u.to_string();
+        }
         Ok(())
     }
     async fn open_tab(&self, url: Url) -> Result<String, String> {
+        self.opened.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if let Some((p, body)) = self.swap_on_open.lock().unwrap().take() {
             std::fs::write(p, body).unwrap();
         }
@@ -332,6 +338,7 @@ async fn connect_with(user_project: bool, client_roots: bool, trust: ReadOnlyTru
         swap_on_open: Mutex::new(None),
         cues: Mutex::new(None),
         order: Mutex::new(vec![]),
+        opened: std::sync::atomic::AtomicUsize::new(0),
     });
     let audit = AuditLog::new(dir.path().join("audit.log"));
     let server = McpServer::start(Arc::clone(&host), paths.clone(), Some(audit)).unwrap();
@@ -994,4 +1001,44 @@ async fn a_credential_fill_cues_before_its_checks_and_nothing_sits_between_them_
     // Nothing between the last check and the keys.
     assert_eq!(order[state + 1], "native", "the keys follow the origin check directly: {order:?}");
     server.stop();
+}
+
+const PROTECTED_TAB_CONFIG: &str = r#"{"project":"p","envs":{"local":{"baseUrl":"http://127.0.0.1:4555"},"prod":{"baseUrl":"https://prod.devlab.test","protected":true}},"defaultEnv":"local","collections":{"nav":{"name":"Nav","tests":["goes-to-prod","after"]}}}"#;
+
+/// #97: a test run given a tab that is on a protected origin is refused whatever env it
+/// chose, as `prepare` sees the tab; a tab elsewhere or a readOnly test runs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_test_run_on_a_tab_on_a_protected_origin_is_refused() {
+    let Rig { host, client: mut c, root, dir: _dir, .. } = connect(true, false).await;
+    std::fs::write(root.join(".astral/config.json"), PROTECTED_TAB_CONFIG).unwrap();
+    assert_ne!(c.call("test_save", json!({"name": "Plain", "script": "return 1"})).await["isError"], true);
+    for url in ["https://prod.devlab.test/account", "https://prod.devlab.test./", "https://u:p@prod.devlab.test/", "blob:https://prod.devlab.test/abc", "data:text/html,x"] {
+        host.page.lock().unwrap().url = url.to_owned();
+        for env in [json!(null), json!("local")] {
+            let r = c.call("test_run", json!({"id": "plain", "env": env, "tabId": "p1"})).await;
+            assert!(r["isError"] == true && text(&r).contains("readOnly"), "{url} {env}: {}", text(&r));
+        }
+    }
+    // The tab is elsewhere: it runs.
+    host.page.lock().unwrap().url = format!("{ORIGIN}/login");
+    let ok = c.call("test_run", json!({"id": "plain", "env": "local", "tabId": "p1"})).await;
+    assert_ne!(ok["isError"], true, "{}", text(&ok));
+}
+
+/// #97: in a collection each test starts where the previous one ended: when the first
+/// navigates onto a protected origin the second fails, and no fresh tab is opened.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_collection_test_that_starts_on_a_protected_origin_is_refused_without_a_fresh_tab() {
+    let Rig { host, client: mut c, root, dir: _dir, .. } = connect(true, false).await;
+    std::fs::write(root.join(".astral/config.json"), PROTECTED_TAB_CONFIG).unwrap();
+    let goes = "await astral.navigate({url: 'https://prod.devlab.test/'});";
+    assert_ne!(c.call("test_save", json!({"name": "Goes to prod", "script": goes})).await["isError"], true);
+    assert_ne!(c.call("test_save", json!({"name": "After", "script": "return 1"})).await["isError"], true);
+    let r = c.call("collection_run", json!({"id": "nav", "env": "local"})).await;
+    let v = body(&r);
+    let per = v["perTest"].as_array().unwrap_or_else(|| panic!("{r}"));
+    assert_eq!(per[0]["status"], "passed", "{v}");
+    assert_eq!(per[1]["status"], "failed", "{v}");
+    assert!(per[1]["reason"].as_str().unwrap().contains("readOnly"), "{v}");
+    assert_eq!(host.opened.load(std::sync::atomic::Ordering::Relaxed), 1, "no second tab");
 }

@@ -214,11 +214,19 @@ con el host en minúsculas, un punto final del host quitado
 defecto (443 en https, 80 en http) igual a ningún puerto. Una dirección IP
 **no** se trata como el mismo origen que el nombre de host del mismo servidor:
 para proteger un servidor, configura en `envs` el origen con el que se accede a
-él. Además, un `test_run` (o una prueba de una colección) con `tabId` lee la
-URL actual de esa pestaña y, si está en un origen protegido, rechaza la prueba
-que no sea `readOnly` aunque el entorno elegido no sea protegido; en una
-colección se comprueba antes de cada prueba, porque cada una empieza donde
-terminó la anterior.
+él. Además, un `test_run` (o una prueba de una colección) con `tabId` lee la URL
+actual de esa pestaña al empezar y aplica a su origen las mismas reglas que a un
+entorno: una prueba que no sea `readOnly` se rechaza si la pestaña está en un
+origen protegido, aunque el entorno elegido no lo sea, y una prueba con
+traducciones `names` (`--lang`) también se rechaza aunque sea `readOnly`. El
+origen se calcula con la URL ya analizada (se ignoran usuario, ruta y el
+envoltorio `blob:`). Falla cerrado: si la URL de la pestaña no se puede analizar
+o su origen es opaco (`data:`, `file:`, vacía), una prueba que no sea `readOnly`
+(o con `names`) se rechaza; sólo `about:blank` pasa. La comprobación se hace **al
+empezar la ejecución**, no ante navegaciones posteriores dentro de la prueba. En
+una colección se repite antes de cada prueba, porque cada una empieza donde
+terminó la anterior; si se rechaza, esa prueba falla y no se abre una pestaña
+nueva (sólo una pestaña cerrada se sustituye por otra).
 
 `load_config` sigue siendo tolerante (una prueba suelta se puede ejecutar
 aunque una colección esté rota); `astral_project_info` y el panel muestran el
