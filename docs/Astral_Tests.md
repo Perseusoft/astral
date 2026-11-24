@@ -260,7 +260,8 @@ rechaza antes de cargarlo. Una prueba `readOnly` aprobada no se ve afectada,
 salvo por la regla de `names`. Falla cerrado: un origen opaco o desconocido a
 mitad de la ejecución detiene una prueba que no sea `readOnly`. El primer
 rechazo se recuerda: si el script captura el error, las acciones siguientes se
-rechazan igual. Coste: una lectura de la lista de pestañas por acción, sin
+rechazan igual y la prueba termina igualmente como fallida, con el motivo del
+rechazo, aunque el script devuelva con normalidad. Coste: una lectura de la lista de pestañas por acción, sin
 llamadas extra a la página. Una redirección tras la última acción de la prueba
 no se detecta (no hay otra acción que bloquear); en una colección la siguiente
 prueba la rechaza al empezar. En
