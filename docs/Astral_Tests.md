@@ -248,23 +248,42 @@ origen se calcula con la URL ya analizada (se ignoran usuario, ruta y el
 envoltorio `blob:`). Falla cerrado: si la URL de la pestaña no se puede analizar
 o su origen es opaco (`data:`, `file:`, vacía), una prueba que no sea `readOnly`
 (o con `names`) se rechaza; sólo `about:blank` pasa. La comprobación se hace al
-empezar la ejecución **y se repite durante ella** (#115 F4): antes de cada
-acción sobre la página (`navigate`, `click`, `type`, `select`, `press_key`,
-`evaluate`, `wait_for`, `batch`, etc.) se lee la URL actual de la pestaña y se le
-aplican las mismas reglas, y tras cada navegación (`navigate`, `back`,
-`forward`, `reload`, `open_tab`) se vuelve a leer, de modo que una redirección,
-el `astral.navigate` de la propia prueba o una navegación concurrente hacia un
-host protegido detienen la ejecución **antes de cualquier otra acción** con un
-mensaje claro; un `navigate` o `open_tab` cuyo destino ya es un host protegido se
-rechaza antes de cargarlo. Una prueba `readOnly` aprobada no se ve afectada,
-salvo por la regla de `names`. Falla cerrado: un origen opaco o desconocido a
-mitad de la ejecución detiene una prueba que no sea `readOnly`. El primer
-rechazo se recuerda: si el script captura el error, las acciones siguientes se
-rechazan igual y la prueba termina igualmente como fallida, con el motivo del
-rechazo, aunque el script devuelva con normalidad. Coste: una lectura de la lista de pestañas por acción, sin
-llamadas extra a la página. Una redirección tras la última acción de la prueba
-no se detecta (no hay otra acción que bloquear); en una colección la siguiente
-prueba la rechaza al empezar. En
+empezar la ejecución **y se repite durante ella** (#115 F4). Qué se garantiza:
+
+- **Antes** de cada acción sobre la página (`navigate`, `click`, `type`, `select`,
+  `press_key`, `evaluate`, `wait_for`, `batch`, etc.), justo antes de enviarla a
+  la página, se lee la URL de la pestaña y se le aplican las reglas de arriba.
+  En un `batch` se comprueba **antes de cada paso**, no sólo del lote: un lote
+  que navega a un host protegido y actúa allí se detiene antes de la navegación.
+- Un `navigate` u `open_tab` se comprueba **por su destino** antes de cargarlo
+  (un host sin esquema, `prod.example.com`, se normaliza como lo hace la
+  herramienta, con `https://`).
+- **Después** de cada acción, tenga éxito o falle (un `navigate` que da error
+  tras mover la pestaña cuenta), se vuelve a leer la URL (de la pestaña nueva en
+  `open_tab`) y también la `url` que devuelve el resultado si la hay; así una
+  redirección, el `astral.navigate` de la propia prueba o una navegación
+  concurrente detienen la ejecución antes de cualquier otra acción, y también si
+  ocurre en la última llamada de la prueba. Al terminar la prueba se lee una vez
+  más, por si la última llamada se agotó el tiempo.
+- Una prueba `readOnly` aprobada no se ve afectada, salvo por la regla de `names`.
+  Falla cerrado: un origen opaco, desconocido o una pestaña cuya URL no se puede
+  leer a mitad de la ejecución detiene una prueba que no sea `readOnly`.
+- El primer rechazo se recuerda: si el script captura el error, las acciones
+  siguientes se rechazan igual y la prueba, **todas las ejecuciones del script** y
+  el propio script terminan como fallidos, con el motivo del rechazo, aunque el
+  script devuelva con normalidad.
+- Coste: una lectura de la lista de pestañas por acción, sin llamadas extra a la
+  página.
+
+Qué **no** se garantiza: la guarda comprueba **en qué página está la pestaña**,
+no lo que la página hace. Las peticiones que una página o un `evaluate` hacen a un
+host protegido (`fetch`, el envío de un formulario `POST`, una imagen) no se
+comprueban. La URL que lee la lista de pestañas puede ir por detrás durante una
+navegación aún no confirmada: una redirección se ve en la siguiente lectura, y
+queda una ventana de aproximadamente un viaje de IPC entre la comprobación previa
+y la acción (una navegación concurrente en ese intervalo no se detiene hasta la
+comprobación posterior). Una pestaña que `open_tab` abre en un host protegido
+queda abierta aunque la ejecución se detenga. En
 una colección se repite antes de cada prueba, porque cada una empieza donde
 terminó la anterior; si se rechaza, esa prueba falla y no se abre una pestaña
 nueva (sólo una pestaña cerrada se sustituye por otra).

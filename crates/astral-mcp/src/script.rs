@@ -395,6 +395,21 @@ impl<H: Host> Handler<H> {
         };
         self.finish_unstarted(&tests, failed);
         let outcome = outcome?;
+        // A protected-host refusal (#115) fails every run of this script and the script itself,
+        // whatever the script caught or returned.
+        let refusal = tests.saved.as_ref().and_then(|sv| sv.nav_guard.as_ref()).and_then(|g| g.sticky());
+        let mut outcome = outcome;
+        if let Some(reason) = &refusal {
+            for f in &mut tests.finished {
+                if let Some(o) = f.as_object_mut() {
+                    o.insert("status".into(), json!("failed"));
+                    o.entry("error").or_insert_with(|| json!(reason));
+                }
+            }
+            if outcome.value.is_ok() {
+                outcome.value = Err((crate::sandbox::Failure::Exception, reason.clone()));
+            }
+        }
 
         let mut out = Map::new();
         out.insert("ok".into(), json!(outcome.value.is_ok()));
@@ -435,6 +450,11 @@ impl<H: Host> Handler<H> {
 
     /// One `astral.*` call: authorized, run and recorded like a `tools/call`.
     pub(crate) async fn script_call(&self, tool: &str, args: Value, default_tab: Option<&str>, run: &str) -> Result<Value, String> {
+        self.script_call_guarded(tool, args, default_tab, run, None).await
+    }
+
+    /// [`Self::script_call`] with a [`crate::tools::StepGuard`] asked before each step of a `batch`.
+    pub(crate) async fn script_call_guarded(&self, tool: &str, args: Value, default_tab: Option<&str>, run: &str, guard: Option<&dyn crate::tools::StepGuard>) -> Result<Value, String> {
         let Value::Object(mut args) = args else { return Err("arguments must be an object".into()) };
         let host = &*self.shared.host;
         let settings = host.settings();
@@ -455,6 +475,7 @@ impl<H: Host> Handler<H> {
             let tab = tab_id.as_deref().and_then(|id| tabs.iter().find(|t| t.id == id));
             let facts = tab.map(|t| policy::TabFacts { kind: t.kind, shared: t.shared });
             match policy::authorize(&settings, tool, tab_id.as_deref(), facts) {
+                Ok(spec) if spec.name == "batch" && guard.is_some() => self.batch_guarded(tab_id.as_deref().unwrap_or_default(), tab, &tabs, &settings, &args, guard).await.map(Out::into_script_value),
                 Ok(spec) => self.run(spec, tab_id.as_deref().unwrap_or_default(), tab, &tabs, &settings, &args).await.map(Out::into_script_value),
                 Err(e) => Err(e.to_string()),
             }

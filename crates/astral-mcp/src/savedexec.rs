@@ -128,9 +128,9 @@ impl NavGuard {
             m
         };
         if destination {
-            // A web origin only: anything else is checked as the tab's own
-            // origin (fail closed) before the next action.
-            let TabSite::Origin(mut env) = tab_site(url) else { return Ok(()) };
+            // The URL the way the tool will open it (a bare host gets https://).
+            let dest = crate::urls::agent_url(url).map_err(|e| refuse(format!("the run was stopped before any further action: it was about to navigate to a URL that cannot be checked ({e})")))?;
+            let TabSite::Origin(mut env) = tab_site(dest.as_str()) else { return Ok(()) };
             let host = env.base_url.host_str().unwrap_or_default().to_owned();
             env.name.clone_from(&host);
             return project::check_protected_claim(&self.cfg, Some(&env), &self.test_id, self.read_only, self.claim)

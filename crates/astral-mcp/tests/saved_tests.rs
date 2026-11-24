@@ -68,6 +68,12 @@ struct Fake {
     redirect_on_click: Mutex<Option<String>>,
     /// Clicks that reached the page.
     clicks: std::sync::atomic::AtomicUsize,
+    /// The `open_tab` call that makes this many opens in total lands here instead (a redirect).
+    open_redirect_after: Mutex<Option<(usize, String)>>,
+    /// `navigate` moves the tab and then fails (a timeout on a page that did load).
+    navigate_moves_and_fails: std::sync::atomic::AtomicBool,
+    /// `list_tabs` knows no tab (the URL cannot be read).
+    hide_tab: std::sync::atomic::AtomicBool,
 }
 
 /// A tiny but well-formed PNG.
@@ -107,6 +113,9 @@ impl Host for Fake {
         &self.hub
     }
     async fn list_tabs(&self) -> Vec<TabInfo> {
+        if self.hide_tab.load(std::sync::atomic::Ordering::Relaxed) {
+            return vec![];
+        }
         let url = self.page.lock().unwrap().url.clone();
         vec![TabInfo { id: "p1".into(), title: "DevLab".into(), url, kind: TabKind::Browser, shared: true, active: true, profile: TabProfile::Default }]
     }
@@ -134,7 +143,11 @@ impl Host for Fake {
                 }
                 self.clicks.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 if let Some(u) = self.redirect_on_click.lock().unwrap().clone() {
-                    p.url = u;
+                    if u == "hide:" {
+                        self.hide_tab.store(true, std::sync::atomic::Ordering::Relaxed);
+                    } else {
+                        p.url = u;
+                    }
                 }
                 ok(json!({"clicked": true}))
             }
@@ -164,15 +177,20 @@ impl Host for Fake {
     async fn navigate(&self, _tab_id: &str, action: NavAction) -> Result<(), String> {
         if let NavAction::Url(u) = action {
             self.page.lock().unwrap().url = u.to_string();
+            if self.navigate_moves_and_fails.load(std::sync::atomic::Ordering::Relaxed) {
+                self.page.lock().unwrap().url = "https://prod.devlab.test/slow".into();
+                return Err("the page did not finish loading".into());
+            }
         }
         Ok(())
     }
     async fn open_tab(&self, url: Url) -> Result<String, String> {
-        self.opened.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let n = self.opened.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        let redirect = self.open_redirect_after.lock().unwrap().clone().filter(|(at, _)| *at == n);
         if let Some((p, body)) = self.swap_on_open.lock().unwrap().take() {
             std::fs::write(p, body).unwrap();
         }
-        self.page.lock().unwrap().url = url.to_string();
+        self.page.lock().unwrap().url = redirect.map_or_else(|| url.to_string(), |(_, u)| u);
         Ok("p1".into())
     }
     async fn screenshot(&self, _tab_id: &str, _full: bool) -> Result<Vec<u8>, String> {
@@ -349,6 +367,9 @@ async fn connect_with(user_project: bool, client_roots: bool, trust: ReadOnlyTru
         opened: std::sync::atomic::AtomicUsize::new(0),
         redirect_on_click: Mutex::new(None),
         clicks: std::sync::atomic::AtomicUsize::new(0),
+        open_redirect_after: Mutex::new(None),
+        navigate_moves_and_fails: std::sync::atomic::AtomicBool::new(false),
+        hide_tab: std::sync::atomic::AtomicBool::new(false),
     });
     let audit = AuditLog::new(dir.path().join("audit.log"));
     let server = McpServer::start(Arc::clone(&host), paths.clone(), Some(audit)).unwrap();
@@ -1049,7 +1070,8 @@ async fn a_collection_test_that_starts_on_a_protected_origin_is_refused_without_
     let r = c.call("collection_run", json!({"id": "nav", "env": "local"})).await;
     let v = body(&r);
     let per = v["perTest"].as_array().unwrap_or_else(|| panic!("{r}"));
-    assert_eq!(per[0]["status"], "passed", "{v}");
+    // The redirect after the click is the test's last call: it still fails the test (#115).
+    assert_eq!(per[0]["status"], "failed", "{v}");
     assert_eq!(per[1]["status"], "failed", "{v}");
     assert!(per[1]["reason"].as_str().unwrap().contains("readOnly"), "{v}");
     assert_eq!(host.opened.load(std::sync::atomic::Ordering::Relaxed), 1, "no second tab");
@@ -1102,4 +1124,67 @@ async fn a_run_that_moves_onto_a_protected_host_is_stopped_before_its_next_actio
     let r = c.call("test_run", json!({"id": "read-only-nav", "env": "local"})).await;
     assert_ne!(r["isError"], true, "{}", text(&r));
     assert_eq!(host.clicks.load(Relaxed), 2, "{}", text(&r));
+}
+
+/// Run a saved script on `local` and return the result text.
+async fn run_saved(c: &mut Client, name: &'static str, script: &str, id: &str) -> String {
+    assert_ne!(c.call("test_save", json!({"name": name, "script": script, "readOnly": false})).await["isError"], true);
+    text(&c.call("test_run", json!({"id": id, "env": "local"})).await)
+}
+
+const STOPPED: &str = "stopped before any further action";
+
+/// #115 F4 hardening: `batch` steps, bare hosts, `open_tab`, errors, last calls, unreadable tabs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_protected_host_guard_covers_batch_bare_hosts_open_tab_errors_last_calls_and_finished_runs() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let Rig { host, client: mut c, root, dir: _dir, .. } = connect(true, false).await;
+    std::fs::write(root.join(".astral/config.json"), PROTECTED_TAB_CONFIG).unwrap();
+    let click = "{tool: 'click', args: {locator: {role: 'button', name: 'Delete'}}}";
+    // batch [navigate prod, click]: refused before the navigate.
+    let script = format!("await astral.batch({{steps: [{{tool: 'navigate', args: {{url: 'https://prod.devlab.test/'}}}}, {click}]}}); return 'done';");
+    let t = run_saved(&mut c, "Batch nav", &script, "batch-nav").await;
+    assert!(t.contains(STOPPED) && t.contains("\"status\":\"failed\""), "{t}");
+    assert_eq!(host.page.lock().unwrap().url, format!("{ORIGIN}/"), "prod never loaded");
+    assert_eq!(host.clicks.load(Relaxed), 0);
+    // batch [click that redirects to prod, click]: the second step is refused.
+    *host.redirect_on_click.lock().unwrap() = Some("https://prod.devlab.test/".into());
+    let script = format!("await astral.batch({{steps: [{click}, {click}]}}); return 'done';");
+    let t = run_saved(&mut c, "Batch redirect", &script, "batch-redirect").await;
+    assert!(t.contains(STOPPED) && t.contains("\"status\":\"failed\""), "{t}");
+    assert_eq!(host.clicks.load(Relaxed), 1, "only the first step ran");
+    *host.redirect_on_click.lock().unwrap() = None;
+    // A bare host is normalised before it is checked: navigate and open_tab, before loading.
+    let t = run_saved(&mut c, "Bare nav", "try { await astral.navigate({url: 'prod.devlab.test/x'}); } catch (e) {} return 1;", "bare-nav").await;
+    assert!(t.contains(STOPPED) && t.contains("about to navigate to prod.devlab.test"), "{t}");
+    assert_eq!(host.page.lock().unwrap().url, format!("{ORIGIN}/"));
+    let opened = host.opened.load(Relaxed);
+    let t = run_saved(&mut c, "Bare open", "try { await astral.openTab({url: 'prod.devlab.test'}); } catch (e) {} return 1;", "bare-open").await;
+    assert!(t.contains(STOPPED), "{t}");
+    assert_eq!(host.opened.load(Relaxed), opened + 1, "only the run's own tab opened");
+    // An open_tab that redirects onto prod: the NEW tab is checked.
+    *host.open_redirect_after.lock().unwrap() = Some((host.opened.load(Relaxed) + 2, "https://prod.devlab.test/in".into()));
+    let t = run_saved(&mut c, "Open redirect", "await astral.openTab({url: 'http://127.0.0.1:4555/x'}); return 1;", "open-redirect").await;
+    assert!(t.contains(STOPPED) && t.contains("\"status\":\"failed\""), "{t}");
+    // A navigate that errors after the page moved onto prod: the refusal wins.
+    host.navigate_moves_and_fails.store(true, Relaxed);
+    let t = run_saved(&mut c, "Nav error", "await astral.navigate({url: 'http://127.0.0.1:4555/slow'});", "nav-error").await;
+    assert!(t.contains(STOPPED), "{t}");
+    host.navigate_moves_and_fails.store(false, Relaxed);
+    host.page.lock().unwrap().url = format!("{ORIGIN}/");
+    // The last call moves the tab (a click here; evaluate is checked the same way): still failed.
+    *host.redirect_on_click.lock().unwrap() = Some("https://prod.devlab.test/".into());
+    let t = run_saved(&mut c, "Last call", &format!("await astral.click({{locator: {{role: 'button', name: 'Go'}}}}); return 'fine';"), "last-call").await;
+    assert!(t.contains(STOPPED) && t.contains("\"status\":\"failed\""), "{t}");
+    // A tab whose URL cannot be read is an unknown origin.
+    *host.redirect_on_click.lock().unwrap() = Some("hide:".into());
+    let t = run_saved(&mut c, "Hidden", "await astral.click({locator: {role: 'button', name: 'Go'}}); return 'fine';", "hidden").await;
+    assert!(t.contains(STOPPED) && t.contains("cannot be determined"), "{t}");
+    host.hide_tab.store(false, Relaxed);
+    *host.redirect_on_click.lock().unwrap() = None;
+    // A run that already finished passed, then the script goes to prod: every run and the script fail.
+    let script = "await astral.test('First', async () => { await astral.step('s', async () => {}); }); try { await astral.navigate({url: 'https://prod.devlab.test/'}); } catch (e) {} return 1;";
+    let t = run_saved(&mut c, "Finished", script, "finished").await;
+    assert!(t.contains("\"ok\":false") && t.contains("\"status\":\"failed\"") && t.contains(STOPPED), "{t}");
+    assert!(!t.contains("\"status\":\"passed\""), "{t}");
 }
