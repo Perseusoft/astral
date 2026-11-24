@@ -945,7 +945,16 @@ impl Host for DevMcp {
             return Err("viewports apply to browser tabs, not streaming ones".into());
         }
         let Some(vp) = viewport else {
-            crate::commands::browser::set_viewport_override(&self.app, tab_id, None)?;
+            let viewport_width = page_width(&wv).await;
+            let restored = crate::commands::browser::set_viewport_override(&self.app, tab_id, None)?;
+            // Return once the page has its own size back: the resize is
+            // asynchronous (on WebKitGTK the allocation lands on a later
+            // frame), and the next call may measure or screenshot the page.
+            if let (Some(from), Some((w, _))) = (viewport_width, restored) {
+                if (w.round() - from).abs() >= 1.0 {
+                    let _ = width_changed_from(from, VIEWPORT_RESTORE_TIMEOUT, Duration::from_millis(50), || page_width(&wv)).await;
+                }
+            }
             use astral_mcp::layout::{Applied, Emulation};
             return Ok(Emulation {
                 size: Applied::Resized,
@@ -956,7 +965,7 @@ impl Host for DevMcp {
                 notes: vec!["the panel is back to the size Astral's layout gives it".into()],
             });
         };
-        crate::commands::browser::set_viewport_override(&self.app, tab_id, Some((f64::from(vp.width), f64::from(vp.height))))?;
+        let _ = crate::commands::browser::set_viewport_override(&self.app, tab_id, Some((f64::from(vp.width), f64::from(vp.height))))?;
         tokio::time::sleep(Duration::from_millis(300)).await;
         let mut e = astral_mcp::layout::Emulation::resized(vp);
         e.notes.push("Astral resized the tab's panel to the viewport's CSS size; its device pixel ratio, touch input and user agent are the system's (not emulated)".into());
@@ -1720,9 +1729,64 @@ pub fn watch(tab_id: &str, on: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// How long `set_viewport(None)` waits for the page to see its own size
+/// again before returning anyway.
+const VIEWPORT_RESTORE_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// The page's `innerWidth`, from the isolated world; `None` if it could not
+/// be read.
+async fn page_width(wv: &tauri::Webview) -> Option<f64> {
+    let raw = engine::call_js(wv, engine::World::Isolated, "return String(innerWidth);".into(), vec![], Duration::from_secs(1)).await.ok()??;
+    raw.trim().parse::<f64>().ok().filter(|w| w.is_finite())
+}
+
+/// Poll `read` every `step` until it reports a width other than `from`, for
+/// at most `timeout`. Returns the new width, or `None` on timeout. "Other
+/// than the viewport's" rather than "equal to the panel's": a zoomed page's
+/// CSS width is not the panel's logical one.
+async fn width_changed_from<F, Fut>(from: f64, timeout: Duration, step: Duration, mut read: F) -> Option<f64>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Option<f64>>,
+{
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        if let Some(w) = read().await {
+            if (w - from).abs() >= 1.0 {
+                return Some(w);
+            }
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return None;
+        }
+        tokio::time::sleep(step).await;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn the_viewport_restore_waits_for_a_late_resize() {
+        // WebKitGTK: the page keeps the viewport's width for a few frames.
+        let reads = std::sync::atomic::AtomicUsize::new(0);
+        let read = || {
+            let n = reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            async move { if n < 3 { Some(390.0) } else { Some(1000.0) } }
+        };
+        let got = width_changed_from(390.0, Duration::from_secs(2), Duration::from_millis(1), read).await;
+        assert_eq!(got, Some(1000.0));
+        assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 4);
+    }
+
+    #[tokio::test]
+    async fn the_viewport_restore_gives_up_after_its_timeout() {
+        let unread = || async { None::<f64> };
+        assert_eq!(width_changed_from(390.0, Duration::from_millis(20), Duration::from_millis(5), unread).await, None);
+        let stuck = || async { Some(390.4) };
+        assert_eq!(width_changed_from(390.0, Duration::from_millis(20), Duration::from_millis(5), stuck).await, None);
+    }
 
     #[test]
     fn only_tab_surfaces_map_to_tabs() {

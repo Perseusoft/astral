@@ -763,7 +763,11 @@ fn viewport_override_bounds(label: &str, asked: (f64, f64)) -> (f64, f64) {
 /// the size the layout wants (`None`). Only the size changes: the panel keeps
 /// its position, and its device pixel ratio, touch and user agent stay the
 /// system's (the caller reports them as not emulated).
-pub(crate) fn set_viewport_override(app: &AppHandle, tab_id: &str, size: Option<(f64, f64)>) -> Result<(), String> {
+///
+/// Returns the size asked of the panel, `None` when nothing changed. The
+/// resize is asynchronous: on WebKitGTK the allocation lands on a later
+/// frame and the page sees it later still, so the caller waits for it.
+pub(crate) fn set_viewport_override(app: &AppHandle, tab_id: &str, size: Option<(f64, f64)>) -> Result<Option<(f64, f64)>, String> {
     let label = label_for(tab_id);
     let webview = app.get_webview(&label).ok_or_else(|| format!("Tab {tab_id} not found"))?;
     let scale = webview.window().scale_factor().unwrap_or(1.0);
@@ -782,14 +786,22 @@ pub(crate) fn set_viewport_override(app: &AppHandle, tab_id: &str, size: Option<
             None => m.remove(&label).and_then(|(_, own)| own),
         }
     };
-    let Some((w, h)) = target else { return Ok(()) };
+    let Some((w, h)) = target else { return Ok(None) };
     webview.set_size(LogicalSize::new(w.max(1.0), h.max(1.0))).map_err(|e| format!("set_size: {e}"))?;
     #[cfg(target_os = "linux")]
     {
-        let p = webview.position().map(|p| p.to_logical::<f64>(scale)).map_err(|e| format!("position: {e}"))?;
-        crate::linux_panels::set_bounds(&webview, p.x, p.y, w.max(1.0), h.max(1.0));
+        // `Webview::position()` is always (0, 0) on Linux (see
+        // `linux_panels`): keep the position the layout asked for.
+        let (x, y) = match crate::linux_panels::bounds(&label) {
+            Some(b) => (b.x, b.y),
+            None => {
+                let p = webview.position().map(|p| p.to_logical::<f64>(scale)).map_err(|e| format!("position: {e}"))?;
+                (p.x, p.y)
+            }
+        };
+        crate::linux_panels::set_bounds(&webview, x, y, w.max(1.0), h.max(1.0));
     }
-    Ok(())
+    Ok(Some((w.max(1.0), h.max(1.0))))
 }
 
 /// Resize / reposition the active tab to new bounds.
