@@ -22,6 +22,7 @@ import {
 } from '../lib/commands';
 import { isTauri } from '../lib/platform';
 import { browserStore } from './browser';
+import { searchHome } from './search-engine';
 import { dataStore } from './data';
 
 const [profiles, setProfiles] = createSignal<readonly BrowserProfileInfo[] | null>(null);
@@ -62,7 +63,7 @@ export async function deleteBrowserProfile(id: string): Promise<BrowserProfileDe
 export function openPanelInProfile(panelId: string, profile: TabProfile, opts: { closeOld?: boolean } = {}): string | null {
   const panel = dataStore.panels.find((p) => p.id === panelId);
   if (!panel || panel.kind !== 'browser') return null;
-  const url = browserStore.currentUrl(panelId) ?? panel.browserUrl ?? 'https://www.google.com';
+  const url = browserStore.currentUrl(panelId) ?? panel.browserUrl ?? searchHome();
   const id = dataStore.spawnBrowserPanel(url, { profile });
   if (opts.closeOld) dataStore.closePanel(panelId);
   // Rust adds a project to its index when the tab opens; pick it up shortly.

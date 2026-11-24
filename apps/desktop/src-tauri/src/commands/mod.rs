@@ -17,6 +17,7 @@ pub mod plugins;
 pub mod prism;
 pub mod reports;
 pub mod resources;
+pub mod search_suggest;
 pub mod secret;
 pub mod streaming_app;
 pub mod streaming_media;

@@ -356,6 +356,7 @@ fn main() {
             commands::default_browser::default_browser_status,
             commands::default_browser::default_browser_set,
             commands::default_browser::default_browser_subscribe,
+            commands::search_suggest::search_suggest,
             commands::fetch_url::fetch_url,
             commands::prism::prism_refract,
             commands::prism::prism_shareable,

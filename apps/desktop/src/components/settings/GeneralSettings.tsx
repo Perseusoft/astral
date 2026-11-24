@@ -25,6 +25,7 @@ import { t } from '../../i18n';
 import { Button } from '@astral/astral-ui';
 import UpdateRow from './UpdateRow';
 import DefaultBrowserRow from './DefaultBrowserRow';
+import SearchEngineRow from './SearchEngineRow';
 import ErrorReportsCard from './ErrorReportsCard';
 import { openBookmarksImportDialog } from '../../store/bookmarks';
 
@@ -154,6 +155,9 @@ const GeneralSettings: Component = () => {
           question rather than offering a choice, and because the dot on the
           settings button sends people straight to it. */}
       <UpdateRow />
+
+      {/* Web search engine and optional suggestions (#120). */}
+      <SearchEngineRow />
 
       {/* Default browser (#83): shown inside the desktop app only. */}
       <DefaultBrowserRow />

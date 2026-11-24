@@ -1158,7 +1158,13 @@ export default {
   'browser.zoom.reset_label': 'Restablecer el zoom al 100%',
   'browser.devtools': 'DevTools',
   'browser.devtools_tip': 'Abre las herramientas de desarrollo de esta página',
-  'browser.url_placeholder': 'Busca en Google o escribe una URL',
+  'browser.url_placeholder': 'Busca o escribe una URL',
+  'settings.search_engine': 'Buscador',
+  'settings.search_engine.hint': 'Se usa cuando escribes palabras en lugar de una dirección en un panel del navegador. Las búsquedas usan la página de resultados simple del buscador, sin añadir nada.',
+  'settings.search_suggestions': 'Mostrar sugerencias de búsqueda al escribir',
+  'settings.search_suggestions.hint': 'Desactivado por defecto. Si lo activas, el texto que escribes se envía al buscador elegido (DuckDuckGo o Wikipedia), desde Astral y sin cookies, tras una breve pausa. Nunca en pestañas privadas, ni para texto que parezca una dirección.',
+  'settings.search_suggestions.unavailable': '{engine} no tiene sugerencias en Astral; la búsqueda funciona igual.',
+  'search.suggest.label': 'Sugerencias de búsqueda',
 
   // ── Notificaciones de demo (solo con el modo demo activo) ─────────────
   'notif.macbook.title': 'Nuevo MacBook Pro M5 disponible',

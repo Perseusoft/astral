@@ -216,6 +216,15 @@ export async function browserTabNavigate(tabId: string, url: string): Promise<vo
   await invoke('browser_tab_navigate', { tabId, url });
 }
 
+/**
+ * Suggestions for half-typed text from the chosen engine (#120). Rust fetches
+ * them (no cookies, 500 ms), refuses a private tab and an engine without an
+ * endpoint, and returns only strings from a validated answer, at most six.
+ */
+export async function searchSuggest(tabId: string, engine: string, lang: string, query: string): Promise<string[]> {
+  return invoke<string[]>('search_suggest', { tabId, engine, lang, query });
+}
+
 export async function browserTabClose(tabId: string): Promise<void> {
   await invoke('browser_tab_close', { tabId });
 }
