@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use astral_mcp::project::{self, EnvConfig, ProjectConfig, SecretRef};
+use astral_mcp::project::{self, env_from_url, EnvConfig, ProjectConfig, SecretRef};
 use astral_mcp::saved::{self, SavedTest};
 
 use crate::contract::{self, Collection};
@@ -268,12 +268,6 @@ pub fn secret_warning(root: &Path, credential: &str, field: &str, r: &SecretRef)
 pub fn suggested_env(credential: &str, field: &str) -> String {
     let up: String = format!("{credential}_{field}").chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' }).collect();
     format!("{}{up}", project::ENV_PREFIX)
-}
-
-/// An env made of a bare http(s) URL (as `savedexec` makes one).
-fn env_from_url(s: &str) -> Option<EnvConfig> {
-    let u = url::Url::parse(s).ok().filter(|u| matches!(u.scheme(), "http" | "https") && u.host_str().is_some() && u.username().is_empty() && u.password().is_none())?;
-    Some(EnvConfig { name: "url".into(), base_url: u, protected: false })
 }
 
 /// A test picked to run.

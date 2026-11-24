@@ -109,9 +109,10 @@ pub fn normalize_kinds(kinds: Option<Vec<SiteDataKind>>) -> Vec<SiteDataKind> {
 /// Does the WebKit record `display_name` hold data for `host`?
 ///
 /// The record is the host itself or one of its parent domains on a label
-/// boundary (`evilexample.com` never matches `example.com`). A single-label
-/// record (`com`, `localhost`) only matches the exact host — WebKit never makes
-/// a public suffix a record, and this refuses to treat one as a parent anyway.
+/// boundary (`evilexample.com` never matches `example.com`). A record that is a
+/// public suffix on the Public Suffix List (`com`, `co.uk`) or a single label
+/// (`localhost`) only matches the exact host — WebKit never makes a public
+/// suffix a record, and this refuses to treat one as a parent anyway (#118).
 #[must_use]
 pub fn record_matches(host: &str, display_name: &str) -> bool {
     let h = host.trim().trim_start_matches('[').trim_end_matches(']').trim_end_matches('.').to_ascii_lowercase();
@@ -119,7 +120,7 @@ pub fn record_matches(host: &str, display_name: &str) -> bool {
     if h.is_empty() || d.is_empty() {
         return false;
     }
-    h == d || (d.contains('.') && h.ends_with(&format!(".{d}")))
+    h == d || (d.contains('.') && !astral_mcp::site::is_public_suffix(&d) && h.ends_with(&format!(".{d}")))
 }
 
 /// The host a clear applies to: http(s) only.
@@ -353,6 +354,8 @@ mod tests {
         assert!(!record_matches("example.com", "app.example.com"), "never a narrower record");
         assert!(!record_matches("example.com", "com"), "a single label is never a parent");
         assert!(!record_matches("foo.localhost", "localhost"), "a single label is never a parent");
+        assert!(!record_matches("example.co.uk", "co.uk"), "a public suffix is never a parent");
+        assert!(!record_matches("a.github.io", "github.io"), "a private-section suffix is never a parent");
         assert!(!record_matches("other.org", "example.com"));
         assert!(!record_matches("", "example.com"));
         assert!(!record_matches("example.com", ""));

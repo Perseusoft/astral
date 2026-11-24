@@ -205,8 +205,34 @@ el ejecutor sin interfaz (CLI, #37) use exactamente las mismas:
 | `validate_collections(cfg, ids)` / `check_collections(cfg, root)` | Error si una colección nombra una prueba que no está en `.astral/tests/` |
 | `load_config_checked(root)` | `load_config` + `check_collections` (la carga estricta) |
 | `check_protected(cfg, env, testId, readOnly)` | En un entorno protegido sólo pasan las pruebas `readOnly`; si no, error en inglés que nombra la prueba y el entorno |
-| `ProjectConfig::is_protected(env)` | Protegido por nombre **o por origen**: una URL suelta en el origen de un entorno protegido también lo está |
+| `ProjectConfig::is_protected(env)` | Protegido por nombre **o por sitio**: una URL suelta en el sitio (dominio registrable) de un entorno protegido también lo está, con cualquier esquema, puerto o subdominio (#115, #118) |
 | `save_envs(root, envs, defaultEnv)` | Reescribe `envs` (ver «Editor de entornos») |
+
+**Sitio, dominio registrable y Public Suffix List** (#115, #118): la protección
+es una regla de denegación y se compara de forma **laxa**, a nivel de sitio: el
+host, sin importar esquema ni puerto, y con el mismo *dominio registrable*
+(sufijo público más una etiqueta). Un entorno protegido `https://app.example.com`
+cubre también `http://app.example.com:8080` y `https://staging.example.com`
+(un entorno de pruebas del mismo dominio queda protegido; usa otro dominio si
+no lo quieres). El dominio registrable sale de la Public Suffix List, así que
+`evil-example.co.uk` no es `example.co.uk` y `a.github.io` y `b.github.io` son
+sitios distintos (la sección privada de la lista). Un nombre de host de una sola
+etiqueta (`localhost`) y una IP son su propio sitio. Las **credenciales siguen
+siendo estrictas**: un secreto sólo se escribe en el origen exacto en que se
+guardó. Lo mismo se usa para decidir qué datos de sitio y sesiones pertenecen
+a un dominio (`web_session.rs`, `browser_site_data.rs`): un sufijo público
+nunca es «el padre» de un dominio. El código está en
+`crates/astral-mcp/src/site.rs` (`registrable_domain`, `same_site`,
+`is_public_suffix`).
+
+*Licencias.* La lista la usa el crate `psl` (licencia MIT o Apache-2.0, a
+elección) con la lista compilada dentro del binario: no se descarga nada en
+ejecución, y se actualiza subiendo la versión del crate (que lo publica con la
+lista al día). Los datos de la lista son de [publicsuffix.org](https://publicsuffix.org/)
+bajo licencia **MPL-2.0**; Astral no modifica la lista. Si la lista cambia
+después de publicar una versión, la app sigue con la anterior hasta la
+siguiente. Re-comprobar la navegación durante una ejecución (#115 F4) sigue
+pendiente.
 
 **Cómo se compara el origen** (#97, #98): el origen es `esquema://host[:puerto]`
 con el host en minúsculas, un punto final del host quitado

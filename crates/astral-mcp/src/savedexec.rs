@@ -21,7 +21,7 @@ use serde_json::{json, Map, Value};
 use crate::approvals::ReadOnlyTrust;
 use crate::capture::clean_text;
 use crate::policy::{self, Settings, ToolGroup};
-use crate::project::{self, EnvConfig, ProjectConfig};
+use crate::project::{self, env_from_url, EnvConfig, ProjectConfig};
 use crate::saved::{self, Author, Meta, SavedTest, TestBrief};
 use crate::server::{arg_bool, arg_str, arg_u64, now_ms, require, Handler, Host, McpServer, Out, ToolOut};
 use crate::testrun::{self, RecordMode};
@@ -600,12 +600,6 @@ fn check_tab_origin(cfg: &ProjectConfig, tab_url: &str, test_id: &str, read_only
             }
         }
     }
-}
-
-/// An env made of a bare http(s) URL.
-fn env_from_url(s: &str) -> Option<EnvConfig> {
-    let u = url::Url::parse(s).ok().filter(|u| matches!(u.scheme(), "http" | "https") && u.host_str().is_some() && u.username().is_empty() && u.password().is_none())?;
-    Some(EnvConfig { name: "url".into(), base_url: u, protected: false })
 }
 
 /// What a UI run is asked to do.
