@@ -1,7 +1,7 @@
 import { type Component, For, Show, createSignal, onCleanup, onMount } from 'solid-js';
 
 import { t } from '../../i18n';
-import { DEFAULT_SLOW_API_MS, type DevMcpGroups, type DevMcpScope, type DevMcpSettings } from '../../lib/commands';
+import { DEFAULT_ACTION_CUES, DEFAULT_SLOW_API_MS, type DevMcpGroups, type DevMcpScope, type DevMcpSettings } from '../../lib/commands';
 import { formatDateTime } from '../../lib/format-locale';
 import ProjectsCard from './ProjectsCard';
 import BrowserProfilesCard from './BrowserProfilesCard';
@@ -53,6 +53,17 @@ export function parseTestRunsKeep(raw: string): number | null {
   if (!/^\d+$/.test(trimmed)) return null;
   const n = Number(trimmed);
   return n >= TEST_RUNS_KEEP_MIN && n <= TEST_RUNS_KEEP_MAX ? n : null;
+}
+
+/** Bounds of the action-cue pause (`moveMs`); Rust clamps to the same range. */
+export const CUE_MOVE_MIN_MS = 0;
+export const CUE_MOVE_MAX_MS = 1000;
+
+/** A typed pause as a whole number clamped to the allowed range, or `null` when it is not a number. */
+export function parseCueMoveMs(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  return Math.min(CUE_MOVE_MAX_MS, Math.max(CUE_MOVE_MIN_MS, Number(trimmed)));
 }
 
 const SCOPES: readonly DevMcpScope[] = ['shared', 'browser', 'browser_and_streaming'];
@@ -309,6 +320,23 @@ const DeveloperSettings: Component = () => {
     if (n === null) return;
     setSlowDraft(null);
     if (n !== slowApiMs()) void save((s) => ({ ...s, slowApiMs: n }));
+  }
+
+  const cues = () => settings()?.actionCues ?? DEFAULT_ACTION_CUES;
+  const [cueDraft, setCueDraft] = createSignal<string | null>(null);
+  const cueInvalid = () => {
+    const d = cueDraft();
+    return d !== null && parseCueMoveMs(d) === null;
+  };
+  const setCuesEnabled = (value: boolean) =>
+    save((s) => ({ ...s, actionCues: { ...(s.actionCues ?? DEFAULT_ACTION_CUES), enabled: value } }));
+  function commitCue() {
+    const d = cueDraft();
+    if (d === null) return;
+    const n = parseCueMoveMs(d);
+    if (n === null) return;
+    setCueDraft(null);
+    if (n !== cues().moveMs) void save((s) => ({ ...s, actionCues: { ...(s.actionCues ?? DEFAULT_ACTION_CUES), moveMs: n } }));
   }
 
   const canDisconnect = () => enabled() && devmcpClients().length > 0;
@@ -754,6 +782,77 @@ const DeveloperSettings: Component = () => {
                 'text-align': 'right',
               }}
             />
+          </div>
+
+          {/* Action cues */}
+          <div data-devmcp-cues-card style={{ ...CARD, display: 'flex', 'flex-direction': 'column', gap: '12px' }}>
+            <div style={{ display: 'flex', 'align-items': 'center', gap: '12px' }}>
+              <div style={{ flex: '1', 'min-width': '0' }}>
+                <div style={TITLE}>{t('devmcp.cues.title')}</div>
+                <div id="devmcp-cues-desc" style={HINT}>{t('devmcp.cues.desc')}</div>
+              </div>
+              <ToggleSwitch
+                testId="actionCues"
+                checked={cues().enabled}
+                label={t('devmcp.cues.title')}
+                describedBy="devmcp-cues-desc"
+                disabled={!enabled()}
+                onToggle={() => void setCuesEnabled(!cues().enabled)}
+              />
+            </div>
+            <Show when={cues().enabled}>
+              <div style={{ display: 'flex', 'align-items': 'center', gap: '12px', 'flex-wrap': 'wrap' }}>
+                <div style={{ flex: '1', 'min-width': '180px' }}>
+                  <label
+                    for="devmcp-cue-move"
+                    style={{ display: 'block', 'font-size': 'var(--font-small)', 'font-weight': 'var(--font-weight-medium)', color: 'var(--text-primary)' }}
+                  >
+                    {t('devmcp.cues.move_title')}
+                  </label>
+                  <div id="devmcp-cue-move-desc" style={HINT}>{t('devmcp.cues.move_desc')}</div>
+                  <Show when={cueInvalid()}>
+                    <div role="alert" data-devmcp-cue-move-invalid style={{ ...HINT, color: RISK }}>
+                      {t('devmcp.cues.move_invalid', { min: String(CUE_MOVE_MIN_MS), max: String(CUE_MOVE_MAX_MS) })}
+                    </div>
+                  </Show>
+                </div>
+                <input
+                  id="devmcp-cue-move"
+                  data-devmcp-cue-move
+                  type="number"
+                  inputmode="numeric"
+                  min={CUE_MOVE_MIN_MS}
+                  max={CUE_MOVE_MAX_MS}
+                  step={20}
+                  disabled={!enabled()}
+                  aria-describedby="devmcp-cue-move-desc"
+                  aria-invalid={cueInvalid() ? 'true' : undefined}
+                  value={cueDraft() ?? String(cues().moveMs)}
+                  onInput={(e) => setCueDraft(e.currentTarget.value)}
+                  onBlur={commitCue}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      commitCue();
+                    } else if (e.key === 'Escape' && cueDraft() !== null) {
+                      e.preventDefault();
+                      setCueDraft(null);
+                    }
+                  }}
+                  style={{
+                    width: '90px',
+                    padding: '6px 10px',
+                    'border-radius': '8px',
+                    border: `1px solid ${cueInvalid() ? RISK : 'var(--border-default)'}`,
+                    background: 'var(--surface-2)',
+                    color: 'var(--text-primary)',
+                    'font-size': 'var(--font-small)',
+                    'font-family': 'inherit',
+                    'text-align': 'right',
+                  }}
+                />
+              </div>
+            </Show>
           </div>
 
           {/* Connection */}

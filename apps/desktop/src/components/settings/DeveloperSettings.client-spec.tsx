@@ -519,3 +519,55 @@ describe('test runs: the tests group and retention', () => {
     expect(q('[data-devmcp-tests]')!.textContent).toContain('Ejecuciones de pruebas');
   });
 });
+
+describe('action cues (#112)', () => {
+  const sw = () => q<HTMLButtonElement>('[data-devmcp-switch="actionCues"]')!;
+  const input = () => q<HTMLInputElement>('[data-devmcp-cue-move]')!;
+  const type = (value: string) => {
+    input().value = value;
+    input().dispatchEvent(new Event('input', { bubbles: true }));
+    input().dispatchEvent(new FocusEvent('blur'));
+  };
+
+  it('renders enabled with 180 ms by default', () => {
+    mount(status({ settings: settings({ actionCues: { enabled: true, moveMs: 180 } }) }));
+    expect(sw().getAttribute('aria-checked')).toBe('true');
+    expect(input().value).toBe('180');
+  });
+
+  it('renders the defaults for an older settings object without actionCues', () => {
+    mount(status());
+    expect(sw().getAttribute('aria-checked')).toBe('true');
+    expect(input().value).toBe('180');
+  });
+
+  it('toggling off sends actionCues.enabled=false with the whole settings', async () => {
+    mount(status());
+    sw().click();
+    await settle();
+    expect(sent()).toEqual([{ ...settings(), actionCues: { enabled: false, moveMs: 180 } }]);
+    expect(sw().getAttribute('aria-checked')).toBe('false');
+    expect(q('[data-devmcp-cue-move]')).toBeNull();
+  });
+
+  it('changing the pause sends the value', async () => {
+    mount(status());
+    type('300');
+    await settle();
+    expect(sent()).toEqual([{ ...settings(), actionCues: { enabled: true, moveMs: 300 } }]);
+  });
+
+  it('clamps a pause above the maximum', async () => {
+    mount(status());
+    type('5000');
+    await settle();
+    expect(sent()).toEqual([{ ...settings(), actionCues: { enabled: true, moveMs: 1000 } }]);
+  });
+
+  it('refuses text that is not a number', async () => {
+    mount(status());
+    type('abc');
+    await settle();
+    expect(sent()).toEqual([]);
+  });
+});
