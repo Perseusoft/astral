@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.10] - 2026-11-24
+
 ### Added
 
 - Action cues in Developer mode (#112): when an agent clicks, types, selects or presses a key in a shared tab, you see its pointer glide to the element, a ripple on clicks and a ring on the field being typed in. On by default (`actionCues` in the Developer settings, glide time 0 to 1000 ms); the pointer never appears in screenshots or recordings, the typed text is never shown, and the headless `astral-test` runner shows nothing.
@@ -372,7 +374,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - First public preview of Astral.
 
-[Unreleased]: https://github.com/Perseusoft/astral/compare/v0.2.9...HEAD
+[Unreleased]: https://github.com/Perseusoft/astral/compare/v0.2.10...HEAD
+[0.2.10]: https://github.com/Perseusoft/astral/compare/v0.2.9...v0.2.10
 [0.2.9]: https://github.com/Perseusoft/astral/compare/v0.2.8...v0.2.9
 [0.2.8]: https://github.com/Perseusoft/astral/compare/v0.2.7...v0.2.8
 [0.2.7]: https://github.com/Perseusoft/astral/compare/v0.2.6...v0.2.7

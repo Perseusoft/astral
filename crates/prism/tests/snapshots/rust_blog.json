@@ -1,7 +1,7 @@
 {
   "derived": {
     "by": "client",
-    "engine": "prism/0.2.9",
+    "engine": "prism/0.2.10",
     "from": "https://blog.rust-lang.org/2026/10/02/demoting-i686-windows-targets-to-std-only/",
     "method": "declared",
     "signals": [
