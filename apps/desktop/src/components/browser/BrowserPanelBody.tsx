@@ -15,6 +15,8 @@ import { adoptZoomFocus, forgetTabZoom } from '../../store/browser-zoom';
 import { PasswordsKey } from '../passwords/PasswordsKey';
 import { PasswordOfferBanner } from '../passwords/PasswordOfferBanner';
 import { PasswordSuggest } from '../passwords/PasswordSuggest';
+import { searchUrlFor } from '../../store/search-engine';
+import { SearchSuggestList, createSearchSuggest } from './SearchSuggest';
 
 // The drawer (Network, Console, Performance) loads when first opened.
 const DevtoolsDrawer = lazy(() => import('../dev/DevtoolsDrawer'));
@@ -288,7 +290,16 @@ export const BrowserPanelBody: Component<Props> = (props) => {
 
   let urlInputRef: HTMLInputElement | undefined;
 
+  // Private tabs never ask an engine for suggestions (Rust refuses as well).
+  const suggest = createSearchSuggest(props.panelId, () => props.profile?.kind === 'ephemeral');
+  function pickSuggestion(text: string) {
+    // A suggestion is always a search, even when it looks like an address.
+    browserStore.navigate(props.panelId, searchUrlFor(text));
+    urlInputRef?.blur();
+  }
+
   function onUrlKeyDown(e: KeyboardEvent) {
+    if (suggest.onKeyDown(e, pickSuggestion)) return;
     if (e.key === 'Enter' && urlInputRef) {
       e.preventDefault();
       browserStore.navigate(props.panelId, urlInputRef.value);
@@ -370,6 +381,13 @@ export const BrowserPanelBody: Component<Props> = (props) => {
             type="text"
             value={panelState()?.history[panelState()!.current] ?? props.initialUrl}
             onKeyDown={onUrlKeyDown}
+            onInput={(e) => suggest.onInput(e.currentTarget.value)}
+            onBlur={() => suggest.close()}
+            role="combobox"
+            aria-expanded={suggest.items().length > 0}
+            aria-autocomplete="list"
+            aria-controls={suggest.items().length > 0 ? `suggest-${props.panelId}` : undefined}
+            aria-activedescendant={suggest.active() >= 0 ? `suggest-${props.panelId}-${suggest.active()}` : undefined}
             onFocus={onUrlFocus}
             placeholder={t('browser.url_placeholder')}
             spellcheck={false}
@@ -417,6 +435,7 @@ export const BrowserPanelBody: Component<Props> = (props) => {
               inside the drawer. */}
           <DevtoolsButton tabId={props.panelId} disabled={!panelState()} />
         </div>
+        <SearchSuggestList id={`suggest-${props.panelId}`} controller={suggest} onPick={pickSuggestion} />
       </Show>
 
       {/* Stays mounted while minimised (hidden): the offer lives in the component. */}

@@ -1199,7 +1199,13 @@ export default {
   'browser.zoom.reset_label': 'Reset zoom to 100%',
   'browser.devtools': 'DevTools',
   'browser.devtools_tip': 'Open the developer tools for this page',
-  'browser.url_placeholder': 'Search Google or type a URL',
+  'browser.url_placeholder': 'Search or type a URL',
+  'settings.search_engine': 'Search engine',
+  'settings.search_engine.hint': 'Used when you type words instead of an address in a browser panel. Searches use the engine\'s plain results page, with nothing added.',
+  'settings.search_suggestions': 'Show search suggestions while typing',
+  'settings.search_suggestions.hint': 'Off by default. When on, the text you type is sent to the chosen engine (DuckDuckGo or Wikipedia), from Astral and without cookies, after a short pause. Never in private tabs, and never for text that looks like an address.',
+  'settings.search_suggestions.unavailable': '{engine} has no suggestions in Astral; searching still works.',
+  'search.suggest.label': 'Search suggestions',
 
   // ── Demo notifications (only shown with Demo Mode on) ─────────────────
   'notif.macbook.title': 'New MacBook Pro M5 available',

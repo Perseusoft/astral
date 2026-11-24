@@ -186,6 +186,14 @@ pub fn profile_of(tab_id: &str) -> TabProfile {
     lock(tabs()).get(tab_id).cloned().unwrap_or_default()
 }
 
+/// The profile a tab was opened with, or `None` for a tab Rust has no record
+/// of (unknown, or still opening). Unlike [`profile_of`] it does not guess
+/// `Default`, for callers that must not treat an unknown tab as ordinary.
+#[must_use]
+pub fn known_profile_of(tab_id: &str) -> Option<TabProfile> {
+    lock(tabs()).get(tab_id).cloned()
+}
+
 pub(crate) fn remember(tab_id: &str, profile: TabProfile) {
     lock(tabs()).insert(tab_id.to_owned(), profile);
 }

@@ -25,6 +25,8 @@ fn main() {
                 "default_browser_status",
                 "default_browser_set",
                 "default_browser_subscribe",
+                // Search suggestions (#120): main window only, off in private tabs.
+                "search_suggest",
                 "fetch_url",
                 // Same refusal as `video_embed_providers` below and found by
                 // the same test: both are registered in `main.rs` and called

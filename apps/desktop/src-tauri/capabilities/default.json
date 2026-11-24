@@ -28,6 +28,7 @@
     "allow-default-browser-status",
     "allow-default-browser-set",
     "allow-default-browser-subscribe",
+    "allow-search-suggest",
     "allow-fetch-url",
     "allow-prism-refract",
     "allow-prism-shareable",

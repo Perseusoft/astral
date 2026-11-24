@@ -450,7 +450,7 @@ const App: Component = () => {
     const onTabShortcut = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 't') {
         e.preventDefault();
-        dataStore.spawnBrowserPanel('https://www.google.com');
+        dataStore.spawnBrowserPanel();
       }
     };
     window.addEventListener('keydown', onTabShortcut);

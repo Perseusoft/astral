@@ -427,14 +427,14 @@ fn refuse_if_mounted_service(tab_id: &str, command: &str) -> Result<(), String> 
 fn normalize_url(input: &str) -> Result<url::Url, String> {
     let trimmed = input.trim();
     let candidate = if trimmed.is_empty() {
-        "https://www.google.com".to_string()
+        "https://duckduckgo.com/".to_string()
     } else if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
         trimmed.to_string()
     } else if trimmed.contains('.') && !trimmed.contains(' ') {
         format!("https://{trimmed}")
     } else {
         format!(
-            "https://www.google.com/search?q={}",
+            "https://duckduckgo.com/?q={}",
             urlencoding::encode(trimmed)
         )
     };
