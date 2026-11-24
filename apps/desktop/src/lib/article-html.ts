@@ -21,7 +21,7 @@ const ALLOWED_TAGS = [
 
 const ALLOWED_ATTR = [
   'href', 'src', 'alt', 'title', 'width', 'height', 'colspan', 'rowspan',
-  'loading', 'decoding', 'rel',
+  'loading', 'decoding', 'rel', 'referrerpolicy',
 ];
 
 const FORBID_TAGS = [
@@ -54,6 +54,7 @@ function getPurifier(): ReturnType<typeof DOMPurify> {
         if (scheme && !['http', 'https', 'mailto'].includes(scheme)) node.removeAttribute('href');
       }
       node.setAttribute('rel', 'noopener noreferrer');
+      node.setAttribute('referrerpolicy', 'no-referrer');
     }
     if (node.tagName === 'IMG') {
       const src = node.getAttribute('src');
@@ -61,6 +62,7 @@ function getPurifier(): ReturnType<typeof DOMPurify> {
         const scheme = schemeOf(src);
         if (scheme && !['http', 'https'].includes(scheme)) node.removeAttribute('src');
       }
+      node.setAttribute('referrerpolicy', 'no-referrer');
       node.setAttribute('loading', 'lazy');
       node.setAttribute('decoding', 'async');
     }

@@ -6,7 +6,8 @@
 // Ops (the page-side contract; Rust and the frontend mirror these shapes):
 //   readerDetect                  -> { readerable: boolean }
 //   readerExtract {maxChars,html} -> { article: Article | null }
-//   readerText    {maxChars}      -> same, `html` omitted (the agent's read_page)
+//   readerText    {maxChars}      -> same, `html` omitted (the agent's read_page),
+//                                    and only when the page passes isProbablyReaderable
 //
 // Readability works on a CLONE of the document; the page is never modified.
 // Every string returned is page-derived and untrusted: the frontend sanitises
@@ -17,6 +18,13 @@ const MAX_ELEMS = 20000;
 const MAX_HTML = 600000;
 // Under this, Readability has found a fragment, not an article.
 const MIN_TEXT = 200;
+// The host refuses a reply over 2,000,000 bytes (commands/reader.rs). Stay under
+// it by UTF-8 size: drop the HTML first (the view then shows the plain text),
+// then shorten the text, rather than fail.
+const MAX_REPLY_BYTES = 1900000;
+
+const encoder = new TextEncoder();
+const byteLen = (s) => encoder.encode(s).length;
 
 function clip(s, n) {
   s = String(s == null ? '' : s);
@@ -43,6 +51,7 @@ function detect() {
 function extract(opts) {
   const maxChars = Math.min(Math.max(Number(opts.maxChars) || 12000, 500), 200000);
   const wantHtml = opts.html === true;
+  if (opts.requireReaderable && !detect().readerable) return { article: null };
   const copy = document.cloneNode(true);
   const parsed = new Readability(copy, { maxElemsToParse: MAX_ELEMS, keepClasses: false }).parse();
   if (!parsed || !parsed.textContent) return { article: null };
@@ -75,9 +84,25 @@ globalThis.__astralReader = {
       let value;
       if (op === 'readerDetect') value = detect();
       else if (op === 'readerExtract') value = extract({ ...args, html: true });
-      else if (op === 'readerText') value = extract({ ...args, html: false });
+      else if (op === 'readerText') value = extract({ ...args, html: false, requireReaderable: true });
       else return JSON.stringify({ ok: false, error: 'unknown reader op ' + String(op).slice(0, 40) });
-      return JSON.stringify({ ok: true, value });
+      let out = JSON.stringify({ ok: true, value });
+      const a = value && value.article;
+      if (a && byteLen(out) > MAX_REPLY_BYTES) {
+        if (a.html) {
+          a.html = '';
+          a.htmlTruncated = true;
+          out = JSON.stringify({ ok: true, value });
+        }
+        // Lop the text by the overshoot (x2: a char may be several bytes), then re-check.
+        for (let i = 0; i < 6 && byteLen(out) > MAX_REPLY_BYTES; i++) {
+          const over = byteLen(out) - MAX_REPLY_BYTES;
+          a.text = clip(a.text, Math.max(500, a.text.length - over * 2 - 1000));
+          a.truncated = true;
+          out = JSON.stringify({ ok: true, value });
+        }
+      }
+      return out;
     } catch (e) {
       return JSON.stringify({ ok: false, error: String((e && e.message) || e).slice(0, 300) });
     }

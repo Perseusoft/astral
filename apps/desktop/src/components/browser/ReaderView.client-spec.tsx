@@ -180,12 +180,39 @@ describe('Reader in a browser panel', () => {
   });
 });
 
+describe('Reader failures and private tabs', () => {
+  it('keeps the button and says so when the extraction fails', async () => {
+    const id = mount();
+    loaded(id);
+    await flush(700);
+    invoke.mockImplementation(async () => {
+      throw new Error('the page is too large for the reader');
+    });
+    toggle()!.click();
+    await flush();
+    expect(reader()).toBeNull();
+    expect(toggle()).not.toBeNull();
+    expect(host.querySelector('[data-reader-failed]')).not.toBeNull();
+  });
+
+  it('shows no image in an ephemeral tab, only its alt text', async () => {
+    const id = dataStore.spawnBrowserPanel('https://news.example/a', { profile: { kind: 'ephemeral' } });
+    dispose = render(() => <BrowserPanelBody panelId={id} initialUrl="https://news.example/a" minimized={false} profile={{ kind: 'ephemeral' }} onResizeStart={() => {}} />, host);
+    loaded(id);
+    await flush(700);
+    toggle()!.click();
+    await flush();
+    expect(reader()).not.toBeNull();
+    expect(reader()!.querySelector('img')).toBeNull();
+  });
+});
+
 describe('ReaderView', () => {
   it('falls back to the plain text, and says when the article was cut', () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
     const off = render(
-      () => <ReaderView article={{ ...ARTICLE, html: undefined, text: 'One <i>x</i>\n\nTwo', truncated: true }} onClose={() => {}} onOpenLink={() => {}} />,
+      () => <ReaderView article={{ ...ARTICLE, html: undefined, text: 'One <i>x</i>\n\nTwo', truncated: true }} images onClose={() => {}} onOpenLink={() => {}} />,
       el,
     );
     expect(el.querySelectorAll('[data-reader-body] p').length).toBe(2);

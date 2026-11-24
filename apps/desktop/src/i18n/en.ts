@@ -1197,6 +1197,7 @@ export default {
   'browser.reader.enter_tip': 'Read this article without the rest of the page',
   'browser.reader.exit': 'Back to the page',
   'browser.reader.exit_tip': 'Close the reader view and show the page again',
+  'browser.reader.failed': 'The reader could not read this page. You can still read it as it is.',
   'browser.reader.back': 'Back to the page',
   'browser.reader.truncated': 'This article is very long, so only the first part is shown. Go back to the page to read the rest.',
   'browser.zoom.dialog': 'Page zoom',

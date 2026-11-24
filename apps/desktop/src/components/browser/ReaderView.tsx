@@ -51,12 +51,14 @@ export const ReaderButton: Component<{ panelId: string; active: boolean; busy: b
 
 export const ReaderView: Component<{
   article: ReaderArticle;
+  /** Load the article's images (false: alt text only; see `readerShowsImages`). */
+  images: boolean;
   /** Back to the page. */
   onClose: () => void;
   /** An http(s) link was clicked: open it in the tab (the caller closes the reader). */
   onOpenLink: (url: string) => void;
 }> = (props) => {
-  const body = createMemo(() => readerHtml(props.article));
+  const body = createMemo(() => readerHtml(props.article, { images: props.images }));
   const meta = () => [props.article.byline, props.article.siteName].filter((x): x is string => !!x).join(' · ');
 
   function onBodyClick(e: MouseEvent): void {
@@ -123,7 +125,7 @@ export const ReaderView: Component<{
           </div>
         </Show>
         <div
-          class="agentic-article-body"
+          class="agentic-article-body astral-reader-body"
           data-reader-body
           style={{ 'font-size': 'calc(17px * var(--uadp-text-scale, 1))', 'line-height': '1.7', color: 'var(--text-primary)' }}
           onClick={onBodyClick}

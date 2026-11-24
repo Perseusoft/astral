@@ -2,6 +2,10 @@
 //! page, in Developer mode's isolated content world (never the page's own
 //! world, so the page cannot tamper with the extraction or see it).
 //!
+//! It shares that world (`ISOLATED_WORLD`) with the Developer-mode agent
+//! library: both are ours, neither is visible to the page, and the reader
+//! script keeps its own `globalThis.__astralReader`.
+//!
 //! The script is evaluated per call (`astral_mcp::scripts::READER_JS`); nothing
 //! is installed in the tab, and Developer mode need not be on. What comes back
 //! is page-derived and untrusted: the frontend sanitises `html` before drawing
@@ -54,8 +58,17 @@ pub async fn browser_tab_reader(caller: tauri::Webview, app: AppHandle, tab_id: 
     if caller.label() != MAIN_WINDOW {
         return Err("browser_tab_reader is only available to the main window".into());
     }
-    let (op, timeout) = op_for(&mode)?;
-    let webview = app.get_webview(&label_for(&tab_id)).ok_or_else(|| format!("Tab {tab_id} not found"))?;
+    run(&app, &tab_id, &mode).await
+}
+
+/// The command's work, without the caller check (the e2e example drives it).
+///
+/// # Errors
+///
+/// See [`browser_tab_reader`].
+pub async fn run(app: &AppHandle, tab_id: &str, mode: &str) -> Result<Value, String> {
+    let (op, timeout) = op_for(mode)?;
+    let webview = app.get_webview(&label_for(tab_id)).ok_or_else(|| format!("Tab {tab_id} not found"))?;
     let args = json!({ "maxChars": PANEL_TEXT_CHARS }).to_string();
     let raw = engine::call_js(&webview, engine::World::Isolated, astral_mcp::scripts::call_body_for(op), vec![("op", op.to_owned()), ("args", args)], timeout)
         .await?

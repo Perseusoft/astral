@@ -60,8 +60,11 @@ export async function readerExtract(tabId: string): Promise<ReaderArticle | null
  * forms, styles), or, when Readability's HTML is missing, the plain text as
  * escaped paragraphs.
  */
-export function readerHtml(article: Pick<ReaderArticle, 'html' | 'text'>): string {
-  if (article.html) return sanitizeArticleHtml(article.html);
+export function readerHtml(article: Pick<ReaderArticle, 'html' | 'text'>, opts: { images?: boolean } = {}): string {
+  if (article.html) {
+    const clean = sanitizeArticleHtml(article.html);
+    return opts.images === false ? withoutImages(clean) : clean;
+  }
   const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   return article.text
     .split(/\n{2,}/)
@@ -80,4 +83,32 @@ export function readerLinkTarget(href: string | null | undefined): string | null
   } catch {
     return null;
   }
+}
+
+/**
+ * Images the view may load. An image request tells its server which article was
+ * opened, from this device. A tab the user kept private (an ephemeral or
+ * project data profile) or that an agent chat owns (`panel-chat-*`) does not
+ * send those requests from Astral's own webview: the view keeps the alt text.
+ */
+export function readerShowsImages(tabId: string, profile: { kind: string } | null | undefined): boolean {
+  if (tabId.startsWith('panel-chat-')) return false;
+  return !profile || profile.kind === 'default';
+}
+
+/** Sanitised markup with every `<img>` replaced by its alt text (or removed). */
+export function withoutImages(html: string): string {
+  const t = document.createElement('template');
+  t.innerHTML = html;
+  for (const img of Array.from(t.content.querySelectorAll('img'))) {
+    const alt = (img.getAttribute('alt') ?? '').trim();
+    if (alt) {
+      const em = document.createElement('em');
+      em.textContent = alt;
+      img.replaceWith(em);
+    } else {
+      img.remove();
+    }
+  }
+  return t.innerHTML;
 }

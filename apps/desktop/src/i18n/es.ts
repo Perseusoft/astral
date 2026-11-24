@@ -1156,6 +1156,7 @@ export default {
   'browser.reader.enter_tip': 'Lee este artículo sin el resto de la página',
   'browser.reader.exit': 'Volver a la página',
   'browser.reader.exit_tip': 'Cierra la vista de lectura y muestra la página otra vez',
+  'browser.reader.failed': 'La vista de lectura no pudo leer esta página. Puedes seguir leyéndola tal cual.',
   'browser.reader.back': 'Volver a la página',
   'browser.reader.truncated': 'Este artículo es muy largo, así que solo se muestra la primera parte. Vuelve a la página para leer el resto.',
   'browser.zoom.dialog': 'Zoom de la página',

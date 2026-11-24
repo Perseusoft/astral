@@ -591,11 +591,16 @@ impl<H: Host> Handler<H> {
             .and_then(|v| v.get("article").cloned())
             .filter(|a| !a.is_null());
         if typed {
-            let (what, body) = match article {
-                Some(a) => (format!("the structured content of tab {id}, derived by Prism, and its article text"), json_text(&json!({ "prism": derived, "article": a }))),
-                None => (format!("the structured content of tab {id}, derived by Prism"), json_text(&derived)),
+            // The typed shape is kept (`uadp_type`, `id`, … stay at the top
+            // level); the article text is one more field on the object.
+            let mut derived = derived;
+            let what = if let (Some(a), Some(obj)) = (article, derived.as_object_mut()) {
+                obj.insert("article".into(), a);
+                format!("the structured content of tab {id}, derived by Prism, with the page's article text in `article`")
+            } else {
+                format!("the structured content of tab {id}, derived by Prism")
             };
-            return Ok(Out::PageText { what, body, trailer: String::new() });
+            return Ok(Out::PageText { what, body: json_text(&derived), trailer: String::new() });
         }
         // Prism found no declared type (the floor, uadp:web_page): add the
         // page's readable text, outline and links, which is what an agent

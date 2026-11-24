@@ -13,7 +13,7 @@ import { BookmarkStar } from '../bookmarks/BookmarkStar';
 import { ZoomPill } from './ZoomPill';
 import { adoptZoomFocus, forgetTabZoom } from '../../store/browser-zoom';
 import { ReaderButton, ReaderView } from './ReaderView';
-import { isReaderCandidateUrl, readerDetect, readerExtract, type ReaderArticle } from '../../lib/reader';
+import { isReaderCandidateUrl, readerDetect, readerExtract, readerShowsImages, type ReaderArticle } from '../../lib/reader';
 import { listen } from '@tauri-apps/api/event';
 import { PasswordsKey } from '../passwords/PasswordsKey';
 import { PasswordOfferBanner } from '../passwords/PasswordOfferBanner';
@@ -67,6 +67,8 @@ export const BrowserPanelBody: Component<Props> = (props) => {
   const [readable, setReadable] = createSignal(false);
   const [article, setArticle] = createSignal<ReaderArticle | null>(null);
   const [readerBusy, setReaderBusy] = createSignal(false);
+  // The button stays when the extraction fails: the user is told, not left guessing.
+  const [readerFailed, setReaderFailed] = createSignal(false);
   const readerOpen = () => article() !== null;
   let detectTimer: ReturnType<typeof setTimeout> | undefined;
   let readerGen = 0;
@@ -317,13 +319,14 @@ export const BrowserPanelBody: Component<Props> = (props) => {
     }
     const gen = ++readerGen;
     setReaderBusy(true);
+    setReaderFailed(false);
     try {
       const a = await readerExtract(props.panelId);
       if (gen !== readerGen) return;
       if (a) setArticle(a);
-      else setReadable(false);
+      else setReaderFailed(true);
     } catch {
-      if (gen === readerGen) setReadable(false);
+      if (gen === readerGen) setReaderFailed(true);
     } finally {
       if (gen === readerGen) setReaderBusy(false);
     }
@@ -348,6 +351,7 @@ export const BrowserPanelBody: Component<Props> = (props) => {
       if (event.payload.tab_id !== props.panelId) return;
       closeReader();
       setReadable(false);
+      setReaderFailed(false);
       if (detectTimer) clearTimeout(detectTimer);
       if (!isReaderCandidateUrl(event.payload.url)) return;
       const gen = readerGen;
@@ -549,6 +553,24 @@ export const BrowserPanelBody: Component<Props> = (props) => {
         </div>
       </Show>
 
+      <Show when={!props.minimized && readerFailed()}>
+        <div
+          role="alert"
+          data-reader-failed
+          style={{
+            padding: '6px 10px',
+            'font-size': 'var(--font-caption)',
+            color: 'var(--text-secondary)',
+            background: 'var(--surface-2)',
+            'border-bottom': '1px solid var(--border-subtle)',
+            'flex-shrink': '0',
+            'line-height': '1.4',
+          }}
+        >
+          {t('browser.reader.failed')}
+        </div>
+      </Show>
+
       <Show when={!props.minimized && panelState()?.openError}>
         <div
           role="alert"
@@ -652,7 +674,7 @@ export const BrowserPanelBody: Component<Props> = (props) => {
         {/* Reader view (#119): Astral's own rendering of the article; the
             native webview is parked while it is open (see syncBounds). */}
         <Show when={article()}>
-          {(a) => <ReaderView article={a()} onClose={closeReader} onOpenLink={openReaderLink} />}
+          {(a) => <ReaderView article={a()} images={readerShowsImages(props.panelId, dataStore.panels.find((p) => p.id === props.panelId)?.browserProfile ?? props.profile)} onClose={closeReader} onOpenLink={openReaderLink} />}
         </Show>
         {/* Custom resize grip — rendered above the OS webview area so the user
             can grab it. Triggers the same resize logic as the FloatingPanel

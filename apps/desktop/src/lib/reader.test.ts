@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
-import { isReaderCandidateUrl, readerHtml, readerLinkTarget } from './reader';
+import { isReaderCandidateUrl, readerHtml, readerLinkTarget, readerShowsImages } from './reader';
 
 describe('reader helpers', () => {
   it('only web pages are candidates', () => {
@@ -35,5 +35,22 @@ describe('reader helpers', () => {
     for (const h of ['javascript:alert(1)', '#top', 'mailto:a@b.c', 'data:text/html,x', '', null]) {
       expect(readerLinkTarget(h)).toBeNull();
     }
+  });
+
+  it('images, links and no referrer: every <img> and <a> asks for no-referrer', () => {
+    const out = readerHtml({ html: '<p><a href="https://a.example/">a</a><img src="https://a.example/i.png" alt="x"></p>', text: 'x' });
+    expect(out.match(/referrerpolicy="no-referrer"/g)).toHaveLength(2);
+  });
+
+  it('private and chat tabs keep the alt text and load no image', () => {
+    expect(readerShowsImages('panel-1', undefined)).toBe(true);
+    expect(readerShowsImages('panel-1', { kind: 'default' })).toBe(true);
+    expect(readerShowsImages('panel-1', { kind: 'ephemeral' })).toBe(false);
+    expect(readerShowsImages('panel-1', { kind: 'project' })).toBe(false);
+    expect(readerShowsImages('panel-chat-7', { kind: 'default' })).toBe(false);
+    const html = '<p>A<img src="https://a.example/i.png" alt="A harbour"><img src="https://a.example/j.png"></p>';
+    const out = readerHtml({ html, text: 'x' }, { images: false });
+    expect(out).not.toContain('<img');
+    expect(out).toContain('<em>A harbour</em>');
   });
 });

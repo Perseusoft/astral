@@ -32,10 +32,13 @@ const HOME = `<!doctype html><html><head><title>Home</title></head><body>
 <nav><a href="/a">One</a><a href="/b">Two</a><a href="/c">Three</a></nav>
 <ul><li><a href="/1">Story</a></li><li><a href="/2">Story</a></li></ul></body></html>`;
 
+let before = '';
+
 function run(html: string, op: string, args: object = {}) {
   document.open();
   document.write(html);
   document.close();
+  before = document.documentElement.outerHTML;
   // eslint-disable-next-line no-eval
   (0, eval)(readFileSync(OUT, 'utf8'));
   const raw = (globalThis as unknown as { __astralReader: { call(o: string, a: string): string } }).__astralReader.call(op, JSON.stringify(args));
@@ -58,8 +61,8 @@ describe('reader script', () => {
     expect(a.html).toContain('<img');
     expect(a.html).toContain('hall.jpg');
     expect(a.truncated).toBe(false);
-    expect(document.querySelectorAll('script').length).toBeGreaterThan(0);
-    expect((window as unknown as { stolen?: number }).stolen).toBeUndefined();
+    // Readability worked on a clone: the page's own DOM is byte-for-byte what it was.
+    expect(document.documentElement.outerHTML).toBe(before);
   });
 
   it('readerText caps the text, reports the full length and omits html', () => {
@@ -73,5 +76,25 @@ describe('reader script', () => {
   it('returns no article for a page without one, and an error for an unknown op', () => {
     expect(run(HOME, 'readerText').value.article).toBeNull();
     expect(run(HOME, 'nope').ok).toBe(false);
+  });
+
+  it('readerText gives an article only to a page that passes the readerable check; the view does not need to', () => {
+    const SHORT = `<!doctype html><html><body><p>${PARA}</p><p>${PARA}</p></body></html>`;
+    expect(run(SHORT, 'readerDetect').value.readerable).toBe(false);
+    expect(run(SHORT, 'readerText').value.article).toBeNull();
+    expect(run(SHORT, 'readerExtract').value.article).not.toBeNull();
+  });
+
+  it('stays under the host cap by UTF-8 size: drops the HTML, then shortens the text, instead of failing', () => {
+    const big = `<p>${'é'.repeat(900)} ${'ü'.repeat(900)}</p>`.repeat(450);
+    const page = `<!doctype html><html><body><article><h1>Big</h1>${big}</article></body></html>`;
+    const raw = (() => {
+      run(page, 'readerDetect');
+      return (globalThis as unknown as { __astralReader: { call(o: string, a: string): string } }).__astralReader.call('readerExtract', JSON.stringify({ maxChars: 200000 }));
+    })();
+    expect(new TextEncoder().encode(raw).length).toBeLessThanOrEqual(1_900_000);
+    const a = JSON.parse(raw).value.article;
+    expect(a.truncated || a.htmlTruncated).toBe(true);
+    expect(a.text.length).toBeGreaterThan(1000);
   });
 });
