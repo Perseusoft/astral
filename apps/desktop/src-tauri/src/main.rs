@@ -368,6 +368,7 @@ fn main() {
             commands::browser::browser_tab_close,
             commands::browser::browser_tab_set_zoom,
             commands::browser::browser_tab_toggle_devtools,
+            commands::reader::browser_tab_reader,
             // Per-panel data profiles and site data (`commands/browser_profile.rs`,
             // `commands/browser_site_data.rs`). The profile list/delete and the
             // clear are main-window-only and re-check the caller's label.

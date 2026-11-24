@@ -238,7 +238,7 @@ impl Host for BrowserHost {
 
     async fn call_isolated(&self, tab_id: &str, op: &str, args_json: String, timeout: Duration) -> Result<String, String> {
         let t = self.tab(tab_id)?;
-        within(timeout, self.call_agent_world(&t, &scripts::agent_call_body(), &[("op", op.to_owned()), ("args", args_json)])).await?.ok_or_else(|| "the page returned nothing".to_owned())
+        within(timeout, self.call_agent_world(&t, &scripts::call_body_for(op), &[("op", op.to_owned()), ("args", args_json)])).await?.ok_or_else(|| "the page returned nothing".to_owned())
     }
 
     async fn drain_page(&self, tab_id: &str) -> Result<Option<String>, String> {

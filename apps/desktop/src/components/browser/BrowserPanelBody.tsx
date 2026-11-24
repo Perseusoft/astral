@@ -12,6 +12,9 @@ import { drawerHeight, forgetTab, isDrawerOpen } from '../../store/devtools-acti
 import { BookmarkStar } from '../bookmarks/BookmarkStar';
 import { ZoomPill } from './ZoomPill';
 import { adoptZoomFocus, forgetTabZoom } from '../../store/browser-zoom';
+import { ReaderButton, ReaderView } from './ReaderView';
+import { isReaderCandidateUrl, readerDetect, readerExtract, readerShowsImages, type ReaderArticle } from '../../lib/reader';
+import { listen } from '@tauri-apps/api/event';
 import { PasswordsKey } from '../passwords/PasswordsKey';
 import { PasswordOfferBanner } from '../passwords/PasswordOfferBanner';
 import { PasswordSuggest } from '../passwords/PasswordSuggest';
@@ -60,6 +63,17 @@ export const BrowserPanelBody: Component<Props> = (props) => {
   // sibling panel, clipped by a sidebar, minimized, or blocked by an overlay)
   // so the placeholder can show something more intentional than a blank box.
   const [isHidden, setIsHidden] = createSignal(false);
+
+  // Reader view (#119). `readable` is the cheap check, run once after a load;
+  // the article is only extracted when the user asks for it.
+  const [readable, setReadable] = createSignal(false);
+  const [article, setArticle] = createSignal<ReaderArticle | null>(null);
+  const [readerBusy, setReaderBusy] = createSignal(false);
+  // The button stays when the extraction fails: the user is told, not left guessing.
+  const [readerFailed, setReaderFailed] = createSignal(false);
+  const readerOpen = () => article() !== null;
+  let detectTimer: ReturnType<typeof setTimeout> | undefined;
+  let readerGen = 0;
 
   function hideWebview(reason: HideReason, occluder?: string) {
     occlusionLog.recordHide(props.panelId, reason, occluder);
@@ -112,6 +126,12 @@ export const BrowserPanelBody: Component<Props> = (props) => {
     // top of the sheet.
     if (props.minimized || browserOverlays.isBlocked()) {
       hideWebview(props.minimized ? 'minimized' : 'global');
+      return;
+    }
+    // The reader view is drawn by Astral over the page area: the native
+    // webview would paint above it, so it stays parked while the view is open.
+    if (readerOpen()) {
+      hideWebview('reader');
       return;
     }
     // Never send a mid-transform rect (entrance keyframes scale the panel to
@@ -288,6 +308,72 @@ export const BrowserPanelBody: Component<Props> = (props) => {
 
   const panelState = () => browserStore.getPanel(props.panelId);
 
+  function closeReader() {
+    readerGen++;
+    setReaderBusy(false);
+    setArticle(null);
+  }
+
+  async function toggleReader() {
+    if (readerOpen()) {
+      closeReader();
+      return;
+    }
+    const gen = ++readerGen;
+    setReaderBusy(true);
+    setReaderFailed(false);
+    try {
+      const a = await readerExtract(props.panelId);
+      if (gen !== readerGen) return;
+      if (a) setArticle(a);
+      else setReaderFailed(true);
+    } catch {
+      if (gen === readerGen) setReaderFailed(true);
+    } finally {
+      if (gen === readerGen) setReaderBusy(false);
+    }
+  }
+
+  function openReaderLink(url: string) {
+    closeReader();
+    void browserStore.navigate(props.panelId, url);
+  }
+
+  // Back to the page's own webview when the view closes (and park it when it opens).
+  createEffect(() => {
+    void readerOpen();
+    queueSync();
+  });
+
+  // One cheap check per load, in the isolated world; a new load drops the view.
+  onMount(() => {
+    let unlisten: (() => void) | undefined;
+    let gone = false;
+    void listen<{ tab_id: string; url: string }>('browser:page-loaded', (event) => {
+      if (event.payload.tab_id !== props.panelId) return;
+      closeReader();
+      setReadable(false);
+      setReaderFailed(false);
+      if (detectTimer) clearTimeout(detectTimer);
+      if (!isReaderCandidateUrl(event.payload.url)) return;
+      const gen = readerGen;
+      detectTimer = setTimeout(async () => {
+        const ok = await readerDetect(props.panelId);
+        if (gen === readerGen) setReadable(ok);
+      }, 600);
+    }).then((fn) => {
+      if (gone) fn();
+      else unlisten = fn;
+    }).catch(() => {
+      // No event bridge (a test, a closing window): no reader detection.
+    });
+    onCleanup(() => {
+      gone = true;
+      unlisten?.();
+      if (detectTimer) clearTimeout(detectTimer);
+    });
+  });
+
   let urlInputRef: HTMLInputElement | undefined;
 
   // Private tabs never ask an engine for suggestions (Rust refuses as well).
@@ -418,6 +504,11 @@ export const BrowserPanelBody: Component<Props> = (props) => {
               page when pressed in this panel (store/browser-zoom.ts). */}
           <ZoomPill panelId={props.panelId} />
 
+          {/* Reader (#119): only when the loaded page looks like an article. */}
+          <Show when={readable() || readerOpen()}>
+            <ReaderButton panelId={props.panelId} active={readerOpen()} busy={readerBusy()} onToggle={() => void toggleReader()} />
+          </Show>
+
           {/* ☆/★: bookmark this page (#35). Cmd/Ctrl+D does the same for the
               frontmost panel (App.tsx). */}
           <BookmarkStar
@@ -478,6 +569,24 @@ export const BrowserPanelBody: Component<Props> = (props) => {
           >
             {t('browser.retry')}
           </button>
+        </div>
+      </Show>
+
+      <Show when={!props.minimized && readerFailed()}>
+        <div
+          role="alert"
+          data-reader-failed
+          style={{
+            padding: '6px 10px',
+            'font-size': 'var(--font-caption)',
+            color: 'var(--text-secondary)',
+            background: 'var(--surface-2)',
+            'border-bottom': '1px solid var(--border-subtle)',
+            'flex-shrink': '0',
+            'line-height': '1.4',
+          }}
+        >
+          {t('browser.reader.failed')}
         </div>
       </Show>
 
@@ -581,6 +690,11 @@ export const BrowserPanelBody: Component<Props> = (props) => {
             })()}
           </Show>
         </div>
+        {/* Reader view (#119): Astral's own rendering of the article; the
+            native webview is parked while it is open (see syncBounds). */}
+        <Show when={article()}>
+          {(a) => <ReaderView article={a()} images={readerShowsImages(props.panelId, dataStore.panels.find((p) => p.id === props.panelId)?.browserProfile ?? props.profile)} onClose={closeReader} onOpenLink={openReaderLink} />}
+        </Show>
         {/* Custom resize grip — rendered above the OS webview area so the user
             can grab it. Triggers the same resize logic as the FloatingPanel
             corner handle. */}

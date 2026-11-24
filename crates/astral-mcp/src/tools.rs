@@ -160,6 +160,9 @@ fn before_of(v: &Value) -> Before {
     }
 }
 
+/// Cap of the article text `read_page` returns (chars). The full length is reported next to it.
+const READER_TEXT_CHARS: u32 = 12_000;
+
 fn str_of<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(Value::as_str).unwrap_or_default()
 }
@@ -578,16 +581,38 @@ impl<H: Host> Handler<H> {
         })
         .await
         .map_err(|e| format!("read_page failed: {e}"))??;
+        // The article Mozilla's Readability finds (clean title, byline and
+        // text, capped), run in the isolated world on a copy of the page. The
+        // page without an article, or a host that cannot run it, just lacks it.
+        let article = self
+            .page(id, "readerText", json!({ "maxChars": READER_TEXT_CHARS }), PAGE_CALL_TIMEOUT)
+            .await
+            .ok()
+            .and_then(|v| v.get("article").cloned())
+            .filter(|a| !a.is_null());
         if typed {
-            return Ok(Out::PageText { what: format!("the structured content of tab {id}, derived by Prism"), body: json_text(&derived), trailer: String::new() });
+            // The typed shape is kept (`uadp_type`, `id`, … stay at the top
+            // level); the article text is one more field on the object.
+            let mut derived = derived;
+            let what = if let (Some(a), Some(obj)) = (article, derived.as_object_mut()) {
+                obj.insert("article".into(), a);
+                format!("the structured content of tab {id}, derived by Prism, with the page's article text in `article`")
+            } else {
+                format!("the structured content of tab {id}, derived by Prism")
+            };
+            return Ok(Out::PageText { what, body: json_text(&derived), trailer: String::new() });
         }
         // Prism found no declared type (the floor, uadp:web_page): add the
         // page's readable text, outline and links, which is what an agent
         // reading e.g. a link aggregator actually needs.
         let readable = self.page(id, "readable", json!({}), PAGE_CALL_TIMEOUT).await.unwrap_or_else(|e| json!({ "error": e }));
+        let mut body = json!({ "prism": derived, "readable": readable });
+        if let Some(a) = article {
+            body["article"] = a;
+        }
         Ok(Out::PageText {
-            what: format!("the content of tab {id}: Prism's structured object first, then the page's readable text, headings and links"),
-            body: json_text(&json!({ "prism": derived, "readable": readable })),
+            what: format!("the content of tab {id}: Prism's structured object first, then the page's article text (when it has one), readable text, headings and links"),
+            body: json_text(&body),
             trailer: String::new(),
         })
     }

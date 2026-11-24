@@ -12,6 +12,12 @@
 //!   agent reported `notEmulated`), finds every fault of DevLab's
 //!   `/layout/broken.html`, gives the panel its size back, and passes
 //!   `/layout/clean.html` at mobile, tablet and desktop (#39);
+//! * the reader (#119): on DevLab's `/article.html`, whose own scripts poison
+//!   the page's world first (`Node.prototype.cloneNode`, `JSON.stringify`, a
+//!   getter on `document.title`, a `window.__astralReader`), `detect` and
+//!   `extract` (what the Reader button calls) and `read_page` (the agent) still
+//!   return the real title, byline, text and images, with relative image URLs
+//!   made absolute;
 //! * a saved test whose password is in the **secret store**
 //!   (`identity_broker::SecretStore`) signs in, and its report has the
 //!   screenshot it took. By default that store is process memory (#114);
@@ -363,6 +369,27 @@ async fn scenario(app: tauri::AppHandle, home: PathBuf) {
     let after = msgs(&norm(&text(&mcp.call("console_messages", json!({"tabId": tab})).await)));
     let errs = norm(&text(&mcp.call("errors", json!({"tabId": tab})).await));
     check("no new console entries under a strict CSP", after == csp_console, &format!("{csp_console} -> {after} / errors: {errs}"));
+
+    // ── Reader view and clean article text (#119) ──
+    let nav = text(&mcp.call("navigate", json!({"tabId": tab, "url": format!("{base}/article.html")})).await);
+    check("open DevLab's article page", nav.contains("\"navigated\":true"), &nav);
+    let poison = mcp.eval(&tab, "document.documentElement.getAttribute('data-poisoned')").await;
+    check("the page poisoned its own world first (cloneNode, title, JSON, __astralReader)", ["clone", "title", "json", "reader"].iter().all(|k| poison.contains(k)), &poison);
+    let detect = astral_desktop::commands::reader::run(&app, &tab, "detect").await;
+    check("reader detect: the article page looks like an article", detect.as_ref().is_ok_and(|v| v["readerable"] == true), &format!("{detect:?}"));
+    let extract = astral_desktop::commands::reader::run(&app, &tab, "extract").await.unwrap_or(Value::Null);
+    let art = &extract["article"];
+    let (a_title, a_text, a_html) = (art["title"].as_str().unwrap_or_default(), art["text"].as_str().unwrap_or_default(), art["html"].as_str().unwrap_or_default());
+    check("reader extract: title, byline and text are the page's, not the poisoned ones", a_title.contains("Last Lighthouse Keeper") && !a_title.contains("POISONED") && a_text.contains("112 steps") && !a_text.contains("POISONED"), &extract.to_string());
+    check("reader extract: the byline is there and the menus and footer are not", art["byline"].as_str().unwrap_or_default().contains("Marta Quill") && !a_text.contains("Most read") && !a_text.contains("fixture page"), &extract.to_string());
+    check("reader extract: both images are kept, with absolute URLs", a_html.contains(&format!("src=\"{base}/img/harbour.svg\"")) && a_html.contains(&format!("src=\"{base}/img/lamp.svg\"")), a_html);
+    check("reader extract: the heading hierarchy survives", a_html.contains("<h2") && a_html.contains("<h3"), a_html);
+    let rp = mcp.call("read_page", json!({"tabId": tab})).await;
+    let rp_text = text(&rp);
+    let rp_body = body(&rp);
+    check("read_page: article text for the agent, not poisoned", rp["isError"] != true && rp_body["article"]["text"].as_str().is_some_and(|t| t.contains("112 steps")) && !rp_text.contains("POISONED"), &rp_text);
+    check("read_page: the typed shape is kept (uadp_type at the top level, article beside it)", rp_body["uadp_type"] == "uadp:article" && rp_body.get("prism").is_none(), &rp_text);
+    println!("      reader: {} chars of text, {} of html, title {a_title:?}", a_text.len(), a_html.len());
 
     // ── A saved test with the keychain credential ──
     let script = r"return await astral.test('Sign in with a keychain credential', async () => {

@@ -1101,3 +1101,11 @@ button:not(.icon-btn):hover {
     min-height: 40px !important;
   }
 }
+
+/* Reader view (#119): the article's own headings and captions follow the user's
+   Text size too (--uadp-text-scale is set on the view). */
+.astral-reader-body h2 { font-size: calc(22px * var(--uadp-text-scale, 1)); }
+.astral-reader-body h3 { font-size: calc(19px * var(--uadp-text-scale, 1)); }
+.astral-reader-body h4, .astral-reader-body h5, .astral-reader-body h6 { font-size: calc(17px * var(--uadp-text-scale, 1)); }
+.astral-reader-body figcaption { font-size: calc(13px * var(--uadp-text-scale, 1)); }
+.astral-reader-body table { font-size: calc(15px * var(--uadp-text-scale, 1)); }
