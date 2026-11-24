@@ -7,9 +7,10 @@
  * Engines are shown by name, as text; there are no logos.
  */
 
-export const SEARCH_ENGINE_IDS = ['duckduckgo', 'wikipedia', 'ecosia', 'qwant', 'bing', 'youtube', 'mdn'] as const;
+export const SEARCH_ENGINE_IDS = ['duckduckgo', 'google', 'wikipedia', 'ecosia', 'qwant', 'bing', 'youtube', 'mdn'] as const;
 export type SearchEngineId = (typeof SEARCH_ENGINE_IDS)[number];
 
+/** The engine used until the user picks one. Change this one line to switch the default. */
 export const DEFAULT_SEARCH_ENGINE: SearchEngineId = 'duckduckgo';
 
 export interface SearchEngine {
@@ -25,6 +26,7 @@ export interface SearchEngine {
 
 export const SEARCH_ENGINES: Readonly<Record<SearchEngineId, SearchEngine>> = {
   duckduckgo: { id: 'duckduckgo', name: 'DuckDuckGo', template: 'https://duckduckgo.com/?q={q}', home: 'https://duckduckgo.com/', suggestions: true },
+  google: { id: 'google', name: 'Google', template: 'https://www.google.com/search?q={q}', home: 'https://www.google.com/', suggestions: false },
   wikipedia: { id: 'wikipedia', name: 'Wikipedia', template: 'https://{lang}.wikipedia.org/wiki/Special:Search?search={q}', home: 'https://{lang}.wikipedia.org/', suggestions: true },
   ecosia: { id: 'ecosia', name: 'Ecosia', template: 'https://www.ecosia.org/search?q={q}', home: 'https://www.ecosia.org/', suggestions: false },
   qwant: { id: 'qwant', name: 'Qwant', template: 'https://www.qwant.com/?q={q}', home: 'https://www.qwant.com/', suggestions: false },

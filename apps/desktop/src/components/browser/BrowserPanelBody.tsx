@@ -15,6 +15,7 @@ import { adoptZoomFocus, forgetTabZoom } from '../../store/browser-zoom';
 import { PasswordsKey } from '../passwords/PasswordsKey';
 import { PasswordOfferBanner } from '../passwords/PasswordOfferBanner';
 import { PasswordSuggest } from '../passwords/PasswordSuggest';
+import { searchUrlFor } from '../../store/search-engine';
 import { SearchSuggestList, createSearchSuggest } from './SearchSuggest';
 
 // The drawer (Network, Console, Performance) loads when first opened.
@@ -292,7 +293,8 @@ export const BrowserPanelBody: Component<Props> = (props) => {
   // Private tabs never ask an engine for suggestions (Rust refuses as well).
   const suggest = createSearchSuggest(props.panelId, () => props.profile?.kind === 'ephemeral');
   function pickSuggestion(text: string) {
-    browserStore.navigate(props.panelId, text);
+    // A suggestion is always a search, even when it looks like an address.
+    browserStore.navigate(props.panelId, searchUrlFor(text));
     urlInputRef?.blur();
   }
 
@@ -383,7 +385,8 @@ export const BrowserPanelBody: Component<Props> = (props) => {
             onBlur={() => suggest.close()}
             role="combobox"
             aria-expanded={suggest.items().length > 0}
-            aria-controls={`suggest-${props.panelId}`}
+            aria-autocomplete="list"
+            aria-controls={suggest.items().length > 0 ? `suggest-${props.panelId}` : undefined}
             aria-activedescendant={suggest.active() >= 0 ? `suggest-${props.panelId}-${suggest.active()}` : undefined}
             onFocus={onUrlFocus}
             placeholder={t('browser.url_placeholder')}

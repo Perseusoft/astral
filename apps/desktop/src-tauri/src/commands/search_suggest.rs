@@ -5,7 +5,8 @@
 //! chose, from Rust (the page never sees it) and without cookies. What is
 //! refused here, whatever the frontend asks:
 //!
-//!  * a tab on the ephemeral ("private") profile: nothing typed there leaves;
+//!  * a tab on the ephemeral ("private") profile, or one Rust has no record of
+//!    (unknown or still opening): nothing typed there leaves;
 //!  * a caller that is not the main window;
 //!  * an engine without a suggestion endpoint (only DuckDuckGo and Wikipedia
 //!    have one), a text longer than [`MAX_QUERY_CHARS`], a language that is
@@ -15,6 +16,7 @@
 //! what was typed; anything else is dropped (an empty list, not an error).
 //! Timeout 500 ms, body capped, at most [`MAX_RESULTS`] strings.
 
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use astral_mcp::server::TabProfile;
@@ -61,13 +63,30 @@ fn suggestion_url(engine: &str, lang: &str, query: &str) -> Option<url::Url> {
     url::Url::parse_with_params(&base, params).ok()
 }
 
-/// Ephemeral tabs never send what is typed in them anywhere.
-fn refuse_if_private(profile: &TabProfile) -> Result<(), String> {
-    if matches!(profile, TabProfile::Ephemeral) {
-        Err("search suggestions are not available in private tabs".into())
-    } else {
-        Ok(())
+/// Ephemeral tabs never send what is typed in them anywhere, and a tab Rust
+/// has no record of (unknown, or still opening) is not assumed to be ordinary.
+fn refuse_if_private(profile: Option<&TabProfile>) -> Result<(), String> {
+    match profile {
+        Some(TabProfile::Ephemeral) => Err("search suggestions are not available in private tabs".into()),
+        None => Err("search suggestions are not available for an unknown tab".into()),
+        Some(_) => Ok(()),
     }
+}
+
+/// One client for every request: no cookie store (so nothing persists between
+/// requests), no redirects, a fixed User-Agent, a 500 ms timeout.
+fn client() -> Result<&'static reqwest::Client, String> {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    if let Some(c) = CLIENT.get() {
+        return Ok(c);
+    }
+    let built = reqwest::Client::builder()
+        .user_agent(USER_AGENT)
+        .timeout(TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|e| e.to_string())?;
+    Ok(CLIENT.get_or_init(|| built))
 }
 
 /// Keep the strings of a `[query, [strings...]]` answer, or nothing when the
@@ -101,7 +120,7 @@ pub async fn search_suggest(
     query: String,
 ) -> Result<Vec<String>, String> {
     main_only(&webview)?;
-    refuse_if_private(&super::browser_profile::profile_of(&tab_id))?;
+    refuse_if_private(super::browser_profile::known_profile_of(&tab_id).as_ref())?;
     let typed = query.trim();
     if typed.is_empty() || typed.chars().count() > MAX_QUERY_CHARS {
         return Ok(Vec::new());
@@ -109,22 +128,26 @@ pub async fn search_suggest(
     let Some(url) = suggestion_url(&engine, &lang, typed) else {
         return Ok(Vec::new());
     };
-    // No cookie store is enabled on this client, and none is shared.
-    let client = reqwest::Client::builder()
-        .user_agent(USER_AGENT)
-        .timeout(TIMEOUT)
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|e| e.to_string())?;
     // Any failure (offline, slow, odd status) is "no suggestions", not an error
     // the user needs to see while typing.
-    let Ok(resp) = client.get(url).send().await else { return Ok(Vec::new()) };
+    let Ok(mut resp) = client()?.get(url).send().await else { return Ok(Vec::new()) };
     if !resp.status().is_success() || resp.content_length().is_some_and(|n| n as usize > MAX_BODY_BYTES) {
         return Ok(Vec::new());
     }
-    let Ok(body) = resp.bytes().await else { return Ok(Vec::new()) };
-    if body.len() > MAX_BODY_BYTES {
-        return Ok(Vec::new());
+    // Read in chunks and stop past the cap, so a body without a length cannot
+    // be buffered whole.
+    let mut body: Vec<u8> = Vec::new();
+    loop {
+        match resp.chunk().await {
+            Ok(Some(chunk)) => {
+                if body.len() + chunk.len() > MAX_BODY_BYTES {
+                    return Ok(Vec::new());
+                }
+                body.extend_from_slice(&chunk);
+            }
+            Ok(None) => break,
+            Err(_) => return Ok(Vec::new()),
+        }
     }
     Ok(validate_response(typed, &body, MAX_RESULTS))
 }
@@ -161,9 +184,15 @@ mod tests {
 
     #[test]
     fn private_tabs_are_refused_and_others_are_not() {
-        assert!(refuse_if_private(&TabProfile::Ephemeral).is_err());
-        assert!(refuse_if_private(&TabProfile::Default).is_ok());
-        assert!(refuse_if_private(&TabProfile::Project { id: "p".into() }).is_ok());
+        assert!(refuse_if_private(Some(&TabProfile::Ephemeral)).is_err());
+        assert!(refuse_if_private(Some(&TabProfile::Default)).is_ok());
+        assert!(refuse_if_private(Some(&TabProfile::Project { id: "p".into() })).is_ok());
+    }
+
+    #[test]
+    fn an_unknown_tab_is_refused() {
+        assert!(refuse_if_private(None).is_err());
+        assert!(super::super::browser_profile::known_profile_of("no-such-tab-search-suggest").is_none());
     }
 
     #[test]

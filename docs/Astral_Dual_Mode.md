@@ -243,11 +243,12 @@ export async function executeWebSearch(query: string): Promise<ServiceResult> {
 
 Lo anterior (secciones 3.1 a 3.5) es la búsqueda que hace el **agente** en modo Web (DuckDuckGo HTML, sin cambios). La búsqueda que escribe el **usuario** en la barra de direcciones de un panel del navegador es otra cosa: abre la página de resultados del buscador elegido en el propio panel.
 
-**Elegir buscador.** Ajustes, General, "Buscador". Por defecto DuckDuckGo. Las plantillas son URL simples (`{q}` va codificado con `encodeURIComponent`, sin ningún parámetro de afiliado, de socio ni de seguimiento; los buscadores se muestran por su nombre, sin logotipos):
+**Elegir buscador.** Ajustes, General, "Buscador". El buscador por defecto es una constante (`DEFAULT_SEARCH_ENGINE` en `lib/search-engines.ts`). Las plantillas son URL simples (`{q}` va codificado con `encodeURIComponent`, sin ningún parámetro de afiliado, de socio ni de seguimiento; los buscadores se muestran por su nombre, sin logotipos):
 
 | Buscador | Plantilla |
 |---|---|
-| DuckDuckGo (por defecto) | `https://duckduckgo.com/?q={q}` |
+| DuckDuckGo | `https://duckduckgo.com/?q={q}` |
+| Google | `https://www.google.com/search?q={q}` (sin sugerencias) |
 | Wikipedia | `https://{lang}.wikipedia.org/wiki/Special:Search?search={q}` |
 | Ecosia | `https://www.ecosia.org/search?q={q}` |
 | Qwant | `https://www.qwant.com/?q={q}` |
@@ -255,13 +256,13 @@ Lo anterior (secciones 3.1 a 3.5) es la búsqueda que hace el **agente** en modo
 | YouTube | `https://www.youtube.com/results?search_query={q}` |
 | MDN | `https://developer.mozilla.org/search?q={q}` |
 
-`{lang}` es el idioma de la interfaz (`en` o `es`); cualquier otro valor cae a `en`. Una dirección escrita (`ejemplo.com`, `https://...`) no es una búsqueda. Una dirección vacía abre la portada del buscador. La preferencia se guarda en el dispositivo (`astral:search-engine`). Código: `apps/desktop/src/lib/search-engines.ts` (tabla y construcción de URL), `store/search-engine.ts` (preferencia), `store/browser.ts` (`normalizeUserUrl`). Si el frontend no resuelve el texto, Rust (`commands/browser.rs`, `normalize_url`) usa DuckDuckGo.
+`{lang}` es el idioma de la interfaz (`en` o `es`); cualquier otro valor cae a `en`. Una dirección escrita (`ejemplo.com`, `https://...`) no es una búsqueda. Una dirección vacía abre la portada del buscador. La preferencia se guarda en el dispositivo (`astral:search-engine`). Código: `apps/desktop/src/lib/search-engines.ts` (tabla y construcción de URL), `store/search-engine.ts` (preferencia), `store/browser.ts` (`normalizeUserUrl`). Si el frontend no resuelve el texto, Rust (`commands/browser.rs`, `normalize_url`) usa DuckDuckGo. Un texto que parezca una dirección, una credencial o un host local (esquema, `host:puerto`, `@`, IP, dominio con `?` o `#`, `localhost`) nunca se envía como sugerencia. Elegir una sugerencia siempre busca ese texto.
 
 **Sugerencias (opcionales, desactivadas por defecto).** Ajustes, General, "Mostrar sugerencias de búsqueda al escribir". Solo DuckDuckGo (`https://ac.duckduckgo.com/ac/?q={q}&type=list`) y Wikipedia (`https://{lang}.wikipedia.org/w/api.php?action=opensearch&search={q}&format=json`) tienen endpoint; con otro buscador no se pide nada. Reglas:
 
-- Las pide Rust (comando `search_suggest`, solo la ventana principal), no la página. Sin cookies, sin redirecciones, tiempo máximo 500 ms, cuerpo máximo 32 KB, `User-Agent` `Astral/<versión> (search suggestions)`, sin datos personales.
-- La respuesta debe tener la forma `[consulta, [cadenas]]` y `consulta` debe ser exactamente lo escrito; si no, se descarta (lista vacía). Máximo 6 cadenas, sin caracteres de control. Cualquier fallo es "sin sugerencias", nunca un error visible.
-- Nunca en pestañas privadas (perfil efímero): lo rechaza Rust (`profile_of(tabId)`) y la barra ni lo intenta.
+- Las pide Rust (comando `search_suggest`, solo la ventana principal), no la página. Un único cliente HTTP compartido, sin cookies, sin redirecciones, tiempo máximo 500 ms, cuerpo máximo 32 KB, `User-Agent` `Astral/<versión> (search suggestions)`, sin datos personales.
+- La respuesta debe tener la forma `[consulta, [cadenas]]` y `consulta` debe ser exactamente lo escrito; si no, se descarta (lista vacía). Máximo 6 cadenas, sin caracteres de control. El cuerpo se lee por trozos y se corta pasados 32 KB. Cualquier fallo es "sin sugerencias", nunca un error visible.
+- Nunca en pestañas privadas (perfil efímero): lo rechaza Rust (`known_profile_of(tabId)`: perfil efímero, o una pestaña que Rust no conoce o que aún se está abriendo) y la barra ni lo intenta.
 - Con retardo de 250 ms (debounce) y solo para texto de al menos 2 caracteres que no parezca una dirección.
 - Lo escrito se envía al buscador elegido al activar el ajuste; el texto del ajuste lo dice.
 

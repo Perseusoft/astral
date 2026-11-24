@@ -10,11 +10,21 @@ export function moveActive(active: number, key: string, count: number): number {
   return active;
 }
 
-/** Text that is already an address or URL gets no suggestions. */
+/**
+ * Whether text may be sent to an engine for suggestions. Anything that could
+ * be an address, a credential or a local host is refused, because the typed
+ * text leaves the device: a scheme or `host:port`, an `@`, an IP address, a
+ * domain, `localhost`, a domain followed by `?` or `#`. Text with spaces is a
+ * phrase, not an address.
+ */
 export function worthSuggesting(text: string): boolean {
   const q = text.trim();
   if (q.length < 2) return false;
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(q)) return false;
-  if (/^[\w-]+(\.[\w-]+)+(\/.*)?$/i.test(q)) return false;
+  if (/\s/.test(q)) return true;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(q)) return false; // any scheme, host:port, about:, data:, javascript:
+  if (q.includes('@')) return false;
+  if (/^localhost(?![\w-])/i.test(q)) return false;
+  if (/^\d{1,3}(\.\d{1,3}){3}(?![\d.])/.test(q)) return false; // IPv4, with or without port or path
+  if (/^[\w-]+(\.[\w-]+)+(?:[:/?#]|$)/.test(q)) return false; // a domain, then a port, path, query or fragment
   return true;
 }

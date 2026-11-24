@@ -28,7 +28,7 @@
  * ## Keyed by host, on purpose
  *
  * One row per site, not per page. `normalizeUserUrl` turns a typed phrase into
- * `google.com/search?q=…`, so a URL-keyed list would fill with one row per
+ * a search results URL (`…/search?q=…`), so a URL-keyed list would fill with one row per
  * search and bury the four sites the user actually uses. The host is the
  * connector; the last URL is remembered so that reopening lands where they were.
  */
