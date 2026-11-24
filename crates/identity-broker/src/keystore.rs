@@ -145,7 +145,7 @@ mod real {
     }
 }
 
-#[cfg(any(not(feature = "real-keystore"), test))]
+#[cfg(any(not(feature = "real-keystore"), test, debug_assertions))]
 mod stub_impl {
     use super::{KeyStoreError, INDEX_KEY};
     use std::collections::HashMap;
@@ -220,40 +220,70 @@ mod stub_impl {
     }
 }
 
+/// Environment switch for the in-memory store, honoured in debug builds only.
+#[cfg(debug_assertions)]
+pub const MEMORY_STORE_ENV: &str = "ASTRAL_E2E_MEMORY_SECRETS";
+
+/// Whether `SecretStore` is backed by process memory instead of the OS
+/// keychain. The first call that sees it on prints one line to stderr
+/// (never a secret value).
+///
+/// The switch exists only under `cfg(debug_assertions)`: a release build has
+/// neither the env lookup nor the in-memory backend (`stub_impl` is not
+/// compiled in), so it cannot be redirected away from the keychain. Examples
+/// and `cargo run` build in debug; installers do not.
+#[cfg(debug_assertions)]
+pub fn memory_store_active() -> bool {
+    use std::sync::OnceLock;
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var(MEMORY_STORE_ENV).is_ok_and(|v| v == "1");
+        if on {
+            eprintln!("identity-broker: {MEMORY_STORE_ENV}=1, secrets are held in process memory; the OS keychain is not used");
+        }
+        on
+    })
+}
+
+/// Release builds: always the OS keychain.
+#[cfg(not(debug_assertions))]
+pub const fn memory_store_active() -> bool {
+    false
+}
+
 /// Thin wrapper that routes to the real OS keychain or the stub.
 pub struct SecretStore;
 
+macro_rules! route {
+    ($f:ident($($a:expr),*)) => {{
+        #[cfg(all(feature = "real-keystore", not(test)))]
+        {
+            #[cfg(debug_assertions)]
+            if memory_store_active() {
+                return stub_impl::$f($($a),*);
+            }
+            return real::$f($($a),*);
+        }
+        #[cfg(any(not(feature = "real-keystore"), test))]
+        return stub_impl::$f($($a),*);
+    }};
+}
+
 impl SecretStore {
     pub fn set(scope: &str, key: &str, value: &str) -> Result<(), KeyStoreError> {
-        #[cfg(all(feature = "real-keystore", not(test)))]
-        return real::set(scope, key, value);
-
-        #[cfg(any(not(feature = "real-keystore"), test))]
-        return stub_impl::set(scope, key, value);
+        route!(set(scope, key, value))
     }
 
     pub fn get(scope: &str, key: &str) -> Result<Option<String>, KeyStoreError> {
-        #[cfg(all(feature = "real-keystore", not(test)))]
-        return real::get(scope, key);
-
-        #[cfg(any(not(feature = "real-keystore"), test))]
-        return stub_impl::get(scope, key);
+        route!(get(scope, key))
     }
 
     pub fn delete(scope: &str, key: &str) -> Result<(), KeyStoreError> {
-        #[cfg(all(feature = "real-keystore", not(test)))]
-        return real::delete(scope, key);
-
-        #[cfg(any(not(feature = "real-keystore"), test))]
-        return stub_impl::delete(scope, key);
+        route!(delete(scope, key))
     }
 
     pub fn list(scope: &str) -> Result<Vec<String>, KeyStoreError> {
-        #[cfg(all(feature = "real-keystore", not(test)))]
-        return real::list(scope);
-
-        #[cfg(any(not(feature = "real-keystore"), test))]
-        return stub_impl::list(scope);
+        route!(list(scope))
     }
 }
 
@@ -323,5 +353,22 @@ mod tests {
         SecretStore::delete(scope, "a").unwrap();
         let keys = SecretStore::list(scope).unwrap();
         assert_eq!(keys, vec!["b"]);
+    }
+
+    /// Release builds ignore the env switch: the keychain is always used.
+    #[cfg(not(debug_assertions))]
+    #[test]
+    fn release_ignores_memory_switch() {
+        std::env::set_var("ASTRAL_E2E_MEMORY_SECRETS", "1");
+        assert!(!memory_store_active());
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn debug_without_env_uses_keychain_path() {
+        // The test binary never sets the env, so the switch is off.
+        if std::env::var_os(MEMORY_STORE_ENV).is_none() {
+            assert!(!memory_store_active());
+        }
     }
 }

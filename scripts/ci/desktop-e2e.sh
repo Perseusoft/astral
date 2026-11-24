@@ -29,6 +29,10 @@
 #   a closed loopback port, so no example can enrol at the production gateway
 #   (the default address) or reach Sentinel. The examples make no such call
 #   today; this keeps it that way when one starts to.
+# * No OS keychain: ASTRAL_E2E_MEMORY_SECRETS=1 makes identity-broker keep
+#   secrets in process memory (debug builds only, #114), so a run never prompts
+#   for, reads or writes the developer's login keychain. Examples seed the
+#   credentials they need themselves.
 # * The bridge: SAVED_TESTS_E2E_BRIDGE points at a debug astral-mcp built here.
 # * DevLab on :4555 (SAVED_TESTS_E2E_URL).
 # * Linux only (WebKitGTK engine, verified in a Debian trixie container):
@@ -142,6 +146,7 @@ echo "HOME=$HOME_NATIVE ASTRAL_DEV_DIR=$DEV_DIR bridge=$BRIDGE example=$EXAMPLE"
 set +e
 HOME="$HOME_NATIVE" \
 ASTRAL_DEV_DIR="$DEV_DIR" \
+ASTRAL_E2E_MEMORY_SECRETS=1 \
 ASTRAL_GATEWAY_URL="http://127.0.0.1:9" \
 SENTINEL_BASE_URL="http://127.0.0.1:9/v1" \
 SAVED_TESTS_E2E_URL="$DEVLAB_URL" \

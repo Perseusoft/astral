@@ -1055,6 +1055,16 @@ pub const CLOSED_PORT: &str = "http://127.0.0.1:9";
 /// today, but a call added later would otherwise enrol at the production gateway
 /// (the default) and spend one of the owner's daily enrolments per run.
 pub fn keep_examples_offline() {
+    // Examples never touch the owner's keychain: default the in-memory secret
+    // store on (debug builds only; a release build has no such switch). A
+    // value the caller already set wins, so `=0` opts back in to the keychain.
+    #[cfg(debug_assertions)]
+    {
+        if std::env::var_os(identity_broker::keystore::MEMORY_STORE_ENV).is_none() {
+            std::env::set_var(identity_broker::keystore::MEMORY_STORE_ENV, "1");
+        }
+        let _ = identity_broker::keystore::memory_store_active(); // logs the line
+    }
     for (var, value) in [("ASTRAL_GATEWAY_URL", CLOSED_PORT.to_owned()), ("SENTINEL_BASE_URL", format!("{CLOSED_PORT}/v1"))] {
         if std::env::var_os(var).is_none() {
             std::env::set_var(var, value);
