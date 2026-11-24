@@ -64,6 +64,10 @@ struct Fake {
     order: Mutex<Vec<String>>,
     /// Tabs `open_tab` opened.
     opened: std::sync::atomic::AtomicUsize,
+    /// A click moves the tab here (a redirect after the click).
+    redirect_on_click: Mutex<Option<String>>,
+    /// Clicks that reached the page.
+    clicks: std::sync::atomic::AtomicUsize,
 }
 
 /// A tiny but well-formed PNG.
@@ -127,6 +131,10 @@ impl Host for Fake {
             "click" => {
                 if r == "e3" {
                     p.logged_in = true;
+                }
+                self.clicks.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if let Some(u) = self.redirect_on_click.lock().unwrap().clone() {
+                    p.url = u;
                 }
                 ok(json!({"clicked": true}))
             }
@@ -339,6 +347,8 @@ async fn connect_with(user_project: bool, client_roots: bool, trust: ReadOnlyTru
         cues: Mutex::new(None),
         order: Mutex::new(vec![]),
         opened: std::sync::atomic::AtomicUsize::new(0),
+        redirect_on_click: Mutex::new(None),
+        clicks: std::sync::atomic::AtomicUsize::new(0),
     });
     let audit = AuditLog::new(dir.path().join("audit.log"));
     let server = McpServer::start(Arc::clone(&host), paths.clone(), Some(audit)).unwrap();
@@ -1031,7 +1041,9 @@ async fn a_test_run_on_a_tab_on_a_protected_origin_is_refused() {
 async fn a_collection_test_that_starts_on_a_protected_origin_is_refused_without_a_fresh_tab() {
     let Rig { host, client: mut c, root, dir: _dir, .. } = connect(true, false).await;
     std::fs::write(root.join(".astral/config.json"), PROTECTED_TAB_CONFIG).unwrap();
-    let goes = "await astral.navigate({url: 'https://prod.devlab.test/'});";
+    // The page redirects after the click; the test ends there (no later action on prod).
+    *host.redirect_on_click.lock().unwrap() = Some("https://prod.devlab.test/".into());
+    let goes = "await astral.click({locator: {role: 'button', name: 'Go'}});";
     assert_ne!(c.call("test_save", json!({"name": "Goes to prod", "script": goes})).await["isError"], true);
     assert_ne!(c.call("test_save", json!({"name": "After", "script": "return 1"})).await["isError"], true);
     let r = c.call("collection_run", json!({"id": "nav", "env": "local"})).await;
@@ -1041,4 +1053,45 @@ async fn a_collection_test_that_starts_on_a_protected_origin_is_refused_without_
     assert_eq!(per[1]["status"], "failed", "{v}");
     assert!(per[1]["reason"].as_str().unwrap().contains("readOnly"), "{v}");
     assert_eq!(host.opened.load(std::sync::atomic::Ordering::Relaxed), 1, "no second tab");
+}
+
+/// #115 F4: a non-readOnly test is stopped when the page it acts on moves to a protected
+/// host mid-run: by its own navigate (before the page loads), by a redirect, and fail closed
+/// on an opaque origin; a readOnly test is not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_run_that_moves_onto_a_protected_host_is_stopped_before_its_next_action() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let Rig { host, client: mut c, root, dir: _dir, .. } = connect(true, false).await;
+    std::fs::write(root.join(".astral/config.json"), PROTECTED_TAB_CONFIG).unwrap();
+    let click = "await astral.click({locator: {role: 'button', name: 'Go'}});";
+    let save = |name: &'static str, script: String, ro: bool| json!({"name": name, "script": script, "readOnly": ro});
+    // (a) the test's own navigate to a protected host: refused before the page changes, no click after it.
+    let nav = format!("await astral.navigate({{url: 'https://prod.devlab.test/account'}}); {click}");
+    assert_ne!(c.call("test_save", save("Nav to prod", nav.clone(), false)).await["isError"], true);
+    let r = c.call("test_run", json!({"id": "nav-to-prod", "env": "local"})).await;
+    let t = text(&r);
+    assert!(t.contains("stopped before any further action") && t.contains("readOnly"), "{t}");
+    assert_eq!(host.page.lock().unwrap().url, format!("{ORIGIN}/"), "the page never loaded prod");
+    assert_eq!(host.clicks.load(Relaxed), 0);
+    // (b) a redirect after a click: the next action is refused.
+    *host.redirect_on_click.lock().unwrap() = Some("https://prod.devlab.test./login".into());
+    assert_ne!(c.call("test_save", save("Redirected", format!("{click} {click}"), false)).await["isError"], true);
+    let r = c.call("test_run", json!({"id": "redirected", "env": "local"})).await;
+    assert!(text(&r).contains("stopped before any further action"), "{}", text(&r));
+    assert_eq!(host.clicks.load(Relaxed), 1, "only the click that redirected ran");
+    // (d) an opaque origin mid-run fails closed.
+    *host.redirect_on_click.lock().unwrap() = Some("data:text/html,x".into());
+    host.clicks.store(0, Relaxed);
+    let r = c.call("test_run", json!({"id": "redirected", "env": "local"})).await;
+    assert!(text(&r).contains("cannot be determined"), "{}", text(&r));
+    assert_eq!(host.clicks.load(Relaxed), 1);
+    // (c) a readOnly test (approved) keeps going. A header-trusting host lets readOnly run on protected.
+    drop((c, host));
+    let Rig { host, client: mut c, root, dir: _dir, .. } = connect_with(true, false, ReadOnlyTrust::Header).await;
+    std::fs::write(root.join(".astral/config.json"), PROTECTED_TAB_CONFIG).unwrap();
+    assert_ne!(c.call("test_save", save("Read only nav", format!("await astral.navigate({{url: 'https://prod.devlab.test/'}}); {click} {click}"), true)).await["isError"], true);
+    astral_mcp::saved::set_read_only_approval(&astral_mcp::saved::project_tests_dir(&root), "read-only-nav", true).unwrap();
+    let r = c.call("test_run", json!({"id": "read-only-nav", "env": "local"})).await;
+    assert_ne!(r["isError"], true, "{}", text(&r));
+    assert_eq!(host.clicks.load(Relaxed), 2, "{}", text(&r));
 }

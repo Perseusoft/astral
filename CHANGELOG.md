@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Protected environments (#115): a saved test that is not `readOnly` is now stopped, before its next action, when its tab moves onto a protected host during the run: by the test's own `navigate`, by a redirect, or by a concurrent navigation. The origin is re-read before each acting call and after each navigation; an opaque or unknown origin mid-run fails closed. `readOnly` tests are unaffected. A redirect after the last action of a test is only caught by the next test of a collection. Not verified on Windows.
 - Protected environments (#97): a test run on a tab that is already on a protected origin is now refused unless the test is `readOnly`, even when no environment (or an unprotected one) was chosen. A collection checks this before each test, since each test starts where the previous one ended.
 - Protected environments (#98): an address written with a trailing dot (`https://app.example.com./`) or an explicit default port is now recognised as the same protected origin. An IP address is still a different origin from the host name; configure the origin you actually use.
 

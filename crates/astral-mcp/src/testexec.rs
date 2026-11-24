@@ -956,8 +956,48 @@ impl<H: Host> Handler<H> {
     /// A tool call from a script. In a test run, acting calls are marked on
     /// the page first, recorded as actions of the open step, and (record
     /// `actions`/`video`) photographed while the marker is on screen.
-    #[allow(clippy::too_many_lines, clippy::many_single_char_names)] // mark, act, record, photograph: one sequence
     pub(crate) async fn script_call_in_test(&self, s: &mut TestSession, tool: &str, args: Value, default_tab: Option<&str>, run: &str) -> Result<Value, String> {
+        let nav = s.saved.as_ref().and_then(|sv| sv.nav_guard.as_ref().map(|_| sv.clone())).filter(|_| matches!(tool, "navigate" | "back" | "forward" | "reload" | "hard_reload" | "open_tab"));
+        let tab = args.get("tabId").and_then(Value::as_str).map(str::to_owned).or_else(|| s.active.as_ref().and_then(|r| r.tab.clone())).or_else(|| default_tab.map(str::to_owned));
+        let out = self.script_call_in_test_inner(s, tool, args, default_tab, run).await?;
+        // The navigation finished: where did the tab land (a redirect included)?
+        if let (Some(sv), Some(g)) = (nav.as_ref(), nav.as_ref().and_then(|sv| sv.nav_guard.as_ref())) {
+            let tab = tab.or_else(|| out.get("tabId").and_then(Value::as_str).map(str::to_owned));
+            if let Some(url) = self.tab_url(tab.as_deref()).await {
+                g.check(&url, sv, false)?;
+            }
+        }
+        Ok(out)
+    }
+
+    /// The tab's current URL (one `list_tabs`, no page round trip).
+    async fn tab_url(&self, tab: Option<&str>) -> Option<String> {
+        let tab = tab?;
+        self.shared.host.list_tabs().await.into_iter().find(|t| t.id == tab).map(|t| t.url)
+    }
+
+    /// Before an acting call of a saved run: the protected-env rule for the
+    /// tab it acts on and, for a navigation, for where it is going (#115).
+    async fn nav_guard_before(&self, sv: &SavedCtx, tool: &str, args: &Value, tab: Option<&str>) -> Result<(), String> {
+        let Some(g) = sv.nav_guard.as_ref() else { return Ok(()) };
+        if let Some(m) = g.sticky() {
+            return Err(m);
+        }
+        if matches!(tool, "navigate" | "open_tab") {
+            if let Some(u) = args.get("url").and_then(Value::as_str) {
+                g.check(u, sv, true)?;
+            }
+        }
+        if tool != "open_tab" {
+            if let Some(url) = self.tab_url(tab).await {
+                g.check(&url, sv, false)?;
+            }
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_lines, clippy::many_single_char_names)] // mark, act, record, photograph: one sequence
+    async fn script_call_in_test_inner(&self, s: &mut TestSession, tool: &str, args: Value, default_tab: Option<&str>, run: &str) -> Result<Value, String> {
         // A run in a language: accessible names the guide.json translates.
         let mut args = args;
         // What the script wrote: the secret checks look at it as well as at the
@@ -974,6 +1014,8 @@ impl<H: Host> Handler<H> {
                     r.step.as_ref().map_or((r.report.steps.len(), String::new(), Some(r.report.id.clone())), |o| (o.step.index, o.step.name.clone(), Some(r.report.id.clone())))
                 });
                 sv.control.action_gate(|| self.emit_progress(&sv, index, &name, "paused", None, None, rid.as_deref())).await?;
+                let tab = args.get("tabId").and_then(Value::as_str).map(str::to_owned).or_else(|| s.active.as_ref().and_then(|r| r.tab.clone())).or_else(|| default_tab.map(str::to_owned));
+                self.nav_guard_before(&sv, tool_name, &args, tab.as_deref()).await?;
             }
         }
         let Some(r) = s.active.as_mut() else {

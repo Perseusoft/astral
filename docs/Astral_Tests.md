@@ -231,8 +231,7 @@ ejecución, y se actualiza subiendo la versión del crate (que lo publica con la
 lista al día). Los datos de la lista son de [publicsuffix.org](https://publicsuffix.org/)
 bajo licencia **MPL-2.0**; Astral no modifica la lista. Si la lista cambia
 después de publicar una versión, la app sigue con la anterior hasta la
-siguiente. Re-comprobar la navegación durante una ejecución (#115 F4) sigue
-pendiente.
+siguiente.
 
 **Cómo se compara el origen** (#97, #98): el origen es `esquema://host[:puerto]`
 con el host en minúsculas, un punto final del host quitado
@@ -248,8 +247,23 @@ traducciones `names` (`--lang`) también se rechaza aunque sea `readOnly`. El
 origen se calcula con la URL ya analizada (se ignoran usuario, ruta y el
 envoltorio `blob:`). Falla cerrado: si la URL de la pestaña no se puede analizar
 o su origen es opaco (`data:`, `file:`, vacía), una prueba que no sea `readOnly`
-(o con `names`) se rechaza; sólo `about:blank` pasa. La comprobación se hace **al
-empezar la ejecución**, no ante navegaciones posteriores dentro de la prueba. En
+(o con `names`) se rechaza; sólo `about:blank` pasa. La comprobación se hace al
+empezar la ejecución **y se repite durante ella** (#115 F4): antes de cada
+acción sobre la página (`navigate`, `click`, `type`, `select`, `press_key`,
+`evaluate`, `wait_for`, `batch`, etc.) se lee la URL actual de la pestaña y se le
+aplican las mismas reglas, y tras cada navegación (`navigate`, `back`,
+`forward`, `reload`, `open_tab`) se vuelve a leer, de modo que una redirección,
+el `astral.navigate` de la propia prueba o una navegación concurrente hacia un
+host protegido detienen la ejecución **antes de cualquier otra acción** con un
+mensaje claro; un `navigate` o `open_tab` cuyo destino ya es un host protegido se
+rechaza antes de cargarlo. Una prueba `readOnly` aprobada no se ve afectada,
+salvo por la regla de `names`. Falla cerrado: un origen opaco o desconocido a
+mitad de la ejecución detiene una prueba que no sea `readOnly`. El primer
+rechazo se recuerda: si el script captura el error, las acciones siguientes se
+rechazan igual. Coste: una lectura de la lista de pestañas por acción, sin
+llamadas extra a la página. Una redirección tras la última acción de la prueba
+no se detecta (no hay otra acción que bloquear); en una colección la siguiente
+prueba la rechaza al empezar. En
 una colección se repite antes de cada prueba, porque cada una empieza donde
 terminó la anterior; si se rechaza, esa prueba falla y no se abre una pestaña
 nueva (sólo una pestaña cerrada se sustituye por otra).
