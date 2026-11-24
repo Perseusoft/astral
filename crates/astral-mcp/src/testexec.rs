@@ -582,6 +582,8 @@ impl<H: Host> Handler<H> {
     /// stopped): close an open step, capture failure evidence, stop the
     /// recording, write the report, prune old runs. Returns the brief.
     pub(crate) async fn finish_run(&self, s: &mut TestSession, error: Option<String>, assertion: Option<Assertion>, run: &str) -> Value {
+        // A protected-host refusal (#115) fails the test even if the script caught it.
+        let error = error.or_else(|| s.saved.as_ref().and_then(|sv| sv.nav_guard.as_ref()).and_then(|g| g.sticky()));
         let Some(mut r) = s.active.take() else { return Value::Null };
         if let Some(OpenStep { mut step, cursors }) = r.step.take() {
             step.status = Status::Failed;

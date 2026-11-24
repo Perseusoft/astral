@@ -1073,6 +1073,14 @@ async fn a_run_that_moves_onto_a_protected_host_is_stopped_before_its_next_actio
     assert!(t.contains("stopped before any further action") && t.contains("readOnly"), "{t}");
     assert_eq!(host.page.lock().unwrap().url, format!("{ORIGIN}/"), "the page never loaded prod");
     assert_eq!(host.clicks.load(Relaxed), 0);
+    // The destination case names the host, not a "tab" env.
+    assert!(t.contains("about to navigate to prod.devlab.test") && !t.contains("env \"tab\""), "{t}");
+    // A script that catches the refusal and returns normally still ends failed with the reason.
+    let swallow = "try { await astral.navigate({url: 'https://prod.devlab.test/'}); } catch (e) { console.log('caught'); } return 'fine';";
+    assert_ne!(c.call("test_save", save("Swallow", swallow.into(), false)).await["isError"], true);
+    let r = c.call("test_run", json!({"id": "swallow", "env": "local"})).await;
+    let t2 = text(&r);
+    assert!(t2.contains("\"status\":\"failed\"") && t2.contains("stopped before any further action"), "{t2}");
     // (b) a redirect after a click: the next action is refused.
     *host.redirect_on_click.lock().unwrap() = Some("https://prod.devlab.test./login".into());
     assert_ne!(c.call("test_save", save("Redirected", format!("{click} {click}"), false)).await["isError"], true);

@@ -120,19 +120,25 @@ impl NavGuard {
     /// Re-check `url` (the tab's current one, or a destination) for this run.
     /// A refusal is remembered.
     pub(crate) fn check(&self, url: &str, sv: &SavedCtx, destination: bool) -> Result<(), String> {
-        if destination && matches!(tab_site(url), TabSite::Unknown) {
-            // Not a web origin the test can be shown to reach: the tab's own
-            // origin is checked (fail closed) before the next action.
-            return Ok(());
-        }
         let names = sv.lang.zip(sv.guide_plan.as_deref()).map(|(l, p)| (p, l));
-        check_tab_origin(&self.cfg, url, &self.test_id, self.read_only, self.claim, names).map_err(|e| {
-            let m = format!("the run was stopped before any further action: {} {e}", if destination { "it was about to navigate to a protected origin:" } else { "the page moved to a protected or unknown origin:" });
+        let refuse = |m: String| {
             if let Ok(mut g) = self.refused.lock() {
                 g.get_or_insert_with(|| m.clone());
             }
             m
-        })
+        };
+        if destination {
+            // A web origin only: anything else is checked as the tab's own
+            // origin (fail closed) before the next action.
+            let TabSite::Origin(mut env) = tab_site(url) else { return Ok(()) };
+            let host = env.base_url.host_str().unwrap_or_default().to_owned();
+            env.name.clone_from(&host);
+            return project::check_protected_claim(&self.cfg, Some(&env), &self.test_id, self.read_only, self.claim)
+                .and_then(|()| names.map_or(Ok(()), |(p, lang)| names_refusal(&self.cfg, &env, &self.test_id, p, lang)))
+                .map_err(|e| refuse(format!("the run was stopped before any further action: it was about to navigate to {host}, a protected host. {e}")));
+        }
+        check_tab_origin(&self.cfg, url, &self.test_id, self.read_only, self.claim, names)
+            .map_err(|e| refuse(format!("the run was stopped before any further action: the page moved to a protected or unknown origin: {e}")))
     }
 }
 
