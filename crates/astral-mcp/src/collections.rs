@@ -521,7 +521,8 @@ impl<H: Host> Handler<H> {
                 lang: req.lang,
             };
             let mut prepared = self.prepare(&preq, Arc::clone(&control), per_test).await;
-            if prepared.is_err() && preq.tab_id.is_some() {
+            // Only a closed tab falls back to a new one; a protected-origin refusal is final.
+            if prepared.as_ref().is_err_and(|e| e.contains("does not exist or is not shared with AI")) && preq.tab_id.is_some() {
                 // The tab was closed: open a new one.
                 preq.tab_id = None;
                 prepared = self.prepare(&preq, Arc::clone(&control), per_test).await;

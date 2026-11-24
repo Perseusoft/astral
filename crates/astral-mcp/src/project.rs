@@ -1002,7 +1002,19 @@ pub fn env_origins(cfg: &ProjectConfig) -> Vec<String> {
 /// `scheme://host[:port]`.
 #[must_use]
 pub fn origin_of(url: &Url) -> String {
-    url.origin().ascii_serialization()
+    // The `url` crate already lowercases the host and drops a default port;
+    // a trailing dot on a domain host names the same server, so drop one.
+    // An IP address is a different origin from a hostname, by design.
+    match url.origin() {
+        url::Origin::Tuple(scheme, url::Host::Domain(d), port) => {
+            let host = d.strip_suffix('.').unwrap_or(&d);
+            match port {
+                p if (scheme == "https" && p == 443) || (scheme == "http" && p == 80) => format!("{scheme}://{host}"),
+                p => format!("{scheme}://{host}:{p}"),
+            }
+        }
+        o => o.ascii_serialization(),
+    }
 }
 
 /// The value of a secret, to be typed on `origin`.
@@ -1536,6 +1548,20 @@ mod tests {
         assert_eq!(load_config_checked(root).unwrap().unwrap().collections["smoke"].tests, ["login"]);
         let info = project_info(root, "user", &|_| Ok(None));
         assert!(info.error.is_none() && info.collections.len() == 1 && info_text(&info).contains("collection smoke «Smoke»: login"));
+    }
+
+    #[test]
+    fn origins_match_across_trailing_dot_case_and_default_ports() {
+        let c = parse_config(r#"{"envs": {"prod": {"baseUrl": "https://App.Example.com", "protected": true}}}"#).unwrap();
+        for u in ["https://app.example.com./", "https://APP.example.com/x", "https://app.example.com:443/", "https://app.example.com.:443/y"] {
+            let env = EnvConfig { name: "url".into(), base_url: Url::parse(u).unwrap(), protected: false };
+            assert!(c.is_protected(&env), "{u}");
+        }
+        // Another port, scheme or host, and an IP, are other origins.
+        for u in ["https://app.example.com:8443/", "http://app.example.com/", "https://other.example.com./", "https://93.184.216.34/"] {
+            let env = EnvConfig { name: "url".into(), base_url: Url::parse(u).unwrap(), protected: false };
+            assert!(!c.is_protected(&env), "{u}");
+        }
     }
 
     #[test]

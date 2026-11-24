@@ -208,6 +208,18 @@ el ejecutor sin interfaz (CLI, #37) use exactamente las mismas:
 | `ProjectConfig::is_protected(env)` | Protegido por nombre **o por origen**: una URL suelta en el origen de un entorno protegido también lo está |
 | `save_envs(root, envs, defaultEnv)` | Reescribe `envs` (ver «Editor de entornos») |
 
+**Cómo se compara el origen** (#97, #98): el origen es `esquema://host[:puerto]`
+con el host en minúsculas, un punto final del host quitado
+(`https://app.example.com./` es `https://app.example.com`) y el puerto por
+defecto (443 en https, 80 en http) igual a ningún puerto. Una dirección IP
+**no** se trata como el mismo origen que el nombre de host del mismo servidor:
+para proteger un servidor, configura en `envs` el origen con el que se accede a
+él. Además, un `test_run` (o una prueba de una colección) con `tabId` lee la
+URL actual de esa pestaña y, si está en un origen protegido, rechaza la prueba
+que no sea `readOnly` aunque el entorno elegido no sea protegido; en una
+colección se comprueba antes de cada prueba, porque cada una empieza donde
+terminó la anterior.
+
 `load_config` sigue siendo tolerante (una prueba suelta se puede ejecutar
 aunque una colección esté rota); `astral_project_info` y el panel muestran el
 error de la colección.

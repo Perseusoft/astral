@@ -13,6 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Action cues in Developer mode (#112): when an agent clicks, types, selects or presses a key in a shared tab, you see its pointer glide to the element, a ripple on clicks and a ring on the field being typed in. On by default (`actionCues` in the Developer settings, glide time 0 to 1000 ms); the pointer never appears in screenshots or recordings, the typed text is never shown, and the headless `astral-test` runner shows nothing.
 
+### Fixed
+
+- Protected environments (#97): a test run on a tab that is already on a protected origin is now refused unless the test is `readOnly`, even when no environment (or an unprotected one) was chosen. A collection checks this before each test, since each test starts where the previous one ended.
+- Protected environments (#98): an address written with a trailing dot (`https://app.example.com./`) or an explicit default port is now recognised as the same protected origin. An IP address is still a different origin from the host name; configure the origin you actually use.
+
 ## [0.2.9] - 2026-11-24
 
 ### Added

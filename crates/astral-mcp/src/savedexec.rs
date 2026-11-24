@@ -542,6 +542,15 @@ fn pick_env(cfg: &ProjectConfig, asked: Option<&str>, meta: &Meta) -> Result<Opt
     Ok(cfg.env(None)?.cloned())
 }
 
+/// Refuse a test that may not run on a protected origin when the tab it was
+/// given is already there (#97): the env chosen for the run does not matter.
+fn check_tab_origin(cfg: &ProjectConfig, tab_url: &str, test_id: &str, read_only: bool, claim: project::ReadOnlyClaim) -> Result<(), String> {
+    match env_from_url(tab_url) {
+        Some(tab_env) => project::check_protected_claim(cfg, Some(&tab_env), test_id, read_only, claim).map_err(|e| format!("{e} (the tab is on {})", tab_env.origin())),
+        None => Ok(()),
+    }
+}
+
 /// An env made of a bare http(s) URL.
 fn env_from_url(s: &str) -> Option<EnvConfig> {
     let u = url::Url::parse(s).ok().filter(|u| matches!(u.scheme(), "http" | "https") && u.host_str().is_some() && u.username().is_empty() && u.password().is_none())?;
@@ -1000,10 +1009,15 @@ impl<H: Host> Handler<H> {
             return Err("tests are off: turn on Developer mode, scripts and tests in Astral → Settings → Developer".into());
         }
         let run = control.run_id.clone();
+        let (cfg_for_tab, ctx_root) = (cfg.clone(), root.clone());
         let tab = if let Some(tab) = &req.tab_id {
             let tabs = self.shared.host.list_tabs().await;
             if !tabs.iter().any(|x| &x.id == tab && policy::tab_reachable(&settings, x.kind, x.shared)) {
                 return Err(format!("tab {} does not exist or is not shared with AI", clean_text(tab, 80, false)));
+            }
+            // The protection follows the tab's real origin, not only the chosen env.
+            if let Some(info) = tabs.iter().find(|x| &x.id == tab) {
+                check_tab_origin(&cfg_for_tab, &info.url, &t.meta.id, trust.runs_on_protected(ctx_root.as_deref(), &t), trust.claim(&t))?;
             }
             tab.clone()
         } else {
@@ -1259,6 +1273,20 @@ mod tests {
         let t0 = std::time::Instant::now();
         c.action_gate(|| {}).await.unwrap();
         assert!(t0.elapsed() >= Duration::from_millis(140));
+    }
+
+    #[test]
+    fn a_tab_on_a_protected_origin_refuses_a_test_that_is_not_read_only() {
+        use project::ReadOnlyClaim::Undeclared;
+        let cfg = project::parse_config(r#"{"envs":{"local":{"baseUrl":"http://127.0.0.1:4555"},"prod":{"baseUrl":"https://app.example.com","protected":true}},"defaultEnv":"local"}"#).unwrap();
+        let e = check_tab_origin(&cfg, "https://app.example.com/account", "pay", false, Undeclared).unwrap_err();
+        assert!(e.contains("pay") && e.contains("https://app.example.com"), "{e}");
+        // A trailing dot or an explicit default port is the same origin.
+        assert!(check_tab_origin(&cfg, "https://app.example.com.:443/", "pay", false, Undeclared).is_err());
+        // readOnly tests, other origins and non-web tabs run.
+        assert!(check_tab_origin(&cfg, "https://app.example.com/", "pay", true, Undeclared).is_ok());
+        assert!(check_tab_origin(&cfg, "http://127.0.0.1:4555/", "pay", false, Undeclared).is_ok());
+        assert!(check_tab_origin(&cfg, "about:blank", "pay", false, Undeclared).is_ok());
     }
 
     #[test]
