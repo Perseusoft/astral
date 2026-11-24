@@ -1845,6 +1845,7 @@ if (!globalThis.__astralDev) {
     function clearMarks() {
       cueReset();
       clearTimeout(markTimer);
+      markTimer = 0;
       if (markFrame) cancelAnimationFrame(markFrame);
       markFrame = 0;
       if (markHost) markHost.remove();
@@ -2005,9 +2006,23 @@ if (!globalThis.__astralDev) {
       if (!cueBox) {
         cueBox = document.createElement('div');
         cueBox.className = 'cue';
-        const st = document.createElement('style');
-        st.textContent = CUE_CSS;
-        cueBox.appendChild(st);
+        // A constructable stylesheet: a `<style>` element in the shadow root
+        // would be refused by a page whose CSP has a strict style-src.
+        let sheeted = false;
+        try {
+          if (!root.__cueSheet) {
+            const sh = new CSSStyleSheet();
+            sh.replaceSync(CUE_CSS);
+            root.adoptedStyleSheets = [...root.adoptedStyleSheets, sh];
+            root.__cueSheet = true;
+          }
+          sheeted = true;
+        } catch (_) {}
+        if (!sheeted) {
+          const st = document.createElement('style');
+          st.textContent = CUE_CSS;
+          cueBox.appendChild(st);
+        }
         root.appendChild(cueBox);
         cuePointer = null; cueRing = null;
       }

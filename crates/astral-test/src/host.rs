@@ -439,11 +439,28 @@ mod tests {
 
     /// Action cues are for the person watching a tab in Astral. A headless run
     /// keeps the trait's `None` default: no cue call, no wait, timings as before.
+    /// `BrowserHost` cannot be built without a browser, so the guard reads the
+    /// crate's own sources: the name must not appear as an identifier at all.
     #[test]
-    fn the_headless_host_never_shows_action_cues() {
-        let src = include_str!("host.rs");
-        let needle = ["fn action", "_cues"].concat();
-        assert_eq!(src.matches(needle.as_str()).count(), 0, "BrowserHost must not override Host::action_cues");
+    fn the_headless_host_never_draws_cues() {
+        let needle = ["action", "_cues"].concat();
+        let mut hits = vec![];
+        let mut dirs = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src"))];
+        while let Some(d) = dirs.pop() {
+            for e in std::fs::read_dir(&d).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    dirs.push(p);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    let src = std::fs::read_to_string(&p).unwrap();
+                    // Doc comments may name it; code may not.
+                    if src.lines().any(|l| !l.trim_start().starts_with("//") && l.contains(needle.as_str())) {
+                        hits.push(p);
+                    }
+                }
+            }
+        }
+        assert!(hits.is_empty(), "astral-test must not implement or call the Host cue hook: {hits:?}");
     }
 
     #[test]

@@ -58,6 +58,10 @@ struct Fake {
     shots: std::sync::atomic::AtomicBool,
     /// A file to overwrite while a replay opens its tab (a swap after the checks).
     swap_on_open: Mutex<Option<(PathBuf, String)>>,
+    /// Action cues (#112): what `Host::action_cues` answers.
+    cues: Mutex<Option<astral_mcp::policy::CueConfig>>,
+    /// `cue`, `focusField`, `page_state` and `type`, in the order they happened.
+    order: Mutex<Vec<String>>,
 }
 
 /// A tiny but well-formed PNG.
@@ -106,7 +110,11 @@ impl Host for Fake {
         let ok = |v: Value| Ok(json!({"ok": true, "value": v}).to_string());
         let r = ref_of(&args);
         let url = p.url.clone();
+        if matches!(op, "cue" | "focusField" | "type") {
+            self.order.lock().unwrap().push(if op == "cue" { format!("cue:{}", args["kind"].as_str().unwrap_or_default()) } else { op.to_owned() });
+        }
         match op {
+            "cue" => ok(json!({"drawn": true})),
             "info" => ok(json!({"doc": "d1", "url": url, "readyState": "complete", "lastResourceMsAgo": 10_000})),
             "point" => ok(json!({"x": 100, "y": 50, "ref": r, "doc": "d1", "url": url, "obscuredBy": null, "fingerprint": {"role": "button", "name": "x"}})),
             "click" => {
@@ -154,7 +162,11 @@ impl Host for Fake {
         }
         Err("no screenshots here".into())
     }
+    fn action_cues(&self) -> Option<astral_mcp::policy::CueConfig> {
+        *self.cues.lock().unwrap()
+    }
     async fn page_state(&self, _tab_id: &str) -> Result<PageState, String> {
+        self.order.lock().unwrap().push("page_state".into());
         Ok(PageState { url: self.page.lock().unwrap().url.clone(), loading: false })
     }
     fn on_client(&self, _event: ClientEvent) {}
@@ -308,6 +320,8 @@ async fn connect_with(user_project: bool, client_roots: bool, trust: ReadOnlyTru
         trust,
         shots: std::sync::atomic::AtomicBool::new(false),
         swap_on_open: Mutex::new(None),
+        cues: Mutex::new(None),
+        order: Mutex::new(vec![]),
     });
     let audit = AuditLog::new(dir.path().join("audit.log"));
     let server = McpServer::start(Arc::clone(&host), paths.clone(), Some(audit)).unwrap();
@@ -952,4 +966,19 @@ async fn several_guide_runs_of_one_script_share_one_encode_deadline() {
     }
     // Two encodes at 4 s each would take 8 s on top of the script; one shared limit, 4 s.
     assert!(took < Duration::from_secs(8), "{took:?}");
+}
+
+/// A page must not get time between the checks that guard a secret (a
+/// sensitive field, the origin) and the keystrokes: the cue goes before them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_credential_fill_cues_before_its_checks_and_nothing_sits_between_them_and_the_keys() {
+    let Rig { host, server, mut client, root: _root, dir: _dir } = connect(true, false).await;
+    *host.cues.lock().unwrap() = Some(astral_mcp::policy::CueConfig { move_ms: 120 });
+    let r = client.call("run_script", json!({"code": "await astral.fill({ref: 'e2', credential: 'devlab.admin'}); return 'ok';", "tabId": "p1"})).await;
+    assert_eq!(body(&r)["result"], "ok", "{r}");
+    let order = host.order.lock().unwrap().clone();
+    let at = |name: &str| order.iter().position(|o| o == name).unwrap_or_else(|| panic!("{name} missing in {order:?}"));
+    let (cue, focus, state, typed) = (at("cue:type"), at("focusField"), order.iter().rposition(|o| o == "page_state").unwrap(), at("type"));
+    assert!(cue < focus && focus < state && state < typed, "{order:?}");
+    server.stop();
 }

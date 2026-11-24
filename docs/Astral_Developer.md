@@ -68,7 +68,8 @@ Código: `apps/desktop/src/components/dev/DevtoolsDrawer.tsx`.
 Cuando un agente actúa en una pestaña compartida, quien la mira ve **su puntero**
 deslizarse hasta el elemento, un **destello** al hacer clic y un **anillo** en el
 campo mientras se escribe. Se aplica a `click`, `type`, `select` y `press_key`
-(también dentro de `batch` y `run_script`). Ajuste en el JSON de Developer mode
+(también dentro de `batch` y `run_script`, y en el modo Browse del chat, que usa las
+mismas herramientas). Ajuste en el JSON de Developer mode
 (`devmcp-settings.json`, camelCase):
 
 ```json
@@ -78,6 +79,8 @@ campo mientras se escribe. Se aplica a `click`, `type`, `select` y `press_key`
 - Activado por defecto; `moveMs` (0 a 1000) es lo que tarda el puntero y lo que
   espera la acción antes de actuar. Ese tiempo no cuenta en `Action.ms` de los
   informes. Los archivos de ajustes anteriores cargan con el valor por defecto.
+- Los estilos son una hoja de estilo construible (`adoptedStyleSheets`), así que
+  una CSP estricta (`style-src 'self'`) no los bloquea.
 - Se dibuja en el mismo anfitrión y shadow root cerrado que los marcadores de
   test runs (mundo aislado, `pointer-events: none`, `aria-hidden`), con
   transiciones CSS y sin bucle de animación: `snapshot`, `find`, `verify_*`,
@@ -159,7 +162,9 @@ Intro en cualquier área de texto o región editable) no es exhaustiva, así
 que esto no garantiza que el chat nunca haga algo sin preguntar. Requiere una clave propia de **OpenRouter** (BYOK). Una pestaña y
 un origen por chat, límite de 25 llamadas o 5 minutos por mensaje, pasos en
 vivo con Stop, y auditoría como `astral-chat:<id>`. Las pestañas del chat no
-se comparten con agentes MCP.
+se comparten con agentes MCP. Las señales de acción (§3b: puntero, destello y
+anillo) también se ven en la pestaña que maneja el chat, con el mismo ajuste
+`actionCues`.
 
 Código: `apps/desktop/src-tauri/src/agent_runtime/browser_agent.rs` y
 `crates/astral-mcp/src/inprocess.rs`.

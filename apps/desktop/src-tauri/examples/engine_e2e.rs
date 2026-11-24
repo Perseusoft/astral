@@ -334,6 +334,36 @@ async fn scenario(app: tauri::AppHandle, home: PathBuf) {
     tokio::time::sleep(Duration::from_millis(3000)).await;
     check("the cue host removes itself when idle", mcp.eval(&tab, host_present).await.contains("false"), "");
 
+    // Negative control for the screenshot check: with cues off the screenshot
+    // path does not hide the pointer, so a cue drawn by hand must show in the
+    // pixels. If it did not, "same pixels" above would prove nothing.
+    let draw = |r: &str| format!("(async () => JSON.parse(await globalThis.__astralDev.call('cue', JSON.stringify({{kind: 'click', ref: '{r}', moveMs: 0}}))).value.drawn)()");
+    astral_desktop::devmcp::apply_settings(cues(false)).await.expect("apply_settings");
+    let drawn = mcp.eval(&tab, &draw(&email_ref)).await;
+    let shown_shot = mcp.call("screenshot", json!({"tabId": tab})).await["content"][0]["data"].as_str().unwrap_or_default().to_owned();
+    check("negative control: a cue left visible does change the screenshot", drawn.contains("true") && !shown_shot.is_empty() && shown_shot != off_shot, &format!("drawn={drawn}"));
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+
+    // A page with a strict CSP (`style-src 'self'`): the overlay must still be styled.
+    let nav = text(&mcp.call("navigate", json!({"tabId": tab, "url": format!("{base}/csp/strict.html")})).await);
+    check("open DevLab's strict-CSP page", nav.contains("\"navigated\":true"), &nav);
+    let csp_snap = text(&mcp.call("snapshot", json!({"tabId": tab, "compact": false})).await);
+    let csp_ref = csp_snap.lines().find(|l| l.contains("textbox")).and_then(|l| l.split("[ref=").nth(1)).and_then(|r| r.split(']').next()).unwrap_or("e0").to_owned();
+    // The messages, not the feed counter that the click and the evals advance.
+    let msgs = |t: &str| t.split("nextSince").next().unwrap_or_default().to_owned();
+    let csp_console = msgs(&norm(&text(&mcp.call("console_messages", json!({"tabId": tab})).await)));
+    let csp_base = mcp.call("screenshot", json!({"tabId": tab})).await["content"][0]["data"].as_str().unwrap_or_default().to_owned();
+    let drawn = mcp.eval(&tab, &draw(&csp_ref)).await;
+    let csp_shot = mcp.call("screenshot", json!({"tabId": tab})).await["content"][0]["data"].as_str().unwrap_or_default().to_owned();
+    check("under a strict CSP the cue pointer is drawn and styled (visible in a screenshot that does not hide it)", drawn.contains("true") && csp_shot != csp_base, &format!("drawn={drawn}"));
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    astral_desktop::devmcp::apply_settings(cues(true)).await.expect("apply_settings");
+    let c = mcp.call("click", json!({"tabId": tab, "ref": csp_ref})).await;
+    check("a real click with cues on works under a strict CSP", c["isError"] != true && mcp.eval(&tab, host_present).await.contains("true"), &text(&c));
+    let after = msgs(&norm(&text(&mcp.call("console_messages", json!({"tabId": tab})).await)));
+    let errs = norm(&text(&mcp.call("errors", json!({"tabId": tab})).await));
+    check("no new console entries under a strict CSP", after == csp_console, &format!("{csp_console} -> {after} / errors: {errs}"));
+
     // ── A saved test with the keychain credential ──
     let script = r"return await astral.test('Sign in with a keychain credential', async () => {
   await astral.step('Open the login page', async () => {

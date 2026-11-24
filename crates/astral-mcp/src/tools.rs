@@ -758,7 +758,7 @@ impl<H: Host> Handler<H> {
             let t0 = Instant::now();
             tokio::time::sleep(Duration::from_millis(u64::from(cfg.move_ms))).await;
             let waited = u64::try_from(t0.elapsed().as_millis()).unwrap_or(u64::MAX);
-            *self.shared.cue_waited.lock().unwrap_or_else(std::sync::PoisonError::into_inner).entry(id.to_owned()).or_insert(0) += waited;
+            let _ = crate::server::CUE_WAITED.try_with(|c| c.set(c.get().saturating_add(waited)));
         }
     }
 
@@ -766,6 +766,9 @@ impl<H: Host> Handler<H> {
         let target_args = target(args, true)?;
         let count: u8 = if arg_bool(args, "doubleClick") { 2 } else { 1 };
         let mode = input_mode(args)?;
+        // Before `point`: the pointer's glide must not sit between the
+        // coordinates and the click they are for.
+        self.cue(id, "click", Value::Object(target_args.clone())).await;
         let pt = self.page(id, "point", Value::Object(target_args), PAGE_CALL_TIMEOUT).await?;
         let rf = str_of(&pt, "ref").to_owned();
         let fp = pt.get("fingerprint").cloned().unwrap_or(Value::Null);
@@ -787,7 +790,6 @@ impl<H: Host> Handler<H> {
         self.remember(id, &before);
         let x = pt.get("x").and_then(Value::as_f64).filter(|v| v.is_finite()).unwrap_or(0.0);
         let y = pt.get("y").and_then(Value::as_f64).filter(|v| v.is_finite()).unwrap_or(0.0);
-        self.cue(id, "click", json!({ "ref": rf })).await;
         let mut note = None;
         let mut used = None;
         if mode != InputMode::Synthetic && obscured.is_none() {
@@ -859,6 +861,11 @@ impl<H: Host> Handler<H> {
         let mode = input_mode(args)?;
         // From the user's settings, never from the agent's arguments.
         let allow_password = settings.groups.password_fields;
+        // The cue goes first, before the field is focused and checked: nothing
+        // may sit between those checks and the keystrokes (a page could move
+        // focus or navigate during the wait). The ring only: what is typed is
+        // never shown, and a sensitive field gets nothing more than any other.
+        self.cue(id, "type", Value::Object(a.clone())).await;
         a.insert("text".into(), json!(text));
         a.insert("append".into(), json!(append));
         a.insert("allowPassword".into(), json!(allow_password));
@@ -877,9 +884,6 @@ impl<H: Host> Handler<H> {
         let before = before_of(&f);
         self.remember(id, &before);
         let multiline = f.get("multiline").and_then(Value::as_bool).unwrap_or(false);
-        // The ring only: what is typed is never shown, and a sensitive field
-        // gets nothing more than any other.
-        self.cue(id, "type", json!({ "ref": r })).await;
         let mut out = Map::new();
         let mut note = None;
         let mut used: Option<NativeReport> = None;
@@ -953,11 +957,11 @@ impl<H: Host> Handler<H> {
         let combo = input::parse_combo(key)?;
         let mode = input_mode(args)?;
         let a = target(args, false)?;
+        self.cue(id, "key", Value::Object(a.clone())).await;
         let f = self.page(id, "focusTarget", Value::Object(a), PAGE_CALL_TIMEOUT).await?;
         let r = f.get("ref").and_then(Value::as_str).map(str::to_owned);
         let before = before_of(&f);
         self.remember(id, &before);
-        self.cue(id, "key", json!({ "ref": r })).await;
         let mut note = None;
         let mut used = None;
         if combo.stroke.modifiers.command {

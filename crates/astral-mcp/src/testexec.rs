@@ -1049,19 +1049,20 @@ impl<H: Host> Handler<H> {
                 }
             }
         }
-        if let Some(t) = call_tab.as_deref() {
-            self.shared.cue_waited.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(t);
-        }
         let t0 = Instant::now();
         let ts = now_ms();
-        let (result, cred_value) = if cred {
-            let c = self.credential_type(s.project.clone(), args.clone(), default.as_deref(), run).await;
-            (c.result, c.secret_value)
-        } else {
-            (self.script_call(tool, args.clone(), default.as_deref(), run).await, None)
-        };
-        // What the action spent waiting for its cue (#112) is not the action's time.
-        let cue_ms = call_tab.as_deref().and_then(|t| self.shared.cue_waited.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(t)).unwrap_or(0);
+        // What this action spent waiting for its cue (#112) is not the action's time.
+        let ((result, cred_value), cue_ms) = crate::server::CUE_WAITED
+            .scope(std::cell::Cell::new(0), async {
+                let out = if cred {
+                    let c = self.credential_type(s.project.clone(), args.clone(), default.as_deref(), run).await;
+                    (c.result, c.secret_value)
+                } else {
+                    (self.script_call(tool, args.clone(), default.as_deref(), run).await, None)
+                };
+                (out, crate::server::CUE_WAITED.with(std::cell::Cell::get))
+            })
+            .await;
         let Some(r) = s.active.as_mut() else { return result };
         let mut detail = None;
         let mut secret = false;

@@ -12,6 +12,12 @@ fn agent_js_transforms_under_node() {
     run_node_test(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/js/agent_transforms.test.mjs"));
 }
 
+/// Action cues (#112) against a fake DOM: the hand-over with the test-run markers.
+#[test]
+fn agent_js_cues_under_node() {
+    run_node_test(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/js/agent_cue.test.mjs"));
+}
+
 /// `js/capture.js`'s Error Inbox half: actions, failed/slow/aborted requests,
 /// console errors, exceptions, rejections, resources, redaction, modes.
 #[test]

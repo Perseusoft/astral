@@ -50,6 +50,8 @@ struct Fake {
     log: Mutex<Vec<String>>,
     /// Whether a cue draws (false: a test-run marker already did).
     cue_draws: Mutex<bool>,
+    /// The page errors on `cue`.
+    cue_fails: Mutex<bool>,
 }
 
 const TREE: &str = "- document \"Fake\" [url=https://fake.test/]\n  - button \"Go\" [ref=e1]\n  - link \"Next\" [ref=e2] [url=/next]\n  - text: 3 items";
@@ -74,6 +76,7 @@ impl Fake {
             cues: Mutex::new(None),
             log: Mutex::new(vec![]),
             cue_draws: Mutex::new(true),
+            cue_fails: Mutex::new(false),
         }
     }
     /// Advance the simulated navigation; returns `loading`.
@@ -108,7 +111,7 @@ impl Host for Fake {
         let doc = p.doc.clone();
         let url = p.url.clone();
         let ok = |v: Value| Ok(json!({"ok": true, "value": v}).to_string());
-        if matches!(op, "cue" | "cueHide" | "point" | "focusField" | "click" | "type") {
+        if matches!(op, "cue" | "cueHide" | "point" | "focusField" | "focusTarget" | "select" | "click" | "type") {
             self.log.lock().unwrap().push(if op == "cue" { format!("cue:{}", args["kind"].as_str().unwrap_or_default()) } else { op.to_owned() });
         }
         let target_ref = args["ref"].as_str().map(str::to_owned).or_else(|| (args["locator"]["name"] == "Next").then(|| "e2".to_owned()));
@@ -128,8 +131,14 @@ impl Host for Fake {
             "cue" => {
                 // Nothing typed ever reaches a cue.
                 assert!(args.get("text").is_none() && args.get("typed").is_none() && args.get("values").is_none(), "{args}");
+                if *self.cue_fails.lock().unwrap() {
+                    return Ok(json!({"ok": false, "error": "cue exploded"}).to_string());
+                }
                 ok(json!({"drawn": *self.cue_draws.lock().unwrap()}))
             }
+            "focusTarget" => ok(json!({"ref": "e1", "doc": doc, "url": url})),
+            "select" => ok(json!({"selected": ["a"], "ref": "e1", "doc": doc, "url": url, "fingerprint": null})),
+            "pressKey" => ok(json!({"effect": null})),
             "cueHide" => ok(json!({"hidden": true})),
             "focusField" => ok(json!({"ref": "e5", "doc": doc, "url": url, "sensitive": true, "multiline": false, "fingerprint": null})),
             "checkField" => ok(json!({"matches": true, "changed": true})),
@@ -392,7 +401,7 @@ async fn a_click_cues_after_the_point_and_before_the_input_and_waits_for_the_poi
     assert_ne!(r["isError"], true, "{r}");
     assert!(t0.elapsed() >= Duration::from_millis(300), "the action waited for the pointer");
     let log = host.log.lock().unwrap().clone();
-    assert_eq!(&log[..3], ["point", "cue:click", "native"], "{log:?}");
+    assert_eq!(&log[..3], ["cue:click", "point", "native"], "the pointer arrives before the click is aimed: {log:?}");
     server.stop();
 }
 
@@ -403,7 +412,7 @@ async fn a_type_cues_after_the_field_is_focused_and_never_carries_the_text() {
     let r = c.call("type", json!({"tabId": "p1", "ref": "e5", "text": "hunter2-not-a-secret"})).await;
     assert_ne!(r["isError"], true, "{r}");
     let log = host.log.lock().unwrap().clone();
-    assert_eq!(&log[..3], ["focusField", "cue:type", "native"], "{log:?}");
+    assert_eq!(&log[..3], ["cue:type", "focusField", "native"], "the cue comes before the field is focused: {log:?}");
     server.stop();
 }
 
@@ -421,5 +430,33 @@ async fn no_cue_and_no_wait_when_cues_are_off_or_the_page_drew_nothing() {
     let r = c.call("click", json!({"tabId": "p1", "ref": "e1"})).await;
     assert_ne!(r["isError"], true, "{r}");
     assert!(t0.elapsed() < Duration::from_millis(1000), "no wait when nothing was drawn");
+    server.stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn select_and_press_key_cue_before_they_touch_the_page() {
+    let (host, server, mut c, _d) = connect().await;
+    *host.cues.lock().unwrap() = Some(CueConfig { move_ms: 0 });
+    let r = c.call("select", json!({"tabId": "p1", "ref": "e1", "values": ["a"]})).await;
+    assert_ne!(r["isError"], true, "{r}");
+    let r = c.call("press_key", json!({"tabId": "p1", "ref": "e1", "key": "Tab"})).await;
+    assert_ne!(r["isError"], true, "{r}");
+    let log = host.log.lock().unwrap().clone();
+    let pos = |name: &str| log.iter().position(|o| o == name).unwrap_or_else(|| panic!("{name} missing in {log:?}"));
+    assert!(pos("cue:select") < pos("select"), "{log:?}");
+    assert!(pos("cue:key") < pos("focusTarget"), "{log:?}");
+    server.stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_page_that_errors_on_the_cue_does_not_stop_or_delay_the_action() {
+    let (host, server, mut c, _d) = connect().await;
+    *host.cues.lock().unwrap() = Some(CueConfig { move_ms: 1000 });
+    *host.cue_fails.lock().unwrap() = true;
+    let t0 = Instant::now();
+    let r = c.call("click", json!({"tabId": "p1", "ref": "e1"})).await;
+    assert_ne!(r["isError"], true, "{r}");
+    assert!(t0.elapsed() < Duration::from_millis(1000), "no wait after a failed cue");
+    assert!(host.log.lock().unwrap().iter().any(|o| o == "native"));
     server.stop();
 }
