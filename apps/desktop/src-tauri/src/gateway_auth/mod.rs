@@ -1055,6 +1055,19 @@ pub const CLOSED_PORT: &str = "http://127.0.0.1:9";
 /// today, but a call added later would otherwise enrol at the production gateway
 /// (the default) and spend one of the owner's daily enrolments per run.
 pub fn keep_examples_offline() {
+    // Examples never touch the owner's keychain or app data (debug builds
+    // only; a release build has neither the switch nor this block).
+    #[cfg(debug_assertions)]
+    {
+        if let Err(why) = examples_scratch_guard() {
+            eprintln!("astral example: refusing to start: {why}");
+            std::process::exit(2);
+        }
+        identity_broker::keystore::enable_memory_store_for_examples();
+        if identity_broker::keystore::memory_store_active() {
+            tracing::warn!("example run: the secret store is in process memory, the OS keychain is not used");
+        }
+    }
     for (var, value) in [("ASTRAL_GATEWAY_URL", CLOSED_PORT.to_owned()), ("SENTINEL_BASE_URL", format!("{CLOSED_PORT}/v1"))] {
         if std::env::var_os(var).is_none() {
             std::env::set_var(var, value);
@@ -1062,8 +1075,67 @@ pub fn keep_examples_offline() {
     }
 }
 
+/// Escape hatch for `examples_scratch_guard`: set it to run an example against
+/// a data directory outside the temp dir (Windows CI, where `dirs` ignores HOME).
+#[cfg(debug_assertions)]
+const ALLOW_REAL_HOME_ENV: &str = "ASTRAL_E2E_ALLOW_REAL_HOME";
+
+/// Whether `data_dir` is inside `temp` (both canonicalised when they exist).
+#[cfg(debug_assertions)]
+fn is_under_temp(data_dir: &std::path::Path, temp: &std::path::Path) -> bool {
+    // Canonicalise the deepest ancestor that exists (macOS: /var -> /private/var).
+    let canon = |p: &std::path::Path| {
+        let mut rest = std::path::PathBuf::new();
+        let mut cur = p.to_path_buf();
+        loop {
+            if let Ok(c) = cur.canonicalize() {
+                return c.join(rest);
+            }
+            match (cur.file_name().map(std::ffi::OsStr::to_owned), cur.parent().map(std::path::Path::to_path_buf)) {
+                (Some(name), Some(parent)) => {
+                    rest = std::path::Path::new(&name).join(rest);
+                    cur = parent;
+                }
+                _ => return p.to_path_buf(),
+            }
+        }
+    };
+    let (d, t) = (canon(data_dir), canon(temp));
+    d.starts_with(&t) || d.starts_with("/tmp") || d.starts_with("/private/tmp")
+}
+
+#[cfg(debug_assertions)]
+fn examples_scratch_guard() -> Result<(), String> {
+    if std::env::var_os(ALLOW_REAL_HOME_ENV).is_some_and(|v| !v.is_empty()) {
+        return Ok(());
+    }
+    let data = dirs::data_dir().ok_or("no data directory")?;
+    if is_under_temp(&data, &std::env::temp_dir()) {
+        Ok(())
+    } else {
+        Err(format!(
+            "the data directory {} is not under a temp dir; run the example with HOME=$(mktemp -d) (scripts/ci/desktop-e2e.sh does), or set {ALLOW_REAL_HOME_ENV}=1",
+            data.display()
+        ))
+    }
+}
+
 fn unix_secs(ms: u64) -> u64 {
     ms / 1000
+}
+
+#[cfg(all(test, debug_assertions))]
+mod scratch_guard_tests {
+    use super::is_under_temp;
+    use std::path::Path;
+
+    #[test]
+    fn the_real_data_dir_is_refused_and_a_temp_one_is_not() {
+        let temp = std::env::temp_dir();
+        assert!(is_under_temp(&temp.join("astral-e2e-home.x/Library/Application Support"), &temp));
+        assert!(!is_under_temp(Path::new("/Users/someone/Library/Application Support"), &temp));
+        assert!(!is_under_temp(Path::new("/home/someone/.local/share"), &temp));
+    }
 }
 
 #[cfg(test)]

@@ -12,10 +12,12 @@
 //!   agent reported `notEmulated`), finds every fault of DevLab's
 //!   `/layout/broken.html`, gives the panel its size back, and passes
 //!   `/layout/clean.html` at mobile, tablet and desktop (#39);
-//! * a saved test whose password is in the **OS keychain**
-//!   (`identity_broker::SecretStore`: Keychain on macOS, Credential Manager
-//!   on Windows, Secret Service on Linux) signs in, and its report has the
-//!   screenshot it took.
+//! * a saved test whose password is in the **secret store**
+//!   (`identity_broker::SecretStore`) signs in, and its report has the
+//!   screenshot it took. By default that store is process memory (#114);
+//!   with `ASTRAL_E2E_MEMORY_SECRETS=0` it is the OS keychain (Keychain on
+//!   macOS, Credential Manager on Windows, Secret Service on Linux). The run
+//!   prints which one it used.
 //!
 //! Written for #34 phase 5 (WebKitGTK) but platform-neutral. Needs a window
 //! server (Xvfb on Linux), DevLab and, on Linux, an unlocked Secret Service:
@@ -136,7 +138,9 @@ async fn scenario(app: tauri::AppHandle, home: PathBuf) {
     let entry = serde_json::to_string(&astral_mcp::project::KeychainEntry { v: PASSWORD.into(), origins: vec![base.clone()] }).unwrap();
     let stored = identity_broker::SecretStore::set(astral_mcp::project::KEYCHAIN_SCOPE, &key, &entry)
         .and_then(|()| identity_broker::SecretStore::get(astral_mcp::project::KEYCHAIN_SCOPE, &key));
-    check("the OS keychain stores and returns the credential", stored.as_ref().is_ok_and(|v| v.as_deref() == Some(entry.as_str())), &format!("{stored:?}"));
+    let store = if identity_broker::keystore::memory_store_active() { "in-memory store" } else { "OS keychain" };
+    println!("secret store used: {store}");
+    check(&format!("the {store} stores and returns the credential"), stored.as_ref().is_ok_and(|v| v.as_deref() == Some(entry.as_str())), &format!("{stored:?}"));
 
     let mut child = tokio::process::Command::new(&bridge).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("bridge");
     let mut mcp = Mcp { stdin: child.stdin.take().unwrap(), lines: BufReader::new(child.stdout.take().unwrap()).lines(), id: 0, seen: String::new() };

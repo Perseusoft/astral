@@ -285,6 +285,21 @@ jobs:
           # the one Cargo.lock describes (release builds never rewrite the lock).
           args: ${{ matrix.args }} --config ${{ github.workspace }}/apps/desktop/src-tauri/tauri.sidecar.conf.json -- --locked
 
+      - name: Fail if the built app contains the in-memory secret store switch
+        # #114: the examples' in-memory secret store is debug-only code. A
+        # release binary that mentions its switch could be redirected away from
+        # the OS keychain, so the build must not contain the name at all.
+        shell: bash
+        run: |
+          bins=$(find target -type f \( -name astral-desktop -o -name astral-desktop.exe \) -path '*/release/*' -not -path '*/deps/*' -not -path '*/examples/*')
+          if [ -z "$bins" ]; then echo "::error::no release astral-desktop binary found"; exit 1; fi
+          for b in $bins; do
+            if grep -qa "ASTRAL_E2E_MEMORY" "$b"; then
+              echo "::error::$b contains ASTRAL_E2E_MEMORY"; exit 1
+            fi
+            echo "ok: $b has no in-memory secret store switch"
+          done
+
       - name: Remove the generated app-key source from the build tree
         # `if: always()`: also when the build failed half way. See the cache
         # step above. Nothing uploaded below is taken from these directories
