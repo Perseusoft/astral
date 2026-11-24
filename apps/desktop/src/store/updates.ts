@@ -23,9 +23,10 @@ import { isTauri } from '../lib/platform';
  * The chosen one: a modal on launch is how software teaches people to dismiss
  * modals without reading them, and it interrupts the thing they opened the app
  * to do. So the check is quiet — once, a few seconds after launch, after the
- * window has settled — and the only thing it can do on its own is put a dot on
- * the settings button. The offer itself lives in Settings → General, next to the
- * version number, where it is always visible and never in the way.
+ * window has settled — and the only things it can do on its own are put a dot on
+ * the settings button and show a small non-modal corner notice
+ * (`components/shell/UpdateNotice.tsx`). The offer is also in Settings → General,
+ * next to the version number, where it is always visible and never in the way.
  *
  * Nothing here auto-installs. Pre-alpha or not, replacing the running
  * application is the user's decision.
@@ -91,6 +92,8 @@ const [progress, setProgress] = createSignal<{ downloaded: number; total: number
   null,
 );
 const [lastError, setLastError] = createSignal<string | null>(null);
+/** The reason the last install attempt failed. Set only by `installUpdate`, never by a check. */
+const [installErr, setInstallErr] = createSignal<string | null>(null);
 
 /**
  * The version the user pressed "Later" on in the corner notice. In memory only:
@@ -99,7 +102,7 @@ const [lastError, setLastError] = createSignal<string | null>(null);
  */
 const [laterVersion, setLaterVersion] = createSignal<string | null>(null);
 
-export { status as updateStatus, phase as updatePhase, progress as updateProgress, lastError as updateError };
+export { status as updateStatus, phase as updatePhase, progress as updateProgress, lastError as updateError, installErr as installError };
 
 /**
  * True when there is a newer version to offer.
@@ -137,6 +140,7 @@ export function resetUpdateStore(): void {
   setPhase('idle');
   setProgress(null);
   setLastError(null);
+  setInstallErr(null);
   setLaterVersion(null);
 }
 
@@ -198,7 +202,8 @@ export function checkForUpdate(options?: { force?: boolean }): Promise<UpdateSta
     return Promise.resolve(status());
   }
 
-  setPhase('checking');
+  // Never overwrite a download or install in progress with `checking`.
+  if (phase() === 'idle') setPhase('checking');
   setLastError(null);
 
   inFlight = bridge
@@ -219,7 +224,8 @@ export function checkForUpdate(options?: { force?: boolean }): Promise<UpdateSta
     })
     .finally(() => {
       inFlight = null;
-      setPhase('idle');
+      // A download may have started meanwhile; only undo our own `checking`.
+      if (phase() === 'checking') setPhase('idle');
     });
 
   return inFlight;
@@ -238,8 +244,10 @@ export function checkForUpdate(options?: { force?: boolean }): Promise<UpdateSta
 export async function installUpdate(): Promise<void> {
   const offered = status()?.available;
   if (!bridge || !offered) return;
+  if (phase() !== 'idle') return;
 
   setLastError(null);
+  setInstallErr(null);
   setProgress({ downloaded: 0, total: null });
   setPhase('downloading');
 
@@ -251,7 +259,9 @@ export async function installUpdate(): Promise<void> {
     });
     await bridge.install(offered.version);
   } catch (err: unknown) {
-    setLastError(err instanceof Error ? err.message : String(err));
+    const message = err instanceof Error ? err.message : String(err);
+    setLastError(message);
+    setInstallErr(message);
     setPhase('idle');
     setProgress(null);
   } finally {

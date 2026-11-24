@@ -26,6 +26,7 @@ export function noticeCornerHost(): HTMLElement {
     alignItems: 'flex-start',
     maxWidth: 'calc(100vw - 32px)',
     maxHeight: `calc(100vh - ${NOTICE_CORNER_BOTTOM_PX + 56}px)`,
+    overflowY: 'auto',
     pointerEvents: 'none',
   });
   document.body.appendChild(host);

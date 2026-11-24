@@ -5,7 +5,7 @@ import {
   dismissUpdateNotice,
   formatProgress,
   installUpdate,
-  updateError,
+  installError,
   updateNoticeVisible,
   updatePhase,
   updateProgress,
@@ -29,7 +29,7 @@ import InlineText from './InlineText';
 const UpdateNotice: Component = () => {
   const [showNotes, setShowNotes] = createSignal(false);
   const offered = () => updateStatus()?.available ?? null;
-  const busy = () => updatePhase() === 'downloading' || updatePhase() === 'installing';
+  const busy = () => updatePhase() !== 'idle';
   const sections = createMemo(() => parseReleaseNotes(offered()?.notes));
 
   const progressLine = () => {
@@ -45,6 +45,7 @@ const UpdateNotice: Component = () => {
           <div
             role="dialog"
             aria-modal="false"
+            data-native-occluder
             aria-label={t('update_notice.title', { version: update.version })}
             data-testid="update-notice"
             style={noticeCardStyle(1)}
@@ -104,9 +105,9 @@ const UpdateNotice: Component = () => {
                 {t('settings.update.privileges_note')}
               </div>
             </Show>
-            <Show when={!busy() && updateError()}>
+            <Show when={!busy() && installError()}>
               <div role="status" style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-muted)', 'word-break': 'break-word' }}>
-                {t('update_notice.failed', { error: updateError() ?? '' })}
+                {t('update_notice.failed', { error: installError() ?? '' })}
               </div>
             </Show>
             <div style={{ display: 'flex', gap: '6px', 'flex-wrap': 'wrap' }}>

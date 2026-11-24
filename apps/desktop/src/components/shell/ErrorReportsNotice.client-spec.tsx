@@ -27,6 +27,7 @@ vi.mock('@tauri-apps/api/event', () => ({
 
 const { default: ErrorReportsNotice } = await import('./ErrorReportsNotice');
 const store = await import('../../store/error-reports');
+const { nativeOcclusion, watchNativeOccluders } = await import('../../store/native-occlusion');
 const { setLanguage } = await import('../../store/language');
 const { LAYER, NOTICE_CORNER_BOTTOM_PX } = await import('../../lib/layers');
 
@@ -109,7 +110,7 @@ describe('ErrorReportsNotice', () => {
     expect(notice()).toBeNull();
   });
 
-  it("Don't send hides the notice even when the command fails", async () => {
+  it("Don't send keeps the notice and shows the failure inline when the command fails", async () => {
     const base = invoke.getMockImplementation()!;
     invoke.mockImplementation(async (cmd: string, args?: unknown) => {
       if (cmd === 'error_reports_dismiss') throw new Error('disk full');
@@ -117,7 +118,8 @@ describe('ErrorReportsNotice', () => {
     });
     button("Don't send")!.click();
     await settle();
-    expect(notice()).toBeNull();
+    expect(notice()).not.toBeNull();
+    expect(notice()?.textContent).toContain('Could not delete the report: Error: disk full');
   });
 
   it('Send posts exactly the report on screen and hides the notice', async () => {
@@ -145,6 +147,26 @@ describe('ErrorReportsNotice', () => {
     expect(Number(viewer!.style.zIndex)).toBeGreaterThan(LAYER.inputRow);
     expect(viewer!.style.left).toBe('16px');
     expect(viewer!.style.bottom).toBe(`${NOTICE_CORNER_BOTTOM_PX}px`);
+  });
+
+  it('is tracked as a native-webview occluder although the card itself is not position: fixed', async () => {
+    const original = Element.prototype.getBoundingClientRect;
+    Element.prototype.getBoundingClientRect = function (this: Element) {
+      if (this.getAttribute('role') === 'dialog') {
+        const r = { x: 16, y: 300, left: 16, top: 300, width: 360, height: 120, right: 376, bottom: 420 };
+        return { ...r, toJSON: () => r } as DOMRect;
+      }
+      return original.call(this);
+    };
+    nativeOcclusion.resetForTests();
+    const stop = watchNativeOccluders(document.body);
+    try {
+      await settle();
+      expect(nativeOcclusion.popupRects()).toEqual([{ x: 16, y: 300, w: 360, h: 120 }]);
+    } finally {
+      stop();
+      Element.prototype.getBoundingClientRect = original;
+    }
   });
 
   it('comes back when Rust announces a new report after a dismissal', async () => {

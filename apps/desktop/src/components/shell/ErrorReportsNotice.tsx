@@ -20,8 +20,10 @@ const BUTTON = NOTICE_BUTTON;
 /**
  * Non-modal notice (#94): shown when the consent is `ask` and a report waits.
  * Send / Always send / Don't send / View, and View shows the exact JSON. Fixed
- * in a corner with `role="dialog"` so native webviews it crosses step aside
- * (see `store/native-occlusion.ts`); nothing else on the page is blocked.
+ * in a corner. The card carries `role="dialog"` and `data-native-occluder` so
+ * native webviews it crosses step aside (`store/native-occlusion.ts`); the card
+ * itself is not `position: fixed` (the corner host is), so the explicit flag is
+ * what gets it tracked. Nothing else on the page is blocked.
  *
  * Mounted into the bottom-left corner stack (`lib/notice-corner.ts`), above
  * the input row and clear of it (`lib/layers.ts`): at z-index 1000, 16px from
@@ -36,6 +38,12 @@ const ErrorReportsNotice: Component = () => {
     setError(failure === null ? null : t('error_reports.notice.send_failed', { error: failure }));
   };
 
+  const dismiss = async () => {
+    setError(null);
+    const failure = await dismissPending();
+    setError(failure === null ? null : t('error_reports.notice.dismiss_failed', { error: failure }));
+  };
+
   return (
     <>
       <Portal mount={noticeCornerHost()} ref={asFlexItems}>
@@ -43,6 +51,7 @@ const ErrorReportsNotice: Component = () => {
         <div
           role="dialog"
           aria-modal="false"
+          data-native-occluder
           aria-label={t('error_reports.notice.title')}
           data-testid="error-reports-notice"
           style={noticeCardStyle(0)}
@@ -61,7 +70,7 @@ const ErrorReportsNotice: Component = () => {
               {t('error_reports.notice.send')}
             </button>
             <button style={BUTTON} onClick={() => void send(true)}>{t('error_reports.notice.always')}</button>
-            <button style={BUTTON} onClick={() => void dismissPending()}>{t('error_reports.notice.dismiss')}</button>
+            <button style={BUTTON} onClick={() => void dismiss()}>{t('error_reports.notice.dismiss')}</button>
             <button style={BUTTON} onClick={() => void viewReport()}>{t('error_reports.notice.view')}</button>
           </div>
         </div>

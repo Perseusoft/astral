@@ -18,6 +18,7 @@ const { default: UpdateNotice } = await import('./UpdateNotice');
 const { default: ErrorReportsNotice } = await import('./ErrorReportsNotice');
 const updates = await import('../../store/updates');
 const errors = await import('../../store/error-reports');
+const { nativeOcclusion, watchNativeOccluders } = await import('../../store/native-occlusion');
 const { setLanguage } = await import('../../store/language');
 const { LAYER, NOTICE_CORNER_BOTTOM_PX } = await import('../../lib/layers');
 
@@ -118,6 +119,56 @@ describe('UpdateNotice', () => {
     await settle();
     expect(notice()?.textContent).toContain('Could not update: signature mismatch');
     expect(button('Update and restart')!.disabled).toBe(false);
+  });
+
+  it('does not show a failed check as "Could not update"', async () => {
+    // The offer is still on screen (from the first check) when a later check throws.
+    updates.setUpdateBridge({
+      check: async () => { throw new Error('updater is not configured'); },
+      install,
+      onProgress: async () => () => {},
+    });
+    await updates.checkForUpdate({ force: true });
+    await settle();
+    expect(updates.updateError()).toBe('updater is not configured');
+    expect(notice()).not.toBeNull();
+    expect(notice()?.textContent).not.toContain('Could not update');
+  });
+
+  it('a check finishing during a download keeps the phase and the disabled buttons; a second install is ignored', async () => {
+    let finish: () => void = () => {};
+    install.mockImplementationOnce(() => new Promise<void>((r) => { finish = r; }));
+    button('Update and restart')!.click();
+    await settle();
+    expect(updates.updatePhase()).toBe('downloading');
+    await updates.checkForUpdate({ force: true });
+    await settle();
+    expect(updates.updatePhase()).toBe('downloading');
+    expect(button('Update and restart')!.disabled).toBe(true);
+    await updates.installUpdate();
+    expect(install).toHaveBeenCalledTimes(1);
+    finish();
+    await settle();
+  });
+
+  it('is tracked as a native-webview occluder although the card itself is not position: fixed', async () => {
+    const original = Element.prototype.getBoundingClientRect;
+    Element.prototype.getBoundingClientRect = function (this: Element) {
+      if (this.getAttribute('role') === 'dialog') {
+        const r = { x: 16, y: 300, left: 16, top: 300, width: 360, height: 120, right: 376, bottom: 420 };
+        return { ...r, toJSON: () => r } as DOMRect;
+      }
+      return original.call(this);
+    };
+    nativeOcclusion.resetForTests();
+    const stop = watchNativeOccluders(document.body);
+    try {
+      await settle();
+      expect(nativeOcclusion.popupRects()).toEqual([{ x: 16, y: 300, w: 360, h: 120 }]);
+    } finally {
+      stop();
+      Element.prototype.getBoundingClientRect = original;
+    }
   });
 
   it('shows progress and disables the buttons while downloading', async () => {
