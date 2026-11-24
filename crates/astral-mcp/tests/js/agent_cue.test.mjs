@@ -46,8 +46,8 @@ test('a cue draws once a marked run has ended, and the host goes when idle', asy
   assert.deepEqual((await call('cue', { kind: 'key', moveMs: 0 })).value, { drawn: false }, 'a marker showing takes precedence');
   await call('clearMarks', {});
   assert.equal(hosts(), 0);
-  assert.deepEqual((await call('cue', { kind: 'key', moveMs: 0 })).value, { drawn: true });
-  assert.deepEqual((await call('cue', { kind: 'key', moveMs: 0 })).value, { drawn: true });
+  assert.equal((await call('cue', { kind: 'key', moveMs: 0 })).value.drawn, true);
+  assert.equal((await call('cue', { kind: 'key', moveMs: 0 })).value.drawn, true);
   assert.equal(hosts(), 1);
   assert.deepEqual((await call('cueHide', {})).value, { hidden: true });
   await new Promise((r) => setTimeout(r, 1800));
@@ -60,5 +60,16 @@ test('the cue styles are a constructable stylesheet, not a style element', async
   const root = doc.documentElement.children[0].shadow;
   assert.equal(root.adoptedStyleSheets.length, 1);
   assert.ok(!JSON.stringify(root.children[0].children.map((c) => c.tag)).includes('style'));
+  await call('clearMarks', {});
+});
+
+test('an action tied to the cue document is refused in another document', async () => {
+  const { call } = world();
+  const c = await call('cue', { kind: 'key', moveMs: 0 });
+  assert.equal(typeof c.value.doc, 'string');
+  assert.equal((await call('info', { expectDoc: c.value.doc })).ok, true);
+  const refused = await call('info', { expectDoc: 'another-document' });
+  assert.equal(refused.ok, false);
+  assert.match(refused.error, /the page changed while the pointer moved/);
   await call('clearMarks', {});
 });

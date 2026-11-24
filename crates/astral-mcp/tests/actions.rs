@@ -40,6 +40,10 @@ struct Page {
     last_nav: Option<NavAction>,
 }
 
+fn ok_err(msg: &str) -> Result<String, String> {
+    Ok(json!({"ok": false, "error": msg}).to_string())
+}
+
 struct Fake {
     hub: DevHub,
     page: Mutex<Page>,
@@ -52,6 +56,8 @@ struct Fake {
     cue_draws: Mutex<bool>,
     /// The page errors on `cue`.
     cue_fails: Mutex<bool>,
+    /// The page navigates while the pointer glides (right after answering `cue`).
+    nav_on_cue: Mutex<bool>,
 }
 
 const TREE: &str = "- document \"Fake\" [url=https://fake.test/]\n  - button \"Go\" [ref=e1]\n  - link \"Next\" [ref=e2] [url=/next]\n  - text: 3 items";
@@ -77,6 +83,7 @@ impl Fake {
             log: Mutex::new(vec![]),
             cue_draws: Mutex::new(true),
             cue_fails: Mutex::new(false),
+            nav_on_cue: Mutex::new(false),
         }
     }
     /// Advance the simulated navigation; returns `loading`.
@@ -114,6 +121,10 @@ impl Host for Fake {
         if matches!(op, "cue" | "cueHide" | "point" | "focusField" | "focusTarget" | "select" | "click" | "type") {
             self.log.lock().unwrap().push(if op == "cue" { format!("cue:{}", args["kind"].as_str().unwrap_or_default()) } else { op.to_owned() });
         }
+        // The page library's `expectDoc` guard: a different document refuses.
+        if args["expectDoc"].as_str().is_some_and(|d| d != doc) {
+            return ok_err("the page changed while the pointer moved (a new document loaded): nothing was done, look again and retry");
+        }
         let target_ref = args["ref"].as_str().map(str::to_owned).or_else(|| (args["locator"]["name"] == "Next").then(|| "e2".to_owned()));
         match op {
             "info" => ok(json!({"doc": doc, "url": url, "readyState": if loading { "loading" } else { "complete" }, "lastResourceMsAgo": 10_000})),
@@ -134,7 +145,11 @@ impl Host for Fake {
                 if *self.cue_fails.lock().unwrap() {
                     return Ok(json!({"ok": false, "error": "cue exploded"}).to_string());
                 }
-                ok(json!({"drawn": *self.cue_draws.lock().unwrap()}))
+                let answer = json!({"drawn": *self.cue_draws.lock().unwrap(), "doc": doc});
+                if *self.nav_on_cue.lock().unwrap() {
+                    p.doc = "d2".into();
+                }
+                ok(answer)
             }
             "focusTarget" => ok(json!({"ref": "e1", "doc": doc, "url": url})),
             "select" => ok(json!({"selected": ["a"], "ref": "e1", "doc": doc, "url": url, "fingerprint": null})),
@@ -393,7 +408,7 @@ async fn hard_reload_settles_like_reload_and_runs_in_a_batch() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_click_cues_after_the_point_and_before_the_input_and_waits_for_the_pointer() {
+async fn a_click_cues_before_the_point_and_the_input_and_waits_for_the_pointer() {
     let (host, server, mut c, _d) = connect().await;
     *host.cues.lock().unwrap() = Some(CueConfig { move_ms: 300 });
     let t0 = Instant::now();
@@ -406,7 +421,7 @@ async fn a_click_cues_after_the_point_and_before_the_input_and_waits_for_the_poi
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_type_cues_after_the_field_is_focused_and_never_carries_the_text() {
+async fn a_type_cues_before_the_field_is_focused_and_never_carries_the_text() {
     let (host, server, mut c, _d) = connect().await;
     *host.cues.lock().unwrap() = Some(CueConfig { move_ms: 0 });
     let r = c.call("type", json!({"tabId": "p1", "ref": "e5", "text": "hunter2-not-a-secret"})).await;
@@ -458,5 +473,29 @@ async fn a_page_that_errors_on_the_cue_does_not_stop_or_delay_the_action() {
     assert_ne!(r["isError"], true, "{r}");
     assert!(t0.elapsed() < Duration::from_millis(1000), "no wait after a failed cue");
     assert!(host.log.lock().unwrap().iter().any(|o| o == "native"));
+    server.stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_page_that_navigates_during_the_cue_gets_no_action() {
+    let (host, server, mut c, _d) = connect().await;
+    *host.cues.lock().unwrap() = Some(CueConfig { move_ms: 0 });
+    for (tool, args) in [
+        ("click", json!({"tabId": "p1", "ref": "e1"})),
+        ("press_key", json!({"tabId": "p1", "ref": "e1", "key": "Tab"})),
+        ("select", json!({"tabId": "p1", "ref": "e1", "values": ["a"]})),
+        ("type", json!({"tabId": "p1", "ref": "e5", "text": "x"})),
+    ] {
+        *host.page.lock().unwrap() = Fake::new().page.into_inner().unwrap();
+        host.log.lock().unwrap().clear();
+        host.page.lock().unwrap().native.clear();
+        *host.nav_on_cue.lock().unwrap() = true;
+        let r = c.call(tool, args).await;
+        assert_eq!(r["isError"], true, "{tool}: {r}");
+        assert!(text(&r).contains("the page changed while the pointer moved"), "{tool}: {r}");
+        let log = host.log.lock().unwrap().clone();
+        assert!(!log.iter().any(|o| o == "native"), "{tool}: no input reached the new page: {log:?}");
+        assert!(host.page.lock().unwrap().native.is_empty() && host.page.lock().unwrap().synthetic_clicks.is_empty(), "{tool}");
+    }
     server.stop();
 }

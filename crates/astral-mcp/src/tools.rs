@@ -144,6 +144,15 @@ fn top_level_locator(args: &Map<String, Value>) -> Result<Value, String> {
     sanitize_locator(&Value::Object(m))
 }
 
+/// Tie the next page op to the document a cue was drawn in: the page library
+/// refuses (`expectDoc`) when a different document answers, so a navigation
+/// during the pointer's glide never gets an action.
+fn guard_doc(a: &mut Map<String, Value>, doc: Option<String>) {
+    if let Some(d) = doc {
+        a.insert("expectDoc".into(), json!(d));
+    }
+}
+
 fn before_of(v: &Value) -> Before {
     Before {
         url: v.get("url").and_then(Value::as_str).unwrap_or_default().to_owned(),
@@ -289,7 +298,8 @@ impl<H: Host> Handler<H> {
                     if values.is_empty() {
                         return Err("`values` must be a non-empty array of strings".into());
                     }
-                    self.cue(id, "select", Value::Object(a.clone())).await;
+                    let doc = self.cue(id, "select", Value::Object(a.clone())).await;
+                    guard_doc(&mut a, doc);
                     a.insert("values".into(), json!(values));
                     let v = self.page(id, "select", Value::Object(a), PAGE_CALL_TIMEOUT).await?;
                     let before = before_of(&v);
@@ -745,14 +755,18 @@ impl<H: Host> Handler<H> {
     /// even a wait, when the page drew no cue (a test-run marker already did,
     /// the target has no box). Best effort: a failed cue never fails the
     /// action. `target` is a ref or a locator; it never carries text.
-    async fn cue(&self, id: &str, kind: &str, target: Value) {
-        let Some(cfg) = self.shared.host.action_cues() else { return };
+    ///
+    /// Returns the id of the document the cue was drawn in. The page ops that
+    /// follow carry it as `expectDoc` (`guard_doc`): if the page navigated
+    /// during the glide they refuse, and nothing is sent to the new page.
+    async fn cue(&self, id: &str, kind: &str, target: Value) -> Option<String> {
+        let cfg = self.shared.host.action_cues()?;
         let mut a = target.as_object().cloned().unwrap_or_default();
         a.insert("kind".into(), json!(kind));
         a.insert("moveMs".into(), json!(cfg.move_ms));
-        let drawn = match tokio::time::timeout(Duration::from_millis(1500), self.page(id, "cue", Value::Object(a), Duration::from_millis(1500))).await {
-            Ok(Ok(v)) => v.get("drawn").and_then(Value::as_bool) == Some(true),
-            _ => false,
+        let (drawn, doc) = match tokio::time::timeout(Duration::from_millis(1500), self.page(id, "cue", Value::Object(a), Duration::from_millis(1500))).await {
+            Ok(Ok(v)) => (v.get("drawn").and_then(Value::as_bool) == Some(true), v.get("doc").and_then(Value::as_str).filter(|d| !d.is_empty()).map(str::to_owned)),
+            _ => (false, None),
         };
         if drawn && cfg.move_ms > 0 {
             let t0 = Instant::now();
@@ -760,6 +774,7 @@ impl<H: Host> Handler<H> {
             let waited = u64::try_from(t0.elapsed().as_millis()).unwrap_or(u64::MAX);
             let _ = crate::server::CUE_WAITED.try_with(|c| c.set(c.get().saturating_add(waited)));
         }
+        doc.filter(|_| drawn)
     }
 
     async fn click(&self, id: &str, args: &Map<String, Value>) -> ToolOut {
@@ -768,7 +783,9 @@ impl<H: Host> Handler<H> {
         let mode = input_mode(args)?;
         // Before `point`: the pointer's glide must not sit between the
         // coordinates and the click they are for.
-        self.cue(id, "click", Value::Object(target_args.clone())).await;
+        let doc = self.cue(id, "click", Value::Object(target_args.clone())).await;
+        let mut target_args = target_args;
+        guard_doc(&mut target_args, doc);
         let pt = self.page(id, "point", Value::Object(target_args), PAGE_CALL_TIMEOUT).await?;
         let rf = str_of(&pt, "ref").to_owned();
         let fp = pt.get("fingerprint").cloned().unwrap_or(Value::Null);
@@ -865,7 +882,8 @@ impl<H: Host> Handler<H> {
         // may sit between those checks and the keystrokes (a page could move
         // focus or navigate during the wait). The ring only: what is typed is
         // never shown, and a sensitive field gets nothing more than any other.
-        self.cue(id, "type", Value::Object(a.clone())).await;
+        let doc = self.cue(id, "type", Value::Object(a.clone())).await;
+        guard_doc(&mut a, doc);
         a.insert("text".into(), json!(text));
         a.insert("append".into(), json!(append));
         a.insert("allowPassword".into(), json!(allow_password));
@@ -956,8 +974,9 @@ impl<H: Host> Handler<H> {
         let key = require(args, "key")?;
         let combo = input::parse_combo(key)?;
         let mode = input_mode(args)?;
-        let a = target(args, false)?;
-        self.cue(id, "key", Value::Object(a.clone())).await;
+        let mut a = target(args, false)?;
+        let doc = self.cue(id, "key", Value::Object(a.clone())).await;
+        guard_doc(&mut a, doc);
         let f = self.page(id, "focusTarget", Value::Object(a), PAGE_CALL_TIMEOUT).await?;
         let r = f.get("ref").and_then(Value::as_str).map(str::to_owned);
         let before = before_of(&f);

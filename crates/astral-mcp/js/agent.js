@@ -2055,7 +2055,7 @@ if (!globalThis.__astralDev) {
       }
       clearTimeout(cueTimer);
       cueTimer = setTimeout(cueIdle, CUE_IDLE_MS + moveMs);
-      return { drawn: true };
+      return { drawn: true, doc: DOC_ID };
     }
 
     const OPS = {
@@ -2080,6 +2080,9 @@ if (!globalThis.__astralDev) {
         const fn = Object.prototype.hasOwnProperty.call(OPS, op) ? OPS[op] : null;
         if (!fn) throw new Error('unknown op ' + String(op).slice(0, 40));
         const args = argsJson ? JSON.parse(argsJson) : {};
+        // An action tied to the document a cue was drawn in (#112): if the
+        // page navigated during the pointer's glide, this is a new document.
+        if (args && args.expectDoc != null && args.expectDoc !== DOC_ID) throw new Error('the page changed while the pointer moved (a new document loaded): nothing was done, look again and retry');
         const value = await fn(args || {});
         return JSON.stringify({ ok: true, value });
       } catch (e) {

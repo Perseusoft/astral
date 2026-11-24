@@ -86,6 +86,15 @@ mismas herramientas). Ajuste en el JSON de Developer mode
   transiciones CSS y sin bucle de animación: `snapshot`, `find`, `verify_*`,
   `elementFromPoint` y el diseño de la página no lo ven, y no escribe en la
   consola. Se retira solo tras ~1,6 s sin actividad.
+- **Lo que una página puede ver.** El anfitrión es un elemento más del DOM
+  (`astral-test-marker`), así que una página puede observar que **aparece** y
+  desaparece (un `MutationObserver`, `document.documentElement.children`).
+  No expone ningún objetivo ni texto: el contenido está en un shadow root
+  cerrado. Desactivar `actionCues` lo elimina por completo: sin cue no se crea
+  ningún elemento.
+- Si la página navega mientras el puntero se desliza, la acción se rechaza
+  (`the page changed while the pointer moved`) y no se envía ninguna entrada al
+  documento nuevo: las operaciones siguientes llevan el id del documento del cue.
 - Nunca muestra lo escrito; en un campo sensible sólo hay anillo. Si un test run
   con marcadores (`record` distinto de `off`) ya dibuja la acción, no se duplica
   ni se espera.

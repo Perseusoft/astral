@@ -114,7 +114,12 @@ impl Host for Fake {
             self.order.lock().unwrap().push(if op == "cue" { format!("cue:{}", args["kind"].as_str().unwrap_or_default()) } else { op.to_owned() });
         }
         match op {
-            "cue" => ok(json!({"drawn": true})),
+            "cue" => {
+                // A cue carries a kind, a target and a timing, never what is typed.
+                assert!(args.get("text").is_none() && args.get("typed").is_none() && args.get("values").is_none(), "{args}");
+                assert!(!args.to_string().contains(KC_SECRET), "the secret reached a cue: {args}");
+                ok(json!({"drawn": true, "doc": "d1"}))
+            }
             "info" => ok(json!({"doc": "d1", "url": url, "readyState": "complete", "lastResourceMsAgo": 10_000})),
             "point" => ok(json!({"x": 100, "y": 50, "ref": r, "doc": "d1", "url": url, "obscuredBy": null, "fingerprint": {"role": "button", "name": "x"}})),
             "click" => {
@@ -164,6 +169,11 @@ impl Host for Fake {
     }
     fn action_cues(&self) -> Option<astral_mcp::policy::CueConfig> {
         *self.cues.lock().unwrap()
+    }
+    async fn native_input(&self, _tab_id: &str, _input: astral_mcp::input::NativeInput) -> Result<astral_mcp::input::NativeReport, String> {
+        // Logged, then refused as on a host without native input: the fill falls back to a synthetic `type`.
+        self.order.lock().unwrap().push("native".into());
+        Err("native input is not available on this platform".into())
     }
     async fn page_state(&self, _tab_id: &str) -> Result<PageState, String> {
         self.order.lock().unwrap().push("page_state".into());
@@ -980,5 +990,8 @@ async fn a_credential_fill_cues_before_its_checks_and_nothing_sits_between_them_
     let at = |name: &str| order.iter().position(|o| o == name).unwrap_or_else(|| panic!("{name} missing in {order:?}"));
     let (cue, focus, state, typed) = (at("cue:type"), at("focusField"), order.iter().rposition(|o| o == "page_state").unwrap(), at("type"));
     assert!(cue < focus && focus < state && state < typed, "{order:?}");
+    assert_eq!(order.iter().filter(|o| *o == "cue:type").count(), 1, "one cue per fill: {order:?}");
+    // Nothing between the last check and the keys.
+    assert_eq!(order[state + 1], "native", "the keys follow the origin check directly: {order:?}");
     server.stop();
 }
