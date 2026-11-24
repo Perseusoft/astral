@@ -63,6 +63,38 @@ cajón y se abre en su propia ventana.
 
 Código: `apps/desktop/src/components/dev/DevtoolsDrawer.tsx`.
 
+## 3b. Señales de acción (#112)
+
+Cuando un agente actúa en una pestaña compartida, quien la mira ve **su puntero**
+deslizarse hasta el elemento, un **destello** al hacer clic y un **anillo** en el
+campo mientras se escribe. Se aplica a `click`, `type`, `select` y `press_key`
+(también dentro de `batch` y `run_script`). Ajuste en el JSON de Developer mode
+(`devmcp-settings.json`, camelCase):
+
+```json
+{ "actionCues": { "enabled": true, "moveMs": 180 } }
+```
+
+- Activado por defecto; `moveMs` (0 a 1000) es lo que tarda el puntero y lo que
+  espera la acción antes de actuar. Ese tiempo no cuenta en `Action.ms` de los
+  informes. Los archivos de ajustes anteriores cargan con el valor por defecto.
+- Se dibuja en el mismo anfitrión y shadow root cerrado que los marcadores de
+  test runs (mundo aislado, `pointer-events: none`, `aria-hidden`), con
+  transiciones CSS y sin bucle de animación: `snapshot`, `find`, `verify_*`,
+  `elementFromPoint` y el diseño de la página no lo ven, y no escribe en la
+  consola. Se retira solo tras ~1,6 s sin actividad.
+- Nunca muestra lo escrito; en un campo sensible sólo hay anillo. Si un test run
+  con marcadores (`record` distinto de `off`) ya dibuja la acción, no se duplica
+  ni se espera.
+- Las capturas de pantalla y los fotogramas de la grabación ocultan antes el
+  puntero: nunca aparece en ellas.
+- **`astral-test` (headless, CI) no muestra nada** ni espera: su `Host` no
+  implementa `action_cues`.
+- Verificación: tests de orden de operaciones en `crates/astral-mcp/tests/actions.rs`;
+  `engine_e2e` comprueba en un WKWebView real que el puntero no cambia
+  `elementFromPoint`, ni el snapshot, ni `find`/`verify_element`, ni la consola,
+  ni la captura. Windows (CDP) y GTK: no verificado localmente, sólo en CI.
+
 ## 4. Test runs (#31)
 
 Dentro de `run_script`, `astral.test` / `astral.step` / `astral.expect`

@@ -289,6 +289,7 @@ impl<H: Host> Handler<H> {
                     if values.is_empty() {
                         return Err("`values` must be a non-empty array of strings".into());
                     }
+                    self.cue(id, "select", Value::Object(a.clone())).await;
                     a.insert("values".into(), json!(values));
                     let v = self.page(id, "select", Value::Object(a), PAGE_CALL_TIMEOUT).await?;
                     let before = before_of(&v);
@@ -477,7 +478,7 @@ impl<H: Host> Handler<H> {
                     }
                     Ok(Out::Page(format!("an Error Inbox group of tab {id}"), json!({ "group": group, "samples": samples })))
                 }
-                "screenshot" => Ok(Out::Image(host.screenshot(id, arg_bool(args, "fullPage")).await?)),
+                "screenshot" => Ok(Out::Image(crate::server::screenshot_clean(host, id, arg_bool(args, "fullPage")).await?)),
                 "evaluate" => {
                     let expr = require(args, "expression")?;
                     if expr.len() > 100_000 {
@@ -738,6 +739,29 @@ impl<H: Host> Handler<H> {
         false
     }
 
+    /// Action cues (#112): show the agent's pointer, ripple or typing ring on
+    /// the target and wait for the pointer to arrive. Does nothing unless the
+    /// host shows cues (never the headless runner), and nothing at all, not
+    /// even a wait, when the page drew no cue (a test-run marker already did,
+    /// the target has no box). Best effort: a failed cue never fails the
+    /// action. `target` is a ref or a locator; it never carries text.
+    async fn cue(&self, id: &str, kind: &str, target: Value) {
+        let Some(cfg) = self.shared.host.action_cues() else { return };
+        let mut a = target.as_object().cloned().unwrap_or_default();
+        a.insert("kind".into(), json!(kind));
+        a.insert("moveMs".into(), json!(cfg.move_ms));
+        let drawn = match tokio::time::timeout(Duration::from_millis(1500), self.page(id, "cue", Value::Object(a), Duration::from_millis(1500))).await {
+            Ok(Ok(v)) => v.get("drawn").and_then(Value::as_bool) == Some(true),
+            _ => false,
+        };
+        if drawn && cfg.move_ms > 0 {
+            let t0 = Instant::now();
+            tokio::time::sleep(Duration::from_millis(u64::from(cfg.move_ms))).await;
+            let waited = u64::try_from(t0.elapsed().as_millis()).unwrap_or(u64::MAX);
+            *self.shared.cue_waited.lock().unwrap_or_else(std::sync::PoisonError::into_inner).entry(id.to_owned()).or_insert(0) += waited;
+        }
+    }
+
     async fn click(&self, id: &str, args: &Map<String, Value>) -> ToolOut {
         let target_args = target(args, true)?;
         let count: u8 = if arg_bool(args, "doubleClick") { 2 } else { 1 };
@@ -763,6 +787,7 @@ impl<H: Host> Handler<H> {
         self.remember(id, &before);
         let x = pt.get("x").and_then(Value::as_f64).filter(|v| v.is_finite()).unwrap_or(0.0);
         let y = pt.get("y").and_then(Value::as_f64).filter(|v| v.is_finite()).unwrap_or(0.0);
+        self.cue(id, "click", json!({ "ref": rf })).await;
         let mut note = None;
         let mut used = None;
         if mode != InputMode::Synthetic && obscured.is_none() {
@@ -852,6 +877,9 @@ impl<H: Host> Handler<H> {
         let before = before_of(&f);
         self.remember(id, &before);
         let multiline = f.get("multiline").and_then(Value::as_bool).unwrap_or(false);
+        // The ring only: what is typed is never shown, and a sensitive field
+        // gets nothing more than any other.
+        self.cue(id, "type", json!({ "ref": r })).await;
         let mut out = Map::new();
         let mut note = None;
         let mut used: Option<NativeReport> = None;
@@ -929,6 +957,7 @@ impl<H: Host> Handler<H> {
         let r = f.get("ref").and_then(Value::as_str).map(str::to_owned);
         let before = before_of(&f);
         self.remember(id, &before);
+        self.cue(id, "key", json!({ "ref": r })).await;
         let mut note = None;
         let mut used = None;
         if combo.stroke.modifiers.command {

@@ -9,6 +9,7 @@
 //! | `renders` | `false` on `lite`: evidence is DOM snapshots |
 //! | `set_viewport` | `Emulation.setDeviceMetricsOverride` + `setTouchEmulationEnabled` + `setUserAgentOverride` (#39) |
 //! | `set_locale` | `Emulation.setLocaleOverride` + `Emulation.setUserAgentOverride {acceptLanguage}` (guide `--lang`) |
+//! | `action_cues` | never overridden: `None`, so no cue call and no wait (#112) |
 //! | `secret_get` | always an error: there is no keychain in CI |
 //! | `test_runs_dir` | `--out` |
 //! | `on_test_progress` | the runner's step events |
@@ -434,6 +435,15 @@ mod tests {
     #[test]
     fn the_keychain_message_says_what_to_do_in_ci() {
         assert!(NO_KEYCHAIN.contains("ASTRAL_TEST_") && NO_KEYCHAIN.contains("secrets.local.json"));
+    }
+
+    /// Action cues are for the person watching a tab in Astral. A headless run
+    /// keeps the trait's `None` default: no cue call, no wait, timings as before.
+    #[test]
+    fn the_headless_host_never_shows_action_cues() {
+        let src = include_str!("host.rs");
+        let needle = ["fn action", "_cues"].concat();
+        assert_eq!(src.matches(needle.as_str()).count(), 0, "BrowserHost must not override Host::action_cues");
     }
 
     #[test]

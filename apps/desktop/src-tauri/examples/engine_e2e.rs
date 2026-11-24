@@ -69,7 +69,11 @@ impl Mcp {
         self.request("tools/call", json!({"name": tool, "arguments": args})).await["result"].clone()
     }
     async fn eval(&mut self, tab: &str, expression: &str) -> String {
-        text(&self.call("evaluate", json!({"tabId": tab, "expression": expression})).await)
+        // The value only: the wrapper's boundary token differs on every call.
+        let t = text(&self.call("evaluate", json!({"tabId": tab, "expression": expression})).await);
+        let start = t.find(">>>\n").map_or(0, |i| i + 4);
+        let end = t.rfind("\n<<<END").unwrap_or(t.len());
+        t[start..end].to_owned()
     }
 }
 
@@ -83,6 +87,11 @@ fn body(r: &Value) -> Value {
     let start = t.find(">>>\n").map_or(0, |i| i + 4);
     let end = t.rfind("\n<<<END").unwrap_or(t.len());
     serde_json::from_str(&t[start..end]).unwrap_or_else(|e| json!({"unparsed": t, "error": e.to_string()}))
+}
+
+/// A tool's text without the untrusted-content boundary lines, whose token is random per call.
+fn norm(t: &str) -> String {
+    t.lines().filter(|l| !l.starts_with("<<<")).collect::<Vec<_>>().join("\n")
 }
 
 fn check(name: &str, ok: bool, detail: &str) {
@@ -256,6 +265,70 @@ async fn scenario(app: tauri::AppHandle, home: PathBuf) {
         let v = body(&mcp.call("layout_check", json!({"tabId": tab, "viewport": vp})).await);
         check(&format!("the clean page passes layout_check at {vp}"), v["status"] == "passed" && v["errors"] == 0, &v.to_string());
     }
+
+    // ── Action cues (#112): the agent's pointer in a shared tab, invisible to everything but the eye ──
+    let cues = |on: bool| {
+        serde_json::from_value::<astral_mcp::policy::Settings>(json!({
+            "enabled": true, "scope": "browser",
+            "groups": {"evaluate": true, "script": true, "tests": true, "passwordFields": true},
+            "actionCues": {"enabled": on, "moveMs": 180}
+        }))
+        .expect("settings")
+    };
+    let nav = text(&mcp.call("navigate", json!({"tabId": tab, "url": format!("{base}/login")})).await);
+    check("open DevLab's login page for the cue checks", nav.contains("\"navigated\":true"), &nav);
+    let first = "document.querySelector('input')";
+    let geometry = format!(
+        "JSON.stringify([...document.querySelectorAll('input,button,a,h1,h2')].map(e => {{ const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round); }}).concat([[document.documentElement.scrollWidth, document.documentElement.scrollHeight]]))"
+    );
+    let hit = format!("(() => {{ const el = {first}; const b = el.getBoundingClientRect(); return document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2) === el; }})()");
+    let host_present = "!!document.querySelector('astral-test-marker')";
+    let snap_cues = text(&mcp.call("snapshot", json!({"tabId": tab, "compact": false})).await);
+    let email_ref = snap_cues.lines().find(|l| l.contains("textbox")).and_then(|l| l.split("[ref=").nth(1)).and_then(|r| r.split(']').next()).unwrap_or("e0").to_owned();
+
+    // Off: a plain click leaves no marker host, and nothing is waited for.
+    astral_desktop::devmcp::apply_settings(cues(false)).await.expect("apply_settings");
+    let c = mcp.call("click", json!({"tabId": tab, "ref": email_ref})).await;
+    check("click with action cues off", c["isError"] != true, &text(&c));
+    check("cues off: no marker host after a plain click", mcp.eval(&tab, host_present).await.contains("false"), "");
+    mcp.eval(&tab, "document.activeElement.blur()").await;
+    let off_snap = norm(&text(&mcp.call("snapshot", json!({"tabId": tab, "compact": false})).await));
+    let off_find = norm(&text(&mcp.call("find", json!({"tabId": tab, "role": "textbox"})).await));
+    let off_verify = norm(&text(&mcp.call("verify_element", json!({"tabId": tab, "role": "button", "name": "Sign in"})).await));
+    let off_console = norm(&text(&mcp.call("console_messages", json!({"tabId": tab})).await));
+    let off_geometry = mcp.eval(&tab, &geometry).await;
+    let off_perf = text(&mcp.call("page_performance", json!({"tabId": tab})).await);
+    let off_shot = mcp.call("screenshot", json!({"tabId": tab})).await["content"][0]["data"].as_str().unwrap_or_default().to_owned();
+
+    // On: draw a slow cue straight through the page library (1 s glide), then look at everything.
+    astral_desktop::devmcp::apply_settings(cues(true)).await.expect("apply_settings");
+    let drawn = mcp.eval(&tab, &format!("(async () => JSON.parse(await globalThis.__astralDev.call('cue', JSON.stringify({{kind: 'click', ref: '{email_ref}', moveMs: 1000}}))).value.drawn)()")).await;
+    check("a cue is drawn in the tab", drawn.contains("true") && mcp.eval(&tab, host_present).await.contains("true"), &drawn);
+    check("elementFromPoint is unchanged while a cue is shown", mcp.eval(&tab, &hit).await.contains("true"), "");
+    check("layout geometry is unchanged while a cue is shown", mcp.eval(&tab, &geometry).await == off_geometry, "");
+    let on_snap = norm(&text(&mcp.call("snapshot", json!({"tabId": tab, "compact": false})).await));
+    check("snapshot is identical with a cue shown", on_snap == off_snap, &on_snap);
+    let on_find = norm(&text(&mcp.call("find", json!({"tabId": tab, "role": "textbox"})).await));
+    let on_verify = norm(&text(&mcp.call("verify_element", json!({"tabId": tab, "role": "button", "name": "Sign in"})).await));
+    check("find and verify_element are identical with a cue shown", on_find == off_find && on_verify == off_verify, &format!("{on_find} / {on_verify}"));
+    let on_console = norm(&text(&mcp.call("console_messages", json!({"tabId": tab})).await));
+    check("no new console entries from a cue", on_console == off_console, &on_console);
+    // The screenshot tool hides the live pointer first, so the pixels are the page's own.
+    let on_shot = mcp.call("screenshot", json!({"tabId": tab})).await["content"][0]["data"].as_str().unwrap_or_default().to_owned();
+    check("a screenshot taken during a cue has no pointer (same pixels as without)", !on_shot.is_empty() && on_shot == off_shot, &format!("{} vs {} base64 chars", on_shot.len(), off_shot.len()));
+    // A real click, with the cue on: the host is there and the action took at least the glide.
+    let t0 = std::time::Instant::now();
+    let c = mcp.call("click", json!({"tabId": tab, "ref": email_ref})).await;
+    check("click with action cues on", c["isError"] != true && t0.elapsed() >= Duration::from_millis(180), &format!("{} in {:?}", text(&c), t0.elapsed()));
+    check("cues on: the marker host is there after a click", mcp.eval(&tab, host_present).await.contains("true"), "");
+    mcp.eval(&tab, "document.activeElement.blur()").await;
+    let on_perf = text(&mcp.call("page_performance", json!({"tabId": tab})).await);
+    let cls = |p: &str| p.lines().find(|l| l.starts_with("vitals:")).and_then(|l| l.split("CLS ").nth(1)).map(|r| r.split_whitespace().next().unwrap_or("").to_owned()).unwrap_or_default();
+    println!("      CLS off: {} / on: {}", cls(&off_perf), cls(&on_perf));
+    check("CLS did not change with cues on (0 where the engine reports it)", cls(&off_perf) == cls(&on_perf), &on_perf);
+    // The cue takes itself away when idle: no host left on the page.
+    tokio::time::sleep(Duration::from_millis(3000)).await;
+    check("the cue host removes itself when idle", mcp.eval(&tab, host_present).await.contains("false"), "");
 
     // ── A saved test with the keychain credential ──
     let script = r"return await astral.test('Sign in with a keychain credential', async () => {

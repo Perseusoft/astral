@@ -853,6 +853,10 @@ impl Host for DevMcp {
         *self.settings.read().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    fn action_cues(&self) -> Option<astral_mcp::policy::CueConfig> {
+        self.settings().action_cues.config()
+    }
+
     fn hub(&self) -> &DevHub {
         &self.hub
     }
@@ -1831,6 +1835,14 @@ mod tests {
         assert_eq!(load_settings(Some(&path)), s);
         let raw: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!((raw["groups"]["script"].clone(), raw["compactTools"].clone()), (serde_json::json!(true), serde_json::json!(true)));
+        // Action cues (#112) round-trip as `actionCues: { enabled, moveMs }`; a file from before them loads with the default.
+        assert_eq!(raw["actionCues"], serde_json::json!({"enabled": true, "moveMs": 180}));
+        let old: Settings = serde_json::from_str(r#"{"enabled":true}"#).unwrap();
+        assert!(old.action_cues.enabled && old.action_cues.move_ms == 180);
+        let off = Settings { action_cues: astral_mcp::policy::ActionCues { enabled: false, move_ms: 50 }, ..Settings::default() };
+        save_settings(Some(&path), &off).unwrap();
+        assert_eq!(load_settings(Some(&path)), off);
+        save_settings(Some(&path), &s).unwrap();
         // A file from before code mode: script off, full tool list.
         std::fs::write(&path, r#"{"enabled":true,"scope":"shared","groups":{"evaluate":true},"slowApiMs":300}"#).unwrap();
         let old = load_settings(Some(&path));
