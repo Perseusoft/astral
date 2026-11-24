@@ -14,7 +14,10 @@ if (bound === '1') {
   // is still there, still usable, and still (or its form still) focused.
   const rec = globalThis.__astralPwReported;
   const el = rec ? rec.el : null;
-  if (!el || !el.isConnected || !AP.usableLoginField(el)) return 'nofield';
+  if (!el) return 'nofield';
+  // A field that was a password field when the user focused it and no longer is.
+  if (rec.pw && !AP.isPassword(el)) return 'typechanged';
+  if (!el.isConnected || !AP.usableLoginField(el)) return 'nofield';
   if (focused !== el && !(focused instanceof HTMLElement && focused.form && focused.form === el.form)) return 'nofield';
   pool = AP.isPassword(el) ? all.filter((e) => e === el) : all.filter((e) => AP.usernameFor(e) === el);
   if (pool.length === 0) return 'nofield';
@@ -28,7 +31,18 @@ if (bound === '1') {
 }
 if (pool.length !== 1) return 'many';
 const pw = pool[0];
+// #117: never into a form that posts elsewhere, a new-password field, or a
+// field that already holds a password; never a login the field cannot hold;
+// never over a different username the user (or the site) put there.
+const veto = AP.passwordVeto(pw);
+if (veto) return veto;
+if (pw.maxLength >= 0 && p.length > pw.maxLength) return 'maxlen';
 const user = AP.usernameFor(pw);
-if (user && !user.disabled && !user.readOnly) AP.setValue(user, u);
+const fillUser = !!user && !user.disabled && !user.readOnly;
+if (fillUser) {
+  if (user.maxLength >= 0 && u.length > user.maxLength) return 'maxlen';
+  if (user.value !== '' && user.value !== u) return 'typed';
+}
+if (fillUser) AP.setValue(user, u);
 AP.setValue(pw, p);
 return 'ok';

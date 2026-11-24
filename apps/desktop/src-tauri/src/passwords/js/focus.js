@@ -17,7 +17,7 @@
   const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.astralPasswordsFocus;
   if (!handler || window !== window.top || globalThis.__astralPwFocus) return;
   Object.defineProperty(globalThis, '__astralPwFocus', { value: true, enumerable: false });
-  const reported = { el: null };
+  const reported = { el: null, pw: false };
   Object.defineProperty(globalThis, '__astralPwReported', { value: reported, enumerable: false });
   const GESTURE_MS = 1000;
   const now = Date.now;
@@ -40,6 +40,7 @@
     if (!AP.usableLoginField(el)) return;
     current = el;
     reported.el = el;
+    reported.pw = AP.isPassword(el); // a later type change is caught by fill.js
     typed = false;
     post('focus');
   };

@@ -36,6 +36,11 @@
 //!   raises nothing; a script `focus()` on another field right after a
 //!   trusted Tab raises nothing; a pick after the page removed the focused
 //!   field is refused and fills nothing.
+//! * fill-safety rules (#117), key icon and pick: a form posting to another
+//!   origin (or `javascript:`), a new-password field, a password or username
+//!   longer than maxlength, a password or a different username already in the
+//!   field, a type changed after the focus, and a field in an iframe are all
+//!   refused and fill nothing; two saved logins are listed, never filled.
 //!
 //! The vault here is a temp-dir database plus an in-memory keychain: under a
 //! temporary `HOME` macOS has no default keychain, and the real one is checked
@@ -456,6 +461,95 @@ async fn scenario(app: tauri::AppHandle, base: String) {
     }
     check(kinds == ["blur", "show"], &format!("Tab to the password field: blur, then show (got {kinds:?})"));
     check(js(&wv, World::Page, "return document.activeElement.id").await == "login-password", "the password field has the focus");
+
+    // 10. fill-safety rules (#117), for the key icon and for a suggestion pick.
+    //     Each refusal is made on the real login page by changing the live DOM
+    //     the way a hostile or unusual page would.
+    let vals = "return JSON.stringify([document.querySelector('#login-email').value, document.querySelector('#login-password').value])";
+    let msg = |r: Result<(), passwords::PasswordsError>| r.err().map(|e| e.to_string()).unwrap_or_default();
+    // (name, DOM change, expected message part)
+    let rules: [(&str, &str, &str); 5] = [
+        ("a form posting to another origin", "document.querySelector('#login-form').setAttribute('action', 'https://evil.example/collect'); return ''", "another site"),
+        ("a javascript: form action", "document.querySelector('#login-form').setAttribute('action', 'javascript:void(0)'); return ''", "another site"),
+        ("a new-password field", "document.querySelector('#login-password').setAttribute('autocomplete', 'new-password'); return ''", "new password"),
+        ("a password longer than the field's maxlength", "document.querySelector('#login-password').maxLength = 4; return ''", "longer than the field allows"),
+        ("a username longer than the field's maxlength", "document.querySelector('#login-email').maxLength = 3; return ''", "longer than the field allows"),
+    ];
+    for (name, change, want) in rules {
+        reopen(&app, &wv, &base, &login).await;
+        js(&wv, World::Page, change).await;
+        let r = msg(tabs::fill_tab(&app, TAB, &saved.id).await);
+        check(r.contains(want), &format!("key icon refuses {name} (got {r:?})"));
+        check(js(&wv, World::Page, vals).await == "[\"\",\"\"]", &format!("and fills nothing: {name}"));
+        // The suggestion list is not even offered for these fields.
+        drain(&mut sug).await;
+        click_on(&wv, "#login-email").await;
+        let shown = next(&mut sug, 2).await;
+        if name.contains("maxlength") {
+            // Not knowable before a pick: the list shows, the pick is refused.
+            let sid = shown.as_ref().and_then(|v| v["suggestionId"].as_str()).unwrap_or_else(|| fail("no list for a maxlength field")).to_owned();
+            let r = msg(passwords::suggest::pick(&app, TAB, &sid, &saved.id).await);
+            check(r.contains(want), &format!("a pick refuses {name} (got {r:?})"));
+        } else {
+            check(shown.is_none_or(|v| v["kind"] != "show"), &format!("no suggestion list for {name}"));
+        }
+        check(js(&wv, World::Page, vals).await == "[\"\",\"\"]", &format!("and a pick fills nothing: {name}"));
+    }
+    // A same-origin action (absolute or relative) is fine.
+    reopen(&app, &wv, &base, &login).await;
+    js(&wv, World::Page, "document.querySelector('#login-form').setAttribute('action', '/api/auth/login'); return ''").await;
+    tabs::fill_tab(&app, TAB, &saved.id).await.unwrap_or_else(|e| fail(&e.to_string()));
+    check(js(&wv, World::Page, vals).await.contains("Typed-5678!"), "a form posting to the same origin is filled");
+    // Never overwrite a password already there.
+    reopen(&app, &wv, &base, &login).await;
+    js(&wv, World::Page, "document.querySelector('#login-password').value = 'already-here'; return ''").await;
+    let r = msg(tabs::fill_tab(&app, TAB, &saved.id).await);
+    check(r.contains("already holds a password"), &format!("key icon never overwrites a password already in the field (got {r:?})"));
+    check(js(&wv, World::Page, vals).await == "[\"\",\"already-here\"]", "the typed password and the username are untouched");
+    // Never overwrite a different username; the same one is fine.
+    reopen(&app, &wv, &base, &login).await;
+    js(&wv, World::Page, "document.querySelector('#login-email').value = 'someone@else.test'; return ''").await;
+    let r = msg(tabs::fill_tab(&app, TAB, &saved.id).await);
+    check(r.contains("another username"), &format!("key icon never overwrites a username the user typed (got {r:?})"));
+    check(js(&wv, World::Page, vals).await == "[\"someone@else.test\",\"\"]", "the typed username is untouched and no password was put next to it");
+    reopen(&app, &wv, &base, &login).await;
+    js(&wv, World::Page, "document.querySelector('#login-email').value = 'demo@devlab.test'; return ''").await;
+    tabs::fill_tab(&app, TAB, &saved.id).await.unwrap_or_else(|e| fail(&e.to_string()));
+    check(js(&wv, World::Page, vals).await.contains("Typed-5678!"), "the same username already typed: the password is filled");
+    // A password field that already holds a value gets no list.
+    reopen(&app, &wv, &base, &login).await;
+    js(&wv, World::Page, "document.querySelector('#login-password').value = 'already-here'; return ''").await;
+    drain(&mut sug).await;
+    click_on(&wv, "#login-password").await;
+    check(next(&mut sug, 2).await.is_none_or(|v| v["kind"] != "show"), "no suggestion list over a password already typed");
+    // Type changed after the focus: the pick is refused.
+    reopen(&app, &wv, &base, &login).await;
+    drain(&mut sug).await;
+    click_on(&wv, "#login-password").await;
+    let shown = next(&mut sug, 5).await.unwrap_or_else(|| fail("no list on the password field"));
+    let sid = shown["suggestionId"].as_str().unwrap_or_default().to_owned();
+    js(&wv, World::Page, "document.querySelector('#login-password').type = 'text'; return ''").await;
+    check(passwords::suggest::pick(&app, TAB, &sid, &saved.id).await.is_err(), "a pick after the field stopped being a password field is refused");
+    check(js(&wv, World::Page, vals).await == "[\"\",\"\"]", "and nothing was filled");
+    // Top frame only: a password field that exists only in an iframe is never filled.
+    reopen(&app, &wv, &base, &login).await;
+    js(&wv, World::Page, "document.querySelector('#login-form').remove(); const f = document.createElement('iframe'); f.id = 'pw-frame'; f.srcdoc = '<form><input id=u type=text><input id=p type=password></form>'; document.body.prepend(f); return ''").await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    check(tabs::fill_tab(&app, TAB, &saved.id).await.is_err(), "key icon never fills a field inside an iframe");
+    check(js(&wv, World::Page, "const d = document.querySelector('#pw-frame').contentDocument; return d.querySelector('#p').value + d.querySelector('#u').value").await.is_empty(), "the iframe's fields stay empty");
+    // Several logins for the site: a list, never a choice made for the user.
+    let second = vault.add(&origin, "second@devlab.test", "Second-1234!").await.unwrap_or_else(|e| fail(&e.to_string()));
+    drain(&mut avail).await;
+    reopen(&app, &wv, &base, &login).await;
+    check(next(&mut avail, 5).await.is_some_and(|a| a["count"] == 2), "available announces two logins");
+    check(js(&wv, World::Page, vals).await == "[\"\",\"\"]", "two saved logins: nothing is filled on load");
+    drain(&mut sug).await;
+    click_on(&wv, "#login-email").await;
+    let shown = next(&mut sug, 5).await.unwrap_or_else(|| fail("no list for two logins"));
+    check(shown["entries"].as_array().is_some_and(|a| a.len() == 2), "two saved logins: the list offers both");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    check(js(&wv, World::Page, vals).await == "[\"\",\"\"]", "and still nothing is filled until the user picks");
+    vault.delete(&second.id).await.unwrap_or_else(|e| fail(&e.to_string()));
 
     // 8. cleanup: tombstone + keychain item
     for e in vault.list(None).await.unwrap_or_default() {

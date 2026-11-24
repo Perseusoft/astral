@@ -130,6 +130,10 @@ pub async fn fill_tab_bound(app: &tauri::AppHandle, tab_id: &str, id: &str, boun
     eligibility_of(tab_id)?;
     let v = vault().await?;
     let (entry, password) = v.secret(id).await?;
+    // #117: never on a plain-http page (loopback excepted), whatever was saved.
+    if !super::is_secure_origin(&entry.origin) {
+        return Err(PasswordsError::BadOrigin);
+    }
     // Read from the engine immediately before filling, never from the page.
     if page::current_origin(&webview).await? != entry.origin {
         return Err(PasswordsError::OriginMismatch);

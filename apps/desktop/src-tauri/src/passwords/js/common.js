@@ -73,6 +73,38 @@ const AP = (() => {
     usableLoginField(el) {
       return ap.isLoginField(el) && !el.disabled && !el.readOnly && ap.seenAndHit(el);
     },
+    // The origin a form posts to, from its own `action` attribute (not the
+    // `action` property, which a field named "action" shadows), resolved
+    // against the document's base. No action (or an empty one) posts to the
+    // page itself. An action that does not parse, or has an opaque origin
+    // (`javascript:`, `data:`), is `'null'`: never equal to a real origin.
+    actionOrigin(form) {
+      const raw = form ? attrOf.call(form, 'action') : null;
+      if (raw === null || raw.trim() === '') return g.location.origin;
+      try {
+        return new g.URL(raw, document.baseURI).origin;
+      } catch (_) {
+        return 'null';
+      }
+    },
+    // The field is marked as a place for a NEW password (sign-up, change).
+    newPassword(el) {
+      return (attrOf.call(el, 'autocomplete') || '').toLowerCase().split(/\s+/).includes('new-password');
+    },
+    // Why a login must not be filled into, or offered for, the password field
+    // `pw`; '' when nothing speaks against it (#117): its form posts to another
+    // origin, it asks for a new password, or it already holds a value.
+    passwordVeto(pw) {
+      if (ap.actionOrigin(pw.form) !== g.location.origin) return 'action';
+      if (ap.newPassword(pw)) return 'newpw';
+      if (pw.value !== '') return 'filled';
+      return '';
+    },
+    // The visible password field `user` is the username of, if any.
+    passwordOf(user) {
+      const scope = user.form ? user.form.elements : document.querySelectorAll('input');
+      return Array.from(scope).find((p) => ap.isPassword(p) && ap.visible(p) && ap.usernameFor(p) === user) || null;
+    },
     inputsOf(pw) {
       const list = pw.form ? pw.form.elements : document.querySelectorAll('input');
       return Array.from(list).filter((e) => e instanceof HTMLInputElement);

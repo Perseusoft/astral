@@ -125,11 +125,26 @@ pub async fn fill(webview: &tauri::Webview, origin: &str, username: &str, passwo
         ("bound", if bound { "1" } else { "0" }.to_owned()),
     ];
     let out = engine::call_js(webview, WORLD, body(FILL_JS), args, CALL_TIMEOUT).await.map_err(engine_err)?;
-    match out.as_deref() {
+    fill_answer(out.as_deref())
+}
+
+/// What the fill script's one-word answer means (#117).
+///
+/// # Errors
+///
+/// Every answer but `ok`.
+pub fn fill_answer(out: Option<&str>) -> Result<()> {
+    match out {
         Some("ok") => Ok(()),
         Some("origin" | "frame") => Err(PasswordsError::OriginMismatch),
         Some("nofield") => Err(PasswordsError::NoField),
         Some("many") => Err(PasswordsError::AmbiguousField),
+        Some("action") => Err(PasswordsError::FieldRefused("the form sends the login to another site")),
+        Some("newpw") => Err(PasswordsError::FieldRefused("the field expects a new password")),
+        Some("filled") => Err(PasswordsError::FieldRefused("the field already holds a password")),
+        Some("typed") => Err(PasswordsError::FieldRefused("another username is already typed")),
+        Some("maxlen") => Err(PasswordsError::FieldRefused("the login is longer than the field allows")),
+        Some("typechanged") => Err(PasswordsError::FieldRefused("the field is no longer a password field")),
         _ => Err(PasswordsError::Engine("the page gave an unexpected answer".into())),
     }
 }
@@ -162,6 +177,47 @@ mod tests {
         // The natives are captured defensively, once, in common.js.
         assert!(COMMON_JS.contains("getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set"));
         assert!(COMMON_JS.contains("const stringify = JSON.stringify"));
+    }
+
+    #[test]
+    fn fill_answers_map_to_refusals_and_only_ok_fills() {
+        assert!(fill_answer(Some("ok")).is_ok());
+        for (word, text) in [
+            ("action", "another site"),
+            ("newpw", "new password"),
+            ("filled", "already holds a password"),
+            ("typed", "another username"),
+            ("maxlen", "longer than the field allows"),
+            ("typechanged", "no longer a password field"),
+        ] {
+            let e = fill_answer(Some(word)).unwrap_err();
+            assert!(matches!(e, PasswordsError::FieldRefused(_)), "{word}");
+            assert!(e.to_string().contains(text), "{word}: {e}");
+        }
+        assert!(matches!(fill_answer(Some("frame")), Err(PasswordsError::OriginMismatch)));
+        assert!(matches!(fill_answer(Some("origin")), Err(PasswordsError::OriginMismatch)));
+        assert!(matches!(fill_answer(Some("many")), Err(PasswordsError::AmbiguousField)));
+        assert!(matches!(fill_answer(Some("nofield")), Err(PasswordsError::NoField)));
+        for odd in [None, Some(""), Some("OK"), Some("ok ")] {
+            assert!(matches!(fill_answer(odd), Err(PasswordsError::Engine(_))), "{odd:?}");
+        }
+    }
+
+    #[test]
+    fn the_scripts_enforce_the_fill_safety_rules() {
+        // top frame only, exact origin
+        assert!(FILL_JS.contains("window !== window.top") && FILL_JS.contains("location.origin !== origin"));
+        assert!(FOCUSED_JS.contains("window !== window.top"));
+        // form action origin, new-password, existing value: one shared veto
+        for needle in ["actionOrigin(pw.form) !== g.location.origin", "ap.newPassword(pw)", "pw.value !== ''", "attrOf.call(form, 'action')", "document.baseURI", "'new-password'"] {
+            assert!(COMMON_JS.contains(needle), "{needle}");
+        }
+        assert!(FILL_JS.contains("AP.passwordVeto(pw)") && FOCUSED_JS.contains("AP.passwordVeto(pw)"));
+        // maxlength, typed username, changed type
+        for needle in ["pw.maxLength >= 0 && p.length > pw.maxLength", "user.maxLength >= 0 && u.length > user.maxLength", "user.value !== '' && user.value !== u", "rec.pw && !AP.isPassword(el)"] {
+            assert!(FILL_JS.contains(needle), "{needle}");
+        }
+        assert!(FOCUS_JS.contains("reported.pw = AP.isPassword(el)"));
     }
 
     #[test]
@@ -211,7 +267,7 @@ mod tests {
     #[test]
     fn the_focused_probe_refuses_frames_and_unusable_fields() {
         assert!(FOCUSED_JS.contains("window !== window.top) return '0'"));
-        assert!(FOCUSED_JS.contains("AP.usableLoginField(document.activeElement)"));
+        assert!(FOCUSED_JS.contains("AP.usableLoginField(el)") && FOCUSED_JS.contains("document.activeElement"));
         for needle in [
             "ap.onscreen(el)",
             "!el.disabled",
