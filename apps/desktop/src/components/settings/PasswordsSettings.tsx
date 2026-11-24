@@ -25,6 +25,8 @@ import {
   passwordsList,
   passwordsNeverList,
   passwordsNeverRemove,
+  passwordsSuggestGet,
+  passwordsSuggestSet,
   passwordsSupported,
   passwordsUpdate,
   type PasswordEntry,
@@ -72,6 +74,8 @@ const PasswordsSettings: Component = () => {
   // Can tabs capture and fill on this platform? The copy only promises "Astral
   // asks whether to save" where that is true.
   const [supported, setSupported] = createSignal(true);
+  // Suggest saved logins when a login field is clicked (#116); on by default.
+  const [suggest, setSuggest] = createSignal(true);
   const [query, setQuery] = createSignal('');
   const [error, setError] = createSignal<string | null>(null);
   const [busy, setBusy] = createSignal(false);
@@ -105,7 +109,19 @@ const PasswordsSettings: Component = () => {
   onMount(() => {
     void reload();
     void passwordsSupported().then(setSupported).catch(() => {});
+    void passwordsSuggestGet().then(setSuggest).catch(() => {});
   });
+
+  async function toggleSuggest(on: boolean) {
+    const before = suggest();
+    setSuggest(on);
+    try {
+      await passwordsSuggestSet(on);
+    } catch (e) {
+      setSuggest(before);
+      setError(passwordsErrorMessage(e));
+    }
+  }
 
   /** Run a mutation, then reload; shows Rust's message on failure. */
   async function run(action: () => Promise<unknown>): Promise<boolean> {
@@ -196,6 +212,22 @@ const PasswordsSettings: Component = () => {
         <div role="alert" data-passwords-error style={{ ...HINT, color: '#ef4444' }}>
           {t('passwords.error', { error: error()! })}
         </div>
+      </Show>
+
+      <Show when={supported()}>
+        <label data-passwords-suggest-setting style={{ ...CARD, display: 'flex', gap: '10px', 'align-items': 'flex-start', cursor: 'pointer' }}>
+          <input
+            type="checkbox"
+            data-passwords-suggest-toggle
+            checked={suggest()}
+            onChange={(e) => void toggleSuggest(e.currentTarget.checked)}
+            style={{ 'margin-top': '2px' }}
+          />
+          <span style={{ display: 'flex', 'flex-direction': 'column', gap: '2px' }}>
+            <span style={{ ...TITLE, 'font-weight': 'var(--font-weight-medium)' }}>{t('passwords.suggest_setting')}</span>
+            <span style={HINT}>{t('passwords.suggest_setting_hint')}</span>
+          </span>
+        </label>
       </Show>
 
       <div style={{ display: 'flex', gap: '8px', 'align-items': 'center' }}>

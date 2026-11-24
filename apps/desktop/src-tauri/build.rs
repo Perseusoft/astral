@@ -251,6 +251,10 @@ fn main() {
                 "passwords_supported",
                 "passwords_never_list",
                 "passwords_never_remove",
+                "passwords_suggest_get",
+                "passwords_suggest_set",
+                "passwords_suggest_pick",
+                "passwords_suggest_close",
             ]),
         ),
     )

@@ -213,6 +213,8 @@ struct Available<'a> {
 pub fn on_page_loaded(app: &tauri::AppHandle, webview: tauri::Webview, tab_id: String, url: &str) {
     // A login captured on another origin is not offered on this page.
     pending::global().clear_unless_origin(&tab_id, normalize_origin(url).ok().as_deref());
+    // A suggestion list belongs to the page it was shown for.
+    super::suggest::forget_list(&tab_id);
     if !TAB_SUPPORTED || eligibility_of(&tab_id).is_err() {
         return;
     }

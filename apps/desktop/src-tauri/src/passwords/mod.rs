@@ -20,7 +20,8 @@
 //! | [`page`] | the page scripts and the engine calls that run them (fill, read, probe) |
 //! | [`capture`] | what happens when the page reports a submitted login |
 //! | [`tabs`] | the operations on a live tab: state, save, fill, resolve |
-//! | `mac` | macOS: the isolated-world user script and its message handler |
+//! | [`suggest`] | suggest saved logins when the user focuses a login field (#116) |
+//! | `mac` | macOS: the isolated-world user scripts and their message handlers |
 //!
 //! Names and shapes here are the IPC contract with the TypeScript UI; see
 //! `commands/passwords.rs`.
@@ -37,6 +38,7 @@ pub mod mac;
 pub mod page;
 pub mod pending;
 pub mod store;
+pub mod suggest;
 pub mod tabs;
 pub mod vault;
 
@@ -301,6 +303,7 @@ pub fn install_vault(vault: Vault) -> bool {
 /// A tab closed: forget what it was going to save.
 pub fn tab_closed(tab_id: &str) {
     pending::global().clear(tab_id);
+    suggest::tab_closed(tab_id);
 }
 
 #[cfg(test)]

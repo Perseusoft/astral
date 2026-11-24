@@ -25,6 +25,13 @@
 //! * first load: the very first document of a freshly created tab is captured,
 //!   and injecting the capture script again does not double it;
 //! * `passwords:changed` follows a save.
+//! * suggestions (#116): a native click on DevLab's login field raises
+//!   `passwords:suggest` `show` with the saved login and no password, and
+//!   nothing is filled; a script `focus()` raises nothing; Escape in the field
+//!   dismisses; ArrowDown moves into the list; a pick fills through the key
+//!   icon's path and a second pick of the same list is refused; a click on an
+//!   invisible password field, on a field inside an iframe, or with the
+//!   setting off raises nothing.
 //!
 //! The vault here is a temp-dir database plus an in-memory keychain: under a
 //! temporary `HOME` macOS has no default keychain, and the real one is checked
@@ -45,7 +52,7 @@ use std::time::Duration;
 
 use astral_desktop::devmcp::engine::{self, World};
 use astral_desktop::passwords::{self, tabs};
-use astral_mcp::input::NativeInput;
+use astral_mcp::input::{KeyStroke, Modifiers, NativeInput};
 use serde_json::Value;
 use tauri::{Listener as _, Manager as _};
 use tokio::sync::mpsc;
@@ -123,6 +130,30 @@ async fn type_and_submit(wv: &tauri::Webview, password: &str) {
     if let Err(e) = engine::native_input(wv, click).await {
         fail(&format!("click: {e}"));
     }
+}
+
+/// A native click at the centre of `selector` (main document).
+async fn click_on(wv: &tauri::Webview, selector: &str) {
+    let script = format!("const r = document.querySelector({selector:?}).getBoundingClientRect(); return (r.left + r.width / 2) + ',' + (r.top + r.height / 2);");
+    let xy = js(wv, World::Page, &script).await;
+    let (x, y) = xy.split_once(',').unwrap_or_else(|| fail(&format!("no position for {selector}")));
+    let click = NativeInput::Click { x: x.parse().unwrap_or(0.0), y: y.parse().unwrap_or(0.0), count: 1 };
+    if let Err(e) = engine::native_input(wv, click).await {
+        fail(&format!("click: {e}"));
+    }
+}
+
+/// A native key press (`kVK_*` code and its characters).
+async fn press(wv: &tauri::Webview, code: u16, ch: char) {
+    let k = KeyStroke { key_code: code, chars: ch.to_string(), chars_ignoring_modifiers: ch.to_string(), modifiers: Modifiers::default() };
+    if let Err(e) = engine::native_input(wv, NativeInput::Keys(vec![k])).await {
+        fail(&format!("key: {e}"));
+    }
+}
+
+/// Drain whatever arrived so far.
+async fn drain(rx: &mut mpsc::UnboundedReceiver<Value>) {
+    while next(rx, 1).await.is_some() {}
 }
 
 async fn next(rx: &mut mpsc::UnboundedReceiver<Value>, secs: u64) -> Option<Value> {
@@ -303,6 +334,84 @@ async fn scenario(app: tauri::AppHandle, base: String) {
     let (_, secret) = vault.secret(&saved.id).await.unwrap_or_else(|e| fail(&e.to_string()));
     check(*secret == "Typed-5678!", "save_from_tab replaced the secret");
 
+    // 9. suggestions on focus (#116)
+    let (sug_tx, mut sug) = mpsc::unbounded_channel::<Value>();
+    app.listen_any(passwords::suggest::EVENT_SUGGEST, move |e| {
+        let _ = sug_tx.send(serde_json::from_str(e.payload()).unwrap_or_default());
+    });
+    reopen(&app, &wv, &base, &login).await;
+    check(vault.suggest_enabled().await.unwrap_or(false), "suggestions are on by default");
+    js(&wv, World::Page, "document.querySelector('#login-email').focus(); return ''").await;
+    check(next(&mut sug, 2).await.is_none(), "a script focus() on the login field raises no suggestion");
+    js(&wv, World::Page, "document.activeElement && document.activeElement.blur(); return ''").await;
+    drain(&mut sug).await;
+    click_on(&wv, "#login-email").await;
+    let shown = next(&mut sug, 5).await.unwrap_or_else(|| fail("no passwords:suggest after a click on the login field"));
+    check(shown["kind"] == "show" && shown["tabId"] == TAB && shown["origin"] == origin.as_str(), "a click on the login field: suggest show for the tab and its origin");
+    let ids: Vec<&str> = shown["entries"].as_array().map(|a| a.iter().filter_map(|e| e["id"].as_str()).collect()).unwrap_or_default();
+    check(ids == [saved.id.as_str()], "the list holds the saved login of this exact origin only");
+    check(!shown.to_string().contains("Typed-5678!") && !shown.to_string().to_lowercase().contains("password\""), "the suggestion carries no password");
+    let sid = shown["suggestionId"].as_str().unwrap_or_default().to_owned();
+    check(sid.len() >= 32, "the list has a one-time suggestionId");
+    check(js(&wv, World::Page, "return document.querySelector('#login-password').value").await.is_empty(), "focus alone fills nothing");
+    press(&wv, 53, '\u{1b}').await; // Escape
+    let d = next(&mut sug, 5).await.unwrap_or_else(|| fail("no dismiss after Escape"));
+    check(d["kind"] == "dismiss", "Escape in the field dismisses the list");
+    let stale = passwords::suggest::pick(&app, TAB, &sid, &saved.id).await;
+    check(matches!(&stale, Err(e) if e.to_string() == "this offer is no longer current"), "a pick from a dismissed list is refused");
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    click_on(&wv, "#login-email").await; // already focused: a press opens it again
+    let again = next(&mut sug, 5).await.unwrap_or_else(|| fail("no suggestion on a click into the focused field"));
+    check(again["kind"] == "show", "a click into the already focused field shows the list again");
+    press(&wv, 125, '\u{f701}').await; // ArrowDown
+    let down = next(&mut sug, 5).await.unwrap_or_else(|| fail("no down after ArrowDown"));
+    check(down["kind"] == "down", "ArrowDown in the field moves into the list");
+    let sid = again["suggestionId"].as_str().unwrap_or_default().to_owned();
+    let wrong = passwords::suggest::pick(&app, TAB, &sid, &other.id).await;
+    check(wrong.is_err(), "a pick of an entry that was not in the list is refused");
+    passwords::suggest::pick(&app, TAB, &sid, &saved.id).await.unwrap_or_else(|e| fail(&e.to_string()));
+    let filled = js(&wv, World::Page, "return (document.querySelector('#login-email').value === 'demo@devlab.test' && document.querySelector('#login-password').value === 'Typed-5678!') ? 'yes' : 'no'").await;
+    check(filled == "yes", "a pick fills the username and the password");
+    check(passwords::suggest::pick(&app, TAB, &sid, &saved.id).await.is_err(), "one pick per list");
+
+    // Invisible field, iframe, and the switch.
+    reopen(&app, &wv, &base, &login).await;
+    js(&wv, World::Page, "const c = document.querySelector('#login-password').cloneNode(); c.id = 'pw-ghost'; c.style = 'opacity:0'; document.querySelector('#login-password').after(c); return ''").await;
+    drain(&mut sug).await;
+    click_on(&wv, "#pw-ghost").await;
+    check(next(&mut sug, 2).await.is_none(), "a click on an invisible password field raises nothing");
+    js(&wv, World::Page, "document.querySelector('#pw-ghost').remove(); const f = document.createElement('iframe'); f.id = 'pw-frame'; f.style = 'width:300px;height:80px;border:0'; f.srcdoc = '<form><input id=u type=text><input id=p type=password style=\"width:200px;height:30px\"></form>'; document.body.prepend(f); return ''").await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let xy = js(&wv, World::Page, "const f = document.querySelector('#pw-frame').getBoundingClientRect(); const p = document.querySelector('#pw-frame').contentDocument.querySelector('#p').getBoundingClientRect(); return (f.left + p.left + p.width / 2) + ',' + (f.top + p.top + p.height / 2);").await;
+    let (x, y) = xy.split_once(',').unwrap_or_else(|| fail("no iframe field position"));
+    engine::native_input(&wv, NativeInput::Click { x: x.parse().unwrap_or(0.0), y: y.parse().unwrap_or(0.0), count: 1 }).await.unwrap_or_else(|e| fail(&e));
+    let in_frame = js(&wv, World::Page, "const d = document.querySelector('#pw-frame').contentDocument; return d.activeElement && d.activeElement.id === 'p' ? 'yes' : 'no'").await;
+    check(in_frame == "yes", "the click focused the password field inside the iframe");
+    check(next(&mut sug, 2).await.is_none(), "a login field inside an iframe raises nothing");
+    vault.set_suggest_enabled(false).await.unwrap_or_else(|e| fail(&e.to_string()));
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    click_on(&wv, "#login-email").await;
+    check(next(&mut sug, 2).await.is_none(), "with suggestions off, a click on the login field raises nothing");
+    tabs::fill_tab(&app, TAB, &saved.id).await.unwrap_or_else(|e| fail(&e.to_string()));
+    check(js(&wv, World::Page, "return document.querySelector('#login-password').value").await == "Typed-5678!", "with suggestions off the key icon's fill still works");
+    vault.set_suggest_enabled(true).await.unwrap_or_else(|e| fail(&e.to_string()));
+    // Tab from the username to the password field: the list follows the focus.
+    reopen(&app, &wv, &base, &login).await;
+    drain(&mut sug).await;
+    click_on(&wv, "#login-email").await;
+    check(next(&mut sug, 5).await.is_some_and(|v| v["kind"] == "show"), "suggestions back on: a click shows the list");
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    press(&wv, 48, '\t').await; // Tab
+    let mut kinds = Vec::new();
+    while let Some(v) = next(&mut sug, 3).await {
+        kinds.push(v["kind"].as_str().unwrap_or_default().to_owned());
+        if kinds.len() == 2 {
+            break;
+        }
+    }
+    check(kinds == ["blur", "show"], &format!("Tab to the password field: blur, then show (got {kinds:?})"));
+    check(js(&wv, World::Page, "return document.activeElement.id").await == "login-password", "the password field has the focus");
+
     // 8. cleanup: tombstone + keychain item
     for e in vault.list(None).await.unwrap_or_default() {
         vault.delete(&e.id).await.unwrap_or_else(|e| fail(&e.to_string()));
@@ -328,7 +437,7 @@ fn main() {
                 scenario(h, base).await;
             });
             tauri::async_runtime::spawn(async {
-                tokio::time::sleep(Duration::from_secs(240)).await;
+                tokio::time::sleep(Duration::from_secs(300)).await;
                 fail("timeout");
             });
             Ok(())

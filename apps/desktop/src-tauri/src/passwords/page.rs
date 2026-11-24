@@ -19,6 +19,9 @@ const WORLD: World = World::Passwords;
 pub const COMMON_JS: &str = include_str!("js/common.js");
 /// The user script that reports a submitted login (macOS capture).
 pub const CAPTURE_JS: &str = include_str!("js/capture.js");
+/// The user script that reports a user focus on a login field (macOS, #116).
+pub const FOCUS_JS: &str = include_str!("js/focus.js");
+const FOCUSED_JS: &str = include_str!("js/focused.js");
 const PROBE_JS: &str = include_str!("js/probe.js");
 const READ_JS: &str = include_str!("js/read.js");
 const FILL_JS: &str = include_str!("js/fill.js");
@@ -32,10 +35,10 @@ pub fn capture_body() -> String {
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// `COMMON_JS` followed by the capture script, as installed.
+/// `COMMON_JS` followed by the capture and focus scripts, as installed.
 #[must_use]
 pub fn capture_source() -> String {
-    format!("{COMMON_JS}\n{CAPTURE_JS}")
+    format!("{COMMON_JS}\n{CAPTURE_JS}\n{FOCUS_JS}")
 }
 
 fn body(script: &str) -> String {
@@ -60,6 +63,14 @@ pub async fn current_origin(webview: &tauri::Webview) -> Result<String> {
 /// Whether the page has a visible password field.
 pub async fn has_password_field(webview: &tauri::Webview) -> bool {
     let out = engine::call_js(webview, WORLD, body(PROBE_JS), Vec::new(), CALL_TIMEOUT).await;
+    matches!(out, Ok(Some(ref s)) if s == "1")
+}
+
+/// Whether the focused element of the top document is a login field the user
+/// can type into: visible, non-zero, on screen, enabled. Read from the
+/// password world, never from what the page says.
+pub async fn focused_login_field(webview: &tauri::Webview) -> bool {
+    let out = engine::call_js(webview, WORLD, body(FOCUSED_JS), Vec::new(), CALL_TIMEOUT).await;
     matches!(out, Ok(Some(ref s)) if s == "1")
 }
 
@@ -150,6 +161,45 @@ mod tests {
             assert!(FILL_JS.contains(needle), "{needle}");
         }
         for needle in ["r.width <= 0", "innerWidth", "opacity", "'hidden'"] {
+            assert!(COMMON_JS.contains(needle), "{needle}");
+        }
+    }
+
+    #[test]
+    fn the_focus_script_reports_only_real_user_focus_and_learns_nothing() {
+        assert!(capture_source().contains(FOCUS_JS), "installed with the capture script");
+        for needle in [
+            "astralPasswordsFocus",
+            "window !== window.top",
+            "__astralPwFocus",
+            "if (!e.isTrusted) return;",
+            "e.isTrusted && e.target === current",
+            "pressedOn(el) || now() - tabAt < GESTURE_MS",
+            "AP.usableLoginField(el)",
+            "e.key === 'Tab'",
+            "e.key === 'Escape'",
+            "'ArrowDown'",
+        ] {
+            assert!(FOCUS_JS.contains(needle), "{needle}");
+        }
+        // It posts single words and never reads an answer.
+        for k in ["post('focus')", "post('blur')", "post('dismiss')", "post('down')"] {
+            assert!(FOCUS_JS.contains(k), "{k}");
+        }
+        assert_eq!(FOCUS_JS.matches("postMessage(").count(), 1);
+        for banned in ["then(", "await", "replyHandler", "location", "stringify"] {
+            assert!(!FOCUS_JS.contains(banned), "{banned}");
+        }
+        for sig in ["focus", "blur", "dismiss", "down"] {
+            assert!(super::super::suggest::Signal::parse(sig).is_some());
+        }
+    }
+
+    #[test]
+    fn the_focused_probe_refuses_frames_and_unusable_fields() {
+        assert!(FOCUSED_JS.contains("window !== window.top) return '0'"));
+        assert!(FOCUSED_JS.contains("AP.usableLoginField(document.activeElement)"));
+        for needle in ["ap.onscreen(el)", "!el.disabled", "!el.readOnly", "ap.usernameFor(p) === el"] {
             assert!(COMMON_JS.contains(needle), "{needle}");
         }
     }

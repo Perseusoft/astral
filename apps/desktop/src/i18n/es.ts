@@ -2623,4 +2623,11 @@ export default {
   'passwords.offer.yes_update': 'Actualizar',
   'passwords.offer.never': 'Nunca para este sitio',
   'passwords.offer.dismiss': 'Ahora no',
+  'passwords.suggest.label': 'Entrar en {site} como',
+  'passwords.suggest.group': 'Accesos guardados de {site}',
+  'passwords.suggest.pick': 'Rellenar el acceso de {username}',
+  'passwords.suggest.close': 'Cerrar sugerencias',
+  'passwords.suggest.announce': 'Accesos guardados de {site}. Pulsa Abajo para elegir uno.',
+  'passwords.suggest_setting': 'Sugerir accesos guardados al hacer clic en un campo de inicio de sesión',
+  'passwords.suggest_setting_hint': 'Astral muestra los accesos guardados del sitio sobre la página y solo rellena uno cuando lo eliges. El icono de llave funciona igual.',
 } as Record<string, string>;

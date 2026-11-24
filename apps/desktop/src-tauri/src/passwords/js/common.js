@@ -43,6 +43,18 @@ const AP = (() => {
       const t = (attrOf.call(el, 'type') || 'text').toLowerCase();
       return t === 'text' || t === 'email' || t === 'tel';
     },
+    // A password field, or the username field of a visible password field
+    // (the nearest text, email or tel input before it, in the same form).
+    isLoginField(el) {
+      if (ap.isPassword(el)) return true;
+      if (!ap.isUserField(el)) return false;
+      const scope = el.form ? el.form.elements : document.querySelectorAll('input');
+      return Array.from(scope).some((p) => ap.isPassword(p) && ap.visible(p) && ap.usernameFor(p) === el);
+    },
+    // Fit to type into: a login field on screen, enabled and writable.
+    usableLoginField(el) {
+      return ap.isLoginField(el) && ap.onscreen(el) && !el.disabled && !el.readOnly;
+    },
     inputsOf(pw) {
       const list = pw.form ? pw.form.elements : document.querySelectorAll('input');
       return Array.from(list).filter((e) => e instanceof HTMLInputElement);

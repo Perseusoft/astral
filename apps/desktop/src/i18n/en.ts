@@ -2675,4 +2675,11 @@ export default {
   'passwords.offer.yes_update': 'Update',
   'passwords.offer.never': 'Never for this site',
   'passwords.offer.dismiss': 'Not now',
+  'passwords.suggest.label': 'Sign in to {site} as',
+  'passwords.suggest.group': 'Saved logins for {site}',
+  'passwords.suggest.pick': 'Fill the login of {username}',
+  'passwords.suggest.close': 'Close suggestions',
+  'passwords.suggest.announce': 'Saved logins for {site}. Press Down to choose one.',
+  'passwords.suggest_setting': 'Suggest saved logins when I click a login field',
+  'passwords.suggest_setting_hint': 'Astral lists the logins saved for the site above the page and fills one only when you choose it. The key icon works either way.',
 } as Record<string, string>;

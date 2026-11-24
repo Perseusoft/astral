@@ -22,10 +22,17 @@
 //! passwords_supported()                          -> boolean   can tabs capture and fill on this platform
 //! passwords_never_list()                         -> string[]
 //! passwords_never_remove({ origin })             -> void
+//! passwords_suggest_get()                        -> boolean   suggestions on focus are on (default true)
+//! passwords_suggest_set({ enabled })             -> void
+//! passwords_suggest_pick({ tabId, suggestionId, id }) -> void  fill a login picked from the list (same path as fill_tab);
+//!                                                 the list must be the one shown now and contain `id`
+//! passwords_suggest_close({ tabId, suggestionId, refocus }) -> void  the list was closed; `refocus` gives the page the keyboard
 //! events (main window only):
 //!   passwords:offer-save { tabId, origin, username, isUpdate, offerId }
 //!   passwords:changed    { tabId }
 //!   passwords:available  { tabId, origin, count }
+//!   passwords:suggest    { kind: "show", tabId, suggestionId, origin, entries: PasswordEntry[] }
+//!                      | { kind: "blur" | "dismiss" | "down", tabId }
 //! ```
 
 #![allow(clippy::missing_errors_doc)] // errors are listed once, above
@@ -124,6 +131,44 @@ pub async fn passwords_never_list(webview: tauri::Webview) -> Result<Vec<String>
 pub async fn passwords_never_remove(webview: tauri::Webview, origin: String) -> Result<(), String> {
     main_only(&webview)?;
     Ok(passwords::vault().await?.never_remove(&origin).await?)
+}
+
+/// Whether login suggestions on focus are on (#116).
+#[tauri::command]
+pub async fn passwords_suggest_get(webview: tauri::Webview) -> Result<bool, String> {
+    main_only(&webview)?;
+    Ok(passwords::suggest::enabled().await?)
+}
+
+#[tauri::command]
+pub async fn passwords_suggest_set(webview: tauri::Webview, enabled: bool) -> Result<(), String> {
+    main_only(&webview)?;
+    Ok(passwords::suggest::set_enabled(enabled).await?)
+}
+
+#[tauri::command]
+pub async fn passwords_suggest_pick(
+    app: tauri::AppHandle,
+    webview: tauri::Webview,
+    tab_id: String,
+    suggestion_id: String,
+    id: String,
+) -> Result<(), String> {
+    main_only(&webview)?;
+    Ok(passwords::suggest::pick(&app, &tab_id, &suggestion_id, &id).await?)
+}
+
+#[tauri::command]
+pub async fn passwords_suggest_close(
+    app: tauri::AppHandle,
+    webview: tauri::Webview,
+    tab_id: String,
+    suggestion_id: String,
+    refocus: bool,
+) -> Result<(), String> {
+    main_only(&webview)?;
+    passwords::suggest::close(&app, &tab_id, &suggestion_id, refocus);
+    Ok(())
 }
 
 #[cfg(test)]

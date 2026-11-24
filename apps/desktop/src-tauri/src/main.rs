@@ -544,6 +544,10 @@ fn main() {
             commands::passwords::passwords_supported,
             commands::passwords::passwords_never_list,
             commands::passwords::passwords_never_remove,
+            commands::passwords::passwords_suggest_get,
+            commands::passwords::passwords_suggest_set,
+            commands::passwords::passwords_suggest_pick,
+            commands::passwords::passwords_suggest_close,
         ])
         .build(tauri::generate_context!());
 

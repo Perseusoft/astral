@@ -14,6 +14,7 @@ import { ZoomPill } from './ZoomPill';
 import { adoptZoomFocus, forgetTabZoom } from '../../store/browser-zoom';
 import { PasswordsKey } from '../passwords/PasswordsKey';
 import { PasswordOfferBanner } from '../passwords/PasswordOfferBanner';
+import { PasswordSuggest } from '../passwords/PasswordSuggest';
 
 // The drawer (Network, Console, Performance) loads when first opened.
 const DevtoolsDrawer = lazy(() => import('../dev/DevtoolsDrawer'));
@@ -315,6 +316,7 @@ export const BrowserPanelBody: Component<Props> = (props) => {
       {/* Address bar — only visible when panel is not minimized */}
       <Show when={!props.minimized}>
         <div style={{
+          position: 'relative',
           display: 'flex',
           'align-items': 'center',
           gap: '4px',
@@ -408,6 +410,10 @@ export const BrowserPanelBody: Component<Props> = (props) => {
               MCP tools read. The system's own inspector is a secondary action
               inside the drawer. */}
           <DevtoolsButton tabId={props.panelId} disabled={!panelState()} />
+
+          {/* Saved-login suggestions (#116): drawn over this row when the user
+              focuses a login field, never over the page's webview. */}
+          <PasswordSuggest tabId={props.panelId} hidden={props.minimized} />
         </div>
       </Show>
 

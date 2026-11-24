@@ -38,6 +38,15 @@ CREATE TABLE IF NOT EXISTS never_save (
 PRAGMA user_version = 1;
 ";
 
+/// v2: small key/value settings of the manager (`suggest`, #116).
+const SCHEMA_V2: &str = "
+CREATE TABLE IF NOT EXISTS settings (
+    key   TEXT PRIMARY KEY NOT NULL,
+    value TEXT NOT NULL
+);
+PRAGMA user_version = 2;
+";
+
 fn storage(e: &sqlx::Error) -> PasswordsError {
     // Bound values are not part of a sqlx error's Display, and none of them
     // is a secret anyway.
@@ -93,6 +102,9 @@ impl PasswordStore {
         let version: i64 = sqlx::query_scalar("PRAGMA user_version").fetch_one(&pool).await.map_err(|e| storage(&e))?;
         if version < 1 {
             sqlx::raw_sql(SCHEMA_V1).execute(&pool).await.map_err(|e| storage(&e))?;
+        }
+        if version < 2 {
+            sqlx::raw_sql(SCHEMA_V2).execute(&pool).await.map_err(|e| storage(&e))?;
         }
         Ok(Self { pool })
     }
@@ -284,6 +296,36 @@ impl PasswordStore {
     pub async fn never_remove(&self, origin: &str) -> Result<()> {
         sqlx::query("DELETE FROM never_save WHERE origin = ?1")
             .bind(origin)
+            .execute(&self.pool)
+            .await
+            .map(|_| ())
+            .map_err(|e| storage(&e))
+    }
+
+    // ── settings ────────────────────────────────────────────────────────────
+
+    /// A setting's stored value, `None` when it was never set.
+    ///
+    /// # Errors
+    ///
+    /// [`PasswordsError::Storage`].
+    pub async fn setting(&self, key: &str) -> Result<Option<String>> {
+        sqlx::query_scalar("SELECT value FROM settings WHERE key = ?1")
+            .bind(key)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|e| storage(&e))
+    }
+
+    /// Store a setting.
+    ///
+    /// # Errors
+    ///
+    /// [`PasswordsError::Storage`].
+    pub async fn set_setting(&self, key: &str, value: &str) -> Result<()> {
+        sqlx::query("INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+            .bind(key)
+            .bind(value)
             .execute(&self.pool)
             .await
             .map(|_| ())

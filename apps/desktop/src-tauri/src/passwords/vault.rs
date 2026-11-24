@@ -50,6 +50,9 @@ impl SecretBackend for Keychain {
 }
 
 /// The metadata store plus a secret backend.
+/// The settings key of [`Vault::suggest_enabled`].
+const SUGGEST_KEY: &str = "suggest";
+
 pub struct Vault {
     store: PasswordStore,
     secrets: Arc<dyn SecretBackend>,
@@ -319,6 +322,25 @@ impl Vault {
     pub async fn never_has(&self, origin: &str) -> Result<bool> {
         self.store.never_has(origin).await
     }
+
+    /// Whether login suggestions on focus are on (#116). On unless the user
+    /// turned them off.
+    ///
+    /// # Errors
+    ///
+    /// [`PasswordsError::Storage`].
+    pub async fn suggest_enabled(&self) -> Result<bool> {
+        Ok(self.store.setting(SUGGEST_KEY).await?.as_deref() != Some("off"))
+    }
+
+    /// Turn login suggestions on focus on or off.
+    ///
+    /// # Errors
+    ///
+    /// [`PasswordsError::Storage`].
+    pub async fn set_suggest_enabled(&self, on: bool) -> Result<()> {
+        self.store.set_setting(SUGGEST_KEY, if on { "on" } else { "off" }).await
+    }
 }
 
 #[cfg(test)]
@@ -401,6 +423,42 @@ mod tests {
         assert!(v.list(Some("https://www.example.com")).await.unwrap().is_empty());
         // The entry that crosses IPC has no password field at all.
         assert!(!serde_json::to_string(&e).unwrap().contains("hunter2"));
+    }
+
+    #[tokio::test]
+    async fn suggestions_are_on_by_default_and_the_switch_persists() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("passwords.sqlite");
+        {
+            let v = Vault::new(PasswordStore::open(&path).await.unwrap(), Arc::new(super::testing::MemorySecrets::default()));
+            assert!(v.suggest_enabled().await.unwrap());
+            v.set_suggest_enabled(false).await.unwrap();
+            assert!(!v.suggest_enabled().await.unwrap());
+        }
+        // Reopened (the migration runs again and must keep the value).
+        let v = Vault::new(PasswordStore::open(&path).await.unwrap(), Arc::new(super::testing::MemorySecrets::default()));
+        assert!(!v.suggest_enabled().await.unwrap());
+        v.set_suggest_enabled(true).await.unwrap();
+        assert!(v.suggest_enabled().await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_version_1_database_gains_the_settings_table() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("passwords.sqlite");
+        {
+            let pool = sqlx::SqlitePool::connect_with(sqlx::sqlite::SqliteConnectOptions::new().filename(&path).create_if_missing(true)).await.unwrap();
+            sqlx::raw_sql("CREATE TABLE passwords (id TEXT PRIMARY KEY NOT NULL, origin TEXT NOT NULL, username TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, last_used_at INTEGER, deleted_at INTEGER); CREATE TABLE never_save (origin TEXT PRIMARY KEY NOT NULL, created_at INTEGER NOT NULL); PRAGMA user_version = 1;")
+                .execute(&pool)
+                .await
+                .unwrap();
+            pool.close().await;
+        }
+        let store = PasswordStore::open(&path).await.unwrap();
+        let version: i64 = sqlx::query_scalar("PRAGMA user_version").fetch_one(&store.pool_for_tests()).await.unwrap();
+        assert_eq!(version, 2);
+        let v = Vault::new(store, Arc::new(super::testing::MemorySecrets::default()));
+        assert!(v.suggest_enabled().await.unwrap());
     }
 
     #[tokio::test]

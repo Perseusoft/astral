@@ -19,6 +19,7 @@ const invoke = vi.fn(async (cmd: string, args?: unknown) => {
   calls.push([cmd, args]);
   if (cmd === 'passwords_list') return store;
   if (cmd === 'passwords_supported') return supported;
+  if (cmd === 'passwords_suggest_get') return true;
   if (cmd === 'passwords_never_list') return ['https://never.test'];
   if (cmd === 'passwords_delete') store = store.filter((e) => e.id !== (args as { id: string }).id);
   return null;
@@ -57,6 +58,16 @@ afterEach(() => {
 });
 
 describe('PasswordsSettings', () => {
+  it('shows the suggestions switch on by default and turns it off (#116)', async () => {
+    const toggle = q<HTMLInputElement>('[data-passwords-suggest-toggle]')!;
+    expect(toggle.checked).toBe(true);
+    toggle.click();
+    await settle();
+    expect(calls).toContainEqual(['passwords_suggest_set', { enabled: false }]);
+    expect(toggle.checked).toBe(false);
+  });
+
+
   it('lists logins grouped by site and the never-save sites', () => {
     expect(host.querySelectorAll('[data-passwords-group]')).toHaveLength(2);
     expect(host.textContent).toContain('ana');
