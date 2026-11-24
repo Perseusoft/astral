@@ -95,9 +95,12 @@ impl CaptureHandler {
             }
             let Some(signal) = super::suggest::Signal::parse(&body) else { return };
             let Ok(origin) = capture::accept_message(is_main, &frame_origin, &shown_url) else { return };
+            // In arrival order, before any async work: a blur or Escape that
+            // arrives while a list is being prepared supersedes it.
+            let generation = super::suggest::arrived(tab_id, signal);
             let (app, tab) = (self.ivars().app.clone(), tab_id.clone());
             tauri::async_runtime::spawn(async move {
-                super::suggest::on_signal(&app, &tab, &origin, signal).await;
+                super::suggest::on_signal(&app, &tab, &origin, signal, generation).await;
             });
             return;
         }

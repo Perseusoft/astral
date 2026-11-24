@@ -390,6 +390,12 @@ export const BrowserPanelBody: Component<Props> = (props) => {
             onFocusOut={(e) => { e.currentTarget.style.borderColor = 'var(--border-subtle)'; }}
           />
 
+          {/* Saved-login suggestions (#116): beside the address field when the
+              user focuses a login field, never over the page's webview. The
+              address field stays visible and clickable. Unmounts (and closes)
+              when the panel is minimised. */}
+          <PasswordSuggest tabId={props.panelId} />
+
           {/* "110 %" while the page is zoomed (#105); Cmd/Ctrl +/-/0 zoom the
               page when pressed in this panel (store/browser-zoom.ts). */}
           <ZoomPill panelId={props.panelId} />
@@ -410,10 +416,6 @@ export const BrowserPanelBody: Component<Props> = (props) => {
               MCP tools read. The system's own inspector is a secondary action
               inside the drawer. */}
           <DevtoolsButton tabId={props.panelId} disabled={!panelState()} />
-
-          {/* Saved-login suggestions (#116): drawn over this row when the user
-              focuses a login field, never over the page's webview. */}
-          <PasswordSuggest tabId={props.panelId} hidden={props.minimized} />
         </div>
       </Show>
 

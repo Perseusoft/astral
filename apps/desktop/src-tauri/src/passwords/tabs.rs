@@ -115,6 +115,16 @@ pub async fn save_from_tab(app: &tauri::AppHandle, tab_id: &str) -> Result<Passw
 /// Not supported, not eligible, no tab, no such entry, the tab is on another
 /// origin, no password field, the keychain or storage.
 pub async fn fill_tab(app: &tauri::AppHandle, tab_id: &str, id: &str) -> Result<()> {
+    fill_tab_bound(app, tab_id, id, false).await
+}
+
+/// [`fill_tab`], with `bound` for a pick from the suggestion list (#116): only
+/// the field the user focused is filled (see [`page::fill`]).
+///
+/// # Errors
+///
+/// As [`fill_tab`].
+pub async fn fill_tab_bound(app: &tauri::AppHandle, tab_id: &str, id: &str, bound: bool) -> Result<()> {
     supported()?;
     let webview = webview_of(app, tab_id)?;
     eligibility_of(tab_id)?;
@@ -124,12 +134,13 @@ pub async fn fill_tab(app: &tauri::AppHandle, tab_id: &str, id: &str) -> Result<
     if page::current_origin(&webview).await? != entry.origin {
         return Err(PasswordsError::OriginMismatch);
     }
-    page::fill(&webview, &entry.origin, &entry.username, &password).await?;
+    page::fill(&webview, &entry.origin, &entry.username, &password, bound).await?;
     drop(password);
     if let Err(e) = v.mark_used(id).await {
         tracing::warn!(id, "passwords: could not record the use: {e}");
     }
-    tracing::info!(tab = tab_id, id, origin = %entry.origin, "passwords: filled");
+    // No origin: shared logs keep scheme and host (`reports::redact`).
+    tracing::debug!(tab = tab_id, id, "passwords: filled");
     Ok(())
 }
 

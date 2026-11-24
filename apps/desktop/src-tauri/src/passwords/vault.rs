@@ -49,10 +49,10 @@ impl SecretBackend for Keychain {
     }
 }
 
-/// The metadata store plus a secret backend.
 /// The settings key of [`Vault::suggest_enabled`].
 const SUGGEST_KEY: &str = "suggest";
 
+/// The metadata store plus a secret backend.
 pub struct Vault {
     store: PasswordStore,
     secrets: Arc<dyn SecretBackend>,
@@ -452,13 +452,25 @@ mod tests {
                 .execute(&pool)
                 .await
                 .unwrap();
+            sqlx::raw_sql("INSERT INTO passwords (id, origin, username, created_at, updated_at, last_used_at, deleted_at) VALUES ('id-1', 'https://example.com', 'ana', 10, 20, 30, NULL); INSERT INTO never_save (origin, created_at) VALUES ('https://never.example', 40);")
+                .execute(&pool)
+                .await
+                .unwrap();
             pool.close().await;
         }
         let store = PasswordStore::open(&path).await.unwrap();
         let version: i64 = sqlx::query_scalar("PRAGMA user_version").fetch_one(&store.pool_for_tests()).await.unwrap();
         assert_eq!(version, 2);
-        let v = Vault::new(store, Arc::new(super::testing::MemorySecrets::default()));
+        let secrets = Arc::new(super::testing::MemorySecrets::default());
+        let v = Vault::new(store, secrets);
         assert!(v.suggest_enabled().await.unwrap());
+        // The v1 rows survive the migration untouched.
+        assert_eq!(
+            v.list(None).await.unwrap(),
+            vec![PasswordEntry { id: "id-1".into(), origin: "https://example.com".into(), username: "ana".into(), created_at: 10, updated_at: 20, last_used_at: Some(30) }]
+        );
+        assert_eq!(v.never_list().await.unwrap(), vec!["https://never.example".to_owned()]);
+        assert!(v.never_has("https://never.example").await.unwrap());
     }
 
     #[tokio::test]

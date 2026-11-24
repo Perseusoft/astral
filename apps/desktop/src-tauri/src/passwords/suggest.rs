@@ -5,30 +5,35 @@
 //!
 //! The focus script (`js/focus.js`, the password manager's own world, main
 //! frame only) posts one word to a handler registered on that world only:
-//! `focus` when the user put the caret in a login field with a real gesture
-//! (a trusted pointer press on the field or its label, or Tab), `blur`,
+//! `focus` when the user put the caret in a login field with a real gesture,
+//! used once (a trusted press on the field or on a label the user can see and
+//! hit, or a trusted Tab to the field natively next in tab order), `blur`,
 //! `dismiss` (Escape, or the first character typed) and `down` (ArrowDown).
-//! It never gets an answer, so the page cannot tell whether a suggestion was
-//! shown, or whether this site has saved logins at all.
+//! It never gets an answer, and showing a list changes nothing the page can
+//! measure. Moving into the list (ArrowDown, a click) does take the keyboard
+//! focus from the page, which it can notice: accepted, see the docs.
 //!
 //! Rust decides ([`decide`]): the feature is on, the tab is eligible (the same
 //! rules as the key icon, read again now), the message came from the main
 //! frame on the origin the webview shows, the engine still reports that origin,
-//! the focused element *re-read from the password world* is a visible,
-//! enabled login field, and there are saved logins for the exact origin. Then
-//! it raises [`EVENT_SUGGEST`] to the main window with a one-time
-//! `suggestionId`. A page cannot post to the handler itself; it can only cause
-//! the events the script watches, so the signals are rate limited per tab
-//! ([`Limiter`]).
+//! the focused element *re-read from the password world* is a login field the
+//! user can see and hit (`AP.usableLoginField`), and there are saved logins
+//! for the exact origin. Then it raises [`EVENT_SUGGEST`] to the main window
+//! with a one-time `suggestionId`, unless a `blur` or `dismiss` arrived in the
+//! meantime ([`Generations`]). A page cannot post to the handler itself; it can
+//! only cause the events the script watches, so the signals are rate limited
+//! per tab ([`Limiter`]).
 //!
 //! ## Picking
 //!
-//! The UI draws the list in the panel's own address bar row, never over the
-//! page's native webview (covering it would hide the webview, which the page
-//! can observe). A pick quotes the `suggestionId` and an entry that was in that
-//! list ([`ShownStore::take_pick_at`]) and then runs the key icon's fill path
-//! (`tabs::fill_tab`), which checks eligibility and the origin again. Nothing
-//! is filled without a pick.
+//! The UI draws the list in the panel's own address bar row, beside the address
+//! field, never over the page's native webview (covering it would hide the
+//! webview, which the page can observe). A pick quotes the `suggestionId` and
+//! an entry that was in that list ([`ShownStore::take_pick_at`]) and then runs
+//! the key icon's fill path bound to the field the user focused
+//! (`tabs::fill_tab_bound`), which checks eligibility and the origin again.
+//! Nothing is filled without a pick. Logs are at debug level and carry no
+//! origin (shared logs keep scheme and host).
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -135,6 +140,54 @@ fn limiter() -> &'static Limiter {
     L.get_or_init(Limiter::default)
 }
 
+// ── Generations ──────────────────────────────────────────────────────────────
+
+/// Per-tab counter bumped by every `blur` and `dismiss`, whether or not a list
+/// is open. A `focus` remembers the value when its message arrived; a list it
+/// is still working out is dropped if the counter moved meanwhile, so an
+/// Escape or a blur that arrives while the list is being prepared wins.
+#[derive(Default)]
+pub struct Generations {
+    map: Mutex<HashMap<String, u64>>,
+}
+
+impl Generations {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, u64>> {
+        self.map.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Note `signal` as it arrives (in arrival order, on the main thread) and
+    /// return the tab's generation after it.
+    pub fn note(&self, tab_id: &str, signal: Signal) -> u64 {
+        let mut m = self.lock();
+        let g = m.entry(tab_id.to_owned()).or_insert(0);
+        if matches!(signal, Signal::Blur | Signal::Dismiss) {
+            *g = g.wrapping_add(1);
+        }
+        *g
+    }
+
+    /// Whether nothing closed the tab's list since generation `g`.
+    pub fn is_current(&self, tab_id: &str, g: u64) -> bool {
+        self.lock().get(tab_id).copied().unwrap_or(0) == g
+    }
+
+    pub fn forget(&self, tab_id: &str) {
+        self.lock().remove(tab_id);
+    }
+}
+
+fn generations() -> &'static Generations {
+    static G: OnceLock<Generations> = OnceLock::new();
+    G.get_or_init(Generations::default)
+}
+
+/// Record a signal as it arrives, before any async work: see [`Generations`].
+/// Returns the generation to hand to [`on_signal`].
+pub fn arrived(tab_id: &str, signal: Signal) -> u64 {
+    generations().note(tab_id, signal)
+}
+
 // ── What is shown ────────────────────────────────────────────────────────────
 
 /// How long a shown list may be picked from.
@@ -144,7 +197,6 @@ pub const SHOWN_TTL: Duration = Duration::from_secs(300);
 #[derive(Debug, Clone)]
 pub struct Shown {
     pub suggestion_id: String,
-    pub origin: String,
     pub entry_ids: Vec<String>,
 }
 
@@ -209,6 +261,8 @@ fn shown() -> &'static ShownStore {
 pub enum Refusal {
     /// The user turned suggestions off.
     Disabled,
+    /// A `blur` or `dismiss` arrived while the list was being prepared.
+    Superseded,
     Ineligible(Ineligible),
     /// The engine reports another (or an unsupported) origin than the message's.
     Origin,
@@ -281,13 +335,15 @@ fn emit(app: &tauri::AppHandle, ev: &SuggestEvent<'_>) {
 
 /// A signal from the focus script of `tab_id`. `origin` is the verified
 /// origin of the main frame that sent it.
-pub async fn on_signal(app: &tauri::AppHandle, tab_id: &str, origin: &str, signal: Signal) {
+///
+/// `generation` is what [`arrived`] returned for this message.
+pub async fn on_signal(app: &tauri::AppHandle, tab_id: &str, origin: &str, signal: Signal, generation: u64) {
     if !TAB_SUPPORTED || !limiter().allow_at(tab_id, signal, Instant::now()) {
         return;
     }
     match signal {
         Signal::Focus => {
-            if let Err(why) = show(app, tab_id, origin).await {
+            if let Err(why) = show(app, tab_id, origin, generation).await {
                 tracing::debug!(tab = tab_id, "passwords: no suggestion: {why:?}");
             }
         }
@@ -308,7 +364,7 @@ pub async fn on_signal(app: &tauri::AppHandle, tab_id: &str, origin: &str, signa
     }
 }
 
-async fn show(app: &tauri::AppHandle, tab_id: &str, message_origin: &str) -> std::result::Result<(), Refusal> {
+async fn show(app: &tauri::AppHandle, tab_id: &str, message_origin: &str, generation: u64) -> std::result::Result<(), Refusal> {
     let Ok(v) = vault().await else { return Err(Refusal::NoEntries) };
     let enabled = v.suggest_enabled().await.unwrap_or(false);
     if !enabled {
@@ -325,13 +381,18 @@ async fn show(app: &tauri::AppHandle, tab_id: &str, message_origin: &str) -> std
     // Read last: Developer mode may have been switched on meanwhile.
     let eligibility = eligibility_of(tab_id);
     let (origin, entries) = decide(Facts { enabled, eligibility, message_origin: message_origin.to_owned(), engine_origin, field_usable, entries })?;
+    // Escape or a blur arrived while this was worked out: it wins.
+    if !generations().is_current(tab_id, generation) {
+        return Err(Refusal::Superseded);
+    }
     let suggestion_id = uuid::Uuid::new_v4().to_string();
     shown().put_at(
         tab_id,
-        Shown { suggestion_id: suggestion_id.clone(), origin: origin.clone(), entry_ids: entries.iter().map(|e| e.id.clone()).collect() },
+        Shown { suggestion_id: suggestion_id.clone(), entry_ids: entries.iter().map(|e| e.id.clone()).collect() },
         Instant::now(),
     );
-    tracing::info!(tab = tab_id, origin = %origin, count = entries.len(), "passwords: suggesting saved logins");
+    // No origin: shared logs keep scheme and host (`reports::redact`).
+    tracing::debug!(tab = tab_id, count = entries.len(), "passwords: suggesting saved logins");
     emit(app, &SuggestEvent::Show { tab_id, suggestion_id: &suggestion_id, origin: &origin, entries: &entries });
     Ok(())
 }
@@ -342,19 +403,22 @@ fn focus_tab(app: &tauri::AppHandle, tab_id: &str) {
     }
 }
 
-/// The user picked `entry_id` from list `suggestion_id`: fill it through the
-/// key icon's path, then give the keyboard back to the page.
+/// The user picked `entry_id` from list `suggestion_id`: fill the field the
+/// user focused through the key icon's path, then give the keyboard back to
+/// the page (also when the pick is refused or the fill fails).
 ///
 /// # Errors
 ///
 /// [`PasswordsError::StaleOffer`] when the pick is not from the list shown
-/// now, else whatever `tabs::fill_tab` refuses.
+/// now, else whatever `tabs::fill_tab_bound` refuses.
 pub async fn pick(app: &tauri::AppHandle, tab_id: &str, suggestion_id: &str, entry_id: &str) -> Result<()> {
-    let list = shown().take_pick_at(tab_id, suggestion_id, entry_id, Instant::now()).map_err(|()| PasswordsError::StaleOffer)?;
-    tracing::info!(tab = tab_id, origin = %list.origin, "passwords: a suggested login was picked");
-    tabs::fill_tab(app, tab_id, entry_id).await?;
+    let out = match shown().take_pick_at(tab_id, suggestion_id, entry_id, Instant::now()) {
+        Ok(_) => tabs::fill_tab_bound(app, tab_id, entry_id, true).await,
+        Err(()) => Err(PasswordsError::StaleOffer),
+    };
+    tracing::debug!(tab = tab_id, ok = out.is_ok(), "passwords: a suggested login was picked");
     focus_tab(app, tab_id);
-    Ok(())
+    out
 }
 
 /// The UI closed list `suggestion_id`. With `refocus` (Escape in the list) the
@@ -393,6 +457,7 @@ pub fn forget_list(tab_id: &str) {
 pub fn tab_closed(tab_id: &str) {
     forget_list(tab_id);
     limiter().forget(tab_id);
+    generations().forget(tab_id);
 }
 
 #[cfg(test)]
@@ -521,7 +586,7 @@ mod tests {
     fn a_pick_must_match_the_list_shown_now() {
         let s = ShownStore::default();
         let t0 = Instant::now();
-        let list = |id: &str| Shown { suggestion_id: id.into(), origin: "https://example.com".into(), entry_ids: vec!["a".into(), "b".into()] };
+        let list = |id: &str| Shown { suggestion_id: id.into(), entry_ids: vec!["a".into(), "b".into()] };
         assert!(s.take_pick_at("t", "s1", "a", t0).is_err(), "nothing shown: no pick");
         s.put_at("t", list("s1"), t0);
         assert!(s.is_open_at("t", t0));
@@ -541,15 +606,36 @@ mod tests {
     }
 
     #[test]
+    fn a_blur_or_dismiss_during_a_show_supersedes_it() {
+        let g = Generations::default();
+        let at_focus = g.note("t", Signal::Focus);
+        assert!(g.is_current("t", at_focus), "nothing happened since the focus");
+        assert_eq!(g.note("t", Signal::Down), at_focus, "down does not close anything");
+        assert!(g.is_current("t", at_focus));
+        // Escape while the list is being prepared, with no list open yet.
+        g.note("t", Signal::Dismiss);
+        assert!(!g.is_current("t", at_focus), "the pending show must be dropped");
+        // A later focus (Tab: blur, then focus) has the new generation and stands.
+        let at_blur_then_focus = {
+            g.note("t", Signal::Blur);
+            g.note("t", Signal::Focus)
+        };
+        assert!(g.is_current("t", at_blur_then_focus));
+        assert!(g.is_current("other", g.note("other", Signal::Focus)), "per tab");
+        g.forget("t");
+        assert!(g.is_current("t", 0));
+    }
+
+    #[test]
     fn close_only_drops_the_named_list() {
         let s = ShownStore::default();
         let t0 = Instant::now();
-        s.put_at("t", Shown { suggestion_id: "s2".into(), origin: "o".into(), entry_ids: vec!["a".into()] }, t0);
+        s.put_at("t", Shown { suggestion_id: "s2".into(), entry_ids: vec!["a".into()] }, t0);
         s.close("t", Some("s1"));
         assert!(s.is_open_at("t", t0), "closing an older list leaves the newer one");
         s.close("t", Some("s2"));
         assert!(!s.is_open_at("t", t0));
-        s.put_at("t", Shown { suggestion_id: "s3".into(), origin: "o".into(), entry_ids: vec!["a".into()] }, t0);
+        s.put_at("t", Shown { suggestion_id: "s3".into(), entry_ids: vec!["a".into()] }, t0);
         s.close("t", None);
         assert!(!s.is_open_at("t", t0), "navigation drops any list");
     }

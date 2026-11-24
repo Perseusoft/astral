@@ -15,6 +15,8 @@ const AP = (() => {
   const NativeEvent = g.Event;
   const stringify = JSON.stringify;
   const attrOf = Element.prototype.getAttribute;
+  const hitAt = Document.prototype.elementFromPoint;
+  const containsOf = Node.prototype.contains;
   const ap = {
     stringify,
     // Present in the layout: has boxes and is not hidden.
@@ -51,9 +53,25 @@ const AP = (() => {
       const scope = el.form ? el.form.elements : document.querySelectorAll('input');
       return Array.from(scope).some((p) => ap.isPassword(p) && ap.visible(p) && ap.usernameFor(p) === el);
     },
-    // Fit to type into: a login field on screen, enabled and writable.
+    // What the user can actually see and hit: an on-screen box of at least
+    // 8x8, a cumulative opacity (itself times every ancestor) of at least 0.5,
+    // and the element itself (or one of its descendants) on top at its centre.
+    // Against a near-transparent field or label laid over the page, and a
+    // field hidden under another element.
+    seenAndHit(el) {
+      if (!ap.onscreen(el)) return false;
+      const r = boxOf.call(el);
+      if (r.width < 8 || r.height < 8) return false;
+      let opacity = 1;
+      for (let n = el; n instanceof Element; n = n.parentElement) opacity *= Number(styleOf(n).opacity);
+      if (!(opacity >= 0.5)) return false;
+      const top = hitAt.call(document, r.left + r.width / 2, r.top + r.height / 2);
+      return !!top && (top === el || containsOf.call(el, top));
+    },
+    // Fit to suggest logins for: a login field the user can see and hit,
+    // enabled and writable.
     usableLoginField(el) {
-      return ap.isLoginField(el) && ap.onscreen(el) && !el.disabled && !el.readOnly;
+      return ap.isLoginField(el) && !el.disabled && !el.readOnly && ap.seenAndHit(el);
     },
     inputsOf(pw) {
       const list = pw.form ? pw.form.elements : document.querySelectorAll('input');

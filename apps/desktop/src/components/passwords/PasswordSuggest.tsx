@@ -3,24 +3,29 @@
  *
  * Rust raises `passwords:suggest` `show` when the user focused a login field
  * of a page whose exact origin has saved logins (it decides; the page only
- * reports a focus and never learns whether anything was shown). This draws the
- * list over the panel's own address bar row, never over the page: a popup over
- * the native webview would hide that webview, which the page can observe, and
- * the user would lose the form while choosing.
+ * reports a focus and never gets an answer). This draws the logins inline in
+ * the panel's address bar row, beside the address field (which stays visible
+ * and clickable), never over the page: a popup over the native webview would
+ * hide that webview, which the page can observe, and the user would lose the
+ * form while choosing.
  *
  * Nothing is filled until the user picks a login (click, or Enter/Space on a
- * focused entry). A pick quotes the list's one-time `suggestionId`, and Rust
- * runs the key icon's fill path. A pointer pick in the first
- * `PICK_GUARD_MS` after the list appeared is ignored, so a page that moves the
- * focus just as the user clicks cannot turn that click into a fill.
+ * focused entry). A pick quotes the list's one-time `suggestionId`; Rust fills
+ * the field the user focused through the key icon's path and gives the page
+ * the keyboard back, also when the pick fails. A pointer pick counts only once
+ * the pointer has moved inside the list after it appeared and `PICK_GUARD_MS`
+ * have passed, so a page that moves the focus just as the user clicks cannot
+ * turn that click into a fill.
  *
  * Closes on Escape (in the field or in the list), on typing in the field, when
  * the field loses focus to the page, on navigation, on a click elsewhere in
- * Astral's window, and with the close button. ArrowDown in the field moves the
- * keyboard into the list (Rust focuses Astral's window first).
+ * Astral's window, with the close button, and when the panel unmounts
+ * (minimised or closed). ArrowDown in the field moves the keyboard into the
+ * list (Rust focuses Astral's window first; the page sees its field lose
+ * focus, see `docs/Astral_Passwords.md` §6.1).
  */
 
-import { type Component, For, Show, createEffect, createSignal, onCleanup, onMount } from 'solid-js';
+import { type Component, For, Show, createSignal, onCleanup, onMount } from 'solid-js';
 import { listen } from '@tauri-apps/api/event';
 
 import { t } from '../../i18n';
@@ -43,6 +48,8 @@ interface Offer {
   origin: string;
   entries: PasswordEntry[];
   shownAt: number;
+  /** The pointer moved inside the list after it appeared. */
+  entered: boolean;
 }
 
 const CHIP = {
@@ -62,7 +69,7 @@ const CHIP = {
   'text-overflow': 'ellipsis',
 } as const;
 
-export const PasswordSuggest: Component<{ tabId: string; hidden?: boolean }> = (props) => {
+export const PasswordSuggest: Component<{ tabId: string }> = (props) => {
   let boxRef: HTMLDivElement | undefined;
   const [offer, setOffer] = createSignal<Offer | null>(null);
   const [error, setError] = createSignal<string | null>(null);
@@ -77,6 +84,7 @@ export const PasswordSuggest: Component<{ tabId: string; hidden?: boolean }> = (
   function close(refocus: boolean) {
     const o = offer();
     setOffer(null);
+    setError(null);
     if (o) void passwordsSuggestClose(props.tabId, o.suggestionId, refocus).catch(() => {});
   }
 
@@ -84,9 +92,8 @@ export const PasswordSuggest: Component<{ tabId: string; hidden?: boolean }> = (
     void onSuggest((p) => {
       if (p.tabId !== props.tabId) return;
       if (p.kind === 'show') {
-        if (props.hidden) return;
         setError(null);
-        setOffer({ suggestionId: p.suggestionId, origin: p.origin, entries: p.entries, shownAt: Date.now() });
+        setOffer({ suggestionId: p.suggestionId, origin: p.origin, entries: p.entries, shownAt: Date.now(), entered: false });
       } else if (p.kind === 'dismiss') {
         setOffer(null);
       } else if (p.kind === 'down') {
@@ -96,8 +103,11 @@ export const PasswordSuggest: Component<{ tabId: string; hidden?: boolean }> = (
         // `blur`: the field lost focus. When the user pressed into this list
         // (the page's webview loses focus then) or is moving through it with
         // the keyboard, keep it.
+        const at = offer()?.suggestionId;
         setTimeout(() => {
-          if (disposed || !offer()) return;
+          // Only the list this blur was about: Tab to the next field raises
+          // `blur` and then a new `show`, which must stay up.
+          if (disposed || !offer() || offer()!.suggestionId !== at) return;
           if (boxRef?.contains(document.activeElement)) return;
           if (Date.now() - lastPressInside < BLUR_GRACE_MS) return;
           close(false);
@@ -123,20 +133,23 @@ export const PasswordSuggest: Component<{ tabId: string; hidden?: boolean }> = (
   };
   document.addEventListener('pointerdown', onDocPointerDown, true);
   onCleanup(() => {
+    // Minimised or closed: Rust forgets the list, so a late pick is refused.
+    if (offer()) close(false);
     disposed = true;
     document.removeEventListener('pointerdown', onDocPointerDown, true);
     unlisten.forEach((u) => u());
   });
 
-  createEffect(() => {
-    if (props.hidden && offer()) close(false);
-  });
+  const onPointerMove = () => {
+    const o = offer();
+    if (o && !o.entered) setOffer({ ...o, entered: true });
+  };
 
   async function pick(e: MouseEvent, id: string) {
     const o = offer();
     if (!o) return;
     // `detail > 0`: a pointer click (Enter and Space give 0).
-    if (e.detail > 0 && Date.now() - o.shownAt < PICK_GUARD_MS) return;
+    if (e.detail > 0 && (!o.entered || Date.now() - o.shownAt < PICK_GUARD_MS)) return;
     setOffer(null);
     try {
       await passwordsSuggestPick(props.tabId, o.suggestionId, id);
@@ -180,48 +193,54 @@ export const PasswordSuggest: Component<{ tabId: string; hidden?: boolean }> = (
       <Show when={offer()}>
         {(o) => (
           <div
-            ref={boxRef}
+            ref={(el) => {
+              boxRef = el;
+              el.addEventListener('pointermove', onPointerMove);
+            }}
             role="group"
             aria-label={t('passwords.suggest.group', { site: site() })}
             data-passwords-suggest={props.tabId}
-            // Drawn inside the address bar row, never over the page: nothing to occlude.
+            // Inline in the address bar row, never over the page: nothing to occlude.
             data-native-occluder="off"
             onKeyDown={onKeyDown}
             style={{
-              position: 'absolute',
-              inset: '0',
-              'z-index': '2',
               display: 'flex',
               'align-items': 'center',
               gap: '6px',
-              padding: '0 8px',
+              flex: '0 1 auto',
+              'min-width': '0',
+              'max-width': '60%',
+              height: '26px',
+              padding: '0 2px 0 8px',
+              'border-radius': '13px',
+              border: '1px solid var(--accent)',
               background: 'var(--surface-1)',
-              'border-bottom': '1px solid var(--accent)',
-              'overflow-x': 'auto',
             }}
           >
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style={{ 'flex-shrink': '0' }}>
               <circle cx="7.5" cy="15.5" r="4.5" />
               <path d="M10.7 12.3 21 2m-4 4 3 3m-6-1 2 2" />
             </svg>
-            <span style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-secondary)', 'white-space': 'nowrap', 'flex-shrink': '0' }}>
+            <span style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-secondary)', 'white-space': 'nowrap', overflow: 'hidden', 'text-overflow': 'ellipsis', 'flex-shrink': '1', 'min-width': '0' }}>
               {t('passwords.suggest.label', { site: site() })}
             </span>
-            <For each={o().entries}>
-              {(entry) => (
-                <button
-                  type="button"
-                  data-passwords-suggest-pick={entry.id}
-                  aria-label={t('passwords.suggest.pick', { username: entry.username })}
-                  title={entry.username}
-                  style={CHIP}
-                  onClick={(e) => void pick(e, entry.id)}
-                >
-                  {entry.username}
-                </button>
-              )}
-            </For>
-            <span style={{ flex: '1' }} />
+            {/* The logins scroll; the close button below stays in view. */}
+            <div data-passwords-suggest-list style={{ display: 'flex', gap: '4px', 'min-width': '0', flex: '0 1 auto', 'overflow-x': 'auto' }}>
+              <For each={o().entries}>
+                {(entry) => (
+                  <button
+                    type="button"
+                    data-passwords-suggest-pick={entry.id}
+                    aria-label={t('passwords.suggest.pick', { username: entry.username })}
+                    title={entry.username}
+                    style={CHIP}
+                    onClick={(e) => void pick(e, entry.id)}
+                  >
+                    {entry.username}
+                  </button>
+                )}
+              </For>
+            </div>
             <button
               type="button"
               data-passwords-suggest-close

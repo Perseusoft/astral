@@ -43,10 +43,11 @@ const fills = () => calls.filter(([c]) => c === 'passwords_suggest_pick' || c ==
 const click = (el: HTMLElement, detail = 1) => el.dispatchEvent(new MouseEvent('click', { bubbles: true, detail }));
 const key = (el: HTMLElement, k: string) => el.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
 
-async function mount(hidden = false) {
-  dispose = render(() => <PasswordSuggest tabId="t1" hidden={hidden} />, host);
+async function mount() {
+  dispose = render(() => <PasswordSuggest tabId="t1" />, host);
   await settle();
 }
+const enter = () => box()!.dispatchEvent(new MouseEvent('pointermove', { bubbles: true }));
 
 beforeEach(() => {
   setLanguage('en');
@@ -81,15 +82,27 @@ describe('PasswordSuggest', () => {
     await mount();
     await fire('passwords:suggest', show('t1', 'sugg-42'));
     await new Promise((r) => setTimeout(r, PICK_GUARD_MS + 20));
+    enter();
     click(option('e2')!);
     await settle();
     expect(fills()).toEqual([['passwords_suggest_pick', { tabId: 't1', suggestionId: 'sugg-42', id: 'e2' }]]);
     expect(box()).toBeNull();
   });
 
+  it('ignores a pointer click unless the pointer moved into the list after it appeared', async () => {
+    await mount();
+    await fire('passwords:suggest', show());
+    await new Promise((r) => setTimeout(r, PICK_GUARD_MS + 20));
+    click(option('e1')!);
+    await settle();
+    expect(fills()).toEqual([]);
+    expect(box()).not.toBeNull();
+  });
+
   it('ignores a pointer click right after the list appeared, but not Enter on a focused entry', async () => {
     await mount();
     await fire('passwords:suggest', show());
+    enter();
     click(option('e1')!);
     await settle();
     expect(fills()).toEqual([]);
@@ -137,6 +150,17 @@ describe('PasswordSuggest', () => {
     expect(box()).not.toBeNull();
   });
 
+  it('a blur followed at once by a new list (Tab to the next field) leaves the new list up', async () => {
+    await mount();
+    await fire('passwords:suggest', show('t1', 's1'));
+    await fire('passwords:suggest', { kind: 'blur', tabId: 't1' });
+    await new Promise((r) => setTimeout(r, 20));
+    await fire('passwords:suggest', show('t1', 's2'));
+    await new Promise((r) => setTimeout(r, 200));
+    expect(box()).not.toBeNull();
+    expect(calls.filter(([c]) => c === 'passwords_suggest_close')).toEqual([]);
+  });
+
   it('a click elsewhere in the window closes it', async () => {
     await mount();
     await fire('passwords:suggest', show());
@@ -177,9 +201,34 @@ describe('PasswordSuggest', () => {
     expect(fills()).toEqual([]);
   });
 
-  it('a minimised panel shows nothing', async () => {
-    await mount(true);
+  it('unmounting (panel minimised or closed) tells Rust the list is gone', async () => {
+    await mount();
     await fire('passwords:suggest', show());
-    expect(box()).toBeNull();
+    dispose?.();
+    dispose = undefined;
+    expect(calls).toContainEqual(['passwords_suggest_close', { tabId: 't1', suggestionId: 's1', refocus: false }]);
+    expect(fills()).toEqual([]);
+  });
+
+  it('closing clears an earlier pick error', async () => {
+    pickError = 'passwords: no password field found on this page';
+    await mount();
+    await fire('passwords:suggest', show());
+    click(option('e1')!, 0);
+    await settle();
+    const live = () => document.querySelector('[data-passwords-suggest-live]')!.textContent;
+    expect(live()).toBe('Passwords: no password field found on this page');
+    await fire('passwords:suggest', show('t1', 's2'));
+    click(document.querySelector<HTMLButtonElement>('[data-passwords-suggest-close]')!);
+    await settle();
+    expect(live()).toBe('');
+  });
+
+  it('keeps the close button outside the scrolling list of logins', async () => {
+    await mount();
+    await fire('passwords:suggest', show());
+    const list = document.querySelector('[data-passwords-suggest-list]')!;
+    expect(list.contains(option('e1'))).toBe(true);
+    expect(list.contains(document.querySelector('[data-passwords-suggest-close]'))).toBe(false);
   });
 });

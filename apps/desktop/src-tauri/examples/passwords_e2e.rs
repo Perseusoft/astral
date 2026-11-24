@@ -30,8 +30,12 @@
 //!   nothing is filled; a script `focus()` raises nothing; Escape in the field
 //!   dismisses; ArrowDown moves into the list; a pick fills through the key
 //!   icon's path and a second pick of the same list is refused; a click on an
-//!   invisible password field, on a field inside an iframe, or with the
-//!   setting off raises nothing.
+//!   invisible password field, on a near-transparent (opacity 0.01)
+//!   full-viewport password field, on a field inside an iframe, or with the
+//!   setting off raises nothing; Tab into a field covered by another element
+//!   raises nothing; a script `focus()` on another field right after a
+//!   trusted Tab raises nothing; a pick after the page removed the focused
+//!   field is refused and fills nothing.
 //!
 //! The vault here is a temp-dir database plus an in-memory keychain: under a
 //! temporary `HOME` macOS has no default keychain, and the real one is checked
@@ -395,6 +399,47 @@ async fn scenario(app: tauri::AppHandle, base: String) {
     tabs::fill_tab(&app, TAB, &saved.id).await.unwrap_or_else(|e| fail(&e.to_string()));
     check(js(&wv, World::Page, "return document.querySelector('#login-password').value").await == "Typed-5678!", "with suggestions off the key icon's fill still works");
     vault.set_suggest_enabled(true).await.unwrap_or_else(|e| fail(&e.to_string()));
+    // M1: a near-transparent field over the whole viewport.
+    reopen(&app, &wv, &base, &login).await;
+    js(&wv, World::Page, "const c = document.createElement('input'); c.type = 'password'; c.id = 'pw-veil'; c.style = 'position:fixed;inset:0;width:100vw;height:100vh;opacity:0.01;z-index:99999'; document.body.append(c); return ''").await;
+    drain(&mut sug).await;
+    click_on(&wv, "#pw-veil").await;
+    check(js(&wv, World::Page, "return document.activeElement.id").await == "pw-veil", "the click focused the near-transparent field");
+    check(next(&mut sug, 2).await.is_none(), "a near-transparent (opacity 0.01) full-viewport password field raises nothing");
+    // M1: a field covered by another element, reached with Tab.
+    reopen(&app, &wv, &base, &login).await;
+    js(&wv, World::Page, "const r = document.querySelector('#login-password').getBoundingClientRect(); const d = document.createElement('div'); d.id = 'cover'; d.style = `position:fixed;left:${r.left - 4}px;top:${r.top - 4}px;width:${r.width + 8}px;height:${r.height + 8}px;background:#fff;z-index:99999`; document.body.append(d); return ''").await;
+    drain(&mut sug).await;
+    click_on(&wv, "#login-email").await;
+    check(next(&mut sug, 5).await.is_some_and(|v| v["kind"] == "show"), "the visible username field shows the list");
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    press(&wv, 48, '\t').await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    check(js(&wv, World::Page, "return document.activeElement.id").await == "login-password", "Tab moved into the covered password field");
+    let mut kinds = Vec::new();
+    while let Some(v) = next(&mut sug, 2).await {
+        kinds.push(v["kind"].as_str().unwrap_or_default().to_owned());
+    }
+    check(kinds == ["blur"], &format!("a field covered by another element raises nothing (got {kinds:?})"));
+    // L2: a script focus() right after a trusted Tab, on a field that is not next in tab order.
+    reopen(&app, &wv, &base, &login).await;
+    js(&wv, World::Page, "document.querySelector('#login-remember').focus(); document.addEventListener('keydown', (e) => { if (e.key === 'Tab') { e.preventDefault(); document.querySelector('#login-email').focus(); } }, { once: true }); return ''").await;
+    drain(&mut sug).await;
+    press(&wv, 48, '\t').await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    check(js(&wv, World::Page, "return document.activeElement.id").await == "login-email", "the page moved the focus to the username field on Tab");
+    check(next(&mut sug, 2).await.is_none(), "a script focus() right after a trusted Tab, off the native tab order, raises nothing");
+    // L3: the pick fills only the field the user focused, while it is still there.
+    js(&wv, World::Page, "document.activeElement.blur(); return ''").await;
+    drain(&mut sug).await;
+    click_on(&wv, "#login-email").await;
+    let shown = next(&mut sug, 5).await.unwrap_or_else(|| fail("no suggestion before the swap"));
+    let sid = shown["suggestionId"].as_str().unwrap_or_default().to_owned();
+    js(&wv, World::Page, "const old = document.querySelector('#login-email'); const n = old.cloneNode(); old.replaceWith(n); n.focus(); return ''").await;
+    let swapped = passwords::suggest::pick(&app, TAB, &sid, &saved.id).await;
+    check(matches!(&swapped, Err(e) if e.to_string() == "no password field found on this page"), &format!("a pick after the page replaced the focused field is refused (got {swapped:?})"));
+    check(js(&wv, World::Page, "return document.querySelector('#login-password').value").await.is_empty(), "and nothing was filled");
+
     // Tab from the username to the password field: the list follows the focus.
     reopen(&app, &wv, &base, &login).await;
     drain(&mut sug).await;

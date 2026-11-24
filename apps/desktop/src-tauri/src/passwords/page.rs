@@ -113,8 +113,17 @@ pub async fn read_credentials(webview: &tauri::Webview) -> Result<(String, Zeroi
 ///
 /// [`PasswordsError::OriginMismatch`], [`PasswordsError::NoField`], or the
 /// engine's error.
-pub async fn fill(webview: &tauri::Webview, origin: &str, username: &str, password: &str) -> Result<()> {
-    let args = vec![("origin", origin.to_owned()), ("u", username.to_owned()), ("p", password.to_owned())];
+///
+/// With `bound` (a pick from the suggestion list, #116) only the login of the
+/// field the focus script recorded is filled, and only while that field is
+/// still connected, usable and focused (or its form is).
+pub async fn fill(webview: &tauri::Webview, origin: &str, username: &str, password: &str, bound: bool) -> Result<()> {
+    let args = vec![
+        ("origin", origin.to_owned()),
+        ("u", username.to_owned()),
+        ("p", password.to_owned()),
+        ("bound", if bound { "1" } else { "0" }.to_owned()),
+    ];
     let out = engine::call_js(webview, WORLD, body(FILL_JS), args, CALL_TIMEOUT).await.map_err(engine_err)?;
     match out.as_deref() {
         Some("ok") => Ok(()),
@@ -174,7 +183,11 @@ mod tests {
             "__astralPwFocus",
             "if (!e.isTrusted) return;",
             "e.isTrusted && e.target === current",
-            "pressedOn(el) || now() - tabAt < GESTURE_MS",
+            "pressedOn(el) || tabbedTo(el)",
+            "nextInTabOrder(tab.from, tab.back) === el",
+            "AP.seenAndHit(label)",
+            "forgetGestures(); // a gesture opens the list once",
+            "reported.el = el",
             "AP.usableLoginField(el)",
             "e.key === 'Tab'",
             "e.key === 'Escape'",
@@ -199,9 +212,33 @@ mod tests {
     fn the_focused_probe_refuses_frames_and_unusable_fields() {
         assert!(FOCUSED_JS.contains("window !== window.top) return '0'"));
         assert!(FOCUSED_JS.contains("AP.usableLoginField(document.activeElement)"));
-        for needle in ["ap.onscreen(el)", "!el.disabled", "!el.readOnly", "ap.usernameFor(p) === el"] {
+        for needle in [
+            "ap.onscreen(el)",
+            "!el.disabled",
+            "!el.readOnly",
+            "ap.usernameFor(p) === el",
+            // seen and hit: 8x8, cumulative opacity >= 0.5, on top at its centre
+            "r.width < 8 || r.height < 8",
+            "opacity *= Number(styleOf(n).opacity)",
+            "opacity >= 0.5",
+            "hitAt.call(document, r.left + r.width / 2, r.top + r.height / 2)",
+            "const hitAt = Document.prototype.elementFromPoint;",
+        ] {
             assert!(COMMON_JS.contains(needle), "{needle}");
         }
+    }
+
+    #[test]
+    fn a_suggestion_pick_fills_only_the_recorded_field() {
+        for needle in [
+            "bound === '1'",
+            "globalThis.__astralPwReported",
+            "!el.isConnected || !AP.usableLoginField(el)",
+            "focused !== el && !(focused instanceof HTMLElement && focused.form && focused.form === el.form)",
+        ] {
+            assert!(FILL_JS.contains(needle), "{needle}");
+        }
+        assert!(FOCUS_JS.contains("'__astralPwReported', { value: reported, enumerable: false }"));
     }
 
     #[test]
