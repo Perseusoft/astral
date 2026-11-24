@@ -118,6 +118,32 @@ Un `blur` provocado por pulsar dentro de la lista no la cierra. Un `blur` seguid
 
 **Registro.** Las sugerencias y el relleno se registran a nivel `debug` y sin el origen (§2): «Compartir registros» (`reports::redact`) solo quita usuario, consulta y fragmento de una URL, y conserva esquema, host y ruta.
 
+### 6.2 Reglas de seguridad del relleno (#117)
+
+Valen para la llave y para elegir una sugerencia (mismo camino, `tabs::fill_tab_bound`). Solo macOS; sin verificar en Windows ni en Linux.
+
+| Regla | Dónde se aplica | Resultado |
+|---|---|---|
+| Solo el marco principal: nunca se rellena un marco, ni de otro origen ni del mismo (los scripts solo corren en el principal y `window !== window.top` los corta) | `fill.js`, `focused.js`, `focus.js` | sin campo / `frame` |
+| Origen exacto: el de la entrada, el del motor y `location.origin` coinciden | `tabs::fill_tab_bound`, `fill.js`, `suggest::decide` | `the tab is on a different site…` |
+| Origen del `action` del formulario: si el formulario tiene `action` (leído del atributo, resuelto contra la base del documento, incluida una `<base>` inyectada; solo se quitan los espacios ASCII antes de decidir que está vacío, de modo que un espacio de no separación es una ruta; vacío = la propia página), su origen debe ser el de la página. Lo mismo para el `formaction` de cada botón que pueda enviar el formulario (`<button>` de tipo submit, `input type=submit|image`, también los de fuera del formulario con `form="id"`). Un formulario con `method="get"` explícito, o un botón con `formmethod="get"`, también se rechaza (`not filled: the form would send the login in the address (GET)`); un formulario sin `method` (típico de un acceso por script) no se toca `javascript:`, `data:` o un `action` que no se pueda leer cuentan como otro origen | `AP.actionOrigin` y `AP.passwordVeto` (`common.js`) | `not filled: the form sends the login to another site`; sin lista de sugerencias |
+| Nada en `http` plano. **Decisión: se admite solo el bucle local** (`localhost`, `127.0.0.1`, `::1`), para servidores de desarrollo como DevLab; cualquier otro `http` se rechaza. Ya no se guarda nada en esos orígenes (§3); la comprobación se repite al rellenar y al sugerir | `is_secure_origin` (`mod.rs`), `tabs::fill_tab_bound`, `suggest::decide` | `BadOrigin` / sin lista |
+| `maxlength`: un acceso más largo que el `maxlength` del campo (contraseña o usuario) no se rellena, no se recorta | `fill.js` | `not filled: the login is longer than the field allows` |
+| `autocomplete="new-password"` en el campo de contraseña: es de alta o de cambio de clave | `AP.newPassword` | `not filled: the field expects a new password`; sin lista |
+| El campo ya no es de contraseña (`type` cambiado tras el foco) | `focus.js` anota `reported.pw`; `fill.js` | rechazado |
+| Nunca sobrescribir una contraseña ya presente en el campo | `AP.passwordVeto` | `not filled: the field already holds a password`; sin lista |
+| Nunca sobrescribir un usuario ya escrito (por el usuario o por el sitio) si es distinto del acceso; se compara con el campo de usuario aunque sea de solo lectura, esté deshabilitado o fuera de la vista; si es el mismo, el usuario se vuelve a escribir con el mismo valor (si se puede escribir) y se pone la contraseña | `fill.js` | `not filled: another username is already typed` |
+| Varios accesos para el sitio: **nunca se elige uno solo**. Astral no rellena nunca por sí mismo (ni al cargar ni al enfocar); con varios accesos solo se ofrece la lista y el usuario elige. La llave rellena el acceso que la interfaz le indica | `suggest::decide` (devuelve todos), `suggest::pick` (único camino al relleno desde sugerencias) | lista con todos |
+
+Límites de estas reglas, a propósito:
+
+- Las comprobaciones son **en el momento de rellenar** (y de mostrar la lista). Después la página puede cambiar `action`, `formaction`, `method` o la `<base>` antes de enviar.
+- No se puede impedir que un script de la propia página lea el campo y lo envíe con `fetch` o XHR a su mismo origen o a otro, ni que un script del mismo origen lea el valor. La regla del `action` apunta a **HTML inyectado** (un formulario o un botón colado en una página legítima), no a una página hostil.
+- Los campos dentro de un *shadow DOM* no se soportan: no se ofrece lista y no se rellenan.
+- Los accesos a `form.elements`, `document.querySelectorAll`, `activeElement` y `baseURI` usan los nativos capturados al inicio, así que un elemento con ese `name` no los sustituye.
+
+Las reglas de campo (`action`, `new-password`, valor presente) se leen desde el mundo propio también para decidir si se muestra la lista (`js/focused.js`), así que un campo vetado no la abre. `maxlength` y el usuario ya escrito dependen del acceso concreto: se comprueban al elegir.
+
 ## 7. Sincronización futura (no implementada)
 
 El modelo está listo: ids estables, `updatedAt` en cada cambio y *tombstones*. El servicio de sync **solo recibirá blobs cifrados en el dispositivo** (E2E): el cliente cifraría cada entrada (metadatos + contraseña) con una clave que nunca sale del equipo y subiría el texto cifrado con el id y `updatedAt`; el servidor no podría leer nada. Los *tombstones* viajan como id + fecha. No hay código de sync todavía.
@@ -132,6 +158,7 @@ El modelo está listo: ids estables, `updatedAt` en cada cambio y *tombstones*. 
   - nada con: `focus()` de un script, un campo invisible, un campo con opacidad 0,01 sobre todo el viewport, un campo tapado por otro elemento, un iframe, `focus()` de la página justo tras un Tab fuera del orden nativo, y el ajuste apagado;
   - una elección después de que la página sustituya el campo enfocado se rechaza;
   - Tab → `blur` y `show`.
+- Reglas de relleno (#117): `passwords::tests` (`is_secure_origin`), `suggest::tests` (http plano y bucle local, campo vetado, varios accesos), `page::tests` (respuestas del script y reglas presentes) y la parte 10 del e2e: `action` a otro origen y `javascript:`, `new-password`, `maxlength` de contraseña y de usuario, contraseña ya escrita, usuario distinto ya escrito (y el mismo, que sí rellena), tipo cambiado tras el foco, campo solo dentro de un iframe, y dos accesos (lista con ambos, nada rellenado). Los casos se montan cambiando el DOM vivo de la página de acceso de DevLab.
 - e2e en macOS contra DevLab: `examples/passwords_e2e.rs` (cabecera con el comando; DevLab en un puerto distinto de 4555, `HOME` temporal). Usa un llavero en memoria porque bajo un `HOME` temporal macOS no tiene llavero por defecto.
 
 ## 9. Limitaciones conocidas y Developer mode

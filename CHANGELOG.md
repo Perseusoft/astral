@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Protected environments (#115): a protected environment now also covers the same host on any scheme or port (`http://app.example.com`, `https://app.example.com:8443`), but not a sibling subdomain such as `staging.example.com`. Credentials still match the exact origin.
 - Site data and session checks use the Public Suffix List (#118): `evil-example.co.uk` is not `example.co.uk`, `a.github.io` is not `b.github.io`, and a public suffix (`co.uk`) is never treated as a parent domain. The list is compiled in (`psl` crate, MIT or Apache-2.0; list data MPL-2.0) and refreshes with the crate. Not verified on Windows.
 
+### Security
+
+- Password fill-safety rules (#117), for the key icon and for picking a suggestion: a login is never filled into a form that posts to another site, into a field marked as a new password, or into a field that is no longer a password field; never when it is longer than the field's `maxlength`; never over a password already in the field or a different username already typed; never on a plain `http` page (only `localhost`, `127.0.0.1` and `::1` are allowed, for local development); and never in a frame. With several saved logins for a site Astral only lists them, and nothing is filled until you pick one. macOS only; not verified on Windows or Linux.
+
 ### Fixed
 
 - Protected environments (#97): a test run on a tab that is already on a protected origin is now refused unless the test is `readOnly`, even when no environment (or an unprotected one) was chosen. A collection checks this before each test, since each test starts where the previous one ended.

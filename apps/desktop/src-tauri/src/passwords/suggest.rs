@@ -266,6 +266,8 @@ pub enum Refusal {
     Ineligible(Ineligible),
     /// The engine reports another (or an unsupported) origin than the message's.
     Origin,
+    /// The page is plain http (loopback excepted): nothing is offered (#117).
+    Insecure,
     /// The focused element is not a visible, enabled login field (or it is in
     /// a frame).
     Field,
@@ -284,7 +286,9 @@ pub struct Facts {
     /// The tab's origin as the engine reports it now.
     pub engine_origin: Option<String>,
     /// The password world's answer: the focused element is a visible, enabled
-    /// login field of the top document.
+    /// login field of the top document, and a login may be offered for it: its
+    /// form does not post to another origin, it does not ask for a new
+    /// password, and it holds no password yet (#117).
     pub field_usable: bool,
     /// Saved logins of `engine_origin`.
     pub entries: Vec<PasswordEntry>,
@@ -301,6 +305,9 @@ pub fn decide(f: Facts) -> std::result::Result<(String, Vec<PasswordEntry>), Ref
     }
     f.eligibility.map_err(Refusal::Ineligible)?;
     let origin = f.engine_origin.filter(|o| *o == f.message_origin).ok_or(Refusal::Origin)?;
+    if !super::is_secure_origin(&origin) {
+        return Err(Refusal::Insecure);
+    }
     if !f.field_usable {
         return Err(Refusal::Field);
     }
@@ -514,6 +521,44 @@ mod tests {
         let mut f = facts();
         f.message_origin = "https://example.com:8443".into();
         assert_eq!(decide(f).unwrap_err(), Refusal::Origin);
+    }
+
+    #[test]
+    fn decide_never_offers_on_plain_http_but_allows_loopback() {
+        for o in ["http://example.com", "http://192.168.1.10", "http://127.0.0.2:8080"] {
+            let mut f = facts();
+            f.message_origin = o.into();
+            f.engine_origin = Some(o.into());
+            f.entries = vec![entry("a", o, "ana")];
+            assert_eq!(decide(f).unwrap_err(), Refusal::Insecure, "{o}");
+        }
+        for o in ["http://localhost:4560", "http://127.0.0.1:4560", "http://[::1]:4560"] {
+            let mut f = facts();
+            f.message_origin = o.into();
+            f.engine_origin = Some(o.into());
+            f.entries = vec![entry("a", o, "ana")];
+            assert!(decide(f).is_ok(), "{o}");
+        }
+    }
+
+    #[test]
+    fn decide_refuses_a_field_the_page_script_vetoed() {
+        // `field_usable` is false for a framed or hidden field and also for a
+        // new-password field, a filled one, or a form posting to another origin.
+        let mut f = facts();
+        f.field_usable = false;
+        assert_eq!(decide(f).unwrap_err(), Refusal::Field);
+    }
+
+    #[test]
+    fn several_logins_are_a_list_to_choose_from_never_a_choice_made() {
+        let (_, entries) = decide(facts()).unwrap();
+        assert_eq!(entries.len(), 2, "both are offered; the user picks one");
+        // The only output is data for the list: nothing here fills. A fill
+        // needs `suggest::pick` (a user click on a shown list) or the key icon.
+        let src = include_str!("suggest.rs");
+        let code = &src[..src.find("#[cfg(test)]").unwrap()];
+        assert_eq!(code.matches("fill_tab_bound(").count(), 1, "one fill path, reached only from `pick`");
     }
 
     #[test]
