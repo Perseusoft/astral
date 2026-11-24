@@ -1,7 +1,7 @@
 {
   "derived": {
     "by": "client",
-    "engine": "prism/0.2.8",
+    "engine": "prism/0.2.9",
     "from": "https://www.allbirds.com/products/mens-tree-runners",
     "method": "declared",
     "signals": [
