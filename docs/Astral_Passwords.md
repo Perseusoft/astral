@@ -15,6 +15,7 @@
 | **La contraseña** | Llavero del sistema (`identity_broker::SecretStore`), ámbito `passwords`, clave = id de la entrada. |
 | id (UUID v4), origen, usuario, `createdAt`, `updatedAt`, `lastUsedAt`, `deletedAt` | SQLite `<data dir>/astral/passwords.sqlite` (macOS: `~/Library/Application Support/astral/`), una conexión, modo WAL, `PRAGMA user_version`. |
 | Lista "nunca guardar" (origen, fecha) | Misma base, tabla `never_save`. |
+| Ajustes del gestor (de momento, si se sugieren accesos al enfocar un campo) | Misma base, tabla `settings` (esquema v2). |
 | Un login capturado a la espera de respuesta | **Solo en memoria**, por pestaña (§5). |
 
 Reglas:
@@ -67,13 +68,34 @@ La captura se instala al abrir cualquier pestaña que pueda llegar a ser elegibl
 
 ## 6. Relleno
 
-- Solo con el comando explícito `passwords_fill_tab` (el clic del usuario). **Nunca automático.** Solo marco principal.
+- Solo con una acción explícita del usuario: `passwords_fill_tab` (la llave) o elegir un acceso en la lista de sugerencias (§6.1, `passwords_suggest_pick`, que usa el mismo camino). **Nunca automático**, ni al cargar la página ni solo por enfocar un campo. Solo marco principal.
 - Justo antes de rellenar, Rust lee el origen de la pestaña **del motor** (`devmcp::engine::page_state`, la URL del webview, nunca la página) y se niega si difiere del de la entrada. El propio script lo vuelve a comprobar desde dentro (`location.origin`).
 - Se ejecuta en el **mundo JS propio del gestor** (`World::Passwords`, `astral-passwords`, el mismo de la captura), **no** en el mundo de Developer mode (`World::Isolated`, `astral-devmcp`), donde corre la herramienta MCP `evaluate`: el código que un agente dejara allí (un *setter* de `value`, `Object.getOwnPropertyDescriptor`, `JSON.stringify` sustituidos) podría ver el siguiente relleno. En el mundo propio nada más ejecuta código y además los nativos (*setter* de `value`, `dispatchEvent`, `JSON.stringify`…) se capturan una vez al inicio del documento. El e2e planta esos *hooks* en el mundo de la página y en el de Developer mode y comprueba que no ven nada. En Windows (WebView2) ese mundo aún no existe y el relleno devuelve "no disponible".
 - **Qué campo se rellena**: un campo de contraseña con caja no vacía dentro del viewport, `opacity > 0` (él y sus ancestros), sin `visibility:hidden`, no deshabilitado ni de solo lectura. Si hay uno enfocado, ese; si no, el del formulario enfocado; si quedan varios sin foco se rechaza (`passwords: more than one password field; click into the one to fill`). Con uno solo, ese.
 - La contraseña es un **argumento de la llamada**, nunca texto interpolado en el JS. Se asigna con el *setter* nativo de `HTMLInputElement.value` y se disparan `input` y `change`.
 - Se actualiza `lastUsedAt`.
 - `passwords:available { tabId, origin, count }`: al terminar de cargar una pestaña elegible con campo de contraseña y `count > 0` entradas para su origen. No lleva secretos ni usuarios.
+
+### 6.1 Sugerencias al enfocar un campo de acceso (#116)
+
+Al poner el cursor en el campo de usuario o de contraseña de un formulario de acceso, en una pestaña cuyo origen exacto tiene accesos guardados, Astral muestra la lista de esos accesos. **No se rellena nada hasta que el usuario elige uno.** Solo macOS; sin verificar en Windows ni en Linux (allí no hay captura ni relleno todavía).
+
+**Qué hace la página y qué decide Rust.**
+
+- `js/focus.js` va en el mismo *user script* que la captura (mundo `astral-passwords`, solo marco principal, idempotente) y envía **una palabra** a un segundo manejador registrado solo en ese mundo (`astralPasswordsFocus`): `focus`, `blur`, `dismiss` o `down`. No recibe respuesta: la página no puede saber si se mostró algo ni si el sitio tiene accesos guardados. Los scripts de la página no pueden escribir a ese manejador.
+- `focus` solo sale de un **gesto real**: un `pointerdown` de confianza (`isTrusted`) sobre el campo o su `<label>`, o un Tab de confianza, en el segundo anterior al `focusin`; o una pulsación sobre el campo que ya tiene el foco (reabre la lista). Un `focus()` lanzado por un script no basta. El campo debe ser de acceso (contraseña, o el campo de usuario de una contraseña visible del mismo formulario), visible, con caja no vacía, dentro del viewport, opaco, habilitado y editable (`AP.usableLoginField`).
+- `blur` al perder el foco; `dismiss` con Escape en el campo o al teclear el primer carácter; `down` con Flecha abajo.
+- El manejador comprueba, como en la captura, que el mensaje viene del marco principal y del origen que muestra el webview (`capture::accept_message`). Un campo dentro de un iframe nunca llega aquí.
+- Rust (`passwords/suggest.rs`) limita las señales por pestaña (como mucho 8 `focus` y 40 señales en total cada 10 s, y 250 ms entre dos `focus`), y después decide (`suggest::decide`, función pura con pruebas): el ajuste está activo, la pestaña es elegible (§4, leído de nuevo al final), el motor sigue mostrando el mismo origen que el mensaje, el elemento enfocado **releído desde el mundo propio** (`js/focused.js`) es un campo de acceso utilizable del documento principal, y hay accesos para ese origen exacto. Solo entonces emite `passwords:suggest { kind: "show", tabId, suggestionId, origin, entries }` a la ventana principal; `suggestionId` es de un solo uso. Las entradas no llevan contraseña.
+- `blur`, `dismiss` y `down` solo se reenvían si la pestaña tiene una lista abierta. Con `down`, Rust da el foco del teclado a la ventana de Astral antes de avisar.
+
+**Dónde se dibuja.** La lista se dibuja **sobre la fila de la barra de direcciones del panel**, no encima de la página. El patrón de oclusión nativa (`store/native-occlusion.ts`) no sirve aquí: un menú sobre el webview nativo lo oculta (`webview.hide()`), la página lo nota (`visibilitychange`) y sabría que hay accesos guardados, y además el usuario perdería el formulario mientras elige. La fila no cambia la geometría del webview, así que la página no observa nada. Una ventana emergente nativa junto al campo, como en otros navegadores, quedaría para más adelante.
+
+**Elegir.** Un clic en un acceso (o Intro/Espacio con el foco en él) llama a `passwords_suggest_pick({ tabId, suggestionId, id })`. Rust exige que la lista sea la mostrada ahora, que no haya caducado (5 min) y que `id` estuviera en ella, y después usa **el mismo camino que la llave** (`tabs::fill_tab`: elegibilidad, origen del motor justo antes de rellenar, comprobación de `location.origin` desde el mundo propio, campo enfocado). Después devuelve el teclado a la página. Una segunda elección de la misma lista se rechaza. Un clic de puntero en los primeros 500 ms tras aparecer la lista se ignora, para que una página que mueve el foco justo cuando el usuario va a pulsar no convierta ese clic en un relleno.
+
+**Cerrar.** Escape (en el campo o en la lista; desde la lista devuelve el teclado a la página), teclear en el campo, perder el foco hacia la página, navegar (`browser:page-loaded`, y Rust olvida la lista al cargar una página), un clic en otro sitio de la ventana de Astral, el botón de cerrar, minimizar el panel o cerrar la pestaña. Un `blur` provocado por pulsar dentro de la lista (el webview de la página pierde el foco) no la cierra. `passwords_suggest_close({ tabId, suggestionId, refocus })` avisa a Rust para que una elección tardía de esa lista se rechace.
+
+**Ajuste.** Ajustes → Contraseñas → «Sugerir accesos guardados al hacer clic en un campo de inicio de sesión», activo por defecto (`passwords_suggest_get` / `passwords_suggest_set`, tabla `settings` de `passwords.sqlite`, esquema v2). Apagado, la página sigue enviando las señales, pero Rust no hace nada. La llave funciona igual.
 
 ## 7. Sincronización futura (no implementada)
 
@@ -83,6 +105,7 @@ El modelo está listo: ids estables, `updatedAt` en cada cambio y *tombstones*. 
 
 - Unitarias en `passwords/` (CRUD, upsert, tombstones, restauración ante fallo, tabla de orígenes, elegibilidad, caducidad y sobrescritura del login pendiente, decisión de captura): `cargo test -p astral-desktop passwords`.
 - `keychain_round_trip` (ignorada, a mano): el llavero real.
+- Sugerencias (#116): `suggest::tests` (decisión, origen exacto, pestañas excluidas, campo oculto o en iframe, límite de señales, elección de la lista vigente), `PasswordSuggest.client-spec.tsx` (la lista, elegir, Escape, `blur`, clic fuera) y la parte 9 del e2e (clic nativo en el campo de DevLab → `show` → elegir → relleno; `focus()` de un script, campo invisible, iframe y ajuste apagado → nada; Tab → `blur` y `show`).
 - e2e en macOS contra DevLab: `examples/passwords_e2e.rs` (cabecera con el comando; DevLab en un puerto distinto de 4555, `HOME` temporal). Usa un llavero en memoria porque bajo un `HOME` temporal macOS no tiene llavero por defecto.
 
 ## 9. Limitaciones conocidas y Developer mode

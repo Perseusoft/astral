@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Saved logins are suggested when you click a login field (#116). On a site with saved logins, clicking (or tabbing into) the username or password field lists those logins in the panel's address bar row, outside the page. Nothing is filled until you pick one (click, or Down then Enter), and Escape, typing, leaving the field or navigating closes the list. The same rules as the key icon apply: exact site only, main page only (never in frames), never for hidden fields, never in agent, chat or ephemeral tabs, and the page cannot tell whether you have saved logins. Settings, Passwords has a switch to turn suggestions off; the key icon keeps working. macOS only; not verified on Windows or Linux.
 - Action cues in Developer mode (#112): when an agent clicks, types, selects or presses a key in a shared tab, you see its pointer glide to the element, a ripple on clicks and a ring on the field being typed in. On by default (`actionCues` in the Developer settings, glide time 0 to 1000 ms); the pointer never appears in screenshots or recordings, the typed text is never shown, and the headless `astral-test` runner shows nothing.
 
 ### Fixed
