@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.9] - 2026-11-24
+
+### Added
+
+- Update notice (#111): when a check finds a newer version, a notice in the bottom-left corner (stacked with the error report notice) offers "Update and restart" (the same download, signature check and restart as Settings, with progress and errors shown in the notice), "What's new" (the release notes the update carries) and "Later" (hidden until the next launch or until a check finds a different version). It never installs by itself and adds no extra update checks. Not verified on Windows or Linux, nor with a real update end to end.
+
+### Fixed
+
+- The error report notice buttons did nothing in 0.2.8 (#110): the transparent input row sat above the notice and took every click. The notice now stacks above it, sits clear of the input bar, and moves to the bottom-left corner, away from the chat bubble. Its background is now opaque instead of letting the panel behind show through.
+
 ## [0.2.8] - 2026-11-23
 
 ### Added
@@ -358,7 +368,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - First public preview of Astral.
 
-[Unreleased]: https://github.com/Perseusoft/astral/compare/v0.2.8...HEAD
+[Unreleased]: https://github.com/Perseusoft/astral/compare/v0.2.9...HEAD
+[0.2.9]: https://github.com/Perseusoft/astral/compare/v0.2.8...v0.2.9
 [0.2.8]: https://github.com/Perseusoft/astral/compare/v0.2.7...v0.2.8
 [0.2.7]: https://github.com/Perseusoft/astral/compare/v0.2.6...v0.2.7
 [0.2.6]: https://github.com/Perseusoft/astral/compare/v0.2.5...v0.2.6

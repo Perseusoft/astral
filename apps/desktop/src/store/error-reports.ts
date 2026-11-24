@@ -112,15 +112,22 @@ export async function sendPending(always: boolean): Promise<string | null> {
   }
 }
 
-/** Don't send: delete the reports on screen. The choice stays `ask`. */
-export async function dismissPending(): Promise<void> {
+/**
+ * Don't send: delete the reports on screen. The choice stays `ask`. Resolves
+ * with a sentence to show when the delete failed (the notice then stays), else null.
+ */
+export async function dismissPending(): Promise<string | null> {
   const ids = pending().map((r) => r.id);
   try {
     if (ids.length > 0) await errorReportsDismiss(ids);
-  } finally {
+  } catch (err: unknown) {
+    // Like a failed send: the notice stays, the reports are kept, the caller shows why.
     await refreshErrorReports();
-    setHidden(true);
+    return String(err);
   }
+  await refreshErrorReports();
+  setHidden(true);
+  return null;
 }
 
 async function showAt(index: number): Promise<void> {

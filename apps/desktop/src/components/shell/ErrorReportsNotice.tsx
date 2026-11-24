@@ -12,24 +12,22 @@ import {
   viewNext,
   viewReport,
 } from '../../store/error-reports';
+import { LAYER, NOTICE_CORNER_BOTTOM_PX } from '../../lib/layers';
+import { NOTICE_BUTTON, NOTICE_PRIMARY_BUTTON, noticeCardStyle, noticeCornerHost, asFlexItems } from '../../lib/notice-corner';
 
-const BUTTON = {
-  padding: '6px 10px',
-  'border-radius': '7px',
-  border: '1px solid var(--border-subtle)',
-  background: 'transparent',
-  color: 'var(--text-secondary)',
-  cursor: 'pointer',
-  'font-size': 'var(--font-caption)',
-  'font-weight': 'var(--font-weight-bold)',
-  'font-family': 'inherit',
-} as const;
+const BUTTON = NOTICE_BUTTON;
 
 /**
  * Non-modal notice (#94): shown when the consent is `ask` and a report waits.
  * Send / Always send / Don't send / View, and View shows the exact JSON. Fixed
- * in a corner with `role="dialog"` so native webviews it crosses step aside
- * (see `store/native-occlusion.ts`); nothing else on the page is blocked.
+ * in a corner. The card carries `role="dialog"` and `data-native-occluder` so
+ * native webviews it crosses step aside (`store/native-occlusion.ts`); the card
+ * itself is not `position: fixed` (the corner host is), so the explicit flag is
+ * what gets it tracked. Nothing else on the page is blocked.
+ *
+ * Mounted into the bottom-left corner stack (`lib/notice-corner.ts`), above
+ * the input row and clear of it (`lib/layers.ts`): at z-index 1000, 16px from
+ * the bottom, the transparent input row took every click on the buttons (#110).
  */
 const ErrorReportsNotice: Component = () => {
   const [error, setError] = createSignal<string | null>(null);
@@ -40,29 +38,23 @@ const ErrorReportsNotice: Component = () => {
     setError(failure === null ? null : t('error_reports.notice.send_failed', { error: failure }));
   };
 
+  const dismiss = async () => {
+    setError(null);
+    const failure = await dismissPending();
+    setError(failure === null ? null : t('error_reports.notice.dismiss_failed', { error: failure }));
+  };
+
   return (
-    <Portal>
+    <>
+      <Portal mount={noticeCornerHost()} ref={asFlexItems}>
       <Show when={noticeVisible()}>
         <div
           role="dialog"
           aria-modal="false"
+          data-native-occluder
           aria-label={t('error_reports.notice.title')}
           data-testid="error-reports-notice"
-          style={{
-            position: 'fixed',
-            right: '16px',
-            bottom: '16px',
-            'z-index': '1000',
-            'max-width': '360px',
-            padding: '14px 16px',
-            'border-radius': '12px',
-            background: 'var(--surface-2, var(--surface-1))',
-            border: '1px solid var(--border-subtle)',
-            'box-shadow': '0 8px 28px rgba(0,0,0,0.35)',
-            display: 'flex',
-            'flex-direction': 'column',
-            gap: '8px',
-          }}
+          style={noticeCardStyle(0)}
         >
           <div style={{ 'font-size': 'var(--font-small)', 'font-weight': 'var(--font-weight-bold)', color: 'var(--text-primary)' }}>
             {t('error_reports.notice.title')}
@@ -74,15 +66,17 @@ const ErrorReportsNotice: Component = () => {
             <div role="status" style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-muted)', 'word-break': 'break-word' }}>{error()}</div>
           </Show>
           <div style={{ display: 'flex', gap: '6px', 'flex-wrap': 'wrap' }}>
-            <button style={{ ...BUTTON, background: 'var(--accent)', color: '#fff', 'border-color': 'transparent' }} onClick={() => void send(false)}>
+            <button style={NOTICE_PRIMARY_BUTTON} onClick={() => void send(false)}>
               {t('error_reports.notice.send')}
             </button>
             <button style={BUTTON} onClick={() => void send(true)}>{t('error_reports.notice.always')}</button>
-            <button style={BUTTON} onClick={() => void dismissPending()}>{t('error_reports.notice.dismiss')}</button>
+            <button style={BUTTON} onClick={() => void dismiss()}>{t('error_reports.notice.dismiss')}</button>
             <button style={BUTTON} onClick={() => void viewReport()}>{t('error_reports.notice.view')}</button>
           </div>
         </div>
       </Show>
+      </Portal>
+      <Portal>
       <Show when={errorReportJson() !== null}>
         <div
           role="dialog"
@@ -90,17 +84,17 @@ const ErrorReportsNotice: Component = () => {
           aria-label={t('error_reports.notice.view_title')}
           style={{
             position: 'fixed',
-            right: '16px',
-            bottom: '16px',
-            'z-index': '1001',
+            left: '16px',
+            bottom: `${NOTICE_CORNER_BOTTOM_PX}px`,
+            'z-index': String(LAYER.errorReportsViewer),
             width: 'min(640px, calc(100vw - 32px))',
-            'max-height': '70vh',
+            'max-height': `min(70vh, calc(100vh - ${NOTICE_CORNER_BOTTOM_PX + 32}px))`,
             display: 'flex',
             'flex-direction': 'column',
             gap: '8px',
             padding: '14px 16px',
             'border-radius': '12px',
-            background: 'var(--surface-2, var(--surface-1))',
+            background: 'linear-gradient(var(--surface-2), var(--surface-2)), var(--bg)',
             border: '1px solid var(--border-subtle)',
             'box-shadow': '0 8px 28px rgba(0,0,0,0.45)',
           }}
@@ -126,7 +120,8 @@ const ErrorReportsNotice: Component = () => {
           </div>
         </div>
       </Show>
-    </Portal>
+      </Portal>
+    </>
   );
 };
 
