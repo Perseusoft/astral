@@ -202,6 +202,52 @@ Windows y Linux no tienen menú de aplicación, así que sin atajo nativo por ah
 En macOS y Linux el motor de página ya multiplica por el zoom al traducir
 coordenadas (clic, captura); en Windows (CDP) no está verificado.
 
+### Vista de lectura y texto limpio para el agente (#119)
+
+Para las páginas que son un artículo, Astral extrae el texto principal con
+[Mozilla Readability](https://github.com/mozilla/readability)
+(`@mozilla/readability` 0.6, licencia Apache-2.0, la misma biblioteca que ya usa
+el gateway). Se eligió una biblioteca mantenida y no una extracción propia por
+calidad (es la que usa la vista de lectura de Firefox) y por tamaño: unos 36 KB
+minificados, que se evalúan sólo cuando se pide, no se instalan en cada página.
+No se ha copiado código de ningún árbol de fuentes de navegador.
+
+- **Dónde corre.** `apps/desktop/reader/entry.js` más Readability se empaquetan
+  con esbuild (`node apps/desktop/reader/build.mjs`) en
+  `crates/astral-mcp/js/reader.js`, que se versiona para que `cargo build` no
+  necesite Node; un test (`reader/build.test.ts`) falla si el archivo está
+  desfasado. El anfitrión lo evalúa por llamada, con `callAsyncJavaScript`, en
+  el mundo aislado del modo Desarrollador (`ISOLATED_WORLD`), nunca en el mundo
+  de la página, sobre una copia del documento (`document.cloneNode`): la página
+  no puede alterar la extracción ni ver el resultado. No requiere activar el
+  modo Desarrollador.
+- **Botón «Lectura».** Tras cada `browser:page-loaded` de una URL http(s), y una
+  sola vez, el panel pregunta con `browser_tab_reader { tabId, mode: 'detect' }`
+  (`isProbablyReaderable`, una comprobación barata). Si la página parece un
+  artículo, aparece el botón junto a la barra de direcciones. Una carga nueva
+  cierra la vista y vuelve a comprobar.
+- **Vista.** `browser_tab_reader { tabId, mode: 'extract' }` devuelve título,
+  autor, sitio, idioma, texto y HTML. La vista (`components/browser/ReaderView.tsx`)
+  la dibuja Astral, no la página: mientras está abierta el webview nativo queda
+  aparcado (`HideReason` `reader`), porque un webview nativo pinta siempre por
+  encima del DOM. El HTML pasa por `sanitizeArticleHtml` (DOMPurify con lista
+  blanca: sin scripts, manejadores `on*`, iframes, formularios, estilos, SVG ni
+  esquemas distintos de http, https y mailto). Respeta el ajuste de tamaño de
+  texto (#106, `--uadp-text-scale`) y los tokens del tema. Un enlace se abre en
+  la misma pestaña y cierra la vista; «Volver a la página» (o el botón de nuevo)
+  la cierra. El comando es sólo de la ventana principal y el JS recibe el modo,
+  no un script: el panel no puede ejecutar código arbitrario en la pestaña.
+- **Agente.** Un único punto de integración: `read_page` añade un campo
+  `article` (`title`, `byline`, `siteName`, `lang`, `excerpt`, `text`, `length`,
+  `truncated`) cuando la página es un artículo, tanto si Prism encontró un tipo
+  como si no. El texto se limita a 12 000 caracteres (`length` da el tamaño
+  completo) y, como todo contenido de página, llega marcado como no confiable.
+  Lo ejecuta la operación `readerText`; en `astral-test` (CDP) es la misma
+  operación. Las herramientas `snapshot` y `find` no cambian.
+- **Sin verificar.** El comportamiento en un WKWebView real lo tiene que
+  comprobar `qa-tester`; Windows (WebView2) y Linux (WebKitGTK) compilan pero no
+  se han ejercido.
+
 ## 9. Matriz de plataformas y capacidades
 
 Fuente única para README, la landing y [Astral_Integrations.md](Astral_Integrations.md):

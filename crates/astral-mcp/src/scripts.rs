@@ -23,6 +23,13 @@ pub const AGENT_JS: &str = concat!(include_str!("../js/agent.js"), "\n", include
 /// reached through the `layoutCheck` / `layoutMarks` / `layoutClear` ops.
 pub const LAYOUT_JS: &str = include_str!("../js/layout.js");
 pub const CAPTURE_JS: &str = include_str!("../js/capture.js");
+/// The reader extraction (#119): Mozilla's Readability bundled with
+/// `apps/desktop/reader/entry.js` (`node apps/desktop/reader/build.mjs`).
+/// Never installed: evaluated per call in the isolated world, for the ops in
+/// [`READER_OPS`].
+pub const READER_JS: &str = include_str!("../js/reader.js");
+/// The ops [`READER_JS`] answers; every other op goes to [`AGENT_JS`].
+pub const READER_OPS: [&str; 3] = ["readerDetect", "readerExtract", "readerText"];
 /// Name of the isolated content world.
 pub const ISOLATED_WORLD: &str = "astral-devmcp";
 /// Prefix of both scripts' source.
@@ -34,6 +41,22 @@ pub const SCRIPT_MARKER: &str = "/*astral-devmcp:";
 #[must_use]
 pub fn agent_call_body() -> String {
     format!("{AGENT_JS}\nreturn await globalThis.__astralDev.call(op, args);")
+}
+
+/// Like [`agent_call_body`], for the reader ops (see [`READER_OPS`]).
+#[must_use]
+pub fn reader_call_body() -> String {
+    format!("{READER_JS}\nreturn globalThis.__astralReader.call(op, args);")
+}
+
+/// The call body for an op: the reader's for [`READER_OPS`], else the agent's.
+#[must_use]
+pub fn call_body_for(op: &str) -> String {
+    if READER_OPS.contains(&op) {
+        reader_call_body()
+    } else {
+        agent_call_body()
+    }
 }
 
 /// How the page-world capture runs in one tab.
@@ -102,6 +125,14 @@ mod tests {
         assert!(AGENT_JS.starts_with(SCRIPT_MARKER));
         assert!(AGENT_JS.ends_with(LAYOUT_JS) && AGENT_JS.contains("layoutCheck:"), "the layout probe ships inside the agent library");
         assert!(capture_source("k", &CFG).starts_with(SCRIPT_MARKER));
+    }
+
+    #[test]
+    fn reader_ops_get_the_reader_script_and_the_rest_the_agent() {
+        assert!(call_body_for("readerText").contains("__astralReader.call(op, args)"));
+        assert!(call_body_for("readerText").len() < AGENT_JS.len(), "the reader body does not carry the agent library");
+        assert_eq!(call_body_for("snapshot"), agent_call_body());
+        assert!(READER_JS.contains("__astralReader"));
     }
 
     #[test]

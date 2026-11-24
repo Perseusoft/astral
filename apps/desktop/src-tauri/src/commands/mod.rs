@@ -15,6 +15,7 @@ pub mod passwords;
 pub mod ping;
 pub mod plugins;
 pub mod prism;
+pub mod reader;
 pub mod reports;
 pub mod resources;
 pub mod secret;

@@ -39,6 +39,7 @@
     "allow-browser-tab-close",
     "allow-browser-tab-set-zoom",
     "allow-browser-tab-toggle-devtools",
+    "allow-browser-tab-reader",
     "allow-browser-profiles-list",
     "allow-browser-profile-delete",
     "allow-browser-tab-clear-site-data",

@@ -41,6 +41,7 @@ fn main() {
                 "browser_tab_close",
                 "browser_tab_set_zoom",
                 "browser_tab_toggle_devtools",
+                "browser_tab_reader",
                 // `commands/browser_profile.rs` and `commands/browser_site_data.rs`.
                 "browser_profiles_list",
                 "browser_profile_delete",

@@ -49,6 +49,7 @@ impl Host for Fake {
             "type" => json!({"ok": true, "value": {"typed": 3, "args": serde_json::from_str::<Value>(&args_json).unwrap()}}),
             "focusField" => json!({"ok": true, "value": {"ref": "e1", "doc": "d1", "url": "https://shared.example/", "multiline": false, "fingerprint": {"role": "textbox", "name": "Q"}}}),
             "html" => json!({"ok": true, "value": {"html": "<title>Shared page</title><script type=\"application/ld+json\">{\"@type\":\"Article\",\"headline\":\"Hello\"}</script>"}}),
+            "readerText" => json!({"ok": true, "value": {"article": {"title": "Hello", "byline": "Ada", "text": "Clean article text.", "length": 19, "truncated": false}}}),
             "drainResources" => json!({"ok": true, "value": {"resources": []}}),
             _ => json!({"ok": false, "error": "stale ref e9: take a new snapshot"}),
         }
@@ -205,6 +206,9 @@ async fn a_scripted_session_end_to_end() {
     // ── read_page runs Prism on the tab's WebKit URL ──
     let page = text(&c.call("read_page", json!({"tabId": "panel-1"})).await);
     assert!(page.contains("uadp:article") && page.contains("https://shared.example/"), "{page}");
+    // Readability's clean text rides along, and the call went to the reader op.
+    assert!(page.contains("\"article\"") && page.contains("Clean article text."), "{page}");
+    assert!(host.calls.lock().unwrap().iter().any(|(_, op, a)| op == "readerText" && a.contains("12000")));
 
     // ── network + console, redacted ──
     let net = text(&c.call("network_requests", json!({"tabId": "panel-1"})).await);

@@ -888,7 +888,7 @@ impl Host for DevMcp {
 
     async fn call_isolated(&self, tab_id: &str, op: &str, args_json: String, timeout: Duration) -> Result<String, String> {
         let wv = self.webview(tab_id)?;
-        engine::call_js(&wv, engine::World::Isolated, scripts::agent_call_body(), vec![("op", op.to_owned()), ("args", args_json)], timeout)
+        engine::call_js(&wv, engine::World::Isolated, scripts::call_body_for(op), vec![("op", op.to_owned()), ("args", args_json)], timeout)
             .await?
             .ok_or_else(|| "the page returned nothing".to_owned())
     }
