@@ -16,7 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Sites are compared by registrable domain with the Public Suffix List (#118, #115). A protected environment now also covers other schemes, ports and subdomains of the same site (`http://app.example.com:8080`, `https://staging.example.com`), while `evil-example.co.uk` is not `example.co.uk` and `a.github.io` is not `b.github.io`. Credentials still match the exact origin. Site data and session checks no longer treat a public suffix (`co.uk`) as a parent domain. The list is compiled in (`psl` crate, MIT or Apache-2.0; list data MPL-2.0) and refreshes with the crate. Not verified on Windows.
+- Protected environments (#115): a protected environment now also covers the same host on any scheme or port (`http://app.example.com`, `https://app.example.com:8443`), but not a sibling subdomain such as `staging.example.com`. Credentials still match the exact origin.
+- Site data and session checks use the Public Suffix List (#118): `evil-example.co.uk` is not `example.co.uk`, `a.github.io` is not `b.github.io`, and a public suffix (`co.uk`) is never treated as a parent domain. The list is compiled in (`psl` crate, MIT or Apache-2.0; list data MPL-2.0) and refreshes with the crate. Not verified on Windows.
 
 ### Fixed
 

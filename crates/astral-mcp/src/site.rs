@@ -78,6 +78,23 @@ pub fn same_site(a: &str, b: &str) -> bool {
     matches!((registrable_domain(a), registrable_domain(b)), (Some(x), Some(y)) if x == y)
 }
 
+/// Is it the same normalised host (lower case, trailing dots stripped, IDN as
+/// punycode, IPv6 without brackets)? No registrable-domain logic: a sibling
+/// subdomain is another host. Used by protected envs (#115 F3).
+#[must_use]
+pub fn same_host(a: &str, b: &str) -> bool {
+    matches!((normalize(a), normalize(b)), (Some(x), Some(y)) if x == y)
+}
+
+/// [`same_host`] on two URLs: scheme, port, path and userinfo are ignored.
+#[must_use]
+pub fn same_host_url(a: &url::Url, b: &url::Url) -> bool {
+    match (a.host_str(), b.host_str()) {
+        (Some(x), Some(y)) => same_host(x, y),
+        _ => false,
+    }
+}
+
 /// [`same_site`] on two URLs: the scheme, port, path and userinfo are ignored.
 /// `false` when either has no host.
 #[must_use]
@@ -153,6 +170,16 @@ mod tests {
         for h in ["example.com", "localhost", "127.0.0.1", "a.github.io", ""] {
             assert!(!is_public_suffix(h), "{h}");
         }
+    }
+
+    #[test]
+    fn same_host_is_not_same_site() {
+        assert!(same_host("App.Example.com.", "app.example.com"));
+        assert!(same_host("bücher.de", "xn--bcher-kva.de"));
+        assert!(same_host("[::1]", "::1"));
+        assert!(!same_host("staging.example.com", "app.example.com"));
+        assert!(!same_host("example.com", "app.example.com"));
+        assert!(!same_host("", ""));
     }
 
     #[test]

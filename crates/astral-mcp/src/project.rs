@@ -363,16 +363,16 @@ impl ProjectConfig {
     }
 
     /// Is `env` protected? A protected env of this config, or any env (e.g.
-    /// a bare URL) on the same *site* as one: protection follows the server,
-    /// not the name. This is the loose matcher (#115 F3, #118): the host's
-    /// registrable domain (Public Suffix List, [`crate::site`]), any scheme,
-    /// port or subdomain, so a protected `https://app.example.com` also covers
-    /// `http://app.example.com:8080` and `https://staging.example.com`. A
-    /// deny rule errs on the side of refusing. Credentials never use it: they
-    /// match the exact [`origin_of`].
+    /// a bare URL) on the same *host* as one: protection follows the server,
+    /// not the name. This is the loose matcher (#115 F3): the normalised host
+    /// (lower case, trailing dots stripped, IDN as punycode, IPv6 without
+    /// brackets), any scheme and any port, so a protected
+    /// `https://app.example.com` also covers `http://app.example.com:8443`.
+    /// A sibling subdomain (`staging.example.com`) is another env and is not
+    /// covered. Credentials never use it: they match the exact [`origin_of`].
     #[must_use]
     pub fn is_protected(&self, env: &EnvConfig) -> bool {
-        env.protected || self.envs.values().any(|e| e.protected && (e.origin() == env.origin() || crate::site::same_site_url(&e.base_url, &env.base_url)))
+        env.protected || self.envs.values().any(|e| e.protected && crate::site::same_host_url(&e.base_url, &env.base_url))
     }
 }
 
@@ -1569,21 +1569,23 @@ mod tests {
             let env = EnvConfig { name: "url".into(), base_url: Url::parse(u).unwrap(), protected: false };
             assert!(c.is_protected(&env), "{u}");
         }
-        // Another registrable domain, and an IP, are other sites.
-        for u in ["https://app.example.org/", "https://evilexample.com./", "https://93.184.216.34/"] {
+        // Another host, and an IP, are other servers.
+        for u in ["https://app.example.org/", "https://evilexample.com./", "https://other.example.com/", "https://93.184.216.34/"] {
             let env = EnvConfig { name: "url".into(), base_url: Url::parse(u).unwrap(), protected: false };
             assert!(!c.is_protected(&env), "{u}");
         }
     }
 
     #[test]
-    fn protection_is_site_level_but_credentials_stay_exact() {
-        let c = parse_config(r#"{"envs": {"prod": {"baseUrl": "https://app.example.co.uk", "protected": true}, "gh": {"baseUrl": "https://a.github.io", "protected": true}}}"#).unwrap();
+    fn protection_is_host_level_but_credentials_stay_exact() {
+        let c = parse_config(r#"{"envs": {"prod": {"baseUrl": "https://app.example.co.uk", "protected": true}}}"#).unwrap();
         let env = |u: &str| EnvConfig { name: "url".into(), base_url: Url::parse(u).unwrap(), protected: false };
-        for u in ["http://app.example.co.uk/", "https://app.example.co.uk:8443/", "https://staging.example.co.uk/", "https://example.co.uk/", "https://a.github.io/x"] {
+        // Same host, any scheme, any port, trailing dot, case.
+        for u in ["http://app.example.co.uk/", "https://app.example.co.uk:8443/", "http://APP.example.co.uk.:8080/x"] {
             assert!(c.is_protected(&env(u)), "{u}");
         }
-        for u in ["https://evil-example.co.uk/", "https://other.co.uk/", "https://b.github.io/"] {
+        // A sibling subdomain, the parent, another registrable domain: not covered.
+        for u in ["https://staging.example.co.uk/", "https://example.co.uk/", "https://evil-example.co.uk/", "https://93.184.216.34/"] {
             assert!(!c.is_protected(&env(u)), "{u}");
         }
         // The exact origin (credentials) is unchanged.
@@ -1617,10 +1619,10 @@ mod tests {
         // A bare URL on a protected origin is protected too.
         let url = EnvConfig { name: "url".into(), base_url: Url::parse("https://devlab.test/other").unwrap(), protected: false };
         assert!(check_protected(&c, Some(&url), "checkout", false).is_err());
-        // So is another subdomain or scheme of the same site (#118).
-        let sub = EnvConfig { name: "url".into(), base_url: Url::parse("http://staging.devlab.test:8080").unwrap(), protected: false };
-        assert!(check_protected(&c, Some(&sub), "checkout", false).is_err());
-        let other = EnvConfig { name: "url".into(), base_url: Url::parse("https://staging.other.test").unwrap(), protected: false };
+        // So is another scheme or port of the same host (#115 F3).
+        let http = EnvConfig { name: "url".into(), base_url: Url::parse("http://devlab.test:8080").unwrap(), protected: false };
+        assert!(check_protected(&c, Some(&http), "checkout", false).is_err());
+        let other = EnvConfig { name: "url".into(), base_url: Url::parse("https://staging.devlab.test").unwrap(), protected: false };
         assert!(check_protected(&c, Some(&other), "checkout", false).is_ok());
         let info = project_info(Path::new("/nonexistent-astral-root"), "user", &|_| Ok(None));
         assert!(info.envs.is_empty());
