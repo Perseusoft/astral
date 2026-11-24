@@ -1244,7 +1244,7 @@ Cuatro sub-bloques, todos opcionales, todos objetos **estrictos**: cualquier cla
 }
 ```
 
-Este es el manifest real de `astral.perseusoft.tech` (`apps/landing/public/.well-known/uadp.json`). Los valores salen del CSS de la landing y de los tokens de tema de la app de escritorio, no de la imaginación. El esquema Zod está en `packages/uadp-core/src/theme.ts` (`ServiceThemeSchema`), junto a las constantes normativas `THEME_FLOOR` de §17.7.
+Este es el manifest real de `astrallab.dev` (`apps/landing/public/.well-known/uadp.json`). Los valores salen del CSS de la landing y de los tokens de tema de la app de escritorio, no de la imaginación. El esquema Zod está en `packages/uadp-core/src/theme.ts` (`ServiceThemeSchema`), junto a las constantes normativas `THEME_FLOOR` de §17.7.
 
 **Compatibilidad con `accent` (v2).** `accent` sigue siendo válido y sigue significando lo mismo. Si `theme.palette` existe, `theme.palette.<esquema>.accent` manda para ese esquema; `accent` cubre el esquema que `theme` no declara. Un servicio que solo publica `accent` se renderiza exactamente como hoy.
 
@@ -1513,7 +1513,7 @@ Una respuesta que **es** un nodo lo dice:
   "lang": "en",
   "total": 18,
   "links": [
-    { "rel": "canonical", "href": "https://astral.perseusoft.tech/use-cases/email" },
+    { "rel": "canonical", "href": "https://astrallab.dev/use-cases/email" },
     { "rel": "up", "node": "index", "href": "/uadp/v1/page" }
   ],
   "items": [ … ]
@@ -1545,7 +1545,7 @@ Ejemplo real (`/uadp/v1/pages/use-cases/email`, primer objeto):
 ```json
 "links": [
   { "rel": "up", "node": "use-cases/email", "href": "/uadp/v1/pages/use-cases/email" },
-  { "rel": "canonical", "href": "https://astral.perseusoft.tech/use-cases/email" },
+  { "rel": "canonical", "href": "https://astrallab.dev/use-cases/email" },
   { "rel": "related", "node": "uadp", "href": "/uadp/v1/pages/uadp", "label": "UADP Protocol" },
   { "rel": "related", "node": "use-cases/banking", "href": "/uadp/v1/pages/use-cases/banking", "label": "Banking use case" }
 ]
