@@ -20,7 +20,8 @@
 //! | [`page`] | the page scripts and the engine calls that run them (fill, read, probe) |
 //! | [`capture`] | what happens when the page reports a submitted login |
 //! | [`tabs`] | the operations on a live tab: state, save, fill, resolve |
-//! | `mac` | macOS: the isolated-world user script and its message handler |
+//! | [`suggest`] | suggest saved logins when the user focuses a login field (#116) |
+//! | `mac` | macOS: the isolated-world user scripts and their message handlers |
 //!
 //! Names and shapes here are the IPC contract with the TypeScript UI; see
 //! `commands/passwords.rs`.
@@ -37,6 +38,7 @@ pub mod mac;
 pub mod page;
 pub mod pending;
 pub mod store;
+pub mod suggest;
 pub mod tabs;
 pub mod vault;
 
@@ -85,6 +87,8 @@ pub enum PasswordsError {
     NoField,
     #[error("more than one password field; click into the one to fill")]
     AmbiguousField,
+    #[error("not filled: {0}")]
+    FieldRefused(&'static str),
     #[error("this offer is no longer current")]
     StaleOffer,
     #[error("nothing to save (the login expired)")]
@@ -177,6 +181,25 @@ pub fn normalize_origin(raw: &str) -> Result<String> {
         return Err(PasswordsError::BadOrigin);
     }
     Ok(url.origin().ascii_serialization())
+}
+
+/// May a saved login be filled into (or offered for) a page of this origin?
+/// Only a secure one: `https`, or plain `http` on a loopback host (`localhost`,
+/// `127.0.0.1`, `::1`; the owner's decision for local development servers,
+/// #117). Any other plain-http page could be read or rewritten on the wire.
+#[must_use]
+pub fn is_secure_origin(origin: &str) -> bool {
+    let Ok(url) = url::Url::parse(origin) else { return false };
+    match url.scheme() {
+        "https" => url.host_str().is_some_and(|h| !h.is_empty()),
+        "http" => match url.host() {
+            Some(url::Host::Domain(d)) => d == "localhost",
+            Some(url::Host::Ipv4(ip)) => ip == std::net::Ipv4Addr::LOCALHOST,
+            Some(url::Host::Ipv6(ip)) => ip == std::net::Ipv6Addr::LOCALHOST,
+            None => false,
+        },
+        _ => false,
+    }
 }
 
 // ── Which tabs may use the manager ───────────────────────────────────────────
@@ -301,6 +324,7 @@ pub fn install_vault(vault: Vault) -> bool {
 /// A tab closed: forget what it was going to save.
 pub fn tab_closed(tab_id: &str) {
     pending::global().clear(tab_id);
+    suggest::tab_closed(tab_id);
 }
 
 #[cfg(test)]
@@ -344,6 +368,20 @@ mod tests {
         ];
         for input in reject {
             assert!(matches!(normalize_origin(input), Err(PasswordsError::BadOrigin)), "{input}");
+        }
+    }
+
+    #[test]
+    fn only_https_and_loopback_http_are_secure_origins() {
+        for ok in ["https://example.com", "https://example.com:8443", "http://localhost:4560", "http://127.0.0.1:4560", "http://[::1]:3000"] {
+            assert!(is_secure_origin(ok), "{ok}");
+        }
+        for bad in ["http://example.com", "http://192.168.1.10", "http://127.0.0.2", "http://localhost.evil.com", "ftp://example.com", "file:///etc/hosts", "about:blank", "null", ""] {
+            assert!(!is_secure_origin(bad), "{bad}");
+        }
+        // Whatever the manager normalizes is secure; nothing else is saved.
+        for raw in ["https://a.example/x", "http://localhost/x", "http://example.com/x"] {
+            assert_eq!(normalize_origin(raw).is_ok(), is_secure_origin(raw), "{raw}");
         }
     }
 

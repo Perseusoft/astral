@@ -216,6 +216,15 @@ export async function browserTabNavigate(tabId: string, url: string): Promise<vo
   await invoke('browser_tab_navigate', { tabId, url });
 }
 
+/**
+ * Suggestions for half-typed text from the chosen engine (#120). Rust fetches
+ * them (no cookies, 500 ms), refuses a private tab and an engine without an
+ * endpoint, and returns only strings from a validated answer, at most six.
+ */
+export async function searchSuggest(tabId: string, engine: string, lang: string, query: string): Promise<string[]> {
+  return invoke<string[]>('search_suggest', { tabId, engine, lang, query });
+}
+
 export async function browserTabClose(tabId: string): Promise<void> {
   await invoke('browser_tab_close', { tabId });
 }
@@ -515,7 +524,22 @@ export interface DevMcpSettings {
   compactTools?: boolean;
   /** Test-run folders kept (oldest deleted first). Rust default 50, range 1–1000. */
   testRunsKeep?: number;
+  /**
+   * Action cues (#112): the agent's pointer, click ripple and typing ring in
+   * shared tabs. Visual only. Optional because an older settings file or
+   * backend omits it; read it through {@link DEFAULT_ACTION_CUES}.
+   */
+  actionCues?: ActionCuesSettings;
 }
+
+/** `devmcp/policy.rs` action cues. Rust clamps `moveMs` to 0–1000. */
+export interface ActionCuesSettings {
+  enabled: boolean;
+  moveMs: number;
+}
+
+/** `actionCues` when Rust did not say. */
+export const DEFAULT_ACTION_CUES: ActionCuesSettings = { enabled: true, moveMs: 180 };
 
 /** `slowApiMs` when Rust did not say. */
 export const DEFAULT_SLOW_API_MS = 1500;
@@ -1665,8 +1689,8 @@ export interface AstralEnv {
   /** The base URL's origin (where keychain secrets may be typed). */
   origin: string;
   /**
-   * Only `readOnly` tests may run here (#36). Rust also treats an env that
-   * shares a protected env's origin as protected: see `isEnvProtected` in
+   * Only `readOnly` tests may run here (#36). Rust also treats an env on the
+   * same host (any scheme or port) as a protected env as protected: see `isEnvProtected` in
    * `lib/saved-tests.ts`.
    */
   protected: boolean;

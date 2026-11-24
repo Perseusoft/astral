@@ -16,6 +16,7 @@ import {
   type TabProfile,
 } from '../lib/commands';
 import { recordSiteVisit } from './visited-sites';
+import { searchHome, searchUrlFor } from './search-engine';
 
 export interface BrowserPanelState {
   history: string[];
@@ -89,10 +90,10 @@ export function useBrowserBlocker(id: string, when: () => boolean) {
 export function normalizeUserUrl(input: string): string {
   // NOTE: named `raw`, not `t` — `t` is the translation function.
   const raw = input.trim();
-  if (!raw) return 'https://www.google.com';
+  if (!raw) return searchHome();
   if (raw.startsWith('http://') || raw.startsWith('https://')) return raw;
   if (/^[\w-]+(\.[\w-]+)+(\/.*)?$/i.test(raw)) return 'https://' + raw;
-  return 'https://www.google.com/search?q=' + encodeURIComponent(raw);
+  return searchUrlFor(raw);
 }
 
 /**

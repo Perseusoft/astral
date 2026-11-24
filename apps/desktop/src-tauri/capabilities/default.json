@@ -28,6 +28,7 @@
     "allow-default-browser-status",
     "allow-default-browser-set",
     "allow-default-browser-subscribe",
+    "allow-search-suggest",
     "allow-fetch-url",
     "allow-prism-refract",
     "allow-prism-shareable",
@@ -39,6 +40,7 @@
     "allow-browser-tab-close",
     "allow-browser-tab-set-zoom",
     "allow-browser-tab-toggle-devtools",
+    "allow-browser-tab-reader",
     "allow-browser-profiles-list",
     "allow-browser-profile-delete",
     "allow-browser-tab-clear-site-data",
@@ -174,6 +176,10 @@
     "allow-passwords-pending-resolve",
     "allow-passwords-supported",
     "allow-passwords-never-list",
-    "allow-passwords-never-remove"
+    "allow-passwords-never-remove",
+    "allow-passwords-suggest-get",
+    "allow-passwords-suggest-set",
+    "allow-passwords-suggest-pick",
+    "allow-passwords-suggest-close"
   ]
 }

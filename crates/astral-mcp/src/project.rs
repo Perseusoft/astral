@@ -363,11 +363,16 @@ impl ProjectConfig {
     }
 
     /// Is `env` protected? A protected env of this config, or any env (e.g.
-    /// a bare URL) on the origin of one: protection follows the server, not
-    /// the name.
+    /// a bare URL) on the same *host* as one: protection follows the server,
+    /// not the name. This is the loose matcher (#115 F3): the normalised host
+    /// (lower case, trailing dots stripped, IDN as punycode, IPv6 without
+    /// brackets), any scheme and any port, so a protected
+    /// `https://app.example.com` also covers `http://app.example.com:8443`.
+    /// A sibling subdomain (`staging.example.com`) is another env and is not
+    /// covered. Credentials never use it: they match the exact [`origin_of`].
     #[must_use]
     pub fn is_protected(&self, env: &EnvConfig) -> bool {
-        env.protected || self.envs.values().any(|e| e.protected && e.origin() == env.origin())
+        env.protected || self.envs.values().any(|e| e.protected && crate::site::same_host_url(&e.base_url, &env.base_url))
     }
 }
 
@@ -999,10 +1004,29 @@ pub fn env_origins(cfg: &ProjectConfig) -> Vec<String> {
     v
 }
 
+/// An env made of a bare http(s) URL (no userinfo, not protected by itself).
+#[must_use]
+pub fn env_from_url(s: &str) -> Option<EnvConfig> {
+    let u = Url::parse(s).ok().filter(|u| matches!(u.scheme(), "http" | "https") && u.host_str().is_some() && u.username().is_empty() && u.password().is_none())?;
+    Some(EnvConfig { name: "url".into(), base_url: u, protected: false })
+}
+
 /// `scheme://host[:port]`.
 #[must_use]
 pub fn origin_of(url: &Url) -> String {
-    url.origin().ascii_serialization()
+    // The `url` crate already lowercases the host and drops a default port;
+    // a trailing dot on a domain host names the same server, so drop one.
+    // An IP address is a different origin from a hostname, by design.
+    match url.origin() {
+        url::Origin::Tuple(scheme, url::Host::Domain(d), port) => {
+            let host = d.strip_suffix('.').unwrap_or(&d);
+            match port {
+                p if (scheme == "https" && p == 443) || (scheme == "http" && p == 80) => format!("{scheme}://{host}"),
+                p => format!("{scheme}://{host}:{p}"),
+            }
+        }
+        o => o.ascii_serialization(),
+    }
 }
 
 /// The value of a secret, to be typed on `origin`.
@@ -1539,6 +1563,42 @@ mod tests {
     }
 
     #[test]
+    fn origins_match_across_trailing_dot_case_and_default_ports() {
+        let c = parse_config(r#"{"envs": {"prod": {"baseUrl": "https://App.Example.com", "protected": true}}}"#).unwrap();
+        for u in ["https://app.example.com./", "https://APP.example.com/x", "https://app.example.com:443/", "https://app.example.com.:443/y"] {
+            let env = EnvConfig { name: "url".into(), base_url: Url::parse(u).unwrap(), protected: false };
+            assert!(c.is_protected(&env), "{u}");
+        }
+        // Another host, and an IP, are other servers.
+        for u in ["https://app.example.org/", "https://evilexample.com./", "https://other.example.com/", "https://93.184.216.34/"] {
+            let env = EnvConfig { name: "url".into(), base_url: Url::parse(u).unwrap(), protected: false };
+            assert!(!c.is_protected(&env), "{u}");
+        }
+    }
+
+    #[test]
+    fn protection_is_host_level_but_credentials_stay_exact() {
+        let c = parse_config(r#"{"envs": {"prod": {"baseUrl": "https://app.example.co.uk", "protected": true}}}"#).unwrap();
+        let env = |u: &str| EnvConfig { name: "url".into(), base_url: Url::parse(u).unwrap(), protected: false };
+        // Same host, any scheme, any port, trailing dot, case.
+        for u in ["http://app.example.co.uk/", "https://app.example.co.uk:8443/", "http://APP.example.co.uk.:8080/x"] {
+            assert!(c.is_protected(&env(u)), "{u}");
+        }
+        // A sibling subdomain, the parent, another registrable domain: not covered.
+        for u in ["https://staging.example.co.uk/", "https://example.co.uk/", "https://evil-example.co.uk/", "https://93.184.216.34/"] {
+            assert!(!c.is_protected(&env(u)), "{u}");
+        }
+        // IP spellings of one address are one host; so are IPv6 forms.
+        let ip = parse_config(r#"{"envs": {"l": {"baseUrl": "http://127.0.0.1:4555", "protected": true}, "v6": {"baseUrl": "http://[2001:db8:0:0:0:0:0:1]:80", "protected": true}}}"#).unwrap();
+        for u in ["http://0x7f.1:9000/", "http://2130706433/", "http://127.1/", "https://[2001:db8::1]:8443/"] {
+            assert!(ip.is_protected(&env(u)), "{u}");
+        }
+        assert!(!ip.is_protected(&env("http://127.0.0.2/")));
+        // The exact origin (credentials) is unchanged.
+        assert_ne!(env("http://app.example.co.uk/").origin(), env("https://app.example.co.uk/").origin());
+    }
+
+    #[test]
     fn the_refusal_says_what_is_true_about_a_read_only_test() {
         let c = parse_config(r#"{"envs": {"prod": {"baseUrl": "https://devlab.test/app", "protected": true}}}"#).unwrap();
         let prod = c.env(Some("prod")).unwrap();
@@ -1565,6 +1625,9 @@ mod tests {
         // A bare URL on a protected origin is protected too.
         let url = EnvConfig { name: "url".into(), base_url: Url::parse("https://devlab.test/other").unwrap(), protected: false };
         assert!(check_protected(&c, Some(&url), "checkout", false).is_err());
+        // So is another scheme or port of the same host (#115 F3).
+        let http = EnvConfig { name: "url".into(), base_url: Url::parse("http://devlab.test:8080").unwrap(), protected: false };
+        assert!(check_protected(&c, Some(&http), "checkout", false).is_err());
         let other = EnvConfig { name: "url".into(), base_url: Url::parse("https://staging.devlab.test").unwrap(), protected: false };
         assert!(check_protected(&c, Some(&other), "checkout", false).is_ok());
         let info = project_info(Path::new("/nonexistent-astral-root"), "user", &|_| Ok(None));

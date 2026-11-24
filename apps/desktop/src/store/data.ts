@@ -18,6 +18,7 @@ import {
 import { forgetArrangement, freeArrangementSlots } from './arrangement';
 import type { TabProfile } from '../lib/commands';
 import { isDefaultProfile, parseTabProfile } from '../lib/browser-profile';
+import { searchHome } from './search-engine';
 
 /** The visible browser panel on top of the stack, or `null`. */
 export function frontmostBrowserPanelId(panels: readonly { id: string; kind?: string; hidden?: boolean; minimized: boolean; zIndex: number }[]): string | null {
@@ -918,7 +919,7 @@ function createDataStore() {
    * chose, and resolves only when a webview of exactly that id exists. A panel
    * that already has the id is returned as-is rather than duplicated.
    */
-  function spawnBrowserPanel(url: string = 'https://www.google.com', opts: { id?: string; profile?: TabProfile } = {}): string {
+  function spawnBrowserPanel(url: string = searchHome(), opts: { id?: string; profile?: TabProfile } = {}): string {
     if (opts.id && state.panels.some((p) => p.id === opts.id)) return opts.id;
     const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
     const vh = typeof window !== 'undefined' ? window.innerHeight : 800;

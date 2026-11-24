@@ -144,12 +144,24 @@ fn top_level_locator(args: &Map<String, Value>) -> Result<Value, String> {
     sanitize_locator(&Value::Object(m))
 }
 
+/// Tie the next page op to the document a cue was drawn in: the page library
+/// refuses (`expectDoc`) when a different document answers, so a navigation
+/// during the pointer's glide never gets an action.
+fn guard_doc(a: &mut Map<String, Value>, doc: Option<String>) {
+    if let Some(d) = doc {
+        a.insert("expectDoc".into(), json!(d));
+    }
+}
+
 fn before_of(v: &Value) -> Before {
     Before {
         url: v.get("url").and_then(Value::as_str).unwrap_or_default().to_owned(),
         doc: v.get("doc").and_then(Value::as_str).unwrap_or_default().to_owned(),
     }
 }
+
+/// Cap of the article text `read_page` returns (chars). The full length is reported next to it.
+const READER_TEXT_CHARS: u32 = 12_000;
 
 fn str_of<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(Value::as_str).unwrap_or_default()
@@ -289,6 +301,8 @@ impl<H: Host> Handler<H> {
                     if values.is_empty() {
                         return Err("`values` must be a non-empty array of strings".into());
                     }
+                    let doc = self.cue(id, "select", Value::Object(a.clone())).await;
+                    guard_doc(&mut a, doc);
                     a.insert("values".into(), json!(values));
                     let v = self.page(id, "select", Value::Object(a), PAGE_CALL_TIMEOUT).await?;
                     let before = before_of(&v);
@@ -477,7 +491,7 @@ impl<H: Host> Handler<H> {
                     }
                     Ok(Out::Page(format!("an Error Inbox group of tab {id}"), json!({ "group": group, "samples": samples })))
                 }
-                "screenshot" => Ok(Out::Image(host.screenshot(id, arg_bool(args, "fullPage")).await?)),
+                "screenshot" => Ok(Out::Image(crate::server::screenshot_clean(host, id, arg_bool(args, "fullPage")).await?)),
                 "evaluate" => {
                     let expr = require(args, "expression")?;
                     if expr.len() > 100_000 {
@@ -567,16 +581,38 @@ impl<H: Host> Handler<H> {
         })
         .await
         .map_err(|e| format!("read_page failed: {e}"))??;
+        // The article Mozilla's Readability finds (clean title, byline and
+        // text, capped), run in the isolated world on a copy of the page. The
+        // page without an article, or a host that cannot run it, just lacks it.
+        let article = self
+            .page(id, "readerText", json!({ "maxChars": READER_TEXT_CHARS }), PAGE_CALL_TIMEOUT)
+            .await
+            .ok()
+            .and_then(|v| v.get("article").cloned())
+            .filter(|a| !a.is_null());
         if typed {
-            return Ok(Out::PageText { what: format!("the structured content of tab {id}, derived by Prism"), body: json_text(&derived), trailer: String::new() });
+            // The typed shape is kept (`uadp_type`, `id`, … stay at the top
+            // level); the article text is one more field on the object.
+            let mut derived = derived;
+            let what = if let (Some(a), Some(obj)) = (article, derived.as_object_mut()) {
+                obj.insert("article".into(), a);
+                format!("the structured content of tab {id}, derived by Prism, with the page's article text in `article`")
+            } else {
+                format!("the structured content of tab {id}, derived by Prism")
+            };
+            return Ok(Out::PageText { what, body: json_text(&derived), trailer: String::new() });
         }
         // Prism found no declared type (the floor, uadp:web_page): add the
         // page's readable text, outline and links, which is what an agent
         // reading e.g. a link aggregator actually needs.
         let readable = self.page(id, "readable", json!({}), PAGE_CALL_TIMEOUT).await.unwrap_or_else(|e| json!({ "error": e }));
+        let mut body = json!({ "prism": derived, "readable": readable });
+        if let Some(a) = article {
+            body["article"] = a;
+        }
         Ok(Out::PageText {
-            what: format!("the content of tab {id}: Prism's structured object first, then the page's readable text, headings and links"),
-            body: json_text(&json!({ "prism": derived, "readable": readable })),
+            what: format!("the content of tab {id}: Prism's structured object first, then the page's article text (when it has one), readable text, headings and links"),
+            body: json_text(&body),
             trailer: String::new(),
         })
     }
@@ -738,10 +774,43 @@ impl<H: Host> Handler<H> {
         false
     }
 
+    /// Action cues (#112): show the agent's pointer, ripple or typing ring on
+    /// the target and wait for the pointer to arrive. Does nothing unless the
+    /// host shows cues (never the headless runner), and nothing at all, not
+    /// even a wait, when the page drew no cue (a test-run marker already did,
+    /// the target has no box). Best effort: a failed cue never fails the
+    /// action. `target` is a ref or a locator; it never carries text.
+    ///
+    /// Returns the id of the document the cue was drawn in. The page ops that
+    /// follow carry it as `expectDoc` (`guard_doc`): if the page navigated
+    /// during the glide they refuse, and nothing is sent to the new page.
+    async fn cue(&self, id: &str, kind: &str, target: Value) -> Option<String> {
+        let cfg = self.shared.host.action_cues()?;
+        let mut a = target.as_object().cloned().unwrap_or_default();
+        a.insert("kind".into(), json!(kind));
+        a.insert("moveMs".into(), json!(cfg.move_ms));
+        let (drawn, doc) = match tokio::time::timeout(Duration::from_millis(1500), self.page(id, "cue", Value::Object(a), Duration::from_millis(1500))).await {
+            Ok(Ok(v)) => (v.get("drawn").and_then(Value::as_bool) == Some(true), v.get("doc").and_then(Value::as_str).filter(|d| !d.is_empty()).map(str::to_owned)),
+            _ => (false, None),
+        };
+        if drawn && cfg.move_ms > 0 {
+            let t0 = Instant::now();
+            tokio::time::sleep(Duration::from_millis(u64::from(cfg.move_ms))).await;
+            let waited = u64::try_from(t0.elapsed().as_millis()).unwrap_or(u64::MAX);
+            let _ = crate::server::CUE_WAITED.try_with(|c| c.set(c.get().saturating_add(waited)));
+        }
+        doc.filter(|_| drawn)
+    }
+
     async fn click(&self, id: &str, args: &Map<String, Value>) -> ToolOut {
         let target_args = target(args, true)?;
         let count: u8 = if arg_bool(args, "doubleClick") { 2 } else { 1 };
         let mode = input_mode(args)?;
+        // Before `point`: the pointer's glide must not sit between the
+        // coordinates and the click they are for.
+        let doc = self.cue(id, "click", Value::Object(target_args.clone())).await;
+        let mut target_args = target_args;
+        guard_doc(&mut target_args, doc);
         let pt = self.page(id, "point", Value::Object(target_args), PAGE_CALL_TIMEOUT).await?;
         let rf = str_of(&pt, "ref").to_owned();
         let fp = pt.get("fingerprint").cloned().unwrap_or(Value::Null);
@@ -834,6 +903,12 @@ impl<H: Host> Handler<H> {
         let mode = input_mode(args)?;
         // From the user's settings, never from the agent's arguments.
         let allow_password = settings.groups.password_fields;
+        // The cue goes first, before the field is focused and checked: nothing
+        // may sit between those checks and the keystrokes (a page could move
+        // focus or navigate during the wait). The ring only: what is typed is
+        // never shown, and a sensitive field gets nothing more than any other.
+        let doc = self.cue(id, "type", Value::Object(a.clone())).await;
+        guard_doc(&mut a, doc);
         a.insert("text".into(), json!(text));
         a.insert("append".into(), json!(append));
         a.insert("allowPassword".into(), json!(allow_password));
@@ -924,7 +999,9 @@ impl<H: Host> Handler<H> {
         let key = require(args, "key")?;
         let combo = input::parse_combo(key)?;
         let mode = input_mode(args)?;
-        let a = target(args, false)?;
+        let mut a = target(args, false)?;
+        let doc = self.cue(id, "key", Value::Object(a.clone())).await;
+        guard_doc(&mut a, doc);
         let f = self.page(id, "focusTarget", Value::Object(a), PAGE_CALL_TIMEOUT).await?;
         let r = f.get("ref").and_then(Value::as_str).map(str::to_owned);
         let before = before_of(&f);

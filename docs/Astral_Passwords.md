@@ -15,6 +15,7 @@
 | **La contraseña** | Llavero del sistema (`identity_broker::SecretStore`), ámbito `passwords`, clave = id de la entrada. |
 | id (UUID v4), origen, usuario, `createdAt`, `updatedAt`, `lastUsedAt`, `deletedAt` | SQLite `<data dir>/astral/passwords.sqlite` (macOS: `~/Library/Application Support/astral/`), una conexión, modo WAL, `PRAGMA user_version`. |
 | Lista "nunca guardar" (origen, fecha) | Misma base, tabla `never_save`. |
+| Ajustes del gestor (de momento, si se sugieren accesos al enfocar un campo) | Misma base, tabla `settings` (esquema v2). |
 | Un login capturado a la espera de respuesta | **Solo en memoria**, por pestaña (§5). |
 
 Reglas:
@@ -24,7 +25,7 @@ Reglas:
 - Un *tombstone* conserva solo el id y las fechas: origen y usuario se vacían, de modo que lo borrado no deja rastro de dónde estaba.
 - Único por (origen, usuario) entre las entradas vivas; `passwords_add` hace *upsert* sobre ese par y conserva el id.
 - El usuario es obligatorio (no vacío) y la contraseña también. Las entradas capturadas sin campo de usuario no se ofrecen.
-- Nunca se escribe un usuario ni una contraseña en el log (solo ids y orígenes). Los errores no llevan valores.
+- Nunca se escribe en el log un usuario, una contraseña ni un origen: solo ids de entrada y de pestaña. «Compartir registros» (`reports::redact`) conserva esquema, host y ruta de una URL, así que un origen en el log acabaría en el zip. Los errores no llevan valores.
 
 ## 3. Origen
 
@@ -67,13 +68,81 @@ La captura se instala al abrir cualquier pestaña que pueda llegar a ser elegibl
 
 ## 6. Relleno
 
-- Solo con el comando explícito `passwords_fill_tab` (el clic del usuario). **Nunca automático.** Solo marco principal.
+- Solo con una acción explícita del usuario: `passwords_fill_tab` (la llave) o elegir un acceso en la lista de sugerencias (§6.1, `passwords_suggest_pick`, que usa el mismo camino). **Nunca automático**, ni al cargar la página ni solo por enfocar un campo. Solo marco principal.
 - Justo antes de rellenar, Rust lee el origen de la pestaña **del motor** (`devmcp::engine::page_state`, la URL del webview, nunca la página) y se niega si difiere del de la entrada. El propio script lo vuelve a comprobar desde dentro (`location.origin`).
 - Se ejecuta en el **mundo JS propio del gestor** (`World::Passwords`, `astral-passwords`, el mismo de la captura), **no** en el mundo de Developer mode (`World::Isolated`, `astral-devmcp`), donde corre la herramienta MCP `evaluate`: el código que un agente dejara allí (un *setter* de `value`, `Object.getOwnPropertyDescriptor`, `JSON.stringify` sustituidos) podría ver el siguiente relleno. En el mundo propio nada más ejecuta código y además los nativos (*setter* de `value`, `dispatchEvent`, `JSON.stringify`…) se capturan una vez al inicio del documento. El e2e planta esos *hooks* en el mundo de la página y en el de Developer mode y comprueba que no ven nada. En Windows (WebView2) ese mundo aún no existe y el relleno devuelve "no disponible".
 - **Qué campo se rellena**: un campo de contraseña con caja no vacía dentro del viewport, `opacity > 0` (él y sus ancestros), sin `visibility:hidden`, no deshabilitado ni de solo lectura. Si hay uno enfocado, ese; si no, el del formulario enfocado; si quedan varios sin foco se rechaza (`passwords: more than one password field; click into the one to fill`). Con uno solo, ese.
 - La contraseña es un **argumento de la llamada**, nunca texto interpolado en el JS. Se asigna con el *setter* nativo de `HTMLInputElement.value` y se disparan `input` y `change`.
 - Se actualiza `lastUsedAt`.
 - `passwords:available { tabId, origin, count }`: al terminar de cargar una pestaña elegible con campo de contraseña y `count > 0` entradas para su origen. No lleva secretos ni usuarios.
+
+### 6.1 Sugerencias al enfocar un campo de acceso (#116)
+
+Al poner el cursor en el campo de usuario o de contraseña de un formulario de acceso, en una pestaña cuyo origen exacto tiene accesos guardados, Astral muestra la lista de esos accesos. **No se rellena nada hasta que el usuario elige uno.** Solo macOS; sin verificar en Windows ni en Linux (allí no hay captura ni relleno todavía).
+
+**Qué hace la página y qué decide Rust.**
+
+- `js/focus.js` va en el mismo *user script* que la captura (mundo `astral-passwords`, solo marco principal, idempotente) y envía **una palabra** a un segundo manejador registrado solo en ese mundo (`astralPasswordsFocus`): `focus`, `blur`, `dismiss` o `down`. No recibe respuesta. Los scripts de la página no pueden escribir a ese manejador.
+- `focus` solo sale de un **gesto real**, y cada gesto sirve una vez:
+  - un `pointerdown` de confianza (`isTrusted`) sobre el campo, o sobre un `<label>` del campo que el usuario puede ver y pulsar (la misma prueba de visibilidad y de impacto que el campo), en el segundo anterior al `focusin`;
+  - un Tab (o Mayús+Tab) de confianza, si el campo que recibe el foco es **el siguiente (o el anterior) en el orden de tabulación nativo** desde el elemento donde se pulsó. Las páginas con algún `tabindex` positivo no se modelan: ahí Tab no abre la lista;
+  - una pulsación sobre el campo que ya tiene el foco (reabre la lista).
+
+  Un `focus()` lanzado por un script no abre la lista, tampoco justo después de un Tab si el campo no es el siguiente en el orden nativo. Lo que sí puede hacer una página es enfocar ella misma el campo que de todos modos iba a recibir el foco con ese Tab: el resultado es el mismo que el del Tab.
+- Al perder el foco el campo (o la ventana) se olvida la pulsación pendiente, para que el foco que vuelve tras elegir o tras Escape no reabra la lista.
+- **Campo válido** (`AP.usableLoginField`): de acceso (contraseña, o el campo de usuario de una contraseña visible del mismo formulario), habilitado y editable, y que el usuario puede ver y pulsar (`AP.seenAndHit`): caja de al menos 8×8 dentro del viewport, opacidad acumulada (la suya por la de todos sus ancestros) de al menos 0,5, y `document.elementFromPoint` en su centro devuelve el propio campo o un descendiente (nativo capturado en `common.js`). Así no cuentan un campo casi transparente puesto sobre toda la página ni un campo tapado por otro elemento.
+- `blur` al perder el foco; `dismiss` con Escape en el campo o al teclear el primer carácter; `down` con Flecha abajo.
+- El manejador comprueba, como en la captura, que el mensaje viene del marco principal y del origen que muestra el webview (`capture::accept_message`). Un campo dentro de un iframe nunca llega aquí. También anota la señal **en el orden de llegada**, antes de cualquier trabajo asíncrono: `blur` y `dismiss` suben un contador por pestaña (`suggest::Generations`), y una lista que se estaba preparando cuando llegó un Escape o un `blur` se descarta.
+- Rust (`passwords/suggest.rs`) limita las señales por pestaña (como mucho 8 `focus` y 40 señales en total cada 10 s, y 250 ms entre dos `focus`), y después decide (`suggest::decide`, función pura con pruebas): el ajuste está activo, la pestaña es elegible (§4, leído de nuevo al final), el motor sigue mostrando el mismo origen que el mensaje, el elemento enfocado **releído desde el mundo propio** (`js/focused.js`) es un campo válido del documento principal, y hay accesos para ese origen exacto. Solo entonces emite `passwords:suggest { kind: "show", tabId, suggestionId, origin, entries }` a la ventana principal. `suggestionId` es de un solo uso y las entradas no llevan contraseña.
+- `blur`, `dismiss` y `down` solo se reenvían si la pestaña tiene una lista abierta. Con `down`, Rust da el foco del teclado a la ventana de Astral antes de avisar.
+
+**Dónde se dibuja.** La lista se dibuja **en la fila de la barra de direcciones del panel, junto al campo de dirección**, que sigue visible y se puede pulsar. Nunca se dibuja encima de la página. El patrón de oclusión nativa (`store/native-occlusion.ts`) no sirve aquí: un menú sobre el webview nativo lo oculta (`webview.hide()`), la página lo nota (`visibilitychange`) y sabría que hay accesos guardados, y además el usuario perdería el formulario mientras elige. La fila no cambia la geometría del webview, así que mostrar la lista no cambia nada que la página pueda medir. Con poco ancho, los accesos se desplazan dentro de la lista y el botón de cerrar sigue a la vista. Una ventana emergente nativa junto al campo, como en otros navegadores, queda para más adelante.
+
+**Qué puede deducir la página (limitación aceptada).** Mostrar la lista no se nota en la página, pero **usarla sí**: con Flecha abajo, o al pulsar un acceso o el botón de cerrar, el foco pasa a la ventana de Astral y el campo de la página recibe `blur`. Una página que vigile ese `blur` justo después de una Flecha abajo puede deducir que había una lista, es decir, que el usuario tiene accesos guardados en el sitio. Solo ocurre por una acción del usuario, nunca porque la página lo provoque, y un clic en cualquier otra parte de la ventana de Astral produce el mismo `blur`. Se acepta: llevar el teclado a la lista exige quitárselo a la página. Quien no lo quiera puede usar solo el ratón (aun así, el clic también quita el foco) o apagar las sugerencias.
+
+**Elegir.** Un clic en un acceso (o Intro/Espacio con el foco en él) llama a `passwords_suggest_pick({ tabId, suggestionId, id })`. Rust exige que la lista sea la mostrada ahora, que no haya caducado (5 min) y que `id` estuviera en ella. Después usa **el mismo camino que la llave** (`tabs::fill_tab_bound`: elegibilidad, origen del motor justo antes de rellenar, comprobación de `location.origin` desde el mundo propio), con una condición más: solo rellena el acceso del **campo que el usuario enfocó**, tal como `focus.js` lo anotó en el mundo propio (`__astralPwReported`). Ese campo debe seguir en el documento, seguir siendo válido y tener el foco él o su formulario; si no, se rechaza (`passwords: no password field found on this page`). Tras elegir, también si la elección falla, Rust devuelve el teclado a la página. Una segunda elección de la misma lista se rechaza.
+
+Un clic de puntero solo cuenta si el puntero se ha movido dentro de la lista después de aparecer y han pasado 500 ms. Así, una página que mueve el foco justo cuando el usuario va a pulsar no convierte ese clic en un relleno. Intro y Espacio no esperan.
+
+**Cerrar.** La lista se cierra con:
+
+- Escape, en el campo o en la lista (desde la lista devuelve el teclado a la página);
+- teclear en el campo o perder el foco hacia la página;
+- navegar (`browser:page-loaded`; Rust también olvida la lista al cargar una página);
+- un clic en otro sitio de la ventana de Astral o el botón de cerrar;
+- minimizar el panel o cerrar la pestaña.
+
+Un `blur` provocado por pulsar dentro de la lista no la cierra. Un `blur` seguido de una lista nueva (Tab al campo siguiente) tampoco cierra la nueva. `passwords_suggest_close({ tabId, suggestionId, refocus })` avisa a Rust para que una elección tardía de esa lista se rechace.
+
+**Ajuste.** Ajustes → Contraseñas → «Sugerir accesos guardados al hacer clic en un campo de inicio de sesión», activo por defecto (`passwords_suggest_get` / `passwords_suggest_set`, tabla `settings` de `passwords.sqlite`, esquema v2). Apagado, la página sigue enviando las señales, pero Rust no hace nada. La llave funciona igual.
+
+**Registro.** Las sugerencias y el relleno se registran a nivel `debug` y sin el origen (§2): «Compartir registros» (`reports::redact`) solo quita usuario, consulta y fragmento de una URL, y conserva esquema, host y ruta.
+
+### 6.2 Reglas de seguridad del relleno (#117)
+
+Valen para la llave y para elegir una sugerencia (mismo camino, `tabs::fill_tab_bound`). Solo macOS; sin verificar en Windows ni en Linux.
+
+| Regla | Dónde se aplica | Resultado |
+|---|---|---|
+| Solo el marco principal: nunca se rellena un marco, ni de otro origen ni del mismo (los scripts solo corren en el principal y `window !== window.top` los corta) | `fill.js`, `focused.js`, `focus.js` | sin campo / `frame` |
+| Origen exacto: el de la entrada, el del motor y `location.origin` coinciden | `tabs::fill_tab_bound`, `fill.js`, `suggest::decide` | `the tab is on a different site…` |
+| Origen del `action` del formulario: si el formulario tiene `action` (leído del atributo, resuelto contra la base del documento, incluida una `<base>` inyectada; solo se quitan los espacios ASCII antes de decidir que está vacío, de modo que un espacio de no separación es una ruta; vacío = la propia página), su origen debe ser el de la página. Lo mismo para el `formaction` de cada botón que pueda enviar el formulario (`<button>` de tipo submit, `input type=submit|image`, también los de fuera del formulario con `form="id"`). Un formulario con `method="get"` explícito, o un botón con `formmethod="get"`, también se rechaza (`not filled: the form would send the login in the address (GET)`); un formulario sin `method` (típico de un acceso por script) no se toca `javascript:`, `data:` o un `action` que no se pueda leer cuentan como otro origen | `AP.actionOrigin` y `AP.passwordVeto` (`common.js`) | `not filled: the form sends the login to another site`; sin lista de sugerencias |
+| Nada en `http` plano. **Decisión: se admite solo el bucle local** (`localhost`, `127.0.0.1`, `::1`), para servidores de desarrollo como DevLab; cualquier otro `http` se rechaza. Ya no se guarda nada en esos orígenes (§3); la comprobación se repite al rellenar y al sugerir | `is_secure_origin` (`mod.rs`), `tabs::fill_tab_bound`, `suggest::decide` | `BadOrigin` / sin lista |
+| `maxlength`: un acceso más largo que el `maxlength` del campo (contraseña o usuario) no se rellena, no se recorta | `fill.js` | `not filled: the login is longer than the field allows` |
+| `autocomplete="new-password"` en el campo de contraseña: es de alta o de cambio de clave | `AP.newPassword` | `not filled: the field expects a new password`; sin lista |
+| El campo ya no es de contraseña (`type` cambiado tras el foco) | `focus.js` anota `reported.pw`; `fill.js` | rechazado |
+| Nunca sobrescribir una contraseña ya presente en el campo | `AP.passwordVeto` | `not filled: the field already holds a password`; sin lista |
+| Nunca sobrescribir un usuario ya escrito (por el usuario o por el sitio) si es distinto del acceso; se compara con el campo de usuario aunque sea de solo lectura, esté deshabilitado o fuera de la vista; si es el mismo, el usuario se vuelve a escribir con el mismo valor (si se puede escribir) y se pone la contraseña | `fill.js` | `not filled: another username is already typed` |
+| Varios accesos para el sitio: **nunca se elige uno solo**. Astral no rellena nunca por sí mismo (ni al cargar ni al enfocar); con varios accesos solo se ofrece la lista y el usuario elige. La llave rellena el acceso que la interfaz le indica | `suggest::decide` (devuelve todos), `suggest::pick` (único camino al relleno desde sugerencias) | lista con todos |
+
+Límites de estas reglas, a propósito:
+
+- Las comprobaciones son **en el momento de rellenar** (y de mostrar la lista). Después la página puede cambiar `action`, `formaction`, `method` o la `<base>` antes de enviar.
+- No se puede impedir que un script de la propia página lea el campo y lo envíe con `fetch` o XHR a su mismo origen o a otro, ni que un script del mismo origen lea el valor. La regla del `action` apunta a **HTML inyectado** (un formulario o un botón colado en una página legítima), no a una página hostil.
+- Los campos dentro de un *shadow DOM* no se soportan: no se ofrece lista y no se rellenan.
+- Los accesos a `form.elements`, `document.querySelectorAll`, `activeElement` y `baseURI` usan los nativos capturados al inicio, así que un elemento con ese `name` no los sustituye.
+
+Las reglas de campo (`action`, `new-password`, valor presente) se leen desde el mundo propio también para decidir si se muestra la lista (`js/focused.js`), así que un campo vetado no la abre. `maxlength` y el usuario ya escrito dependen del acceso concreto: se comprueban al elegir.
 
 ## 7. Sincronización futura (no implementada)
 
@@ -83,6 +152,13 @@ El modelo está listo: ids estables, `updatedAt` en cada cambio y *tombstones*. 
 
 - Unitarias en `passwords/` (CRUD, upsert, tombstones, restauración ante fallo, tabla de orígenes, elegibilidad, caducidad y sobrescritura del login pendiente, decisión de captura): `cargo test -p astral-desktop passwords`.
 - `keychain_round_trip` (ignorada, a mano): el llavero real.
+- Sugerencias (#116): `suggest::tests` (decisión, origen exacto, pestañas excluidas, campo oculto o en iframe, límite de señales, elección de la lista vigente), `PasswordSuggest.client-spec.tsx` (la lista, elegir, Escape, `blur`, clic fuera) y la parte 9 del e2e. Lo que comprueba:
+
+  - clic nativo en el campo de DevLab → `show` → elegir → relleno;
+  - nada con: `focus()` de un script, un campo invisible, un campo con opacidad 0,01 sobre todo el viewport, un campo tapado por otro elemento, un iframe, `focus()` de la página justo tras un Tab fuera del orden nativo, y el ajuste apagado;
+  - una elección después de que la página sustituya el campo enfocado se rechaza;
+  - Tab → `blur` y `show`.
+- Reglas de relleno (#117): `passwords::tests` (`is_secure_origin`), `suggest::tests` (http plano y bucle local, campo vetado, varios accesos), `page::tests` (respuestas del script y reglas presentes) y la parte 10 del e2e: `action` a otro origen y `javascript:`, `new-password`, `maxlength` de contraseña y de usuario, contraseña ya escrita, usuario distinto ya escrito (y el mismo, que sí rellena), tipo cambiado tras el foco, campo solo dentro de un iframe, y dos accesos (lista con ambos, nada rellenado). Los casos se montan cambiando el DOM vivo de la página de acceso de DevLab.
 - e2e en macOS contra DevLab: `examples/passwords_e2e.rs` (cabecera con el comando; DevLab en un puerto distinto de 4555, `HOME` temporal). Usa un llavero en memoria porque bajo un `HOME` temporal macOS no tiene llavero por defecto.
 
 ## 9. Limitaciones conocidas y Developer mode

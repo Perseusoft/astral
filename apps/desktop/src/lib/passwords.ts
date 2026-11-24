@@ -51,6 +51,16 @@ export interface ChangedPayload {
   tabId: string;
 }
 
+/**
+ * `passwords:suggest` (#116): Rust saw the user focus a login field of a tab
+ * with saved logins (`show`), or the field lost focus, Escape or typing closed
+ * it, or ArrowDown moved the keyboard into the list. Never carries a password.
+ */
+export type SuggestPayload =
+  | { kind: 'show'; tabId: string; suggestionId: string; origin: string; entries: PasswordEntry[] }
+  | { kind: 'blur' | 'dismiss' | 'down'; tabId: string };
+
+export const SUGGEST_EVENT = 'passwords:suggest';
 export const OFFER_SAVE_EVENT = 'passwords:offer-save';
 export const CHANGED_EVENT = 'passwords:changed';
 export const AVAILABLE_EVENT = 'passwords:available';
@@ -84,6 +94,22 @@ export const passwordsSupported = () => invoke<boolean>('passwords_supported');
 export const passwordsNeverList = () => invoke<string[]>('passwords_never_list');
 
 export const passwordsNeverRemove = (origin: string) => invoke<void>('passwords_never_remove', { origin });
+
+/** Are login suggestions on focus on (default true)? */
+export const passwordsSuggestGet = () => invoke<boolean>('passwords_suggest_get');
+
+export const passwordsSuggestSet = (enabled: boolean) => invoke<void>('passwords_suggest_set', { enabled });
+
+/** Fill a login picked from the suggestion list. Rust refuses a pick from a list that is no longer shown. */
+export const passwordsSuggestPick = (tabId: string, suggestionId: string, id: string) =>
+  invoke<void>('passwords_suggest_pick', { tabId, suggestionId, id });
+
+/** The list was closed; `refocus` gives the keyboard back to the page. */
+export const passwordsSuggestClose = (tabId: string, suggestionId: string, refocus: boolean) =>
+  invoke<void>('passwords_suggest_close', { tabId, suggestionId, refocus });
+
+export const onSuggest = (handler: (payload: SuggestPayload) => void): Promise<UnlistenFn> =>
+  listen<SuggestPayload>(SUGGEST_EVENT, (e) => handler(e.payload));
 
 export const onOfferSave = (handler: (payload: OfferSavePayload) => void): Promise<UnlistenFn> =>
   listen<OfferSavePayload>(OFFER_SAVE_EVENT, (e) => handler(e.payload));

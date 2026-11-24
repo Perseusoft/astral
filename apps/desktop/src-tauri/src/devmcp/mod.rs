@@ -853,6 +853,10 @@ impl Host for DevMcp {
         *self.settings.read().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    fn action_cues(&self) -> Option<astral_mcp::policy::CueConfig> {
+        self.settings().action_cues.config()
+    }
+
     fn hub(&self) -> &DevHub {
         &self.hub
     }
@@ -884,7 +888,7 @@ impl Host for DevMcp {
 
     async fn call_isolated(&self, tab_id: &str, op: &str, args_json: String, timeout: Duration) -> Result<String, String> {
         let wv = self.webview(tab_id)?;
-        engine::call_js(&wv, engine::World::Isolated, scripts::agent_call_body(), vec![("op", op.to_owned()), ("args", args_json)], timeout)
+        engine::call_js(&wv, engine::World::Isolated, scripts::call_body_for(op), vec![("op", op.to_owned()), ("args", args_json)], timeout)
             .await?
             .ok_or_else(|| "the page returned nothing".to_owned())
     }
@@ -941,7 +945,22 @@ impl Host for DevMcp {
             return Err("viewports apply to browser tabs, not streaming ones".into());
         }
         let Some(vp) = viewport else {
-            crate::commands::browser::set_viewport_override(&self.app, tab_id, None)?;
+            let viewport_width = page_width(&wv).await;
+            let restored = crate::commands::browser::set_viewport_override(&self.app, tab_id, None)?;
+            // Return once the page has its own size back: the resize is
+            // asynchronous (on WebKitGTK the allocation lands on a later
+            // frame), and the next call may measure or screenshot the page.
+            if let (Some(from), Some(resize)) = (viewport_width, restored) {
+                if resize.changes_width() {
+                    let read = || async {
+                        if self.webview(tab_id).is_err() {
+                            return WidthRead::Gone;
+                        }
+                        page_width(&wv).await.map_or(WidthRead::Unknown, WidthRead::Width)
+                    };
+                    let _ = width_changed_from(from, VIEWPORT_RESTORE_TIMEOUT, Duration::from_millis(50), read).await;
+                }
+            }
             use astral_mcp::layout::{Applied, Emulation};
             return Ok(Emulation {
                 size: Applied::Resized,
@@ -952,7 +971,7 @@ impl Host for DevMcp {
                 notes: vec!["the panel is back to the size Astral's layout gives it".into()],
             });
         };
-        crate::commands::browser::set_viewport_override(&self.app, tab_id, Some((f64::from(vp.width), f64::from(vp.height))))?;
+        let _ = crate::commands::browser::set_viewport_override(&self.app, tab_id, Some((f64::from(vp.width), f64::from(vp.height))))?;
         tokio::time::sleep(Duration::from_millis(300)).await;
         let mut e = astral_mcp::layout::Emulation::resized(vp);
         e.notes.push("Astral resized the tab's panel to the viewport's CSS size; its device pixel ratio, touch input and user agent are the system's (not emulated)".into());
@@ -1716,9 +1735,102 @@ pub fn watch(tab_id: &str, on: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// How long `set_viewport(None)` waits for the page to see its own size
+/// again before returning anyway.
+const VIEWPORT_RESTORE_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// The page's `innerWidth`, from the isolated world; `None` if it could not
+/// be read.
+async fn page_width(wv: &tauri::Webview) -> Option<f64> {
+    let raw = engine::call_js(wv, engine::World::Isolated, "return String(innerWidth);".into(), vec![], Duration::from_secs(1)).await.ok()??;
+    raw.trim().parse::<f64>().ok().filter(|w| w.is_finite())
+}
+
+/// One poll of the page's width while a viewport is restored.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum WidthRead {
+    Width(f64),
+    /// Not readable this time (the page is navigating, say): poll again.
+    Unknown,
+    /// The tab was closed: stop waiting.
+    Gone,
+}
+
+/// Poll `read` every `step` until it reports a width other than `from`, for
+/// at most `timeout`, or until the tab is gone. Returns the new width, or
+/// `None`. "Other than the viewport's" rather than "equal to the panel's":
+/// a zoomed page's CSS width is not the panel's logical one.
+async fn width_changed_from<F, Fut>(from: f64, timeout: Duration, step: Duration, mut read: F) -> Option<f64>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = WidthRead>,
+{
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        match read().await {
+            WidthRead::Width(w) if (w - from).abs() >= 1.0 => return Some(w),
+            WidthRead::Gone => return None,
+            WidthRead::Width(_) | WidthRead::Unknown => {}
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return None;
+        }
+        tokio::time::sleep(step).await;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn the_viewport_restore_waits_for_a_late_resize() {
+        // WebKitGTK: the page keeps the viewport's width for a few frames.
+        let reads = std::sync::atomic::AtomicUsize::new(0);
+        let read = || {
+            let n = reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            async move { WidthRead::Width(if n < 3 { 390.0 } else { 1000.0 }) }
+        };
+        let got = width_changed_from(390.0, Duration::from_secs(2), Duration::from_millis(1), read).await;
+        assert_eq!(got, Some(1000.0));
+        assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 4);
+    }
+
+    #[tokio::test]
+    async fn the_viewport_restore_gives_up_after_its_timeout() {
+        let unread = || async { WidthRead::Unknown };
+        assert_eq!(width_changed_from(390.0, Duration::from_millis(20), Duration::from_millis(5), unread).await, None);
+        let stuck = || async { WidthRead::Width(390.4) };
+        assert_eq!(width_changed_from(390.0, Duration::from_millis(20), Duration::from_millis(5), stuck).await, None);
+    }
+
+    #[tokio::test]
+    async fn the_viewport_restore_stops_when_the_tab_is_gone() {
+        let reads = std::sync::atomic::AtomicUsize::new(0);
+        let read = || {
+            reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            async { WidthRead::Gone }
+        };
+        let started = std::time::Instant::now();
+        assert_eq!(width_changed_from(390.0, Duration::from_secs(5), Duration::from_millis(50), read).await, None);
+        assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn the_viewport_restore_waits_only_when_the_panel_width_changes() {
+        use crate::commands::browser::ViewportResize;
+        // Page zoom 1.25: the panel keeps 800 logical px, its innerWidth is
+        // 640 CSS px. Comparing logical widths: nothing to wait for.
+        assert!(!ViewportResize { from: (800.0, 600.0), to: (800.0, 700.0) }.changes_width());
+        // Page zoom 2: a 1000 px viewport (innerWidth 500) back to a 500 px
+        // panel (innerWidth 250). The width changes: wait.
+        assert!(ViewportResize { from: (1000.0, 800.0), to: (500.0, 800.0) }.changes_width());
+        // The e2e case: 390 back to 1000.
+        assert!(ViewportResize { from: (390.0, 844.0), to: (1000.0, 700.0) }.changes_width());
+        // Sub-pixel differences round away.
+        assert!(!ViewportResize { from: (999.6, 1.0), to: (1000.4, 1.0) }.changes_width());
+    }
 
     #[test]
     fn only_tab_surfaces_map_to_tabs() {
@@ -1831,6 +1943,14 @@ mod tests {
         assert_eq!(load_settings(Some(&path)), s);
         let raw: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!((raw["groups"]["script"].clone(), raw["compactTools"].clone()), (serde_json::json!(true), serde_json::json!(true)));
+        // Action cues (#112) round-trip as `actionCues: { enabled, moveMs }`; a file from before them loads with the default.
+        assert_eq!(raw["actionCues"], serde_json::json!({"enabled": true, "moveMs": 180}));
+        let old: Settings = serde_json::from_str(r#"{"enabled":true}"#).unwrap();
+        assert!(old.action_cues.enabled && old.action_cues.move_ms == 180);
+        let off = Settings { action_cues: astral_mcp::policy::ActionCues { enabled: false, move_ms: 50 }, ..Settings::default() };
+        save_settings(Some(&path), &off).unwrap();
+        assert_eq!(load_settings(Some(&path)), off);
+        save_settings(Some(&path), &s).unwrap();
         // A file from before code mode: script off, full tool list.
         std::fs::write(&path, r#"{"enabled":true,"scope":"shared","groups":{"evaluate":true},"slowApiMs":300}"#).unwrap();
         let old = load_settings(Some(&path));

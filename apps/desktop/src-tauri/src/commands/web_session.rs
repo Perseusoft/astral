@@ -232,7 +232,9 @@ pub fn normalize_domain(input: &str) -> String {
 /// narrower than a caller asking about `example.com`.
 ///
 /// Matching is on label boundaries, so `evilnetflix.com` never matches
-/// `netflix.com`.
+/// `netflix.com`, and a public suffix (`co.uk`, `github.io`, Public Suffix
+/// List, #118) is never a parent: a cookie on `.co.uk` is not data of
+/// `example.co.uk`.
 #[must_use]
 pub fn domain_matches(requested: &str, candidate: &str) -> bool {
     let a = requested.trim_matches('.');
@@ -240,7 +242,11 @@ pub fn domain_matches(requested: &str, candidate: &str) -> bool {
     if a.is_empty() || b.is_empty() {
         return false;
     }
-    a == b || a.ends_with(&format!(".{b}")) || b.ends_with(&format!(".{a}"))
+    if a.eq_ignore_ascii_case(b) {
+        return true;
+    }
+    let parent_of = |child: &str, parent: &str| child.ends_with(&format!(".{parent}")) && !astral_mcp::site::is_public_suffix(parent);
+    parent_of(a, b) || parent_of(b, a)
 }
 
 fn known_auth_cookies_for(domain: &str) -> Option<&'static [&'static str]> {
@@ -630,6 +636,10 @@ mod tests {
         assert!(!domain_matches("netflix.com", "evilnetflix.com"));
         assert!(!domain_matches("netflix.com", "netflix.com.attacker.test"));
         assert!(!domain_matches("", "netflix.com"));
+        // A public suffix is not a parent (#118).
+        assert!(!domain_matches("example.co.uk", "co.uk"));
+        assert!(!domain_matches("a.github.io", ".github.io"));
+        assert!(domain_matches("www.example.co.uk", "example.co.uk"));
     }
 
     /// The claim this module exists to keep: "we looked and there is nothing"

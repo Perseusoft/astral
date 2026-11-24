@@ -21,7 +21,7 @@ use serde_json::{json, Map, Value};
 use crate::approvals::ReadOnlyTrust;
 use crate::capture::clean_text;
 use crate::policy::{self, Settings, ToolGroup};
-use crate::project::{self, EnvConfig, ProjectConfig};
+use crate::project::{self, env_from_url, EnvConfig, ProjectConfig};
 use crate::saved::{self, Author, Meta, SavedTest, TestBrief};
 use crate::server::{arg_bool, arg_str, arg_u64, now_ms, require, Handler, Host, McpServer, Out, ToolOut};
 use crate::testrun::{self, RecordMode};
@@ -94,6 +94,52 @@ pub(crate) struct SavedCtx {
     pub(crate) lang: Option<crate::guide::Lang>,
     /// Said in the report when the engine could not apply the locale.
     pub(crate) locale_note: Option<String>,
+    /// The protection this run keeps while it navigates (#115).
+    pub(crate) nav_guard: Option<Arc<NavGuard>>,
+}
+
+/// What a replay needs to re-apply the protected-env rule to the page it is
+/// on, before each acting call and after each navigation (#115): a redirect,
+/// the test's own `astral.navigate` or a concurrent navigation can leave the
+/// origin `prepare` checked. The first refusal is kept: a script that
+/// swallows the error is refused again at every later acting call.
+pub(crate) struct NavGuard {
+    cfg: ProjectConfig,
+    test_id: String,
+    read_only: bool,
+    claim: project::ReadOnlyClaim,
+    refused: std::sync::Mutex<Option<String>>,
+}
+
+impl NavGuard {
+    /// The refusal already issued to this run, if any.
+    pub(crate) fn sticky(&self) -> Option<String> {
+        self.refused.lock().ok().and_then(|g| g.clone())
+    }
+
+    /// Re-check `url` (the tab's current one, or a destination) for this run.
+    /// A refusal is remembered.
+    pub(crate) fn check(&self, url: &str, sv: &SavedCtx, destination: bool) -> Result<(), String> {
+        let names = sv.lang.zip(sv.guide_plan.as_deref()).map(|(l, p)| (p, l));
+        let refuse = |m: String| {
+            if let Ok(mut g) = self.refused.lock() {
+                g.get_or_insert_with(|| m.clone());
+            }
+            m
+        };
+        if destination {
+            // The URL the way the tool will open it (a bare host gets https://).
+            let dest = crate::urls::agent_url(url).map_err(|e| refuse(format!("the run was stopped before any further action: it was about to navigate to a URL that cannot be checked ({e})")))?;
+            let TabSite::Origin(mut env) = tab_site(dest.as_str()) else { return Ok(()) };
+            let host = env.base_url.host_str().unwrap_or_default().to_owned();
+            env.name.clone_from(&host);
+            return project::check_protected_claim(&self.cfg, Some(&env), &self.test_id, self.read_only, self.claim)
+                .and_then(|()| names.map_or(Ok(()), |(p, lang)| names_refusal(&self.cfg, &env, &self.test_id, p, lang)))
+                .map_err(|e| refuse(format!("the run was stopped before any further action: it was about to navigate to {host}, a protected host. {e}")));
+        }
+        check_tab_origin(&self.cfg, url, &self.test_id, self.read_only, self.claim, names)
+            .map_err(|e| refuse(format!("the run was stopped before any further action: the page moved to a protected or unknown origin: {e}")))
+    }
 }
 
 // ── Run control ──────────────────────────────────────────────────────────────
@@ -493,11 +539,18 @@ pub fn find_test(id: &str, hint: Option<&Path>, projects: &[(PathBuf, &'static s
 fn language_plan(cfg: &ProjectConfig, env: Option<&EnvConfig>, id: &str, sidecar: Option<&crate::guide_i18n::Sidecar>, lang: crate::guide::Lang) -> Result<Option<Arc<crate::guide_i18n::LangPlan>>, String> {
     let plan = sidecar.map(|s| s.plan(lang));
     if let (Some(p), Some(e)) = (&plan, env) {
-        if !p.names.is_empty() && cfg.is_protected(e) {
-            return Err(format!("{id} translates locator names (\"names\" in its guide.json) for {}, which can change what a test clicks, so it does not run with a language on the protected env {:?} ({}): names are never applied there. Run it on an unprotected env, or remove the names and locate by data-testid or stable ids", lang.code(), e.name, e.base_url.origin().ascii_serialization()));
-        }
+        names_refusal(cfg, e, id, p, lang)?;
     }
     Ok(plan.map(Arc::new))
+}
+
+/// The `names` rule of [`language_plan`] against one env (a named one, a bare
+/// URL, or the origin of the tab a run was given).
+fn names_refusal(cfg: &ProjectConfig, e: &EnvConfig, id: &str, p: &crate::guide_i18n::LangPlan, lang: crate::guide::Lang) -> Result<(), String> {
+    if !p.names.is_empty() && cfg.is_protected(e) {
+        return Err(format!("{id} translates locator names (\"names\" in its guide.json) for {}, which can change what a test clicks, so it does not run with a language on the protected env {:?} ({}): names are never applied there. Run it on an unprotected env, or remove the names and locate by data-testid or stable ids", lang.code(), e.name, e.base_url.origin().ascii_serialization()));
+    }
+    Ok(())
 }
 
 /// `astral.step('…'` names in a source, best effort.
@@ -542,10 +595,57 @@ fn pick_env(cfg: &ProjectConfig, asked: Option<&str>, meta: &Meta) -> Result<Opt
     Ok(cfg.env(None)?.cloned())
 }
 
-/// An env made of a bare http(s) URL.
-fn env_from_url(s: &str) -> Option<EnvConfig> {
-    let u = url::Url::parse(s).ok().filter(|u| matches!(u.scheme(), "http" | "https") && u.host_str().is_some() && u.username().is_empty() && u.password().is_none())?;
-    Some(EnvConfig { name: "url".into(), base_url: u, protected: false })
+/// What a tab's URL says about where it is.
+enum TabSite {
+    /// `about:blank`: nowhere yet.
+    Blank,
+    /// A web origin (userinfo, path and `blob:` wrappers dropped).
+    Origin(EnvConfig),
+    /// A URL that does not parse, or whose origin is opaque (`data:`, `file:`,
+    /// `about:srcdoc`, an empty string): it cannot be shown not to be protected.
+    Unknown,
+}
+
+fn tab_site(tab_url: &str) -> TabSite {
+    if tab_url == "about:blank" {
+        return TabSite::Blank;
+    }
+    let Ok(u) = url::Url::parse(tab_url) else { return TabSite::Unknown };
+    let o = u.origin();
+    if !o.is_tuple() {
+        return TabSite::Unknown;
+    }
+    match url::Url::parse(&format!("{}/", o.ascii_serialization())) {
+        Ok(base_url) if matches!(base_url.scheme(), "http" | "https") => TabSite::Origin(EnvConfig { name: "tab".into(), base_url, protected: false }),
+        _ => TabSite::Unknown,
+    }
+}
+
+/// Refuse a test that may not run on a protected origin when the tab it was
+/// given is already there (#97), whatever env the run chose: the readOnly
+/// rule, and the guide's `names` rule when the run has a language (`names`).
+/// Fails closed: a tab whose origin cannot be determined counts as protected.
+/// Checked when the run starts and again by [`NavGuard`] as the run navigates.
+fn check_tab_origin(cfg: &ProjectConfig, tab_url: &str, test_id: &str, read_only: bool, claim: project::ReadOnlyClaim, names: Option<(&crate::guide_i18n::LangPlan, crate::guide::Lang)>) -> Result<(), String> {
+    match tab_site(tab_url) {
+        TabSite::Blank => Ok(()),
+        TabSite::Origin(tab_env) => {
+            project::check_protected_claim(cfg, Some(&tab_env), test_id, read_only, claim).map_err(|e| format!("{e} (the tab is on {})", tab_env.origin()))?;
+            match names {
+                Some((p, lang)) => names_refusal(cfg, &tab_env, test_id, p, lang).map_err(|e| format!("{e} (the tab is on {})", tab_env.origin())),
+                None => Ok(()),
+            }
+        }
+        TabSite::Unknown => {
+            if !read_only {
+                return Err(format!("test {test_id} is not marked readOnly and the tab's origin cannot be determined, so it may be a protected one: open a web page of the env in the tab, or omit tabId so Astral opens one"));
+            }
+            match names {
+                Some((p, _)) if !p.names.is_empty() => Err(format!("{test_id} translates locator names, which are never applied on a protected env, and the tab's origin cannot be determined: open a web page of the env in the tab, or omit tabId")),
+                _ => Ok(()),
+            }
+        }
+    }
 }
 
 /// What a UI run is asked to do.
@@ -1000,10 +1100,15 @@ impl<H: Host> Handler<H> {
             return Err("tests are off: turn on Developer mode, scripts and tests in Astral → Settings → Developer".into());
         }
         let run = control.run_id.clone();
+        let (cfg_for_tab, ctx_root) = (cfg.clone(), root.clone());
         let tab = if let Some(tab) = &req.tab_id {
             let tabs = self.shared.host.list_tabs().await;
             if !tabs.iter().any(|x| &x.id == tab && policy::tab_reachable(&settings, x.kind, x.shared)) {
                 return Err(format!("tab {} does not exist or is not shared with AI", clean_text(tab, 80, false)));
+            }
+            // The protection follows the tab's real origin, not only the chosen env.
+            if let Some(info) = tabs.iter().find(|x| &x.id == tab) {
+                check_tab_origin(&cfg_for_tab, &info.url, &t.meta.id, trust.runs_on_protected(ctx_root.as_deref(), &t), trust.claim(&t), req.lang.zip(guide_plan.as_deref()).map(|(l, p)| (p, l)))?;
             }
             tab.clone()
         } else {
@@ -1026,7 +1131,8 @@ impl<H: Host> Handler<H> {
             None => None,
         };
         let ctx = Arc::new(ProjectCtx { root, config: cfg, env: env.clone() });
-        let saved = SavedCtx { test_id: t.meta.id.clone(), ticket: t.meta.ticket.clone(), env_name: env.map(|e| e.name), record, control, collection_run: None, viewport, layout_check, guide_plan, lang: req.lang, locale_note };
+        let nav_guard = Some(Arc::new(NavGuard { cfg: cfg_for_tab.clone(), test_id: t.meta.id.clone(), read_only: trust.runs_on_protected(ctx_root.as_deref(), &t), claim: trust.claim(&t), refused: std::sync::Mutex::new(None) }));
+        let saved = SavedCtx { test_id: t.meta.id.clone(), ticket: t.meta.ticket.clone(), env_name: env.map(|e| e.name), record, control, collection_run: None, viewport, layout_check, guide_plan, lang: req.lang, locale_note, nav_guard };
         Ok(Prepared { code, tab, ctx, saved, timeout })
     }
 
@@ -1259,6 +1365,46 @@ mod tests {
         let t0 = std::time::Instant::now();
         c.action_gate(|| {}).await.unwrap();
         assert!(t0.elapsed() >= Duration::from_millis(140));
+    }
+
+    #[test]
+    fn a_tab_on_a_protected_origin_refuses_a_test_that_is_not_read_only() {
+        use project::ReadOnlyClaim::Undeclared;
+        let cfg = project::parse_config(r#"{"envs":{"local":{"baseUrl":"http://127.0.0.1:4555"},"prod":{"baseUrl":"https://app.example.com","protected":true}},"defaultEnv":"local"}"#).unwrap();
+        let chk = |url: &str, ro: bool| check_tab_origin(&cfg, url, "pay", ro, Undeclared, None);
+        let e = chk("https://app.example.com/account", false).unwrap_err();
+        assert!(e.contains("pay") && e.contains("https://app.example.com"), "{e}");
+        // The same origin written another way: trailing dot, default port, userinfo, a blob: wrapper.
+        for u in ["https://app.example.com.:443/", "https://user:pw@app.example.com/", "https://APP.example.com", "blob:https://app.example.com/6f1c-uuid"] {
+            assert!(chk(u, false).is_err(), "{u}");
+        }
+        // An origin that cannot be determined fails closed.
+        for u in ["", "not a url", "data:text/html,hi", "file:///tmp/x.html", "about:srcdoc"] {
+            assert!(chk(u, false).is_err(), "{u:?}");
+        }
+        // readOnly tests, other origins and a blank tab run.
+        assert!(chk("https://app.example.com/", true).is_ok());
+        assert!(chk("", true).is_ok());
+        assert!(chk("http://127.0.0.1:4555/", false).is_ok());
+        assert!(chk("about:blank", false).is_ok());
+    }
+
+    #[test]
+    fn a_tab_on_a_protected_origin_refuses_translated_names_of_a_read_only_test() {
+        use crate::guide::Lang;
+        use project::ReadOnlyClaim::Undeclared;
+        let cfg = project::parse_config(r#"{"envs":{"local":{"baseUrl":"http://127.0.0.1:4555"},"prod":{"baseUrl":"https://app.example.com","protected":true}},"defaultEnv":"local"}"#).unwrap();
+        let sc = |names: &str| crate::guide_i18n::parse(&format!(r#"{{"version":1,"langs":["en","pl"],"title":{{"en":"A","pl":"B"}},"names":{names}}}"#)).unwrap();
+        let with = sc(r#"{"Cancel":{"pl":"Usuń konto"}}"#).plan(Lang::Pl);
+        let without = sc("{}").plan(Lang::Pl);
+        let chk = |url: &str, p: &crate::guide_i18n::LangPlan| check_tab_origin(&cfg, url, "t", true, Undeclared, Some((p, Lang::Pl)));
+        // readOnly, unprotected env chosen, tab on the protected origin: refused with names only.
+        let e = chk("https://app.example.com./", &with).unwrap_err();
+        assert!(e.contains("names are never applied there") && e.contains("the tab is on https://app.example.com"), "{e}");
+        assert!(chk("https://app.example.com/", &without).is_ok());
+        assert!(chk("http://127.0.0.1:4555/", &with).is_ok());
+        assert!(chk("data:text/html,hi", &with).is_err());
+        assert!(chk("data:text/html,hi", &without).is_ok());
     }
 
     #[test]

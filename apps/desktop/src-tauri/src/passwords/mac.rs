@@ -34,12 +34,19 @@ use super::page::capture_source;
 const WORLD: &str = crate::devmcp::engine::PASSWORDS_WORLD;
 /// The handler's name in that world (`webkit.messageHandlers.<name>`).
 const HANDLER: &str = "astralPasswords";
+/// The focus script's handler (#116): one word per message, see
+/// [`super::suggest::Signal`].
+const FOCUS_HANDLER: &str = "astralPasswordsFocus";
 /// A larger message is not a login form.
 const MAX_MESSAGE_BYTES: usize = 16 * 1024;
+/// A larger focus message is not one of the four words.
+const MAX_FOCUS_MESSAGE_BYTES: usize = 16;
 
 pub struct Ivars {
     tab_id: String,
     app: tauri::AppHandle,
+    /// This instance is the focus handler, not the capture one.
+    focus: bool,
 }
 
 define_class!(
@@ -81,10 +88,25 @@ impl CaptureHandler {
             let url = msg.webView().and_then(|w| w.URL()).and_then(|u| u.absoluteString()).map(|s| s.to_string()).unwrap_or_default();
             (Zeroizing::new(body.to_string()), frame.isMainFrame(), origin, url)
         };
+        let tab_id = &self.ivars().tab_id;
+        if self.ivars().focus {
+            if body.len() > MAX_FOCUS_MESSAGE_BYTES {
+                return;
+            }
+            let Some(signal) = super::suggest::Signal::parse(&body) else { return };
+            let Ok(origin) = capture::accept_message(is_main, &frame_origin, &shown_url) else { return };
+            // In arrival order, before any async work: a blur or Escape that
+            // arrives while a list is being prepared supersedes it.
+            let generation = super::suggest::arrived(tab_id, signal);
+            let (app, tab) = (self.ivars().app.clone(), tab_id.clone());
+            tauri::async_runtime::spawn(async move {
+                super::suggest::on_signal(&app, &tab, &origin, signal, generation).await;
+            });
+            return;
+        }
         if body.len() > MAX_MESSAGE_BYTES {
             return;
         }
-        let tab_id = &self.ivars().tab_id;
         let origin = match capture::accept_message(is_main, &frame_origin, &shown_url) {
             Ok(o) => o,
             Err(why) => {
@@ -102,15 +124,15 @@ impl CaptureHandler {
         });
     }
 
-    fn create(mtm: MainThreadMarker, tab_id: String, app: tauri::AppHandle) -> Retained<Self> {
-        let this = mtm.alloc::<Self>().set_ivars(Ivars { tab_id, app });
+    fn create(mtm: MainThreadMarker, tab_id: String, app: tauri::AppHandle, focus: bool) -> Retained<Self> {
+        let this = mtm.alloc::<Self>().set_ivars(Ivars { tab_id, app, focus });
         // SAFETY: `init` on an allocated, ivar-initialised NSObject subclass.
         unsafe { msg_send![super(this), init] }
     }
 }
 
-/// Install the capture in a tab: the user script (document start, main frame)
-/// and its handler, both on the [`WORLD`] content world.
+/// Install the capture in a tab: the user script (document start, main frame;
+/// capture and focus) and its two handlers, all on the [`WORLD`] content world.
 ///
 /// # Errors
 ///
@@ -135,11 +157,17 @@ pub fn install(webview: &tauri::Webview, tab_id: &str, app: tauri::AppHandle) ->
             unsafe {
                 let world = WKContentWorld::worldWithName(&NSString::from_str(WORLD), mtm);
                 let ucc = wk.configuration().userContentController();
-                let handler = CaptureHandler::create(mtm, tab_id, app);
+                let handler = CaptureHandler::create(mtm, tab_id.clone(), app.clone(), false);
                 ucc.addScriptMessageHandler_contentWorld_name(
                     ProtocolObject::from_ref(&*handler),
                     &world,
                     &NSString::from_str(HANDLER),
+                );
+                let focus = CaptureHandler::create(mtm, tab_id, app, true);
+                ucc.addScriptMessageHandler_contentWorld_name(
+                    ProtocolObject::from_ref(&*focus),
+                    &world,
+                    &NSString::from_str(FOCUS_HANDLER),
                 );
                 let script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
                     mtm.alloc::<WKUserScript>(),

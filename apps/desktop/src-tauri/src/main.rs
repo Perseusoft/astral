@@ -356,6 +356,7 @@ fn main() {
             commands::default_browser::default_browser_status,
             commands::default_browser::default_browser_set,
             commands::default_browser::default_browser_subscribe,
+            commands::search_suggest::search_suggest,
             commands::fetch_url::fetch_url,
             commands::prism::prism_refract,
             commands::prism::prism_shareable,
@@ -367,6 +368,7 @@ fn main() {
             commands::browser::browser_tab_close,
             commands::browser::browser_tab_set_zoom,
             commands::browser::browser_tab_toggle_devtools,
+            commands::reader::browser_tab_reader,
             // Per-panel data profiles and site data (`commands/browser_profile.rs`,
             // `commands/browser_site_data.rs`). The profile list/delete and the
             // clear are main-window-only and re-check the caller's label.
@@ -544,6 +546,10 @@ fn main() {
             commands::passwords::passwords_supported,
             commands::passwords::passwords_never_list,
             commands::passwords::passwords_never_remove,
+            commands::passwords::passwords_suggest_get,
+            commands::passwords::passwords_suggest_set,
+            commands::passwords::passwords_suggest_pick,
+            commands::passwords::passwords_suggest_close,
         ])
         .build(tauri::generate_context!());
 

@@ -145,7 +145,7 @@ mod real {
     }
 }
 
-#[cfg(any(not(feature = "real-keystore"), test))]
+#[cfg(any(not(feature = "real-keystore"), test, debug_assertions))]
 mod stub_impl {
     use super::{KeyStoreError, INDEX_KEY};
     use std::collections::HashMap;
@@ -220,40 +220,87 @@ mod stub_impl {
     }
 }
 
+/// Opt-out for the in-memory store: `ASTRAL_E2E_MEMORY_SECRETS=0` makes an
+/// example use the real OS keychain (the Linux CI leg that exercises it).
+/// The variable never turns the memory store on by itself.
+#[cfg(debug_assertions)]
+pub const MEMORY_STORE_ENV: &str = "ASTRAL_E2E_MEMORY_SECRETS";
+
+#[cfg(debug_assertions)]
+static MEMORY_REQUESTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Called by the desktop examples (`keep_examples_offline`) and by nothing
+/// else: from then on `SecretStore` keeps secrets in process memory, unless
+/// `ASTRAL_E2E_MEMORY_SECRETS=0` opts out. A stray shell export cannot enable
+/// it for `cargo tauri dev`, only code that calls this can.
+#[cfg(debug_assertions)]
+pub fn enable_memory_store_for_examples() {
+    MEMORY_REQUESTED.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Whether `SecretStore` is backed by process memory instead of the OS
+/// keychain. The first call that sees it on prints one line to stderr
+/// (never a secret value).
+///
+/// The switch exists only under `cfg(debug_assertions)`: a release build has
+/// neither the env lookup nor the in-memory backend (`stub_impl` is not
+/// compiled in), so it cannot be redirected away from the keychain.
+#[cfg(debug_assertions)]
+pub fn memory_store_active() -> bool {
+    use std::sync::atomic::Ordering;
+    use std::sync::OnceLock;
+    if !MEMORY_REQUESTED.load(Ordering::SeqCst) {
+        return false;
+    }
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var(MEMORY_STORE_ENV).map_or(true, |v| v != "0");
+        if on {
+            eprintln!("identity-broker: in-memory secret store active (desktop example); the OS keychain is not used");
+        }
+        on
+    })
+}
+
+/// Release builds: always the OS keychain.
+#[cfg(not(debug_assertions))]
+pub const fn memory_store_active() -> bool {
+    false
+}
+
 /// Thin wrapper that routes to the real OS keychain or the stub.
 pub struct SecretStore;
 
+macro_rules! route {
+    ($f:ident($($a:expr),*)) => {{
+        #[cfg(all(feature = "real-keystore", not(test)))]
+        {
+            #[cfg(debug_assertions)]
+            if memory_store_active() {
+                return stub_impl::$f($($a),*);
+            }
+            return real::$f($($a),*);
+        }
+        #[cfg(any(not(feature = "real-keystore"), test))]
+        return stub_impl::$f($($a),*);
+    }};
+}
+
 impl SecretStore {
     pub fn set(scope: &str, key: &str, value: &str) -> Result<(), KeyStoreError> {
-        #[cfg(all(feature = "real-keystore", not(test)))]
-        return real::set(scope, key, value);
-
-        #[cfg(any(not(feature = "real-keystore"), test))]
-        return stub_impl::set(scope, key, value);
+        route!(set(scope, key, value))
     }
 
     pub fn get(scope: &str, key: &str) -> Result<Option<String>, KeyStoreError> {
-        #[cfg(all(feature = "real-keystore", not(test)))]
-        return real::get(scope, key);
-
-        #[cfg(any(not(feature = "real-keystore"), test))]
-        return stub_impl::get(scope, key);
+        route!(get(scope, key))
     }
 
     pub fn delete(scope: &str, key: &str) -> Result<(), KeyStoreError> {
-        #[cfg(all(feature = "real-keystore", not(test)))]
-        return real::delete(scope, key);
-
-        #[cfg(any(not(feature = "real-keystore"), test))]
-        return stub_impl::delete(scope, key);
+        route!(delete(scope, key))
     }
 
     pub fn list(scope: &str) -> Result<Vec<String>, KeyStoreError> {
-        #[cfg(all(feature = "real-keystore", not(test)))]
-        return real::list(scope);
-
-        #[cfg(any(not(feature = "real-keystore"), test))]
-        return stub_impl::list(scope);
+        route!(list(scope))
     }
 }
 
@@ -323,5 +370,45 @@ mod tests {
         SecretStore::delete(scope, "a").unwrap();
         let keys = SecretStore::list(scope).unwrap();
         assert_eq!(keys, vec!["b"]);
+    }
+
+    /// Release builds have no switch at all: always the OS keychain.
+    #[cfg(not(debug_assertions))]
+    #[test]
+    fn release_ignores_memory_switch() {
+        std::env::set_var("ASTRAL_E2E_MEMORY_SECRETS", "1");
+        assert!(!memory_store_active());
+    }
+
+    /// The env var alone never enables the memory store (L3): only the
+    /// explicit call from an example does.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn env_alone_does_not_enable_memory_store() {
+        std::env::set_var(MEMORY_STORE_ENV, "1");
+        assert!(!memory_store_active());
+    }
+
+    /// Source guard: every piece of the switch sits under `cfg(debug_assertions)`.
+    #[test]
+    fn switch_is_debug_only_in_source() {
+        let src = include_str!("keystore.rs");
+        let prod = &src[..src.find("#[cfg(test)]\nmod tests").unwrap()];
+        for needle in [
+            "pub const MEMORY_STORE_ENV",
+            "static MEMORY_REQUESTED",
+            "pub fn enable_memory_store_for_examples",
+            "pub fn memory_store_active() -> bool {\n    use",
+        ] {
+            let at = prod.find(needle).unwrap_or_else(|| panic!("{needle} missing"));
+            let before = &prod[..at];
+            let attr = before.trim_end().rsplit('\n').next().unwrap();
+            assert_eq!(attr, "#[cfg(debug_assertions)]", "{needle} must be debug-only");
+        }
+        let route = &prod[prod.find("macro_rules! route").unwrap()..];
+        let mem = route.find("return stub_impl::$f($($a),*);\n            }").expect("memory branch");
+        let guard = route.rfind("#[cfg(debug_assertions)]").expect("guard");
+        assert!(guard < mem && mem - guard < 120, "the memory branch of route! is under cfg(debug_assertions)");
+        assert!(prod.contains("#[cfg(any(not(feature = \"real-keystore\"), test, debug_assertions))]\nmod stub_impl"));
     }
 }

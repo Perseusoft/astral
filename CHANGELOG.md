@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.10] - 2026-11-24
+
+### Added
+
+- Web search engines (#120): Settings, General now has a search engine for the address bar: DuckDuckGo, Google, Wikipedia, Ecosia, Qwant, Bing, YouTube or MDN. Searches go to the engine's plain results page with nothing added (no partner or tracking parameters); the text is url-encoded, and Wikipedia uses the interface language. New tabs (including Cmd/Ctrl+T) open the chosen engine's home page. Optional suggestions while typing (off by default, DuckDuckGo and Wikipedia only): Astral asks the engine itself, without cookies, with a 500 ms limit, drops any answer that is not the expected shape, shows at most 6, waits a moment after you stop typing, and never asks in private tabs. Use Down and Up to move through them, Enter to search one, Escape to close. The agent's own web search in Web mode is unchanged. Not verified on Windows or Linux, nor against the live engines.
+- Reader view for article pages (#119). When a page in a browser panel looks like an article, a "Reader" button appears next to the address bar; it shows the title, author, text and images in a clean view drawn by Astral, in your theme and at your Text size, and the button (or "Back to the page") returns to the page. Links in it open in the same tab. The extraction uses Mozilla's Readability (Apache-2.0) and runs in an isolated world on a copy of the page, so the page cannot tamper with it; the markup is sanitised (no scripts, event handlers, frames, forms or styles). The agent gets the same clean text: `read_page` now returns an `article` field (title, author, text up to 12,000 characters) for pages Readability judges to be articles; with a typed Prism result it is one more field on the same object. The extraction and `read_page` were run in a real macOS webview against a DevLab article page that poisons its own page world first (`cloneNode`, `JSON.stringify`, `document.title`, a fake reader global) and the result was unaffected; the Reader button and view themselves were exercised in component tests only, not in the running app. In private (ephemeral or project-profile) and agent-chat tabs the view shows no images. Third-party notice: `THIRD_PARTY_NOTICES.md`. macOS only; not verified on Windows or Linux.
+- Saved logins are suggested when you click a login field (#116). On a site with saved logins, clicking (or tabbing into) the username or password field lists those logins in the panel's address bar, next to the address field, outside the page. Nothing is filled until you pick one (click, or Down then Enter), and only into the field you clicked. Escape, typing, leaving the field or navigating closes the list. The same rules as the key icon apply: exact site only, main page only (never in frames), never in agent, chat or ephemeral tabs. Fields that are hidden, nearly transparent or covered by something else get no suggestions. Showing the list does not tell the page whether you have saved logins, but moving into it (Down, or a click) takes the focus away from the page, which the page can notice. Settings, Passwords has a switch to turn suggestions off; the key icon keeps working. macOS only; not verified on Windows or Linux.
+- Action cues in Developer mode (#112): when an agent clicks, types, selects or presses a key in a shared tab, you see its pointer glide to the element, a ripple on clicks and a ring on the field being typed in. On by default (`actionCues` in the Developer settings, glide time 0 to 1000 ms); the pointer never appears in screenshots or recordings, the typed text is never shown, and the headless `astral-test` runner shows nothing.
+
+### Changed
+
+- Protected environments (#115): a protected environment now also covers the same host on any scheme or port (`http://app.example.com`, `https://app.example.com:8443`), but not a sibling subdomain such as `staging.example.com`. Credentials still match the exact origin.
+- Site data and session checks use the Public Suffix List (#118): `evil-example.co.uk` is not `example.co.uk`, `a.github.io` is not `b.github.io`, and a public suffix (`co.uk`) is never treated as a parent domain. The list is compiled in (`psl` crate, MIT or Apache-2.0; list data MPL-2.0) and refreshes with the crate. Not verified on Windows.
+
+### Security
+
+- Password fill-safety rules (#117), for the key icon and for picking a suggestion: a login is never filled into a form that posts to another site, into a field marked as a new password, or into a field that is no longer a password field; never when it is longer than the field's `maxlength`; never over a password already in the field or a different username already typed; never on a plain `http` page (only `localhost`, `127.0.0.1` and `::1` are allowed, for local development); and never in a frame. With several saved logins for a site Astral only lists them, and nothing is filled until you pick one. macOS only; not verified on Windows or Linux.
+
+### Fixed
+
+- Protected environments (#115): a saved test that is not `readOnly` is stopped when its tab moves onto a protected host during the run (its own `navigate` or `open_tab`, a redirect, or a concurrent navigation). The tab's URL is read right before each acting call (and before each step of a `batch`), a `navigate` or `open_tab` destination is checked before it loads (a bare host gets `https://`), and the tab is read again after every acting call, whether it succeeded or failed, and when the test ends; an opaque or unreadable origin fails closed. The refusal fails the test, every run of the script and the script itself with its reason, even if the script catches the error and returns normally. Not covered: requests a page makes to a protected host (`fetch`, a form POST), and a navigation that starts in the instant between the check and the action is caught afterwards, not prevented. `readOnly` tests are unaffected. Not verified on Windows.
+- Protected environments (#97): a test run on a tab that is already on a protected origin is now refused unless the test is `readOnly`, even when no environment (or an unprotected one) was chosen. A collection checks this before each test, since each test starts where the previous one ended.
+- Protected environments (#98): an address written with a trailing dot (`https://app.example.com./`) or an explicit default port is now recognised as the same protected origin. An IP address is still a different origin from the host name; configure the origin you actually use.
+- Viewport checks on Linux (#39): `layout_check` at a viewport, and a saved test run at one, moved the tab's panel to the window's top-left corner, which could also bring a hidden tab back on screen; the panel now keeps its place. Giving the panel its own size back now waits (up to 2 s) until the page sees it, so the next call no longer measures the viewport's width. Verified in an Ubuntu 24.04 arm64 container under Xvfb; not verified on Windows.
+
 ## [0.2.9] - 2026-11-24
 
 ### Added
@@ -368,7 +393,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - First public preview of Astral.
 
-[Unreleased]: https://github.com/Perseusoft/astral/compare/v0.2.9...HEAD
+[Unreleased]: https://github.com/Perseusoft/astral/compare/v0.2.10...HEAD
+[0.2.10]: https://github.com/Perseusoft/astral/compare/v0.2.9...v0.2.10
 [0.2.9]: https://github.com/Perseusoft/astral/compare/v0.2.8...v0.2.9
 [0.2.8]: https://github.com/Perseusoft/astral/compare/v0.2.7...v0.2.8
 [0.2.7]: https://github.com/Perseusoft/astral/compare/v0.2.6...v0.2.7

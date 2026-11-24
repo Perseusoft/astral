@@ -205,8 +205,88 @@ el ejecutor sin interfaz (CLI, #37) use exactamente las mismas:
 | `validate_collections(cfg, ids)` / `check_collections(cfg, root)` | Error si una colección nombra una prueba que no está en `.astral/tests/` |
 | `load_config_checked(root)` | `load_config` + `check_collections` (la carga estricta) |
 | `check_protected(cfg, env, testId, readOnly)` | En un entorno protegido sólo pasan las pruebas `readOnly`; si no, error en inglés que nombra la prueba y el entorno |
-| `ProjectConfig::is_protected(env)` | Protegido por nombre **o por origen**: una URL suelta en el origen de un entorno protegido también lo está |
+| `ProjectConfig::is_protected(env)` | Protegido por nombre **o por host**: una URL suelta en el mismo host que un entorno protegido también lo está, con cualquier esquema o puerto (#115) |
 | `save_envs(root, envs, defaultEnv)` | Reescribe `envs` (ver «Editor de entornos») |
+
+**Protección por host y Public Suffix List** (#115, #118): la protección es una
+regla de denegación y se compara de forma **laxa**: el mismo *host* normalizado
+(minúsculas, puntos finales quitados, IDN como punycode, IPv6 sin corchetes),
+con **cualquier esquema y cualquier puerto**. Un entorno protegido
+`https://app.example.com` cubre también `http://app.example.com` y
+`https://app.example.com:8443`, pero **no** `https://staging.example.com`:
+varios entornos en un mismo dominio son lo habitual y cada uno se protege por
+separado. Las **credenciales siguen siendo estrictas**: un secreto sólo se
+escribe en el origen exacto en que se guardó. Los datos de sitio y las
+sesiones (`web_session.rs`, `browser_site_data.rs`) usan la comprobación de
+sufijo público de la Public Suffix List (`is_public_suffix`): un sufijo público
+(`co.uk`, `github.io`, sección privada incluida) nunca es «el padre» de un
+dominio, así que `a.github.io` no recibe los datos de `github.io`. El dominio
+registrable (`registrable_domain`, `same_site`) es interno y nunca decide
+credenciales. El código está en `crates/astral-mcp/src/site.rs` (`same_host`,
+`is_public_suffix`, y los internos `registrable_domain`, `same_site`).
+
+*Licencias.* La lista la usa el crate `psl` (licencia MIT o Apache-2.0, a
+elección) con la lista compilada dentro del binario: no se descarga nada en
+ejecución, y se actualiza subiendo la versión del crate (que lo publica con la
+lista al día). Los datos de la lista son de [publicsuffix.org](https://publicsuffix.org/)
+bajo licencia **MPL-2.0**; Astral no modifica la lista. Si la lista cambia
+después de publicar una versión, la app sigue con la anterior hasta la
+siguiente.
+
+**Cómo se compara el origen** (#97, #98): el origen es `esquema://host[:puerto]`
+con el host en minúsculas, un punto final del host quitado
+(`https://app.example.com./` es `https://app.example.com`) y el puerto por
+defecto (443 en https, 80 en http) igual a ningún puerto. Una dirección IP
+**no** se trata como el mismo origen que el nombre de host del mismo servidor:
+para proteger un servidor, configura en `envs` el origen con el que se accede a
+él. Además, un `test_run` (o una prueba de una colección) con `tabId` lee la URL
+actual de esa pestaña al empezar y aplica a su origen las mismas reglas que a un
+entorno: una prueba que no sea `readOnly` se rechaza si la pestaña está en un
+origen protegido, aunque el entorno elegido no lo sea, y una prueba con
+traducciones `names` (`--lang`) también se rechaza aunque sea `readOnly`. El
+origen se calcula con la URL ya analizada (se ignoran usuario, ruta y el
+envoltorio `blob:`). Falla cerrado: si la URL de la pestaña no se puede analizar
+o su origen es opaco (`data:`, `file:`, vacía), una prueba que no sea `readOnly`
+(o con `names`) se rechaza; sólo `about:blank` pasa. La comprobación se hace al
+empezar la ejecución **y se repite durante ella** (#115 F4). Qué se garantiza:
+
+- **Antes** de cada acción sobre la página (`navigate`, `click`, `type`, `select`,
+  `press_key`, `evaluate`, `wait_for`, `batch`, etc.), justo antes de enviarla a
+  la página, se lee la URL de la pestaña y se le aplican las reglas de arriba.
+  En un `batch` se comprueba **antes de cada paso**, no sólo del lote: un lote
+  que navega a un host protegido y actúa allí se detiene antes de la navegación.
+- Un `navigate` u `open_tab` se comprueba **por su destino** antes de cargarlo
+  (un host sin esquema, `prod.example.com`, se normaliza como lo hace la
+  herramienta, con `https://`).
+- **Después** de cada acción, tenga éxito o falle (un `navigate` que da error
+  tras mover la pestaña cuenta), se vuelve a leer la URL (de la pestaña nueva en
+  `open_tab`) y también la `url` que devuelve el resultado si la hay; así una
+  redirección, el `astral.navigate` de la propia prueba o una navegación
+  concurrente detienen la ejecución antes de cualquier otra acción, y también si
+  ocurre en la última llamada de la prueba. Al terminar la prueba se lee una vez
+  más, por si la última llamada se agotó el tiempo.
+- Una prueba `readOnly` aprobada no se ve afectada, salvo por la regla de `names`.
+  Falla cerrado: un origen opaco, desconocido o una pestaña cuya URL no se puede
+  leer a mitad de la ejecución detiene una prueba que no sea `readOnly`.
+- El primer rechazo se recuerda: si el script captura el error, las acciones
+  siguientes se rechazan igual y la prueba, **todas las ejecuciones del script** y
+  el propio script terminan como fallidos, con el motivo del rechazo, aunque el
+  script devuelva con normalidad.
+- Coste: una lectura de la lista de pestañas por acción, sin llamadas extra a la
+  página.
+
+Qué **no** se garantiza: la guarda comprueba **en qué página está la pestaña**,
+no lo que la página hace. Las peticiones que una página o un `evaluate` hacen a un
+host protegido (`fetch`, el envío de un formulario `POST`, una imagen) no se
+comprueban. La URL que lee la lista de pestañas puede ir por detrás durante una
+navegación aún no confirmada: una redirección se ve en la siguiente lectura, y
+queda una ventana de aproximadamente un viaje de IPC entre la comprobación previa
+y la acción (una navegación concurrente en ese intervalo no se detiene hasta la
+comprobación posterior). Una pestaña que `open_tab` abre en un host protegido
+queda abierta aunque la ejecución se detenga. En
+una colección se repite antes de cada prueba, porque cada una empieza donde
+terminó la anterior; si se rechaza, esa prueba falla y no se abre una pestaña
+nueva (sólo una pestaña cerrada se sustituye por otra).
 
 `load_config` sigue siendo tolerante (una prueba suelta se puede ejecutar
 aunque una colección esté rota); `astral_project_info` y el panel muestran el
@@ -1059,6 +1139,11 @@ petición sólo si el grupo `network` está activo). Rust emite
 En la pestaña Red, el detalle de una petición dibuja sus fases (cola, DNS,
 conexión, TLS, espera, descarga) en una barra apilada, igual que la barra de
 su fila; si es de otro origen sin `Timing-Allow-Origin`, lo dice.
+
+> **Señales de acción (#112).** El puntero, el destello y el anillo que ve quien
+> mira una pestaña compartida no existen en `astral-test`: el runner headless no
+> los dibuja ni espera por ellos, y los tiempos de las acciones no cambian. Ver
+> [Astral_Developer.md](Astral_Developer.md) §3b.
 
 ## Plataformas (#34)
 

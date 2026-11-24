@@ -25,6 +25,8 @@ fn main() {
                 "default_browser_status",
                 "default_browser_set",
                 "default_browser_subscribe",
+                // Search suggestions (#120): main window only, off in private tabs.
+                "search_suggest",
                 "fetch_url",
                 // Same refusal as `video_embed_providers` below and found by
                 // the same test: both are registered in `main.rs` and called
@@ -41,6 +43,7 @@ fn main() {
                 "browser_tab_close",
                 "browser_tab_set_zoom",
                 "browser_tab_toggle_devtools",
+                "browser_tab_reader",
                 // `commands/browser_profile.rs` and `commands/browser_site_data.rs`.
                 "browser_profiles_list",
                 "browser_profile_delete",
@@ -251,6 +254,10 @@ fn main() {
                 "passwords_supported",
                 "passwords_never_list",
                 "passwords_never_remove",
+                "passwords_suggest_get",
+                "passwords_suggest_set",
+                "passwords_suggest_pick",
+                "passwords_suggest_close",
             ]),
         ),
     )

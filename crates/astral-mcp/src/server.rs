@@ -271,6 +271,13 @@ pub trait Host: Send + Sync + 'static {
         let _ = (tab_id, input);
         async { Err("native input is not available on this platform".to_owned()) }
     }
+    /// Action cues (#112): `Some` when the user wants the agent's pointer,
+    /// click ripple and typing ring shown in the tab it acts on. The default
+    /// is `None`, and the headless runner (`astral-test`) keeps it: no cue
+    /// call, no wait.
+    fn action_cues(&self) -> Option<crate::policy::CueConfig> {
+        None
+    }
     fn on_client(&self, event: ClientEvent);
     fn on_activity(&self, event: Activity);
     /// A top-level tool call finished. Default: ignored.
@@ -597,6 +604,23 @@ pub(crate) struct Shared<H: Host> {
     /// Per tab: what it showed before the last action (any session), for
     /// `wait_for(navigation)`.
     pub(crate) last_before: Mutex<HashMap<String, Before>>,
+}
+
+tokio::task_local! {
+    /// Milliseconds the action running in this task spent waiting for its cue
+    /// (`Handler::cue`). `testexec.rs` scopes it around one action and leaves
+    /// the wait out of `Action.ms`; outside a scope nothing is recorded.
+    pub(crate) static CUE_WAITED: std::cell::Cell<u64>;
+}
+
+/// `Host::screenshot` with the live cue pointer hidden first (only when the
+/// host shows cues), so no screenshot or recorded frame ever carries it.
+pub(crate) async fn screenshot_clean<H: Host>(host: &H, tab_id: &str, full_page: bool) -> Result<Vec<u8>, String> {
+    if host.action_cues().is_some() {
+        let t = Duration::from_millis(800);
+        let _ = tokio::time::timeout(t, host.call_isolated(tab_id, "cueHide", "{}".to_owned(), t)).await;
+    }
+    host.screenshot(tab_id, full_page).await
 }
 
 impl<H: Host> Shared<H> {

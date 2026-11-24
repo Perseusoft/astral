@@ -3,6 +3,7 @@ import { Dynamic } from 'solid-js/web';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { FloatingPanel as PanelType, DataItem } from '../../store/data';
 import { dataStore } from '../../store/data';
+import { searchHome } from '../../store/search-engine';
 import { cartStore } from '../../store/cart';
 import { selectionStore, draggingPanelId, setDraggingPanelId, setResizingPanelId } from '../../store/selection';
 import { notesStore } from '../../store/notes';
@@ -1162,7 +1163,7 @@ const FloatingPanel: Component<Props> = (props) => {
       <Show when={props.panel.kind === 'browser'}>
         <BrowserPanelBody
           panelId={props.panel.id}
-          initialUrl={props.panel.browserUrl ?? 'https://www.google.com'}
+          initialUrl={props.panel.browserUrl ?? searchHome()}
           minimized={props.panel.minimized ?? false}
           onResizeStart={onResizeStart}
           profile={props.panel.browserProfile}

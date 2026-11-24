@@ -582,6 +582,9 @@ impl<H: Host> Handler<H> {
     /// stopped): close an open step, capture failure evidence, stop the
     /// recording, write the report, prune old runs. Returns the brief.
     pub(crate) async fn finish_run(&self, s: &mut TestSession, error: Option<String>, assertion: Option<Assertion>, run: &str) -> Value {
+        // A protected-host refusal (#115) fails the test even if the script caught it.
+        self.nav_guard_final(s).await;
+        let error = error.or_else(|| s.saved.as_ref().and_then(|sv| sv.nav_guard.as_ref()).and_then(|g| g.sticky()));
         let Some(mut r) = s.active.take() else { return Value::Null };
         if let Some(OpenStep { mut step, cursors }) = r.step.take() {
             step.status = Status::Failed;
@@ -918,7 +921,7 @@ impl<H: Host> Handler<H> {
             return self.save_dom(r, &tab, label, name, auto, run).await;
         }
         self.allowed("screenshot", &tab).await?;
-        let png = tokio::time::timeout(SHOT_TIMEOUT, self.shared.host.screenshot(&tab, full_page)).await.map_err(|_| "the screenshot timed out".to_owned())??;
+        let png = tokio::time::timeout(SHOT_TIMEOUT, crate::server::screenshot_clean(&*self.shared.host, &tab, full_page)).await.map_err(|_| "the screenshot timed out".to_owned())??;
         r.shots += 1;
         // File names never carry page or typed text: the step number and a
         // slug of the shot's name (masked first).
@@ -956,8 +959,71 @@ impl<H: Host> Handler<H> {
     /// A tool call from a script. In a test run, acting calls are marked on
     /// the page first, recorded as actions of the open step, and (record
     /// `actions`/`video`) photographed while the marker is on screen.
-    #[allow(clippy::too_many_lines, clippy::many_single_char_names)] // mark, act, record, photograph: one sequence
     pub(crate) async fn script_call_in_test(&self, s: &mut TestSession, tool: &str, args: Value, default_tab: Option<&str>, run: &str) -> Result<Value, String> {
+        let guarded = s.saved.as_ref().filter(|sv| sv.nav_guard.is_some() && ACTING.contains(&if tool == "fill" { "type" } else { tool })).cloned();
+        let tab = args.get("tabId").and_then(Value::as_str).map(str::to_owned).or_else(|| s.active.as_ref().and_then(|r| r.tab.clone())).or_else(|| default_tab.map(str::to_owned));
+        let result = self.script_call_in_test_inner(s, tool, args, default_tab, run).await;
+        // After every acting call, Ok or Err: where did the tab land (a redirect,
+        // a navigation the call started, a call that errored on the way)?
+        let (Some(sv), Some(g)) = (guarded.as_ref(), guarded.as_ref().and_then(|sv| sv.nav_guard.as_ref())) else { return result };
+        let landed = result.as_ref().ok().and_then(|v| v.get("url")).and_then(Value::as_str).map(str::to_owned);
+        if let Some(u) = landed {
+            g.check(&u, sv, false)?;
+        }
+        // `open_tab` acted on the tab it opened.
+        let tab = if tool == "open_tab" { result.as_ref().ok().and_then(|v| v.get("tabId")).and_then(Value::as_str).map(str::to_owned) } else { tab };
+        if tool != "open_tab" || tab.is_some() {
+            self.nav_guard_tab(sv, tab.as_deref()).await?;
+        }
+        result
+    }
+
+    /// The tab's current URL (one `list_tabs`, no page round trip).
+    async fn tab_url(&self, tab: Option<&str>) -> Option<String> {
+        let tab = tab?;
+        self.shared.host.list_tabs().await.into_iter().find(|t| t.id == tab).map(|t| t.url)
+    }
+
+    /// Where the test ended (a call that timed out, a last redirect). A tab
+    /// that cannot be read here is not a refusal: it may be closed.
+    async fn nav_guard_final(&self, s: &TestSession) {
+        let Some((sv, g)) = s.saved.as_ref().and_then(|sv| sv.nav_guard.as_ref().map(|g| (sv, g))) else { return };
+        if g.sticky().is_none() {
+            let tab = s.active.as_ref().and_then(|r| r.tab.clone());
+            if let Some(url) = self.tab_url(tab.as_deref()).await {
+                let _ = g.check(&url, sv, false);
+            }
+        }
+    }
+
+    /// Check the tab a call acts on against the run's protection. A tab whose
+    /// URL cannot be read counts as an unknown origin (refused unless readOnly).
+    async fn nav_guard_tab(&self, sv: &SavedCtx, tab: Option<&str>) -> Result<(), String> {
+        let Some(g) = sv.nav_guard.as_ref() else { return Ok(()) };
+        let url = self.tab_url(tab).await.unwrap_or_default();
+        g.check(&url, sv, false)
+    }
+
+    /// Before an acting call of a saved run: the protected-env rule for the
+    /// tab it acts on and, for a navigation, for where it is going (#115).
+    pub(crate) async fn nav_guard_before(&self, sv: &SavedCtx, tool: &str, args: &Value, tab: Option<&str>) -> Result<(), String> {
+        let Some(g) = sv.nav_guard.as_ref() else { return Ok(()) };
+        if let Some(m) = g.sticky() {
+            return Err(m);
+        }
+        if matches!(tool, "navigate" | "open_tab") {
+            if let Some(u) = args.get("url").and_then(Value::as_str) {
+                g.check(u, sv, true)?;
+            }
+        }
+        if tool != "open_tab" {
+            self.nav_guard_tab(sv, tab).await?;
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_lines, clippy::many_single_char_names)] // mark, act, record, photograph: one sequence
+    async fn script_call_in_test_inner(&self, s: &mut TestSession, tool: &str, args: Value, default_tab: Option<&str>, run: &str) -> Result<Value, String> {
         // A run in a language: accessible names the guide.json translates.
         let mut args = args;
         // What the script wrote: the secret checks look at it as well as at the
@@ -1051,12 +1117,27 @@ impl<H: Host> Handler<H> {
         }
         let t0 = Instant::now();
         let ts = now_ms();
-        let (result, cred_value) = if cred {
-            let c = self.credential_type(s.project.clone(), args.clone(), default.as_deref(), run).await;
-            (c.result, c.secret_value)
-        } else {
-            (self.script_call(tool, args.clone(), default.as_deref(), run).await, None)
+        // The protected-env check sits right before the dispatch (#115), after the
+        // mark, its lead time and the guide photograph, which let the page move.
+        let refused = match s.saved.clone() {
+            Some(sv) => self.nav_guard_before(&sv, tool_name, &args, call_tab.as_deref()).await.err(),
+            None => None,
         };
+        let batch_guard = s.saved.clone().filter(|sv| sv.nav_guard.is_some() && tool_name == "batch").map(|sv| NavStepGuard { handler: self, sv, tab: call_tab.clone() });
+        // What this action spent waiting for its cue (#112) is not the action's time.
+        let ((result, cred_value), cue_ms) = crate::server::CUE_WAITED
+            .scope(std::cell::Cell::new(0), async {
+                let out = if let Some(e) = refused {
+                    (Err(e), None)
+                } else if cred {
+                    let c = self.credential_type(s.project.clone(), args.clone(), default.as_deref(), run).await;
+                    (c.result, c.secret_value)
+                } else {
+                    (self.script_call_guarded(tool, args.clone(), default.as_deref(), run, batch_guard.as_ref().map(|g| g as &dyn crate::tools::StepGuard)).await, None)
+                };
+                (out, crate::server::CUE_WAITED.with(std::cell::Cell::get))
+            })
+            .await;
         let Some(r) = s.active.as_mut() else { return result };
         let mut detail = None;
         let mut secret = false;
@@ -1116,7 +1197,7 @@ impl<H: Host> Handler<H> {
             detail,
             ok: result.is_ok() && !result.as_ref().is_ok_and(crate::tools::step_failed),
             error: result.as_ref().err().map(|e| clean_text(&plain(e), 500, true)),
-            ms: ms_since(t0),
+            ms: ms_since(t0).saturating_sub(cue_ms),
             ts,
             caption: shown_caption,
             point,
@@ -1406,7 +1487,7 @@ impl<H: Host> Handler<H> {
                     v.notes.push("recording stopped: the tab or the screenshot tool group became unavailable".into());
                     break;
                 }
-                if let Ok(Ok(png)) = tokio::time::timeout(Duration::from_secs(3), shared.host.screenshot(&tab, false)).await {
+                if let Ok(Ok(png)) = tokio::time::timeout(Duration::from_secs(3), crate::server::screenshot_clean(&*shared.host, &tab, false)).await {
                     let file = format!("frames/{:06}.png", v.frames.len() + 1);
                     let path = frames_dir.join(format!("{:06}.png", v.frames.len() + 1));
                     v.bytes += png.len() as u64;
@@ -1955,5 +2036,23 @@ mod tests {
         assert!(!ignored(&http, &[409], &[]));
         assert!(!ignored(&boom, &[401], &[]));
         assert!(ignored(&boom, &[], &["x is UNDEFINED".into()]));
+    }
+}
+
+/// The [`crate::tools::StepGuard`] of a `batch` in a saved run: each step is
+/// checked as a lone acting call is (#115), so a batch cannot navigate onto a
+/// protected host and act there in one call.
+pub(crate) struct NavStepGuard<'a, H: Host> {
+    handler: &'a Handler<H>,
+    sv: SavedCtx,
+    tab: Option<String>,
+}
+
+impl<H: Host> crate::tools::StepGuard for NavStepGuard<'_, H> {
+    fn before_step<'a>(&'a self, tool: &'a str, args: &'a Map<String, Value>) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>> {
+        Box::pin(async move {
+            let args = Value::Object(args.clone());
+            self.handler.nav_guard_before(&self.sv, tool, &args, self.tab.as_deref()).await
+        })
     }
 }

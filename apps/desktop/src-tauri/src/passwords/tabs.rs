@@ -115,21 +115,36 @@ pub async fn save_from_tab(app: &tauri::AppHandle, tab_id: &str) -> Result<Passw
 /// Not supported, not eligible, no tab, no such entry, the tab is on another
 /// origin, no password field, the keychain or storage.
 pub async fn fill_tab(app: &tauri::AppHandle, tab_id: &str, id: &str) -> Result<()> {
+    fill_tab_bound(app, tab_id, id, false).await
+}
+
+/// [`fill_tab`], with `bound` for a pick from the suggestion list (#116): only
+/// the field the user focused is filled (see [`page::fill`]).
+///
+/// # Errors
+///
+/// As [`fill_tab`].
+pub async fn fill_tab_bound(app: &tauri::AppHandle, tab_id: &str, id: &str, bound: bool) -> Result<()> {
     supported()?;
     let webview = webview_of(app, tab_id)?;
     eligibility_of(tab_id)?;
     let v = vault().await?;
     let (entry, password) = v.secret(id).await?;
+    // #117: never on a plain-http page (loopback excepted), whatever was saved.
+    if !super::is_secure_origin(&entry.origin) {
+        return Err(PasswordsError::BadOrigin);
+    }
     // Read from the engine immediately before filling, never from the page.
     if page::current_origin(&webview).await? != entry.origin {
         return Err(PasswordsError::OriginMismatch);
     }
-    page::fill(&webview, &entry.origin, &entry.username, &password).await?;
+    page::fill(&webview, &entry.origin, &entry.username, &password, bound).await?;
     drop(password);
     if let Err(e) = v.mark_used(id).await {
         tracing::warn!(id, "passwords: could not record the use: {e}");
     }
-    tracing::info!(tab = tab_id, id, origin = %entry.origin, "passwords: filled");
+    // No origin: shared logs keep scheme and host (`reports::redact`).
+    tracing::debug!(tab = tab_id, id, "passwords: filled");
     Ok(())
 }
 
@@ -213,6 +228,8 @@ struct Available<'a> {
 pub fn on_page_loaded(app: &tauri::AppHandle, webview: tauri::Webview, tab_id: String, url: &str) {
     // A login captured on another origin is not offered on this page.
     pending::global().clear_unless_origin(&tab_id, normalize_origin(url).ok().as_deref());
+    // A suggestion list belongs to the page it was shown for.
+    super::suggest::forget_list(&tab_id);
     if !TAB_SUPPORTED || eligibility_of(&tab_id).is_err() {
         return;
     }

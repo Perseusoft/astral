@@ -611,6 +611,14 @@ jobs:
             bash scripts/ci/desktop-e2e.sh collections_e2e desktop-e2e
           fi
 
+      - name: engine_e2e against the real keyring (Linux)
+        # The one leg that keeps the real SecretStore backend exercised (#114):
+        # every other example runs on the in-memory store.
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          ASTRAL_E2E_MEMORY_SECRETS=0 xvfb-run -a -s "-screen 0 1440x900x24" bash scripts/ci/desktop-e2e.sh engine_e2e desktop-e2e-engine
+
       - name: Upload the run log and reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

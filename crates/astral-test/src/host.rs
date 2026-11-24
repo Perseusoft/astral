@@ -9,6 +9,7 @@
 //! | `renders` | `false` on `lite`: evidence is DOM snapshots |
 //! | `set_viewport` | `Emulation.setDeviceMetricsOverride` + `setTouchEmulationEnabled` + `setUserAgentOverride` (#39) |
 //! | `set_locale` | `Emulation.setLocaleOverride` + `Emulation.setUserAgentOverride {acceptLanguage}` (guide `--lang`) |
+//! | `action_cues` | never overridden: `None`, so no cue call and no wait (#112) |
 //! | `secret_get` | always an error: there is no keychain in CI |
 //! | `test_runs_dir` | `--out` |
 //! | `on_test_progress` | the runner's step events |
@@ -237,7 +238,7 @@ impl Host for BrowserHost {
 
     async fn call_isolated(&self, tab_id: &str, op: &str, args_json: String, timeout: Duration) -> Result<String, String> {
         let t = self.tab(tab_id)?;
-        within(timeout, self.call_agent_world(&t, &scripts::agent_call_body(), &[("op", op.to_owned()), ("args", args_json)])).await?.ok_or_else(|| "the page returned nothing".to_owned())
+        within(timeout, self.call_agent_world(&t, &scripts::call_body_for(op), &[("op", op.to_owned()), ("args", args_json)])).await?.ok_or_else(|| "the page returned nothing".to_owned())
     }
 
     async fn drain_page(&self, tab_id: &str) -> Result<Option<String>, String> {
@@ -434,6 +435,32 @@ mod tests {
     #[test]
     fn the_keychain_message_says_what_to_do_in_ci() {
         assert!(NO_KEYCHAIN.contains("ASTRAL_TEST_") && NO_KEYCHAIN.contains("secrets.local.json"));
+    }
+
+    /// Action cues are for the person watching a tab in Astral. A headless run
+    /// keeps the trait's `None` default: no cue call, no wait, timings as before.
+    /// `BrowserHost` cannot be built without a browser, so the guard reads the
+    /// crate's own sources: the name must not appear as an identifier at all.
+    #[test]
+    fn the_headless_host_never_draws_cues() {
+        let needle = ["action", "_cues"].concat();
+        let mut hits = vec![];
+        let mut dirs = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src"))];
+        while let Some(d) = dirs.pop() {
+            for e in std::fs::read_dir(&d).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    dirs.push(p);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    let src = std::fs::read_to_string(&p).unwrap();
+                    // Doc comments may name it; code may not.
+                    if src.lines().any(|l| !l.trim_start().starts_with("//") && l.contains(needle.as_str())) {
+                        hits.push(p);
+                    }
+                }
+            }
+        }
+        assert!(hits.is_empty(), "astral-test must not implement or call the Host cue hook: {hits:?}");
     }
 
     #[test]

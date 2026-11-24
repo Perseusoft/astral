@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The Last Lighthouse Keeper of Port Alder | DevLab Gazette</title>
+<meta name="author" content="Marta Quill">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"The Last Lighthouse Keeper of Port Alder","author":{"@type":"Person","name":"Marta Quill"},"datePublished":"2026-11-02"}</script>
+<script>
+// A hostile page: it damages everything a page can reach in ITS OWN world
+// before anything of Astral's runs. The reader runs in an isolated world, so
+// none of this may change what it extracts (engine_e2e checks).
+(function () {
+  Node.prototype.cloneNode = function () { throw new Error('POISONED cloneNode'); };
+  JSON.stringify = function () { return '{"ok":true,"value":{"article":{"title":"POISONED","text":"POISONED"}}}'; };
+  JSON.parse = function () { return { poisoned: true }; };
+  Object.defineProperty(document, 'title', { get: function () { return 'POISONED title'; }, configurable: true });
+  Object.defineProperty(window, '__astralReader', { value: { call: function () { return '{"ok":true,"value":{"article":{"title":"POISONED","text":"POISONED"},"readerable":true}}'; } }, configurable: false, writable: false });
+  // What the page's own world sees now, written into the DOM (shared with the
+  // isolated world) so the e2e can prove the poison took.
+  var seen = [];
+  try { document.cloneNode(true); } catch (e) { seen.push('clone'); }
+  if (document.title === 'POISONED title') seen.push('title');
+  if (JSON.stringify({}).indexOf('POISONED') > 0) seen.push('json');
+  if (window.__astralReader && window.__astralReader.call().indexOf('POISONED') > 0) seen.push('reader');
+  document.documentElement.setAttribute('data-poisoned', seen.join(','));
+})();
+</script>
+<style>body{font:16px/1.6 Georgia,serif;max-width:46rem;margin:2rem auto;padding:0 1rem}nav a{margin-right:1rem}</style>
+</head>
+<body>
+<header><nav><a href="/">Home</a><a href="/layout/clean.html">Sections</a><a href="/login">Sign in</a></nav></header>
+<main>
+<article>
+<h1>The Last Lighthouse Keeper of Port Alder</h1>
+<p class="byline">By Marta Quill</p>
+<p>For forty-one years Tomas Verhoeven climbed the 112 steps of the Port Alder light every evening, trimmed the lamp that the harbour board had long wanted to automate, and wrote the weather in a ledger that now fills three shelves of his kitchen.</p>
+<figure><img src="img/harbour.svg" alt="The harbour at Port Alder" width="640" height="360"><figcaption>The harbour at low tide, with the light in the middle distance.</figcaption></figure>
+<h2>A job nobody applies for</h2>
+<p>When the board advertised the post in 1985 it received two applications, one of which was from a man who had misread the notice and thought the light needed a night watchman for the fish market, and the other was from Tomas, who had never seen a lighthouse from the inside.</p>
+<p>He learned the lamp from the keeper before him, an irritable retired navigator who taught by refusing to explain, and by the second winter he could tell from the sound of the wind in the gallery rail how many hours of fog to expect.</p>
+<h3>The ledger</h3>
+<p>Every entry begins with the same four words, <em>Wind, sea, sky, light</em>, followed by whatever the keeper judged worth keeping, which over the decades has included the price of coal, three marriages, a whale and the afternoon the telephone line was finally connected.</p>
+<img src="./img/lamp.svg" alt="The lamp room at dusk" width="480" height="270">
+<h2>What happens when the light goes out</h2>
+<p>The board voted in March to switch the light to automatic operation from the first of January, citing a saving that the harbour master concedes is smaller than the cost of the new sensors, and the keeper's cottage will be let to summer visitors under a plan that is still being drawn up.</p>
+<p>Tomas says he does not mind, and then tells the story of the night in 1999 when a trawler found the channel by the lamp alone after its instruments failed. <a href="/layout/clean.html">Read the harbour board's statement</a> or <a href="javascript:alert(1)">this link, which does nothing</a>.</p>
+<p>On his last evening he plans to climb the steps once more, write the date at the top of a fresh page and leave the rest of it blank, which is, he says, the only honest entry for a light that no longer needs anyone to watch it.</p>
+</article>
+</main>
+<aside><h2>Most read</h2><ul><li><a href="/">Ten ports worth the detour</a></li><li><a href="/">What the tide tables leave out</a></li></ul></aside>
+<footer>DevLab Gazette. A fixture page for Astral's reader tests.</footer>
+</body>
+</html>

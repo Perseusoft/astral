@@ -932,7 +932,7 @@ const MIME = {
   '.ico': 'image/x-icon',
 };
 
-async function serveFile(req, res, relPath, { cache = 'no-cache', status = 200 } = {}) {
+async function serveFile(req, res, relPath, { cache = 'no-cache', status = 200, headers = {} } = {}) {
   const abs = normalize(join(PUBLIC_DIR, relPath));
   if (abs !== PUBLIC_DIR && !abs.startsWith(PUBLIC_DIR + sep)) return false;
   let info;
@@ -949,6 +949,7 @@ async function serveFile(req, res, relPath, { cache = 'no-cache', status = 200 }
     'Cache-Control': cache,
     'X-Request-Id': req.devlabId,
     'Last-Modified': info.mtime.toUTCString(),
+    ...headers,
   });
   res.end(req.method === 'HEAD' ? undefined : body);
   return true;
@@ -1004,6 +1005,9 @@ const server = createServer(async (req, res) => {
       apiError(req, res, 404, 'not_found', `Not found: ${req.method} ${path}`);
     } else if (req.method !== 'GET' && req.method !== 'HEAD') {
       res.writeHead(405, { Allow: 'GET, HEAD', 'X-Request-Id': req.devlabId }).end();
+    } else if (path === '/csp/strict.html') {
+      // A page under a strict style-src, for Astral's overlays (#112).
+      await serveFile(req, res, 'csp/strict.html', { headers: { 'Content-Security-Policy': "default-src 'self'; style-src 'self'" } });
     } else if (path === '/assets/version.js') {
       serveVersionAsset(req, res);
     } else if (/^\/orders\/\d+\/?$/.test(path)) {

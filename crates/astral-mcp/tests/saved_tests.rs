@@ -58,6 +58,22 @@ struct Fake {
     shots: std::sync::atomic::AtomicBool,
     /// A file to overwrite while a replay opens its tab (a swap after the checks).
     swap_on_open: Mutex<Option<(PathBuf, String)>>,
+    /// Action cues (#112): what `Host::action_cues` answers.
+    cues: Mutex<Option<astral_mcp::policy::CueConfig>>,
+    /// `cue`, `focusField`, `page_state` and `type`, in the order they happened.
+    order: Mutex<Vec<String>>,
+    /// Tabs `open_tab` opened.
+    opened: std::sync::atomic::AtomicUsize,
+    /// A click moves the tab here (a redirect after the click).
+    redirect_on_click: Mutex<Option<String>>,
+    /// Clicks that reached the page.
+    clicks: std::sync::atomic::AtomicUsize,
+    /// The `open_tab` call that makes this many opens in total lands here instead (a redirect).
+    open_redirect_after: Mutex<Option<(usize, String)>>,
+    /// `navigate` moves the tab and then fails (a timeout on a page that did load).
+    navigate_moves_and_fails: std::sync::atomic::AtomicBool,
+    /// `list_tabs` knows no tab (the URL cannot be read).
+    hide_tab: std::sync::atomic::AtomicBool,
 }
 
 /// A tiny but well-formed PNG.
@@ -97,6 +113,9 @@ impl Host for Fake {
         &self.hub
     }
     async fn list_tabs(&self) -> Vec<TabInfo> {
+        if self.hide_tab.load(std::sync::atomic::Ordering::Relaxed) {
+            return vec![];
+        }
         let url = self.page.lock().unwrap().url.clone();
         vec![TabInfo { id: "p1".into(), title: "DevLab".into(), url, kind: TabKind::Browser, shared: true, active: true, profile: TabProfile::Default }]
     }
@@ -106,12 +125,29 @@ impl Host for Fake {
         let ok = |v: Value| Ok(json!({"ok": true, "value": v}).to_string());
         let r = ref_of(&args);
         let url = p.url.clone();
+        if matches!(op, "cue" | "focusField" | "type") {
+            self.order.lock().unwrap().push(if op == "cue" { format!("cue:{}", args["kind"].as_str().unwrap_or_default()) } else { op.to_owned() });
+        }
         match op {
+            "cue" => {
+                // A cue carries a kind, a target and a timing, never what is typed.
+                assert!(args.get("text").is_none() && args.get("typed").is_none() && args.get("values").is_none(), "{args}");
+                assert!(!args.to_string().contains(KC_SECRET), "the secret reached a cue: {args}");
+                ok(json!({"drawn": true, "doc": "d1"}))
+            }
             "info" => ok(json!({"doc": "d1", "url": url, "readyState": "complete", "lastResourceMsAgo": 10_000})),
             "point" => ok(json!({"x": 100, "y": 50, "ref": r, "doc": "d1", "url": url, "obscuredBy": null, "fingerprint": {"role": "button", "name": "x"}})),
             "click" => {
                 if r == "e3" {
                     p.logged_in = true;
+                }
+                self.clicks.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if let Some(u) = self.redirect_on_click.lock().unwrap().clone() {
+                    if u == "hide:" {
+                        self.hide_tab.store(true, std::sync::atomic::Ordering::Relaxed);
+                    } else {
+                        p.url = u;
+                    }
                 }
                 ok(json!({"clicked": true}))
             }
@@ -138,14 +174,23 @@ impl Host for Fake {
     async fn drain_page(&self, _tab_id: &str) -> Result<Option<String>, String> {
         Ok(None)
     }
-    async fn navigate(&self, _tab_id: &str, _action: NavAction) -> Result<(), String> {
+    async fn navigate(&self, _tab_id: &str, action: NavAction) -> Result<(), String> {
+        if let NavAction::Url(u) = action {
+            self.page.lock().unwrap().url = u.to_string();
+            if self.navigate_moves_and_fails.load(std::sync::atomic::Ordering::Relaxed) {
+                self.page.lock().unwrap().url = "https://prod.devlab.test/slow".into();
+                return Err("the page did not finish loading".into());
+            }
+        }
         Ok(())
     }
     async fn open_tab(&self, url: Url) -> Result<String, String> {
+        let n = self.opened.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        let redirect = self.open_redirect_after.lock().unwrap().clone().filter(|(at, _)| *at == n);
         if let Some((p, body)) = self.swap_on_open.lock().unwrap().take() {
             std::fs::write(p, body).unwrap();
         }
-        self.page.lock().unwrap().url = url.to_string();
+        self.page.lock().unwrap().url = redirect.map_or_else(|| url.to_string(), |(_, u)| u);
         Ok("p1".into())
     }
     async fn screenshot(&self, _tab_id: &str, _full: bool) -> Result<Vec<u8>, String> {
@@ -154,7 +199,16 @@ impl Host for Fake {
         }
         Err("no screenshots here".into())
     }
+    fn action_cues(&self) -> Option<astral_mcp::policy::CueConfig> {
+        *self.cues.lock().unwrap()
+    }
+    async fn native_input(&self, _tab_id: &str, _input: astral_mcp::input::NativeInput) -> Result<astral_mcp::input::NativeReport, String> {
+        // Logged, then refused as on a host without native input: the fill falls back to a synthetic `type`.
+        self.order.lock().unwrap().push("native".into());
+        Err("native input is not available on this platform".into())
+    }
     async fn page_state(&self, _tab_id: &str) -> Result<PageState, String> {
+        self.order.lock().unwrap().push("page_state".into());
         Ok(PageState { url: self.page.lock().unwrap().url.clone(), loading: false })
     }
     fn on_client(&self, _event: ClientEvent) {}
@@ -308,6 +362,14 @@ async fn connect_with(user_project: bool, client_roots: bool, trust: ReadOnlyTru
         trust,
         shots: std::sync::atomic::AtomicBool::new(false),
         swap_on_open: Mutex::new(None),
+        cues: Mutex::new(None),
+        order: Mutex::new(vec![]),
+        opened: std::sync::atomic::AtomicUsize::new(0),
+        redirect_on_click: Mutex::new(None),
+        clicks: std::sync::atomic::AtomicUsize::new(0),
+        open_redirect_after: Mutex::new(None),
+        navigate_moves_and_fails: std::sync::atomic::AtomicBool::new(false),
+        hide_tab: std::sync::atomic::AtomicBool::new(false),
     });
     let audit = AuditLog::new(dir.path().join("audit.log"));
     let server = McpServer::start(Arc::clone(&host), paths.clone(), Some(audit)).unwrap();
@@ -952,4 +1014,177 @@ async fn several_guide_runs_of_one_script_share_one_encode_deadline() {
     }
     // Two encodes at 4 s each would take 8 s on top of the script; one shared limit, 4 s.
     assert!(took < Duration::from_secs(8), "{took:?}");
+}
+
+/// A page must not get time between the checks that guard a secret (a
+/// sensitive field, the origin) and the keystrokes: the cue goes before them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_credential_fill_cues_before_its_checks_and_nothing_sits_between_them_and_the_keys() {
+    let Rig { host, server, mut client, root: _root, dir: _dir } = connect(true, false).await;
+    *host.cues.lock().unwrap() = Some(astral_mcp::policy::CueConfig { move_ms: 120 });
+    let r = client.call("run_script", json!({"code": "await astral.fill({ref: 'e2', credential: 'devlab.admin'}); return 'ok';", "tabId": "p1"})).await;
+    assert_eq!(body(&r)["result"], "ok", "{r}");
+    let order = host.order.lock().unwrap().clone();
+    let at = |name: &str| order.iter().position(|o| o == name).unwrap_or_else(|| panic!("{name} missing in {order:?}"));
+    let (cue, focus, state, typed) = (at("cue:type"), at("focusField"), order.iter().rposition(|o| o == "page_state").unwrap(), at("type"));
+    assert!(cue < focus && focus < state && state < typed, "{order:?}");
+    assert_eq!(order.iter().filter(|o| *o == "cue:type").count(), 1, "one cue per fill: {order:?}");
+    // Nothing between the last check and the keys.
+    assert_eq!(order[state + 1], "native", "the keys follow the origin check directly: {order:?}");
+    server.stop();
+}
+
+const PROTECTED_TAB_CONFIG: &str = r#"{"project":"p","envs":{"local":{"baseUrl":"http://127.0.0.1:4555"},"prod":{"baseUrl":"https://prod.devlab.test","protected":true}},"defaultEnv":"local","collections":{"nav":{"name":"Nav","tests":["goes-to-prod","after"]}}}"#;
+
+/// #97: a test run given a tab that is on a protected origin is refused whatever env it
+/// chose, as `prepare` sees the tab; a tab elsewhere or a readOnly test runs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_test_run_on_a_tab_on_a_protected_origin_is_refused() {
+    let Rig { host, client: mut c, root, dir: _dir, .. } = connect(true, false).await;
+    std::fs::write(root.join(".astral/config.json"), PROTECTED_TAB_CONFIG).unwrap();
+    assert_ne!(c.call("test_save", json!({"name": "Plain", "script": "return 1"})).await["isError"], true);
+    for url in ["https://prod.devlab.test/account", "https://prod.devlab.test./", "https://u:p@prod.devlab.test/", "blob:https://prod.devlab.test/abc", "data:text/html,x"] {
+        host.page.lock().unwrap().url = url.to_owned();
+        for env in [json!(null), json!("local")] {
+            let r = c.call("test_run", json!({"id": "plain", "env": env, "tabId": "p1"})).await;
+            assert!(r["isError"] == true && text(&r).contains("readOnly"), "{url} {env}: {}", text(&r));
+        }
+    }
+    // The tab is elsewhere: it runs.
+    host.page.lock().unwrap().url = format!("{ORIGIN}/login");
+    let ok = c.call("test_run", json!({"id": "plain", "env": "local", "tabId": "p1"})).await;
+    assert_ne!(ok["isError"], true, "{}", text(&ok));
+}
+
+/// #97: in a collection each test starts where the previous one ended: when the first
+/// navigates onto a protected origin the second fails, and no fresh tab is opened.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_collection_test_that_starts_on_a_protected_origin_is_refused_without_a_fresh_tab() {
+    let Rig { host, client: mut c, root, dir: _dir, .. } = connect(true, false).await;
+    std::fs::write(root.join(".astral/config.json"), PROTECTED_TAB_CONFIG).unwrap();
+    // The page redirects after the click; the test ends there (no later action on prod).
+    *host.redirect_on_click.lock().unwrap() = Some("https://prod.devlab.test/".into());
+    let goes = "await astral.click({locator: {role: 'button', name: 'Go'}});";
+    assert_ne!(c.call("test_save", json!({"name": "Goes to prod", "script": goes})).await["isError"], true);
+    assert_ne!(c.call("test_save", json!({"name": "After", "script": "return 1"})).await["isError"], true);
+    let r = c.call("collection_run", json!({"id": "nav", "env": "local"})).await;
+    let v = body(&r);
+    let per = v["perTest"].as_array().unwrap_or_else(|| panic!("{r}"));
+    // The redirect after the click is the test's last call: it still fails the test (#115).
+    assert_eq!(per[0]["status"], "failed", "{v}");
+    assert_eq!(per[1]["status"], "failed", "{v}");
+    assert!(per[1]["reason"].as_str().unwrap().contains("readOnly"), "{v}");
+    assert_eq!(host.opened.load(std::sync::atomic::Ordering::Relaxed), 1, "no second tab");
+}
+
+/// #115 F4: a non-readOnly test is stopped when the page it acts on moves to a protected
+/// host mid-run: by its own navigate (before the page loads), by a redirect, and fail closed
+/// on an opaque origin; a readOnly test is not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_run_that_moves_onto_a_protected_host_is_stopped_before_its_next_action() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let Rig { host, client: mut c, root, dir: _dir, .. } = connect(true, false).await;
+    std::fs::write(root.join(".astral/config.json"), PROTECTED_TAB_CONFIG).unwrap();
+    let click = "await astral.click({locator: {role: 'button', name: 'Go'}});";
+    let save = |name: &'static str, script: String, ro: bool| json!({"name": name, "script": script, "readOnly": ro});
+    // (a) the test's own navigate to a protected host: refused before the page changes, no click after it.
+    let nav = format!("await astral.navigate({{url: 'https://prod.devlab.test/account'}}); {click}");
+    assert_ne!(c.call("test_save", save("Nav to prod", nav.clone(), false)).await["isError"], true);
+    let r = c.call("test_run", json!({"id": "nav-to-prod", "env": "local"})).await;
+    let t = text(&r);
+    assert!(t.contains("stopped before any further action") && t.contains("readOnly"), "{t}");
+    assert_eq!(host.page.lock().unwrap().url, format!("{ORIGIN}/"), "the page never loaded prod");
+    assert_eq!(host.clicks.load(Relaxed), 0);
+    // The destination case names the host, not a "tab" env.
+    assert!(t.contains("about to navigate to prod.devlab.test") && !t.contains("env \"tab\""), "{t}");
+    // A script that catches the refusal and returns normally still ends failed with the reason.
+    let swallow = "try { await astral.navigate({url: 'https://prod.devlab.test/'}); } catch (e) { console.log('caught'); } return 'fine';";
+    assert_ne!(c.call("test_save", save("Swallow", swallow.into(), false)).await["isError"], true);
+    let r = c.call("test_run", json!({"id": "swallow", "env": "local"})).await;
+    let t2 = text(&r);
+    assert!(t2.contains("\"status\":\"failed\"") && t2.contains("stopped before any further action"), "{t2}");
+    // (b) a redirect after a click: the next action is refused.
+    *host.redirect_on_click.lock().unwrap() = Some("https://prod.devlab.test./login".into());
+    assert_ne!(c.call("test_save", save("Redirected", format!("{click} {click}"), false)).await["isError"], true);
+    let r = c.call("test_run", json!({"id": "redirected", "env": "local"})).await;
+    assert!(text(&r).contains("stopped before any further action"), "{}", text(&r));
+    assert_eq!(host.clicks.load(Relaxed), 1, "only the click that redirected ran");
+    // (d) an opaque origin mid-run fails closed.
+    *host.redirect_on_click.lock().unwrap() = Some("data:text/html,x".into());
+    host.clicks.store(0, Relaxed);
+    let r = c.call("test_run", json!({"id": "redirected", "env": "local"})).await;
+    assert!(text(&r).contains("cannot be determined"), "{}", text(&r));
+    assert_eq!(host.clicks.load(Relaxed), 1);
+    // (c) a readOnly test (approved) keeps going. A header-trusting host lets readOnly run on protected.
+    drop((c, host));
+    let Rig { host, client: mut c, root, dir: _dir, .. } = connect_with(true, false, ReadOnlyTrust::Header).await;
+    std::fs::write(root.join(".astral/config.json"), PROTECTED_TAB_CONFIG).unwrap();
+    assert_ne!(c.call("test_save", save("Read only nav", format!("await astral.navigate({{url: 'https://prod.devlab.test/'}}); {click} {click}"), true)).await["isError"], true);
+    astral_mcp::saved::set_read_only_approval(&astral_mcp::saved::project_tests_dir(&root), "read-only-nav", true).unwrap();
+    let r = c.call("test_run", json!({"id": "read-only-nav", "env": "local"})).await;
+    assert_ne!(r["isError"], true, "{}", text(&r));
+    assert_eq!(host.clicks.load(Relaxed), 2, "{}", text(&r));
+}
+
+/// Run a saved script on `local` and return the result text.
+async fn run_saved(c: &mut Client, name: &'static str, script: &str, id: &str) -> String {
+    assert_ne!(c.call("test_save", json!({"name": name, "script": script, "readOnly": false})).await["isError"], true);
+    text(&c.call("test_run", json!({"id": id, "env": "local"})).await)
+}
+
+const STOPPED: &str = "stopped before any further action";
+
+/// #115 F4 hardening: `batch` steps, bare hosts, `open_tab`, errors, last calls, unreadable tabs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_protected_host_guard_covers_batch_bare_hosts_open_tab_errors_last_calls_and_finished_runs() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let Rig { host, client: mut c, root, dir: _dir, .. } = connect(true, false).await;
+    std::fs::write(root.join(".astral/config.json"), PROTECTED_TAB_CONFIG).unwrap();
+    let click = "{tool: 'click', args: {locator: {role: 'button', name: 'Delete'}}}";
+    // batch [navigate prod, click]: refused before the navigate.
+    let script = format!("await astral.batch({{steps: [{{tool: 'navigate', args: {{url: 'https://prod.devlab.test/'}}}}, {click}]}}); return 'done';");
+    let t = run_saved(&mut c, "Batch nav", &script, "batch-nav").await;
+    assert!(t.contains(STOPPED) && t.contains("\"status\":\"failed\""), "{t}");
+    assert_eq!(host.page.lock().unwrap().url, format!("{ORIGIN}/"), "prod never loaded");
+    assert_eq!(host.clicks.load(Relaxed), 0);
+    // batch [click that redirects to prod, click]: the second step is refused.
+    *host.redirect_on_click.lock().unwrap() = Some("https://prod.devlab.test/".into());
+    let script = format!("await astral.batch({{steps: [{click}, {click}]}}); return 'done';");
+    let t = run_saved(&mut c, "Batch redirect", &script, "batch-redirect").await;
+    assert!(t.contains(STOPPED) && t.contains("\"status\":\"failed\""), "{t}");
+    assert_eq!(host.clicks.load(Relaxed), 1, "only the first step ran");
+    *host.redirect_on_click.lock().unwrap() = None;
+    // A bare host is normalised before it is checked: navigate and open_tab, before loading.
+    let t = run_saved(&mut c, "Bare nav", "try { await astral.navigate({url: 'prod.devlab.test/x'}); } catch (e) {} return 1;", "bare-nav").await;
+    assert!(t.contains(STOPPED) && t.contains("about to navigate to prod.devlab.test"), "{t}");
+    assert_eq!(host.page.lock().unwrap().url, format!("{ORIGIN}/"));
+    let opened = host.opened.load(Relaxed);
+    let t = run_saved(&mut c, "Bare open", "try { await astral.openTab({url: 'prod.devlab.test'}); } catch (e) {} return 1;", "bare-open").await;
+    assert!(t.contains(STOPPED), "{t}");
+    assert_eq!(host.opened.load(Relaxed), opened + 1, "only the run's own tab opened");
+    // An open_tab that redirects onto prod: the NEW tab is checked.
+    *host.open_redirect_after.lock().unwrap() = Some((host.opened.load(Relaxed) + 2, "https://prod.devlab.test/in".into()));
+    let t = run_saved(&mut c, "Open redirect", "await astral.openTab({url: 'http://127.0.0.1:4555/x'}); return 1;", "open-redirect").await;
+    assert!(t.contains(STOPPED) && t.contains("\"status\":\"failed\""), "{t}");
+    // A navigate that errors after the page moved onto prod: the refusal wins.
+    host.navigate_moves_and_fails.store(true, Relaxed);
+    let t = run_saved(&mut c, "Nav error", "await astral.navigate({url: 'http://127.0.0.1:4555/slow'});", "nav-error").await;
+    assert!(t.contains(STOPPED), "{t}");
+    host.navigate_moves_and_fails.store(false, Relaxed);
+    host.page.lock().unwrap().url = format!("{ORIGIN}/");
+    // The last call moves the tab (a click here; evaluate is checked the same way): still failed.
+    *host.redirect_on_click.lock().unwrap() = Some("https://prod.devlab.test/".into());
+    let t = run_saved(&mut c, "Last call", &format!("await astral.click({{locator: {{role: 'button', name: 'Go'}}}}); return 'fine';"), "last-call").await;
+    assert!(t.contains(STOPPED) && t.contains("\"status\":\"failed\""), "{t}");
+    // A tab whose URL cannot be read is an unknown origin.
+    *host.redirect_on_click.lock().unwrap() = Some("hide:".into());
+    let t = run_saved(&mut c, "Hidden", "await astral.click({locator: {role: 'button', name: 'Go'}}); return 'fine';", "hidden").await;
+    assert!(t.contains(STOPPED) && t.contains("cannot be determined"), "{t}");
+    host.hide_tab.store(false, Relaxed);
+    *host.redirect_on_click.lock().unwrap() = None;
+    // A run that already finished passed, then the script goes to prod: every run and the script fail.
+    let script = "await astral.test('First', async () => { await astral.step('s', async () => {}); }); try { await astral.navigate({url: 'https://prod.devlab.test/'}); } catch (e) {} return 1;";
+    let t = run_saved(&mut c, "Finished", script, "finished").await;
+    assert!(t.contains("\"ok\":false") && t.contains("\"status\":\"failed\"") && t.contains(STOPPED), "{t}");
+    assert!(!t.contains("\"status\":\"passed\""), "{t}");
 }

@@ -28,6 +28,8 @@ tokio.workspace = true
 thiserror.workspace = true
 tracing = "0.1"
 url = "2"
+# Public Suffix List (compiled in) for registrable-domain matching, site.rs (#118).
+psl = "2"
 dirs = "5.0"
 ring = "0.17"
 base64 = "0.22"

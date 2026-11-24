@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-browser-tab-reader"
+description = "Enables the browser_tab_reader command without any pre-configured scope."
+commands.allow = ["browser_tab_reader"]
+
+[[permission]]
+identifier = "deny-browser-tab-reader"
+description = "Denies the browser_tab_reader command without any pre-configured scope."
+commands.deny = ["browser_tab_reader"]

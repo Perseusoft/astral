@@ -63,6 +63,50 @@ cajón y se abre en su propia ventana.
 
 Código: `apps/desktop/src/components/dev/DevtoolsDrawer.tsx`.
 
+## 3b. Señales de acción (#112)
+
+Cuando un agente actúa en una pestaña compartida, quien la mira ve **su puntero**
+deslizarse hasta el elemento, un **destello** al hacer clic y un **anillo** en el
+campo mientras se escribe. Se aplica a `click`, `type`, `select` y `press_key`
+(también dentro de `batch` y `run_script`, y en el modo Browse del chat, que usa las
+mismas herramientas). Ajuste en el JSON de Developer mode
+(`devmcp-settings.json`, camelCase):
+
+```json
+{ "actionCues": { "enabled": true, "moveMs": 180 } }
+```
+
+- Activado por defecto; `moveMs` (0 a 1000) es lo que tarda el puntero y lo que
+  espera la acción antes de actuar. Ese tiempo no cuenta en `Action.ms` de los
+  informes. Los archivos de ajustes anteriores cargan con el valor por defecto.
+- Los estilos son una hoja de estilo construible (`adoptedStyleSheets`), así que
+  una CSP estricta (`style-src 'self'`) no los bloquea.
+- Se dibuja en el mismo anfitrión y shadow root cerrado que los marcadores de
+  test runs (mundo aislado, `pointer-events: none`, `aria-hidden`), con
+  transiciones CSS y sin bucle de animación: `snapshot`, `find`, `verify_*`,
+  `elementFromPoint` y el diseño de la página no lo ven, y no escribe en la
+  consola. Se retira solo tras ~1,6 s sin actividad.
+- **Lo que una página puede ver.** El anfitrión es un elemento más del DOM
+  (`astral-test-marker`), así que una página puede observar que **aparece** y
+  desaparece (un `MutationObserver`, `document.documentElement.children`).
+  No expone ningún objetivo ni texto: el contenido está en un shadow root
+  cerrado. Desactivar `actionCues` lo elimina por completo: sin cue no se crea
+  ningún elemento.
+- Si la página navega mientras el puntero se desliza, la acción se rechaza
+  (`the page changed while the pointer moved`) y no se envía ninguna entrada al
+  documento nuevo: las operaciones siguientes llevan el id del documento del cue.
+- Nunca muestra lo escrito; en un campo sensible sólo hay anillo. Si un test run
+  con marcadores (`record` distinto de `off`) ya dibuja la acción, no se duplica
+  ni se espera.
+- Las capturas de pantalla y los fotogramas de la grabación ocultan antes el
+  puntero: nunca aparece en ellas.
+- **`astral-test` (headless, CI) no muestra nada** ni espera: su `Host` no
+  implementa `action_cues`.
+- Verificación: tests de orden de operaciones en `crates/astral-mcp/tests/actions.rs`;
+  `engine_e2e` comprueba en un WKWebView real que el puntero no cambia
+  `elementFromPoint`, ni el snapshot, ni `find`/`verify_element`, ni la consola,
+  ni la captura. Windows (CDP) y GTK: no verificado localmente, sólo en CI.
+
 ## 4. Test runs (#31)
 
 Dentro de `run_script`, `astral.test` / `astral.step` / `astral.expect`
@@ -127,7 +171,9 @@ Intro en cualquier área de texto o región editable) no es exhaustiva, así
 que esto no garantiza que el chat nunca haga algo sin preguntar. Requiere una clave propia de **OpenRouter** (BYOK). Una pestaña y
 un origen por chat, límite de 25 llamadas o 5 minutos por mensaje, pasos en
 vivo con Stop, y auditoría como `astral-chat:<id>`. Las pestañas del chat no
-se comparten con agentes MCP.
+se comparten con agentes MCP. Las señales de acción (§3b: puntero, destello y
+anillo) también se ven en la pestaña que maneja el chat, con el mismo ajuste
+`actionCues`.
 
 Código: `apps/desktop/src-tauri/src/agent_runtime/browser_agent.rs` y
 `crates/astral-mcp/src/inprocess.rs`.
@@ -155,6 +201,63 @@ teclas; emiten `browser:zoom-shortcut` `{ action: 'in' | 'out' | 'reset' }`.
 Windows y Linux no tienen menú de aplicación, así que sin atajo nativo por ahora.
 En macOS y Linux el motor de página ya multiplica por el zoom al traducir
 coordenadas (clic, captura); en Windows (CDP) no está verificado.
+
+### Vista de lectura y texto limpio para el agente (#119)
+
+Para las páginas que son un artículo, Astral extrae el texto principal con
+[Mozilla Readability](https://github.com/mozilla/readability)
+(`@mozilla/readability` 0.6, licencia Apache-2.0, la misma biblioteca que ya usa
+el gateway). Se eligió una biblioteca mantenida y no una extracción propia por
+calidad (es la que usa la vista de lectura de Firefox) y por tamaño: unos 36 KB
+minificados, que se evalúan sólo cuando se pide, no se instalan en cada página.
+No se ha copiado código de ningún árbol de fuentes de navegador. El aviso de licencia (Apache-2.0, Copyright (c) 2010 Arc90 Inc) y el texto de la licencia están en `THIRD_PARTY_NOTICES.md`, en la raíz del repositorio; todavía no se incluye como recurso del instalador.
+
+- **Dónde corre.** `apps/desktop/reader/entry.js` más Readability se empaquetan
+  con esbuild (`node apps/desktop/reader/build.mjs`) en
+  `crates/astral-mcp/js/reader.js`, que se versiona para que `cargo build` no
+  necesite Node; un test (`reader/build.test.ts`) falla si el archivo está
+  desfasado. El anfitrión lo evalúa por llamada, con `callAsyncJavaScript`, en
+  el mundo aislado del modo Desarrollador (`ISOLATED_WORLD`), nunca en el mundo
+  de la página, sobre una copia del documento (`document.cloneNode`): la página
+  no puede alterar la extracción ni ver el resultado. No requiere activar el
+  modo Desarrollador. Comparte ese mundo aislado (`astral-devmcp`) con la
+  biblioteca del agente; ambas son nuestras, la página no ve ninguna y el
+  lector sólo usa su propia global `__astralReader`. Comprobado en un
+  WKWebView real (macOS) con `engine_e2e`: la página de DevLab `/article.html`
+  envenena antes su propio mundo (`Node.prototype.cloneNode`, `JSON.stringify`,
+  un getter en `document.title`, un `window.__astralReader`) y la extracción
+  sale igual. En `astral-test`, sobre un navegador sin mundos aislados (CDP),
+  la biblioteca corre en el mundo de la página (`call_agent_world` lo anota en
+  la ejecución): ahí no hay aislamiento y una página hostil podría falsear el
+  texto.
+- **Botón «Lectura».** Tras cada `browser:page-loaded` de una URL http(s), y una
+  sola vez, el panel pregunta con `browser_tab_reader { tabId, mode: 'detect' }`
+  (`isProbablyReaderable`, una comprobación barata). Si la página parece un
+  artículo, aparece el botón junto a la barra de direcciones. Una carga nueva
+  cierra la vista y vuelve a comprobar.
+- **Vista.** `browser_tab_reader { tabId, mode: 'extract' }` devuelve título,
+  autor, sitio, idioma, texto y HTML. La vista (`components/browser/ReaderView.tsx`)
+  la dibuja Astral, no la página: mientras está abierta el webview nativo queda
+  aparcado (`HideReason` `reader`), porque un webview nativo pinta siempre por
+  encima del DOM. Las imágenes y enlaces llevan `referrerpolicy="no-referrer"`; en pestañas efímeras, de perfil de proyecto o de chat (`panel-chat-*`) la vista no carga imágenes y deja el texto alternativo. El HTML pasa por `sanitizeArticleHtml` (DOMPurify con lista
+  blanca: sin scripts, manejadores `on*`, iframes, formularios, estilos, SVG ni
+  esquemas distintos de http, https y mailto). Respeta el ajuste de tamaño de
+  texto (#106, `--uadp-text-scale`) y los tokens del tema. Un enlace se abre en
+  la misma pestaña y cierra la vista; «Volver a la página» (o el botón de nuevo)
+  la cierra. El comando es sólo de la ventana principal y el JS recibe el modo,
+  no un script: el panel no puede ejecutar código arbitrario en la pestaña.
+- **Agente.** Un único punto de integración: `read_page` añade un campo
+  `article` (`title`, `byline`, `siteName`, `lang`, `excerpt`, `text`, `length`,
+  `truncated`) cuando la página pasa la comprobación `isProbablyReaderable` de
+  Readability (la vista de lectura, en cambio, extrae lo que el usuario pide).
+  Con tipo de Prism, `article` es un campo más del objeto derivado (`uadp_type`
+  sigue en el nivel superior); sin tipo, va junto a `prism` y `readable`. El texto se limita a 12 000 caracteres (`length` da el tamaño
+  completo) y, como todo contenido de página, llega marcado como no confiable.
+  Lo ejecuta la operación `readerText`; en `astral-test` (CDP) es la misma
+  operación. Las herramientas `snapshot` y `find` no cambian.
+- **Tamaño.** El script limita la respuesta a 1,9 MB en UTF-8: si se pasa, quita primero el HTML (la vista muestra el texto) y luego recorta el texto. Si la extracción falla, el botón se queda y la vista avisa.
+- **Sin verificar.** La extracción y `read_page` sí se ejecutaron en un WKWebView real (`engine_e2e`, arriba); la vista Solid sobre el webview aparcado, no (sólo tests de componente). Windows (WebView2) y Linux (WebKitGTK) compilan pero no
+  se han ejercido.
 
 ## 9. Matriz de plataformas y capacidades
 

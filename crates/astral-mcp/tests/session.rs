@@ -49,6 +49,7 @@ impl Host for Fake {
             "type" => json!({"ok": true, "value": {"typed": 3, "args": serde_json::from_str::<Value>(&args_json).unwrap()}}),
             "focusField" => json!({"ok": true, "value": {"ref": "e1", "doc": "d1", "url": "https://shared.example/", "multiline": false, "fingerprint": {"role": "textbox", "name": "Q"}}}),
             "html" => json!({"ok": true, "value": {"html": "<title>Shared page</title><script type=\"application/ld+json\">{\"@type\":\"Article\",\"headline\":\"Hello\"}</script>"}}),
+            "readerText" => json!({"ok": true, "value": {"article": {"title": "Hello", "byline": "Ada", "text": "Clean article text.", "length": 19, "truncated": false}}}),
             "drainResources" => json!({"ok": true, "value": {"resources": []}}),
             _ => json!({"ok": false, "error": "stale ref e9: take a new snapshot"}),
         }
@@ -205,6 +206,19 @@ async fn a_scripted_session_end_to_end() {
     // ── read_page runs Prism on the tab's WebKit URL ──
     let page = text(&c.call("read_page", json!({"tabId": "panel-1"})).await);
     assert!(page.contains("uadp:article") && page.contains("https://shared.example/"), "{page}");
+    // Readability's clean text rides along, and the call went to the reader op.
+    assert!(page.contains("\"article\"") && page.contains("Clean article text."), "{page}");
+    assert!(host.calls.lock().unwrap().iter().any(|(_, op, a)| op == "readerText" && a.contains("12000")));
+
+    // The typed shape survives in a script: `uadp_type` is still top level with the article beside it.
+    host.settings.lock().unwrap().groups.script = true;
+    let r = c.call("run_script", json!({"code": "const p = await astral.readPage(); return {type: p.uadp_type, article: p.article && p.article.title, wrapped: 'prism' in p};", "tabId": "panel-1"})).await;
+    let out = text(&r);
+    let inner = out.lines().skip_while(|l| !l.starts_with("<<<UNTRUSTED")).nth(1).unwrap_or_default();
+    let v: Value = serde_json::from_str(inner).unwrap_or(Value::Null);
+    assert_eq!((v["result"]["type"].as_str(), v["result"]["article"].as_str(), v["result"]["wrapped"].as_bool()), (Some("uadp:article"), Some("Hello"), Some(false)), "{out}");
+    let typed: Value = serde_json::from_str(&page[page.find(">>>\n").map_or(0, |i| i + 4)..page.rfind("\n<<<END").unwrap_or(page.len())]).unwrap_or(Value::Null);
+    assert_eq!(typed["uadp_type"], "uadp:article", "{page}");
 
     // ── network + console, redacted ──
     let net = text(&c.call("network_requests", json!({"tabId": "panel-1"})).await);
