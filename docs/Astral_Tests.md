@@ -1060,6 +1060,11 @@ En la pestaña Red, el detalle de una petición dibuja sus fases (cola, DNS,
 conexión, TLS, espera, descarga) en una barra apilada, igual que la barra de
 su fila; si es de otro origen sin `Timing-Allow-Origin`, lo dice.
 
+> **Señales de acción (#112).** El puntero, el destello y el anillo que ve quien
+> mira una pestaña compartida no existen en `astral-test`: el runner headless no
+> los dibuja ni espera por ellos, y los tiempos de las acciones no cambian. Ver
+> [Astral_Developer.md](Astral_Developer.md) §3b.
+
 ## Plataformas (#34)
 
 | | macOS | Windows | Linux |

@@ -360,3 +360,12 @@ test('submitCheck: a label that wraps or points at a submit control resolves to 
   const l2 = fakeEl('label', '', null, { control: field });
   assert.equal(click(fakeEl('span', '', null, { closestMap: { label: l2 } })).submits, false);
 });
+
+// Action cues (#112): the op exists, never throws without a target and draws
+// nothing; cueHide with nothing shown is a no-op. The DOM behaviour (nothing
+// in snapshots, no hit-testing, no layout shift) is checked by engine_e2e.
+test('the cue ops draw nothing without a target and hide nothing when idle', async () => {
+  const call = async (op, args) => JSON.parse(await ctx.__astralDev.call(op, JSON.stringify(args)));
+  assert.deepEqual(await call('cue', { kind: 'click', moveMs: 180 }), { ok: true, value: { drawn: false } });
+  assert.deepEqual(await call('cueHide', {}), { ok: true, value: { hidden: false } });
+});

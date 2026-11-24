@@ -1832,18 +1832,20 @@ if (!globalThis.__astralDev) {
       '@keyframes astral-ripple{from{transform:scale(1);opacity:1}to{transform:scale(4);opacity:0}}' +
       '.cap{position:fixed;max-width:60vw;padding:6px 10px;border-radius:8px;background:rgba(20,20,28,.92);color:#fff;font:600 13px/1.3 -apple-system,BlinkMacSystemFont,sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 4px 14px rgba(0,0,0,.35)}' +
       '.cap::after{content:attr(data-caption)}';
-    function markRoot() {
+    function markRoot(onRoot) {
       if (markHost && markHost.isConnected && markRootEl) return markRootEl;
       const host = document.createElement('astral-test-marker');
       host.setAttribute('aria-hidden', 'true');
       host.style.cssText = 'position:fixed!important;inset:0!important;pointer-events:none!important;z-index:2147483647!important;display:block!important;';
       markRootEl = host.attachShadow({ mode: 'closed' });
-      (document.body || document.documentElement).appendChild(host);
+      (onRoot ? document.documentElement : (document.body || document.documentElement)).appendChild(host);
       markHost = host;
       return markRootEl;
     }
     function clearMarks() {
+      cueReset();
       clearTimeout(markTimer);
+      markTimer = 0;
       if (markFrame) cancelAnimationFrame(markFrame);
       markFrame = 0;
       if (markHost) markHost.remove();
@@ -1870,6 +1872,7 @@ if (!globalThis.__astralDev) {
           }
         } catch (_) {}
       }
+      cueReset();
       const root = markRoot();
       root.innerHTML = '';
       const style = document.createElement('style');
@@ -1947,10 +1950,118 @@ if (!globalThis.__astralDev) {
       };
     }
 
+    // ── Action cues (#112) ──────────────────────────────────────────────────
+    // While an agent acts on a shared tab the person watching sees its pointer
+    // glide to the target, a ripple on a click and a ring on a field being
+    // typed in. Same host and closed shadow root as the test-run markers
+    // (pointer-events:none, aria-hidden, isolated world), so snapshots, find,
+    // verify* and hit-testing never see it. CSS transitions only, no rAF loop:
+    // nothing runs while idle, and the cue removes itself CUE_IDLE_MS after
+    // the last action. Never carries text: a typed value is not shown, and a
+    // sensitive field gets the ring only. A test-run marker showing takes
+    // precedence (it already draws the pointer).
+    const CUE_IDLE_MS = 1600;
+    const CUE_CSS = '.cue{position:fixed;left:0;top:0;width:0;height:0}' +
+      '.cp{position:fixed;left:0;top:0;width:20px;height:24px;background:#4f46e5;clip-path:polygon(0 0,0 100%,28% 76%,48% 100%,66% 91%,46% 68%,80% 68%);transition-property:transform;transition-timing-function:cubic-bezier(.22,.8,.3,1)}' +
+      '.cr{position:fixed;width:30px;height:30px;margin:-15px 0 0 -15px;border-radius:50%;border:2px solid #4f46e5;opacity:0;animation:astral-cue-ripple .55s ease-out}' +
+      '@keyframes astral-cue-ripple{from{transform:scale(.3);opacity:.9}to{transform:scale(1.6);opacity:0}}' +
+      '.cf{position:fixed;border:2px solid #4f46e5;border-radius:5px;box-shadow:0 0 0 3px rgba(79,70,229,.22)}';
+    let cueBox = null;
+    let cuePointer = null;
+    let cueRing = null;
+    let cueAt = null;
+    let cueTimer = 0;
+    function cueReset() {
+      clearTimeout(cueTimer);
+      cueTimer = 0;
+      if (cueBox) cueBox.remove();
+      cueBox = null; cuePointer = null; cueRing = null;
+      // cueAt is kept: the next cue starts from where the pointer was.
+    }
+    function cueIdle() {
+      cueReset();
+      cueAt = null;
+      // Take the host away only when no test-run marker is using it.
+      if (markHost && !markTimer) { markHost.remove(); markHost = null; markRootEl = null; }
+    }
+    function cueHide() {
+      if (cueBox) cueBox.style.display = 'none';
+      return { hidden: !!cueBox };
+    }
+    function cue(args) {
+      // A test-run marker already shows this action.
+      if (markHost && markTimer) return { drawn: false };
+      const kind = String(args.kind || '');
+      let el = null;
+      if (args.ref || args.locator) { try { el = target(args); } catch (_) {} }
+      else if (kind === 'key') { el = document.activeElement; if (el === document.body || el === document.documentElement) el = null; }
+      if (!el || el.ownerDocument !== document) return { drawn: false };
+      bringIntoView(el);
+      const r = el.getBoundingClientRect();
+      if (!(r.width > 0 || r.height > 0)) return { drawn: false };
+      const moveMs = Math.min(Math.max(Number(args.moveMs) || 0, 0), 1000);
+      const x = Math.round(r.left + r.width / 2);
+      const y = Math.round(r.top + r.height / 2);
+      const root = markRoot(true);
+      if (!cueBox) {
+        cueBox = document.createElement('div');
+        cueBox.className = 'cue';
+        // A constructable stylesheet: a `<style>` element in the shadow root
+        // would be refused by a page whose CSP has a strict style-src.
+        let sheeted = false;
+        try {
+          if (!root.__cueSheet) {
+            const sh = new CSSStyleSheet();
+            sh.replaceSync(CUE_CSS);
+            root.adoptedStyleSheets = [...root.adoptedStyleSheets, sh];
+            root.__cueSheet = true;
+          }
+          sheeted = true;
+        } catch (_) {}
+        if (!sheeted) {
+          const st = document.createElement('style');
+          st.textContent = CUE_CSS;
+          cueBox.appendChild(st);
+        }
+        root.appendChild(cueBox);
+        cuePointer = null; cueRing = null;
+      }
+      cueBox.style.display = '';
+      if (!cuePointer) {
+        cuePointer = document.createElement('div');
+        cuePointer.className = 'cp';
+        const from = cueAt || { x: Math.max(0, x - 70), y: Math.max(0, y - 50) };
+        cuePointer.style.transitionDuration = '0ms';
+        cuePointer.style.transform = 'translate(' + from.x + 'px,' + from.y + 'px)';
+        cueBox.appendChild(cuePointer);
+        void cuePointer.getBoundingClientRect(); // commit the start before the move
+      }
+      cuePointer.style.transitionDuration = moveMs + 'ms';
+      cuePointer.style.transform = 'translate(' + x + 'px,' + y + 'px)';
+      cueAt = { x, y };
+      if (cueRing) { cueRing.remove(); cueRing = null; }
+      if (kind === 'type' || kind === 'select' || kind === 'key') {
+        cueRing = document.createElement('div');
+        cueRing.className = 'cf';
+        cueRing.style.cssText = 'left:' + (r.left - 3) + 'px;top:' + (r.top - 3) + 'px;width:' + (r.width + 6) + 'px;height:' + (r.height + 6) + 'px';
+        cueBox.appendChild(cueRing);
+      }
+      if (kind === 'click') {
+        const rp = document.createElement('div');
+        rp.className = 'cr';
+        rp.style.cssText = 'left:' + x + 'px;top:' + y + 'px;animation-delay:' + moveMs + 'ms;animation-fill-mode:backwards';
+        cueBox.appendChild(rp);
+        setTimeout(() => rp.remove(), moveMs + 700);
+      }
+      clearTimeout(cueTimer);
+      cueTimer = setTimeout(cueIdle, CUE_IDLE_MS + moveMs);
+      return { drawn: true, doc: DOC_ID };
+    }
+
     const OPS = {
       snapshot, find, point, click, type, submitCheck, focusField, checkField, select, pressKey, focusTarget, scroll, waitFor,
       verifyText, verifyElement, verifyValue, readable, html, drainResources, info, evaluate, probe: probeResult,
-      markAction, clearMarks,
+      markAction, clearMarks, cue, cueHide,
       // The responsive layout probe (js/layout.js, appended to this library
       // by scripts.rs): looked up at call time, so its load order is free.
       layoutCheck: (a) => layout().check(a),
@@ -1969,6 +2080,9 @@ if (!globalThis.__astralDev) {
         const fn = Object.prototype.hasOwnProperty.call(OPS, op) ? OPS[op] : null;
         if (!fn) throw new Error('unknown op ' + String(op).slice(0, 40));
         const args = argsJson ? JSON.parse(argsJson) : {};
+        // An action tied to the document a cue was drawn in (#112): if the
+        // page navigated during the pointer's glide, this is a new document.
+        if (args && args.expectDoc != null && args.expectDoc !== DOC_ID) throw new Error('the page changed while the pointer moved (a new document loaded): nothing was done, look again and retry');
         const value = await fn(args || {});
         return JSON.stringify({ ok: true, value });
       } catch (e) {

@@ -63,6 +63,50 @@ cajón y se abre en su propia ventana.
 
 Código: `apps/desktop/src/components/dev/DevtoolsDrawer.tsx`.
 
+## 3b. Señales de acción (#112)
+
+Cuando un agente actúa en una pestaña compartida, quien la mira ve **su puntero**
+deslizarse hasta el elemento, un **destello** al hacer clic y un **anillo** en el
+campo mientras se escribe. Se aplica a `click`, `type`, `select` y `press_key`
+(también dentro de `batch` y `run_script`, y en el modo Browse del chat, que usa las
+mismas herramientas). Ajuste en el JSON de Developer mode
+(`devmcp-settings.json`, camelCase):
+
+```json
+{ "actionCues": { "enabled": true, "moveMs": 180 } }
+```
+
+- Activado por defecto; `moveMs` (0 a 1000) es lo que tarda el puntero y lo que
+  espera la acción antes de actuar. Ese tiempo no cuenta en `Action.ms` de los
+  informes. Los archivos de ajustes anteriores cargan con el valor por defecto.
+- Los estilos son una hoja de estilo construible (`adoptedStyleSheets`), así que
+  una CSP estricta (`style-src 'self'`) no los bloquea.
+- Se dibuja en el mismo anfitrión y shadow root cerrado que los marcadores de
+  test runs (mundo aislado, `pointer-events: none`, `aria-hidden`), con
+  transiciones CSS y sin bucle de animación: `snapshot`, `find`, `verify_*`,
+  `elementFromPoint` y el diseño de la página no lo ven, y no escribe en la
+  consola. Se retira solo tras ~1,6 s sin actividad.
+- **Lo que una página puede ver.** El anfitrión es un elemento más del DOM
+  (`astral-test-marker`), así que una página puede observar que **aparece** y
+  desaparece (un `MutationObserver`, `document.documentElement.children`).
+  No expone ningún objetivo ni texto: el contenido está en un shadow root
+  cerrado. Desactivar `actionCues` lo elimina por completo: sin cue no se crea
+  ningún elemento.
+- Si la página navega mientras el puntero se desliza, la acción se rechaza
+  (`the page changed while the pointer moved`) y no se envía ninguna entrada al
+  documento nuevo: las operaciones siguientes llevan el id del documento del cue.
+- Nunca muestra lo escrito; en un campo sensible sólo hay anillo. Si un test run
+  con marcadores (`record` distinto de `off`) ya dibuja la acción, no se duplica
+  ni se espera.
+- Las capturas de pantalla y los fotogramas de la grabación ocultan antes el
+  puntero: nunca aparece en ellas.
+- **`astral-test` (headless, CI) no muestra nada** ni espera: su `Host` no
+  implementa `action_cues`.
+- Verificación: tests de orden de operaciones en `crates/astral-mcp/tests/actions.rs`;
+  `engine_e2e` comprueba en un WKWebView real que el puntero no cambia
+  `elementFromPoint`, ni el snapshot, ni `find`/`verify_element`, ni la consola,
+  ni la captura. Windows (CDP) y GTK: no verificado localmente, sólo en CI.
+
 ## 4. Test runs (#31)
 
 Dentro de `run_script`, `astral.test` / `astral.step` / `astral.expect`
@@ -127,7 +171,9 @@ Intro en cualquier área de texto o región editable) no es exhaustiva, así
 que esto no garantiza que el chat nunca haga algo sin preguntar. Requiere una clave propia de **OpenRouter** (BYOK). Una pestaña y
 un origen por chat, límite de 25 llamadas o 5 minutos por mensaje, pasos en
 vivo con Stop, y auditoría como `astral-chat:<id>`. Las pestañas del chat no
-se comparten con agentes MCP.
+se comparten con agentes MCP. Las señales de acción (§3b: puntero, destello y
+anillo) también se ven en la pestaña que maneja el chat, con el mismo ajuste
+`actionCues`.
 
 Código: `apps/desktop/src-tauri/src/agent_runtime/browser_agent.rs` y
 `crates/astral-mcp/src/inprocess.rs`.

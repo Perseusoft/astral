@@ -515,7 +515,22 @@ export interface DevMcpSettings {
   compactTools?: boolean;
   /** Test-run folders kept (oldest deleted first). Rust default 50, range 1–1000. */
   testRunsKeep?: number;
+  /**
+   * Action cues (#112): the agent's pointer, click ripple and typing ring in
+   * shared tabs. Visual only. Optional because an older settings file or
+   * backend omits it; read it through {@link DEFAULT_ACTION_CUES}.
+   */
+  actionCues?: ActionCuesSettings;
 }
+
+/** `devmcp/policy.rs` action cues. Rust clamps `moveMs` to 0–1000. */
+export interface ActionCuesSettings {
+  enabled: boolean;
+  moveMs: number;
+}
+
+/** `actionCues` when Rust did not say. */
+export const DEFAULT_ACTION_CUES: ActionCuesSettings = { enabled: true, moveMs: 180 };
 
 /** `slowApiMs` when Rust did not say. */
 export const DEFAULT_SLOW_API_MS = 1500;

@@ -1511,3 +1511,26 @@ fn the_bundle_copyright_makes_no_license_claim() {
     let copyright = config["bundle"]["copyright"].as_str().expect("bundle.copyright");
     assert!(!copyright.to_lowercase().contains("mit") && !copyright.to_lowercase().contains("licens"), "{copyright}");
 }
+
+/// #114: the in-memory secret store is reachable only from `keep_examples_offline`
+/// and only in debug builds, so no release build can be pointed away from the
+/// OS keychain. (release.yml also greps the built binary.)
+#[test]
+fn memory_secret_store_is_debug_only() {
+    let auth = std::fs::read_to_string(src_tauri().join("src/gateway_auth/mod.rs")).expect("gateway_auth/mod.rs");
+    let at = auth.find("identity_broker::keystore::enable_memory_store_for_examples()").expect("keep_examples_offline enables the memory store");
+    let before = &auth[..at];
+    let block_start = before.rfind("#[cfg(debug_assertions)]").expect("a cfg(debug_assertions) block");
+    assert!(at - block_start < 700, "the enable call is inside the cfg(debug_assertions) block");
+    let broker = std::fs::read_to_string(src_tauri().join("../../../crates/identity-broker/src/keystore.rs")).expect("keystore.rs");
+    assert!(broker.contains("#[cfg(debug_assertions)]\npub const MEMORY_STORE_ENV"), "MEMORY_STORE_ENV is debug-only");
+    assert!(broker.contains("#[cfg(debug_assertions)]\npub fn enable_memory_store_for_examples"), "the enable fn is debug-only");
+    assert!(broker.contains("#[cfg(any(not(feature = \"real-keystore\"), test, debug_assertions))]\nmod stub_impl"));
+    // Nothing but keep_examples_offline may call the enable function.
+    for entry in walk(&src_tauri().join("src")) {
+        let text = std::fs::read_to_string(&entry).unwrap_or_default();
+        if !entry.ends_with("gateway_auth/mod.rs") {
+            assert!(!text.contains("enable_memory_store_for_examples"), "{} enables the memory store", entry.display());
+        }
+    }
+}

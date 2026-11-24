@@ -29,6 +29,13 @@
 #   a closed loopback port, so no example can enrol at the production gateway
 #   (the default address) or reach Sentinel. The examples make no such call
 #   today; this keeps it that way when one starts to.
+# * No OS keychain by default: every example calls keep_examples_offline(),
+#   which switches identity-broker's SecretStore to process memory (debug
+#   builds only, #114), so a run never prompts for, reads or writes the
+#   developer's login keychain. ASTRAL_E2E_MEMORY_SECRETS=0 opts back in to
+#   the real keychain (the Linux CI leg for engine_e2e). The same call refuses
+#   to start when the data directory is not under a temp dir; on Windows `dirs`
+#   ignores HOME (see above), so this script sets ASTRAL_E2E_ALLOW_REAL_HOME=1.
 # * The bridge: SAVED_TESTS_E2E_BRIDGE points at a debug astral-mcp built here.
 # * DevLab on :4555 (SAVED_TESTS_E2E_URL).
 # * Linux only (WebKitGTK engine, verified in a Debian trixie container):
@@ -36,7 +43,8 @@
 #   - a D-Bus session bus, started here with dbus-launch when there is none:
 #     WebKitGTK and the keyring crate both talk to it;
 #   - an unlocked Secret Service (gnome-keyring-daemon) when one is
-#     installed, so credentials stored in "the keychain" work as on a desktop;
+#     installed. Only used by a run with ASTRAL_E2E_MEMORY_SECRETS=0
+#     (engine_e2e's keychain credential); the others use the memory store;
 #   - software GL and no DMA-BUF renderer (Xvfb has no GPU), no AT-SPI bridge.
 set -euo pipefail
 
@@ -71,6 +79,7 @@ test -x "$EXAMPLE_BIN"
 CLEAN_DIRS=()
 # E2E_HOME is the path bash uses; HOME_NATIVE the one handed to the app.
 if [[ $OS == windows ]]; then
+  E2E_ALLOW_REAL_HOME=1
   E2E_HOME="${RUNNER_TEMP:-$TEMP}/astral-e2e-home"
   E2E_HOME="$(cygpath -u "$E2E_HOME")"
   mkdir -p "$E2E_HOME/Library"
@@ -142,6 +151,9 @@ echo "HOME=$HOME_NATIVE ASTRAL_DEV_DIR=$DEV_DIR bridge=$BRIDGE example=$EXAMPLE"
 set +e
 HOME="$HOME_NATIVE" \
 ASTRAL_DEV_DIR="$DEV_DIR" \
+ASTRAL_E2E_ALLOW_REAL_HOME="${E2E_ALLOW_REAL_HOME:-}" \
+ENGINE_E2E_URL="$DEVLAB_URL" \
+ENGINE_E2E_BRIDGE="$BRIDGE" \
 ASTRAL_GATEWAY_URL="http://127.0.0.1:9" \
 SENTINEL_BASE_URL="http://127.0.0.1:9/v1" \
 SAVED_TESTS_E2E_URL="$DEVLAB_URL" \
