@@ -1270,3 +1270,35 @@ Ponlo en barras horizontales y ordena de mayor a menor  ← en el chat del gráf
 `Escape` cierra la barra de direcciones y sale del tour · `Intro` enviar.
 No hay atajo para el modo, el tema, el carrito, los ajustes, las notificaciones
 ni la barra lateral: todo eso es ratón.
+
+---
+
+## 8. Capturas reales para el carrusel (automáticas)
+
+Las cuatro capturas de pantalla de la app que necesita un carrusel (guardar contraseña, Ajustes → Contraseñas, Ajustes → Developer con la skill instalada, una página con zoom 125 %) se generan sin intervención, en español y en inglés, con un solo comando (solo macOS):
+
+```bash
+scripts/media/capture-astral.sh [CARPETA_FOOTAGE]
+```
+
+`CARPETA_FOOTAGE` es, por ejemplo, la carpeta `footage/` de la unidad de perseu-studio (`build.mjs` lee `footage/<nombre>.png`, un solo idioma por slide). Resultado:
+
+| Archivo | Qué muestra |
+|---|---|
+| `01-guardar.png` | Tras entrar en DevLab, el aviso «¿Guardar la contraseña…?» con Guardar / Nunca para este sitio / Ahora no |
+| `02-contrasenas.png` | Ajustes → Contraseñas con la entrada de DevLab ya guardada (Astral nunca muestra la contraseña, ni siquiera oculta) |
+| `03-developer.png` | Ajustes → Developer → «Conecta tu herramienta de IA», fila de Claude Code con la línea verde de skill y subagente instalados |
+| `04-zoom.png` | `https://astrallab.dev` al 125 % con el indicador de zoom en la barra de direcciones |
+
+Los ficheros salen en `CARPETA/es/` y `CARPETA/en/` (la ruta que lee `build.mjs`): `01-guardar.png`… son los recortes (≈4:3, para los slides) y `full-01-guardar.png`… la ventana entera.
+
+Densidad: en una pantalla 1× se emula Retina con zoom 2× del shell y de las páginas (3× en Ajustes, para que el texto llene el slide). Se puede cambiar con `STUDIO_CAPTURE_ZOOM`, `STUDIO_CAPTURE_SETTINGS_ZOOM` y `STUDIO_CAPTURE_WINDOW`.
+
+Cómo funciona y qué garantiza:
+
+- Es el ejemplo `apps/desktop/src-tauri/examples/studio_capture.rs`: arranca la app real (frontend Solid y pestañas reales) en el propio proceso y la maneja desde dentro. El clic de «Entrar» es una entrada nativa de confianza, las demás acciones son los eventos y botones de la propia interfaz. Cada captura es `screencapture -l <ventana>`: una sola ventana, sin sombra, al tamaño nativo de la pantalla.
+- Un `HOME` temporal (`/tmp/astral-demo`, también `CFFIXED_USER_HOME` para que WebKit no escriba en el real), un `ASTRAL_DEV_DIR` corto, almacén de secretos en memoria y un llavero en memoria para el gestor de contraseñas: no toca tu Astral, su carpeta `Application Support` ni el llavero, y no pide permisos de llavero. La skill se instala bajo ese `HOME` temporal, nunca en tu `~/.claude`.
+- DevLab y el servidor de desarrollo de la interfaz arrancan en puertos libres (nunca 4555 ni 1420). Al terminar se borra todo y el script comprueba que `passwords.sqlite`, `devmcp-settings.json`, `projects.json` y los informes de tests de tu carpeta real no cambiaron.
+- La ventana de la app (1600×1000 lógicos, tema claro) pasa a primer plano unos 60 s por idioma: WebKit deja de pintar una ventana tapada y la captura saldría con píxeles viejos. Mientras corre, no uses el ratón sobre ella.
+- Requisitos: Grabación de pantalla concedida al terminal, apariencia del sistema en claro, red para `astrallab.dev`, `pnpm` y `node`. Con zoom 2× en una pantalla 1× la ventana completa sale de 1600×~1000 píxeles; el texto es el de una Retina, el recorte final del slide se sirve a 2×.
+- El contenido es solo de demostración: la cuenta `demo@devlab.test` de DevLab (su contraseña pública de fixture) y la web de Astral.
