@@ -49,10 +49,12 @@ interface Jwk {
   e?: string;
 }
 
+let lastAttempt: { teamDomain: string; at: number } | null = null;
 let keyCache: { teamDomain: string; at: number; keys: Map<string, CryptoKey> } | null = null;
 
 export function resetAccessKeyCache(): void {
   keyCache = null;
+  lastAttempt = null;
 }
 
 async function loadKeys(teamDomain: string, now: number): Promise<Map<string, CryptoKey>> {
@@ -80,9 +82,13 @@ async function loadKeys(teamDomain: string, now: number): Promise<Map<string, Cr
 async function keyFor(teamDomain: string, kid: string, now: number): Promise<CryptoKey | null> {
   const fresh = keyCache && keyCache.teamDomain === teamDomain && now - keyCache.at < CERTS_TTL_MS;
   if (fresh && keyCache!.keys.has(kid)) return keyCache!.keys.get(kid)!;
-  // Unknown kid (a rotation) or an expired cache: refetch, but not more than once a minute.
-  const recent = keyCache && keyCache.teamDomain === teamDomain && now - keyCache.at < REFETCH_MIN_MS;
-  if (recent) return null;
+  // Unknown kid (a rotation) or an expired cache: refetch, but never more than
+  // once a minute, and failed attempts count too: a flood of bad tokens or a
+  // down certs endpoint must not turn into a flood of fetches.
+  if (lastAttempt && lastAttempt.teamDomain === teamDomain && now - lastAttempt.at < REFETCH_MIN_MS) {
+    return null;
+  }
+  lastAttempt = { teamDomain, at: now };
   return (await loadKeys(teamDomain, now)).get(kid) ?? null;
 }
 

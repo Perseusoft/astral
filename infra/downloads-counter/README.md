@@ -90,7 +90,7 @@ tabla por versión y gráfico diario en SVG con tabla alternativa, rango 7/30/90
 claro/oscuro y apto para móvil. Su JSON es `GET /admin/api/stats?from&to` (mismo formato que
 `/_stats`, mismo origen, sin CORS).
 
-La ruta `astrallab.dev/admin/*` solo captura `/admin/*`; el resto del sitio (Astro tras nginx)
+La ruta `astrallab.dev/admin/*` solo captura `/admin/*` (el `/admin` a secas no casa con ella y lo sirve el propio sitio; no se añade una ruta exacta `astrallab.dev/admin` porque no hace falta: el panel vive en `/admin/downloads`); el resto del sitio (Astro tras nginx)
 no pasa por el Worker. `set-route.mjs` la incluye en las etapas `narrow` y `wide`.
 
 **Acceso: solo nosotros, con Cloudflare Access.** Las dos rutas `/admin` exigen un JWT de
@@ -98,6 +98,7 @@ Access válido en `Cf-Access-Jwt-Assertion`, que el Worker verifica él mismo (R
 contra `https://<equipo>.cloudflareaccess.com/cdn-cgi/access/certs`, claves en caché 10 minutos):
 firma, `aud` = `ACCESS_AUD`, `iss` = `https://<ACCESS_TEAM_DOMAIN>`, `exp` y `nbf`, y opcionalmente
 el `email` contra `ADMIN_EMAILS`. Nunca se confía en `Cf-Access-Authenticated-User-Email`.
+El Worker solo atiende `/admin` en el host `astrallab.dev` y `/_stats` solo en `downloads.perseusoft.tech`; en el otro host esas rutas pasan al origen como cualquier otra. Los reintentos de descarga de las claves de Access están limitados a uno por minuto, también si fallan.
 Sin `ACCESS_TEAM_DOMAIN` y `ACCESS_AUD` configurados, `/admin` responde `404` (falla cerrado);
 un token ausente o inválido responde `403`. El bearer `STATS_TOKEN` y `/_stats` siguen igual,
 para scripts (`scripts/stats/downloads.sh`).
@@ -140,7 +141,11 @@ se comprueba, y solo entonces se amplía.
    `astral-downloads-counter` > Settings > Domains & Routes > la ruta > Edit > Failure mode:
    **Fail open (proceed)**); como la ruta solo existe tras el primer despliegue, haz el primer
    despliegue con la ruta estrecha (paso 5), pon Fail open enseguida y no pases a la comprobación
-   ni a ampliar hasta que esté puesto.
+   ni a ampliar hasta que esté puesto. **Solo en las rutas de descargas**
+   (`downloads.perseusoft.tech/...`). La ruta del panel `astrallab.dev/admin/*` se deja en
+   **Fail closed**: si el Worker no puede ejecutarse, el panel no debe quedar abierto ni servirse
+   sin Access (y si el script lanza, `passThroughOnException` envía la petición al sitio, que
+   no tiene `/admin` y responde 404).
 4. **Base de datos D1**, desde `infra/downloads-counter/` (con `npm ci` hecho, wrangler queda
    fijado a 4.168.0 por `package.json` y `package-lock.json`) y el token en el entorno:
    `npx wrangler d1 create astral-downloads-counter`. Guarda el `database_id` como secreto

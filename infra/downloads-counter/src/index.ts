@@ -15,6 +15,9 @@ import { record } from "./count";
 import type { Ctx, Env } from "./env";
 import { handleStats, isStatsPath } from "./stats";
 
+const ADMIN_HOST = "astrallab.dev";
+const DOWNLOADS_HOST = "downloads.perseusoft.tech";
+
 export default {
   async fetch(request: Request, env: Env, ctx: Ctx): Promise<Response> {
     // If this script throws for any reason, Cloudflare sends the request on to
@@ -23,21 +26,22 @@ export default {
     // is the origin's, untouched.
     ctx.passThroughOnException();
 
-    const { pathname } = new URL(request.url);
-    // astrallab.dev/admin/*: answered here, never proxied. The downloads host has no /admin.
-    if (isAdminPath(pathname)) {
+    const { pathname, hostname } = new URL(request.url);
+    // astrallab.dev/admin/*: answered here, never proxied. Host-bound, so a
+    // /admin path on the downloads host is just an (absent) R2 object.
+    if (hostname === ADMIN_HOST && isAdminPath(pathname)) {
       try {
         return await handleAdmin(request, env);
       } catch {
-        return new Response("Error", { status: 500, headers: { "cache-control": "no-store" } });
+        return new Response("Error", { status: 500, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff", "x-robots-tag": "noindex" } });
       }
     }
 
-    if (isStatsPath(pathname)) {
+    if (hostname === DOWNLOADS_HOST && isStatsPath(pathname)) {
       try {
         return await handleStats(request, env.DB, env.STATS_TOKEN);
       } catch {
-        return new Response("{}", { status: 500, headers: { "cache-control": "no-store" } });
+        return new Response("{}", { status: 500, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff", "x-robots-tag": "noindex" } });
       }
     }
 

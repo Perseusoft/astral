@@ -11,6 +11,8 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const HEADERS = {
   "content-type": "application/json; charset=utf-8",
   "cache-control": "no-store",
+  "x-content-type-options": "nosniff",
+  "x-robots-tag": "noindex",
 };
 
 export function json(status: number, body: unknown): Response {

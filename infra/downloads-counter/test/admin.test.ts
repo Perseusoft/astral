@@ -84,7 +84,10 @@ beforeEach(() => {
   });
   vi.stubGlobal("fetch", certsFetch);
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 describe("admin access control", () => {
   it("serves the dashboard and the API for a valid Access token", async () => {
@@ -204,5 +207,99 @@ describe("dashboard response", () => {
     expect(html).not.toMatch(/\sstyle=/i);
     expect(html).not.toContain("innerHTML");
     expect(html).toContain("no guardamos datos personales");
+  });
+});
+
+describe("hosts", () => {
+  it("does not serve /admin on the downloads host: the origin answers, no data", async () => {
+    const origin = new Response("origin says no", { status: 404 });
+    const fetchMock = vi.fn(async () => origin);
+    vi.stubGlobal("fetch", fetchMock);
+    const res = await call("https://downloads.perseusoft.tech/admin/api/stats", await sign(claims()));
+    expect(res).toBe(origin);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not serve _stats on astrallab.dev: it is passed through", async () => {
+    const origin = new Response("site", { status: 404 });
+    vi.stubGlobal("fetch", vi.fn(async () => origin));
+    const res = await call("https://astrallab.dev/astral-releases/_stats", null, { ...CONFIGURED, STATS_TOKEN: "t".repeat(40) }, { headers: { authorization: `Bearer ${"t".repeat(40)}` } });
+    expect(res).toBe(origin);
+  });
+});
+
+describe("Access keys and time", () => {
+  const T0 = 1_800_000_000_000;
+  const at = (ms: number) => vi.spyOn(Date, "now").mockReturnValue(ms);
+  const secs = (ms: number) => Math.floor(ms / 1000);
+  const tokenAt = (ms: number, over: Record<string, unknown> = {}, key = good.privateKey, header: Record<string, unknown> = {}) =>
+    sign({ aud: [AUD], iss: `https://${TEAM}`, email: "owner@example.com", exp: secs(ms) + 600, nbf: secs(ms) - 60, ...over }, key, header);
+
+  it("refetches an unknown kid at most once a minute, then picks up a rotated key", async () => {
+    at(T0);
+    expect((await call(URL_DASH, await tokenAt(T0))).status).toBe(200);
+    expect(certsFetch).toHaveBeenCalledTimes(1);
+
+    // The certs now carry a second key; a token signed with it is unknown to the cache.
+    const otherJwk = await crypto.subtle.exportKey("jwk", other.publicKey);
+    certsFetch.mockImplementation(async () => new Response(JSON.stringify({ keys: [{ ...goodJwk, kid: KID }, { ...otherJwk, kid: "kid-2" }] })));
+    const rotated = await tokenAt(T0, {}, other.privateKey, { kid: "kid-2" });
+
+    at(T0 + 10_000);
+    expect((await call(URL_DASH, rotated)).status).toBe(403);
+    expect(certsFetch).toHaveBeenCalledTimes(1);
+
+    at(T0 + 61_000);
+    expect((await call(URL_DASH, await tokenAt(T0 + 61_000, {}, other.privateKey, { kid: "kid-2" }))).status).toBe(200);
+    expect(certsFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("refetches the certs once the cache is older than its TTL", async () => {
+    at(T0);
+    await call(URL_DASH, await tokenAt(T0));
+    at(T0 + 5 * 60_000);
+    await call(URL_DASH, await tokenAt(T0 + 5 * 60_000));
+    expect(certsFetch).toHaveBeenCalledTimes(1);
+    at(T0 + 11 * 60_000);
+    expect((await call(URL_DASH, await tokenAt(T0 + 11 * 60_000))).status).toBe(200);
+    expect(certsFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("answers 403 when the certs endpoint is not 200, and throttles retries too", async () => {
+    certsFetch.mockImplementation(async () => new Response("nope", { status: 500 }));
+    at(T0);
+    expect((await call(URL_DASH, await tokenAt(T0))).status).toBe(403);
+    at(T0 + 5_000);
+    expect((await call(URL_DASH, await tokenAt(T0 + 5_000))).status).toBe(403);
+    expect(certsFetch).toHaveBeenCalledTimes(1);
+    certsFetch.mockImplementation(async () => new Response(JSON.stringify({ keys: [{ ...goodJwk, kid: KID }] })));
+    at(T0 + 61_000);
+    expect((await call(URL_DASH, await tokenAt(T0 + 61_000))).status).toBe(200);
+    expect(certsFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("rejects an iss without https:// and a token with no aud", async () => {
+    expect((await call(URL_DASH, await sign(claims({ iss: TEAM })))).status).toBe(403);
+    expect((await call(URL_DASH, await sign(claims({ aud: undefined })))).status).toBe(403);
+  });
+
+  it("allows 30 s of clock skew on exp and nbf and no more", async () => {
+    at(T0);
+    const ok = async (over: Record<string, unknown>) => (await call(URL_DASH, await tokenAt(T0, over))).status;
+    expect(await ok({ exp: secs(T0) - 30 })).toBe(200);
+    expect(await ok({ exp: secs(T0) - 31 })).toBe(403);
+    expect(await ok({ nbf: secs(T0) + 30 })).toBe(200);
+    expect(await ok({ nbf: secs(T0) + 31 })).toBe(403);
+  });
+
+  it("answers 405 to HEAD after auth", async () => {
+    expect((await call(URL_DASH, await sign(claims()), CONFIGURED, { method: "HEAD" })).status).toBe(405);
+  });
+
+  it("sends nosniff and noindex on errors and JSON", async () => {
+    for (const res of [await call(URL_DASH, null), await call(URL_DASH, null, {}), await call(URL_API, await sign(claims()))]) {
+      expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(res.headers.get("x-robots-tag")).toContain("noindex");
+    }
   });
 });

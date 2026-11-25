@@ -1,5 +1,6 @@
 /**
  * /admin/* on astrallab.dev (#124): a dashboard and its JSON, behind Cloudflare Access.
+ * The route is `astrallab.dev/admin/*`, so a bare `/admin` is served by the site, not by us.
  * Both paths verify the Access JWT here. Unconfigured (no team domain or AUD): 404.
  */
 import { accessConfig, verifyAccessJwt, type AccessEnv } from "./access";
@@ -21,7 +22,12 @@ export function isAdminPath(pathname: string): boolean {
   return p === "/admin" || p.startsWith("/admin/");
 }
 
-const FORBIDDEN_HEADERS = { "cache-control": "no-store", "content-type": "text/plain; charset=utf-8" };
+const FORBIDDEN_HEADERS = {
+  "cache-control": "no-store",
+  "content-type": "text/plain; charset=utf-8",
+  "x-content-type-options": "nosniff",
+  "x-robots-tag": "noindex",
+};
 
 export async function handleAdmin(request: Request, env: AccessEnv & { DB: D1Like }): Promise<Response> {
   const config = accessConfig(env);
@@ -35,8 +41,5 @@ export async function handleAdmin(request: Request, env: AccessEnv & { DB: D1Lik
   const path = new URL(request.url).pathname.replace(/\/+$/, "");
   if (path === DASHBOARD_PATH) return dashboardResponse();
   if (path === ADMIN_API_PATH) return statsResponse(request, env.DB);
-  if (path === "/admin") {
-    return new Response(null, { status: 302, headers: { location: DASHBOARD_PATH, "cache-control": "no-store" } });
-  }
   return new Response("Not found", { status: 404, headers: FORBIDDEN_HEADERS });
 }
