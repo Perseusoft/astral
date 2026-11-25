@@ -12,6 +12,18 @@
 //! 4. `04-zoom.png`: `https://astrallab.dev` at 125 % with the zoom pill in the
 //!    address bar, zoomed through the app's own `browser:zoom-shortcut` path.
 //!
+//! A fifth mode records the day-2 film footage (the password-manager flow, one
+//! continuous take) instead of taking screenshots: set `STUDIO_CAPTURE_VIDEO` to
+//! the `.mov` to write (`scripts/media/capture-astral.sh --video dia2`). The
+//! window is 1600x900 at density 1 and the region of the screen it covers is
+//! recorded with `screencapture -v`. The flow is the app's own: typing, clicking
+//! "Guardar", signing out, pressing the key in the address bar, opening
+//! Settings, Passwords. When the terminal has Accessibility permission the
+//! pointer and the keys are real HID events (`CGEventPost`), so the cursor and
+//! the clicks show in the recording; without it the example says so and falls
+//! back to the engine's native input (real, trusted key and click events inside
+//! the webview, but no visible cursor).
+//!
 //! Content is demo-only: DevLab's seeded `demo@devlab.test` account (the
 //! password `Demo1234!` is DevLab's public fixture value) and Astral's own site.
 //!
@@ -117,12 +129,24 @@ async fn browser_tab_set_zoom(app: tauri::AppHandle, tab_id: String, factor: f64
 /// Size of the browser panel in the shell's CSS px (the window is 800x500 of them at 2x).
 const PANEL_W: f64 = 480.0;
 const PANEL_H: f64 = 340.0;
+/// The browser panel of the video take, in the shell's CSS px.
+/// Length of the recording: the take (about 38 s, of which the first second or so is the recorder starting) plus slack; the page stays still after it.
+const TAKE_SECS: u64 = 42;
+const VIDEO_PANEL_W: f64 = 1180.0;
+const VIDEO_PANEL_H: f64 = 660.0;
 const DEMO_USER: &str = "demo@devlab.test";
 // DevLab's public fixture password (tools/devlab/server.mjs), not a secret.
 const DEMO_PASSWORD: &str = "Demo1234!";
 
+/// Process id of the running `screencapture` (0 when none), stopped on failure.
+static RECORDER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 fn fail(msg: &str) -> ! {
     println!("FAIL {msg}");
+    let pid = RECORDER.load(std::sync::atomic::Ordering::Relaxed);
+    if pid != 0 {
+        let _ = std::process::Command::new("kill").args(["-INT", &pid.to_string()]).status();
+    }
     std::process::exit(1);
 }
 
@@ -311,10 +335,279 @@ async fn resize_panel(app: &tauri::AppHandle, w: f64, h: f64) {
     }
 }
 
+/// Move the front browser panel by dragging its header, as a person would
+/// (mouse events in the shell), so its left edge is at `left` and its top at
+/// `top` CSS px.
+async fn place_panel(app: &tauri::AppHandle, left: f64, top: f64) {
+    let js = format!(
+        "const hs = [...document.querySelectorAll('[data-tour=\"panel-header\"]')]; const h = hs[hs.length - 1]; if (!h) return ''; \
+         const panel = h.closest('.astral-floating-panel') || h.parentElement; const pr = panel.getBoundingClientRect(); \
+         const hr = h.getBoundingClientRect(), x = hr.left + 60, y = hr.top + hr.height / 2; \
+         const ev = (type, cx, cy) => new MouseEvent(type, {{ bubbles: true, clientX: cx, clientY: cy, button: 0 }}); \
+         h.dispatchEvent(ev('mousedown', x, y)); \
+         for (let i = 1; i <= 10; i++) {{ window.dispatchEvent(ev('mousemove', x + ({left} - pr.left) * i / 10, y + ({top} - pr.top) * i / 10)); await new Promise((r) => setTimeout(r, 30)); }} \
+         window.dispatchEvent(ev('mouseup', x + ({left} - pr.left), y + ({top} - pr.top))); return '1'"
+    );
+    if ui(app, &js).await != "1" {
+        fail("no panel header to drag");
+    }
+}
+
 /// Press the button whose title is one of the two languages' strings.
 async fn press_title(app: &tauri::AppHandle, pattern: &str) -> bool {
     let js = format!("const b = [...document.querySelectorAll('button')].find((b) => /^({pattern})$/.test(b.title)); if (b) {{ b.click(); return '1'; }} return '';");
     ui(app, &js).await == "1"
+}
+
+/// Real pointer and key events for the video take (macOS only; elsewhere every
+/// call is a no-op and `trusted()` is false, so the example never uses them).
+#[cfg(target_os = "macos")]
+mod hid {
+    use std::ffi::c_void;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct CGPoint {
+        x: f64,
+        y: f64,
+    }
+
+    #[link(name = "ApplicationServices", kind = "framework")]
+    extern "C" {
+        fn AXIsProcessTrusted() -> bool;
+    }
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGEventCreate(source: *const c_void) -> *mut c_void;
+        fn CGEventGetLocation(event: *const c_void) -> CGPoint;
+        fn CGEventCreateMouseEvent(source: *const c_void, kind: u32, at: CGPoint, button: u32) -> *mut c_void;
+        fn CGEventSetIntegerValueField(event: *mut c_void, field: u32, value: i64);
+        fn CGEventCreateKeyboardEvent(source: *const c_void, key: u16, down: bool) -> *mut c_void;
+        fn CGEventKeyboardSetUnicodeString(event: *mut c_void, len: usize, text: *const u16);
+        fn CGEventPost(tap: u32, event: *mut c_void);
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        fn CFRelease(object: *const c_void);
+    }
+
+    const HID_TAP: u32 = 0; // kCGHIDEventTap
+    const MOUSE_MOVED: u32 = 5;
+    const LEFT_DOWN: u32 = 1;
+    const LEFT_UP: u32 = 2;
+    const CLICK_STATE: u32 = 1; // kCGMouseEventClickState
+
+    /// Whether this process may post events (Accessibility permission).
+    pub fn trusted() -> bool {
+        // SAFETY: a plain getter with no arguments.
+        unsafe { AXIsProcessTrusted() }
+    }
+
+    /// Where the pointer is, in points from the top-left of the main display.
+    pub fn position() -> (f64, f64) {
+        // SAFETY: `CGEventCreate(NULL)` returns an owned event (or NULL, checked)
+        // that is read once and released.
+        unsafe {
+            let e = CGEventCreate(std::ptr::null());
+            if e.is_null() {
+                return (0.0, 0.0);
+            }
+            let p = CGEventGetLocation(e);
+            CFRelease(e);
+            (p.x, p.y)
+        }
+    }
+
+    fn post(event: *mut c_void) {
+        if event.is_null() {
+            return;
+        }
+        // SAFETY: `event` is a non-null event the caller just created and owns;
+        // it is posted once and released here.
+        unsafe {
+            CGEventPost(HID_TAP, event);
+            CFRelease(event);
+        }
+    }
+
+    fn mouse(kind: u32, x: f64, y: f64, clicks: i64) {
+        // SAFETY: a null source is allowed; the event is owned until `post`.
+        unsafe {
+            let e = CGEventCreateMouseEvent(std::ptr::null(), kind, CGPoint { x, y }, 0);
+            if !e.is_null() && clicks > 0 {
+                CGEventSetIntegerValueField(e, CLICK_STATE, clicks);
+            }
+            post(e);
+        }
+    }
+
+    pub fn move_to(x: f64, y: f64) {
+        mouse(MOUSE_MOVED, x, y, 0);
+    }
+
+    pub fn press(x: f64, y: f64) {
+        mouse(LEFT_DOWN, x, y, 1);
+    }
+
+    pub fn release(x: f64, y: f64) {
+        mouse(LEFT_UP, x, y, 1);
+    }
+
+    /// One character typed: key down and key up carrying the character itself.
+    pub fn key(c: char) {
+        let mut buf = [0u16; 2];
+        let units = c.encode_utf16(&mut buf);
+        for down in [true, false] {
+            // SAFETY: `units` outlives the call and `len` is its length; the
+            // event is owned until `post`.
+            unsafe {
+                let e = CGEventCreateKeyboardEvent(std::ptr::null(), 0, down);
+                if !e.is_null() {
+                    CGEventKeyboardSetUnicodeString(e, units.len(), units.as_ptr());
+                }
+                post(e);
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+mod hid {
+    pub fn trusted() -> bool {
+        false
+    }
+    pub fn position() -> (f64, f64) {
+        (0.0, 0.0)
+    }
+    pub fn move_to(_x: f64, _y: f64) {}
+    pub fn press(_x: f64, _y: f64) {}
+    pub fn release(_x: f64, _y: f64) {}
+    pub fn key(_c: char) {}
+}
+
+/// Drives the take as a person would. `real` is the HID path (visible cursor
+/// and clicks); otherwise the engine's native input (trusted events delivered
+/// to the webview, no visible cursor).
+struct Driver {
+    app: tauri::AppHandle,
+    real: bool,
+}
+
+impl Driver {
+    /// Screen position (points) of the top-left of the shell's content.
+    fn shell_origin(&self) -> (f64, f64) {
+        let Some(w) = self.app.get_window("main") else { fail("no main window") };
+        let s = w.scale_factor().unwrap_or(1.0);
+        match w.inner_position() {
+            Ok(p) => (f64::from(p.x) / s, f64::from(p.y) / s),
+            Err(e) => fail(&format!("window position: {e}")),
+        }
+    }
+
+    /// Glide the pointer to a screen point with an eased path, as a hand would.
+    async fn glide(&self, x: f64, y: f64) {
+        let (x0, y0) = hid::position();
+        let dist = ((x - x0).powi(2) + (y - y0).powi(2)).sqrt();
+        let ms = (350.0 + dist * 0.9).min(1100.0);
+        let steps = (ms / 16.0).ceil().max(1.0) as u32;
+        for i in 1..=steps {
+            let t = f64::from(i) / f64::from(steps);
+            let e = t * t * (3.0 - 2.0 * t);
+            hid::move_to(x0 + (x - x0) * e, y0 + (y - y0) * e);
+            sleep(16).await;
+        }
+        sleep(250).await;
+    }
+
+    async fn real_click(&self, x: f64, y: f64) {
+        self.glide(x, y).await;
+        hid::press(x, y);
+        sleep(90).await;
+        hid::release(x, y);
+        sleep(300).await;
+    }
+
+    /// The centre of the element `expr` (a JS expression in the shell) in shell px.
+    async fn ui_point(&self, expr: &str) -> (f64, f64) {
+        let js = format!(
+            "const el = {expr}; if (!el) return ''; el.scrollIntoView({{ block: 'nearest' }}); \
+             const r = el.getBoundingClientRect(); return (r.left + r.width / 2) + ',' + (r.top + r.height / 2)"
+        );
+        let r = ui(&self.app, &js).await;
+        match r.split_once(',').and_then(|(x, y)| Some((x.parse::<f64>().ok()?, y.parse::<f64>().ok()?))) {
+            Some(p) => p,
+            None => fail(&format!("no element for {expr}")),
+        }
+    }
+
+    /// Press an element of the shell.
+    async fn click_ui(&self, expr: &str) {
+        if self.real {
+            let (x, y) = self.ui_point(expr).await;
+            let (ox, oy) = self.shell_origin();
+            self.real_click(ox + x, oy + y).await;
+        } else {
+            sleep(600).await;
+            let js = format!("const el = {expr}; if (!el) return ''; el.click(); return '1'");
+            if ui(&self.app, &js).await != "1" {
+                fail(&format!("no element for {expr}"));
+            }
+            sleep(300).await;
+        }
+    }
+
+    /// The centre of `selector` in a tab's page, in page px (after scrolling it into view).
+    async fn page_point(&self, tab: &tauri::Webview, selector: &str) -> (f64, f64) {
+        let scroll = format!("const el = document.querySelector({selector:?}); if (!el) return ''; el.scrollIntoView({{ block: 'center' }}); return '1'");
+        if page(tab, &scroll).await != "1" {
+            fail(&format!("no element {selector} in the page"));
+        }
+        sleep(200).await;
+        let read = format!("const r = document.querySelector({selector:?}).getBoundingClientRect(); return (r.left + r.width / 2) + ',' + (r.top + r.height / 2)");
+        match page(tab, &read).await.split_once(',').and_then(|(x, y)| Some((x.parse::<f64>().ok()?, y.parse::<f64>().ok()?))) {
+            Some(p) => p,
+            None => fail(&format!("no position for {selector}")),
+        }
+    }
+
+    /// Click an element of a tab's page.
+    async fn click_page(&self, tab: &tauri::Webview, selector: &str) {
+        let (x, y) = self.page_point(tab, selector).await;
+        if self.real {
+            let (ox, oy) = self.shell_origin();
+            let s = self.app.get_window("main").and_then(|w| w.scale_factor().ok()).unwrap_or(1.0);
+            let Ok(p) = tab.position() else { fail("tab position") };
+            self.real_click(ox + f64::from(p.x) / s + x, oy + f64::from(p.y) / s + y).await;
+        } else {
+            sleep(600).await;
+            if let Err(e) = engine::native_input(tab, NativeInput::Click { x, y, count: 1 }).await {
+                fail(&format!("native click: {e} at {x},{y}"));
+            }
+            sleep(300).await;
+        }
+    }
+
+    /// Click a field and type `text` into it, one key at a time at about ten
+    /// characters a second.
+    async fn type_into(&self, tab: &tauri::Webview, selector: &str, text: &str) {
+        self.click_page(tab, selector).await;
+        sleep(250).await;
+        for (i, c) in text.chars().enumerate() {
+            if self.real {
+                hid::key(c);
+            } else {
+                let strokes = astral_mcp::input::text_strokes(&c.to_string(), false).unwrap_or_else(|e| fail(&format!("keys: {e}")));
+                if let Err(e) = engine::native_input(tab, NativeInput::Keys(strokes)).await {
+                    fail(&format!("native keys: {e}"));
+                }
+            }
+            // 70 to 130 ms between keys, deterministic.
+            sleep(70 + ((i as u64 * 37) % 61)).await;
+        }
+        sleep(300).await;
+    }
 }
 
 /// An in-memory stand-in for the OS keychain (the vault's secret backend).
@@ -475,6 +768,229 @@ async fn scenario(app: tauri::AppHandle, devlab: String, lang: String, out: std:
     std::process::exit(0);
 }
 
+/// Record `region` (x, y, w, h in points) for `secs` seconds into `path`.
+///
+/// With `pointer` the real pointer and the clicks are drawn (`-C -k`); without it
+/// the system pointer is left out, so a stray one (the owner's own) never shows.
+fn start_recording(path: &std::path::Path, region: (f64, f64, f64, f64), secs: u64, pointer: bool) -> std::process::Child {
+    let _ = std::fs::remove_file(path);
+    let (x, y, w, h) = region;
+    let mut cmd = std::process::Command::new("screencapture");
+    cmd.args(["-v", "-x"]);
+    if pointer {
+        cmd.args(["-C", "-k"]);
+    }
+    cmd.args(["-V", &secs.to_string(), "-R", &format!("{},{},{},{}", x.round(), y.round(), w.round(), h.round())])
+        .arg(path);
+    cmd.spawn()
+        .unwrap_or_else(|e| fail(&format!("cannot start screencapture: {e}")))
+}
+
+/// The day-2 take: sign in to DevLab, save the password, sign out, fill it from
+/// the key in the address bar, then show Settings, Passwords. One continuous
+/// recording; every state is held long enough to read.
+async fn video_scenario(app: tauri::AppHandle, devlab: String, lang: String, out: std::path::PathBuf) {
+    let Ok(video) = std::env::var("STUDIO_CAPTURE_VIDEO") else { fail("STUDIO_CAPTURE_VIDEO is not set") };
+    let video = std::path::PathBuf::from(video);
+    if density() != 1.0 || settings_zoom() != 1.0 {
+        fail("the video is recorded at density 1 (STUDIO_CAPTURE_ZOOM=1, STUDIO_CAPTURE_SETTINGS_ZOOM=1)");
+    }
+    let debug = std::env::var("STUDIO_CAPTURE_DEBUG").is_ok();
+    let _ = std::fs::create_dir_all(&out);
+    let Some(data) = dirs::data_dir().map(|d| d.join("astral")) else { fail("no data directory") };
+    if std::fs::create_dir_all(&data).is_err() {
+        fail("cannot create the data directory");
+    }
+    let store = passwords::PasswordStore::open(&data.join("passwords.sqlite")).await.unwrap_or_else(|e| fail(&e.to_string()));
+    if !passwords::install_vault(passwords::Vault::new(store, std::sync::Arc::new(MemKeychain::default()))) {
+        fail("a vault already existed");
+    }
+    step("vault installed (in-memory keychain)");
+
+    sleep(2500).await;
+    let Some(win) = app.get_window("main") else { fail("no main window") };
+    let (ww, wh) = std::env::var("STUDIO_CAPTURE_WINDOW")
+        .ok()
+        .and_then(|v| v.split_once('x').and_then(|(a, b)| Some((a.parse::<f64>().ok()?, b.parse::<f64>().ok()?))))
+        .unwrap_or((1600.0, 900.0));
+    let _ = win.set_size(tauri::LogicalSize::new(ww, wh));
+    // The resize is asynchronous: centre only once the window has its new size,
+    // and fail if it still does not fit on the screen.
+    sleep(800).await;
+    let _ = win.center();
+    sleep(500).await;
+    let _ = win.set_always_on_top(true);
+    let _ = win.set_focus();
+    let seed = format!(
+        "Object.keys(localStorage).filter((k) => k.startsWith('astral:session:')).forEach((k) => localStorage.removeItem(k)); \
+         localStorage.setItem('astral:voice-language', {lang:?}); localStorage.setItem('astral:welcome-hidden:v1', '1'); \
+         localStorage.setItem('astral:tour:v1', '1'); localStorage.setItem('astral:first-run:v1', '1'); \
+         localStorage.setItem('astral:examples-hint-dismissed', '1'); setTimeout(() => location.reload(), 50); return 'ok'"
+    );
+    ui(&app, &seed).await;
+    sleep(2000).await;
+    wait_ui(&app, "the shell after the reload", "return document.querySelector('[data-tour=\"url\"]') ? '1' : ''", 40).await;
+    sleep(1500).await;
+    // The theme follows the system; on a dark system press the app's own
+    // "Modo claro" toggle, as a person would.
+    let is_light = "return document.documentElement.getAttribute('data-theme') === 'light' ? '1' : ''";
+    if ui(&app, is_light).await != "1" {
+        ui(&app, "const b = document.querySelector('[data-tour=\"theme\"]'); if (b) b.click(); return ''").await;
+        sleep(800).await;
+    }
+    if ui(&app, "return document.documentElement.getAttribute('data-theme') === 'light' || window.matchMedia('(prefers-color-scheme: light)').matches ? '1' : ''").await != "1" {
+        fail("the app is not in the light theme (set the OS to light appearance)");
+    }
+    step(&format!("shell loaded, language {lang}, light theme"));
+    press_title(&app, "Ocultar el chat|Hide chat").await;
+    sleep(800).await;
+
+    // Real events only if this process may post them: the permission says so,
+    // and a 9 px nudge of the pointer proves it (events are dropped silently otherwise).
+    let want_real = std::env::var("STUDIO_CAPTURE_INPUT").map_or(true, |v| v != "native");
+    let real = want_real && {
+        let (px, py) = hid::position();
+        hid::move_to(px + 9.0, py);
+        sleep(200).await;
+        let moved = (hid::position().0 - px).abs() > 4.0;
+        hid::move_to(px, py);
+        sleep(100).await;
+        hid::trusted() && moved
+    };
+    if real {
+        step("pointer and keys: real HID events (Accessibility granted)");
+    } else if cfg!(target_os = "macos") && want_real {
+        println!("note Accessibility is not granted to this terminal (System Settings, Privacy & Security, Accessibility): no visible cursor; using the engine's native input");
+    } else {
+        println!("note using the engine's native input (no visible cursor)");
+    }
+    let d = Driver { app: app.clone(), real };
+
+    // The page the take starts on: DevLab's sign-in, opened in a real tab.
+    let before: HashSet<String> = app.webviews().into_keys().collect();
+    open_url(&app, &format!("{devlab}/login")).await;
+    sleep(1000).await;
+    resize_panel(&app, VIDEO_PANEL_W, VIDEO_PANEL_H).await;
+    let tab = new_tab(&app, &before).await;
+    wait_page(&tab, "/login", "return document.querySelector('#login-password') ? '1' : ''", 30).await;
+    sleep(800).await;
+    place_panel(&app, (ww - VIDEO_PANEL_W) / 2.0, 58.0).await;
+    sleep(800).await;
+    // DevLab follows the system theme unless it has its own saved preference
+    // (`devlab:theme`); the take is the light theme end to end.
+    page(&tab, "localStorage.setItem('devlab:theme', 'light'); setTimeout(() => location.reload(), 30); return ''").await;
+    sleep(1200).await;
+    wait_page(&tab, "/login", "return document.querySelector('#login-password') && document.documentElement.dataset.theme === 'light' ? '1' : ''", 30).await;
+    sleep(1000).await;
+
+    // The recording covers the window; the pointer waits outside of it.
+    let (ox, oy) = d.shell_origin();
+    let region = (ox, oy, ww, wh);
+    if let Some(m) = win.current_monitor().ok().flatten() {
+        let k = m.scale_factor();
+        let (mx, my, mw, mh) = (f64::from(m.position().x) / k, f64::from(m.position().y) / k, f64::from(m.size().width) / k, f64::from(m.size().height) / k);
+        if ox < mx || oy < my || ox + ww > mx + mw || oy + wh > my + mh {
+            fail(&format!("the {ww}x{wh} window does not fit on the display ({mw}x{mh}); it is at {ox},{oy}"));
+        }
+    }
+    println!(
+        "note window: inner {:?} {:?}, outer {:?} {:?}, scale {:?}, monitor {:?}",
+        win.inner_position().ok(),
+        win.inner_size().ok(),
+        win.outer_position().ok(),
+        win.outer_size().ok(),
+        win.scale_factor().ok(),
+        win.current_monitor().ok().flatten().map(|m| (*m.position(), *m.size(), m.scale_factor()))
+    );
+    if real {
+        hid::move_to(ox + ww + 40.0, oy + wh * 0.6);
+    }
+    if debug {
+        shot(&app, &out.join("debug-0-login.png"));
+    }
+    // Lead-in 1 s, then the take.
+    let started = std::time::Instant::now();
+    let mut rec = start_recording(&video, region, TAKE_SECS, real);
+    RECORDER.store(rec.id(), std::sync::atomic::Ordering::Relaxed);
+    let mark = |what: &str| println!("mark {:5.1}s {what}", started.elapsed().as_secs_f64());
+    sleep(5000).await; // 1 s lead-in + 4 s of the still login page
+    mark("login page held");
+
+    // 4-8 s: user and password at human speed, then submit.
+    d.type_into(&tab, "#login-email", DEMO_USER).await;
+    d.type_into(&tab, "#login-password", DEMO_PASSWORD).await;
+    sleep(500).await;
+    if debug {
+        shot(&app, &out.join("debug-1-typed.png"));
+    }
+    mark("typed");
+    d.click_page(&tab, "#login-submit").await;
+    wait_page(&tab, "/account", "return '1'", 30).await;
+    wait_ui(&app, "the save-password prompt", "return document.querySelector('[data-passwords-offer]') ? '1' : ''", 20).await;
+    sleep(2600).await;
+    mark("offer visible");
+    if debug {
+        shot(&app, &out.join("debug-2-offer.png"));
+    }
+
+    // 8-12 s: Guardar.
+    d.click_ui("document.querySelector('[data-passwords-offer-save]')").await;
+    wait_ui(&app, "the prompt to close", "return document.querySelector('[data-passwords-offer]') ? '' : '1'", 20).await;
+    sleep(1500).await;
+    mark("saved");
+
+    // 12-15 s: sign out and come back to the sign-in page.
+    d.click_page(&tab, "[data-testid=\"logout-submit\"]").await;
+    wait_page(&tab, "/login?logged_out=1", "return document.querySelector('#login-password') ? '1' : ''", 30).await;
+    wait_ui(&app, "the key in the address bar", "return document.querySelector('[data-passwords-key]') ? '1' : ''", 20).await;
+    sleep(2000).await;
+    mark("signed out");
+    if debug {
+        shot(&app, &out.join("debug-3-loggedout.png"));
+    }
+
+    // 15-19 s: the key, the entry, the form fills.
+    d.click_ui("document.querySelector('[data-passwords-key]')").await;
+    wait_ui(&app, "the key menu", "return document.querySelector('[data-passwords-fill]') ? '1' : ''", 20).await;
+    sleep(1400).await;
+    mark("menu open");
+    if debug {
+        shot(&app, &out.join("debug-4-menu.png"));
+    }
+    d.click_ui("document.querySelector('[data-passwords-fill]')").await;
+    wait_page(&tab, "logged_out=1", "return document.querySelector('#login-password').value.length > 0 ? '1' : ''", 20).await;
+    sleep(2500).await;
+    mark("filled");
+    if debug {
+        shot(&app, &out.join("debug-5-filled.png"));
+    }
+
+    // 19-25 s: Settings, Passwords.
+    d.click_ui("document.querySelector('[data-tour=\"settings\"]')").await;
+    sleep(1200).await;
+    d.click_ui("[...document.querySelectorAll('button, [role=\"tab\"]')].find((b) => /^(Contraseñas|Passwords)$/.test(b.textContent.trim()))").await;
+    wait_ui(&app, "the saved login in Settings", "return document.body.innerText.includes('demo@devlab.test') ? '1' : ''", 20).await;
+    sleep(6000).await;
+    mark("settings, passwords");
+    if debug {
+        shot(&app, &out.join("debug-6-settings.png"));
+    }
+    sleep(1500).await; // lead-out
+    mark("done");
+    if real {
+        hid::move_to(ox + ww + 40.0, oy + wh * 0.6);
+    }
+    // The recorder ends by itself when its time is up (a signal would drop the
+    // movie); the Settings page stays still until then.
+    let _ = rec.wait();
+    RECORDER.store(0, std::sync::atomic::Ordering::Relaxed);
+    if !video.is_file() {
+        fail(&format!("screencapture did not write {}", video.display()));
+    }
+    println!("PASS studio_capture video ({lang}) {}", video.display());
+    std::process::exit(0);
+}
+
 fn main() {
     astral_desktop::gateway_auth::keep_examples_offline();
     if !cfg!(target_os = "macos") {
@@ -494,7 +1010,11 @@ fn main() {
             let handle = app.handle().clone();
             astral_desktop::pip::init(&handle);
             astral_desktop::devmcp::init(&handle);
-            tauri::async_runtime::spawn(scenario(handle, devlab, lang, out.into()));
+            if std::env::var("STUDIO_CAPTURE_VIDEO").is_ok() {
+                tauri::async_runtime::spawn(video_scenario(handle, devlab, lang, out.into()));
+            } else {
+                tauri::async_runtime::spawn(scenario(handle, devlab, lang, out.into()));
+            }
             tauri::async_runtime::spawn(async {
                 sleep(300_000).await;
                 fail("timeout");
