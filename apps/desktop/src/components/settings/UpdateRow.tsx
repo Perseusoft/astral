@@ -1,5 +1,6 @@
 import { type Component, For, Show, createMemo, onMount } from 'solid-js';
 import { t, locale } from '../../i18n';
+import { Switch } from '@astral/astral-ui';
 import {
   checkForUpdate,
   formatProgress,
@@ -178,7 +179,7 @@ const UpdateRow: Component = () => {
                 'flex-shrink': '0',
                 border: 'none',
                 background: 'var(--accent)',
-                color: '#fff',
+                color: 'var(--on-accent)',
                 opacity: busy() ? '0.6' : '1',
                 cursor: busy() ? 'wait' : 'pointer',
               }}
@@ -206,7 +207,7 @@ const UpdateRow: Component = () => {
             color: 'var(--text-secondary)',
             'line-height': '1.5',
             padding: '8px 10px',
-            background: 'rgba(255,255,255,0.04)',
+            background: 'var(--surface-2)',
             'border-radius': '8px',
             'max-height': '160px',
             'overflow-y': 'auto',
@@ -301,37 +302,12 @@ const UpdateRow: Component = () => {
           >
             {t('settings.update.whats_new')}
           </button>
-          <button
-            role="switch"
+          <Switch
             data-whats-new-toggle
-            aria-checked={whatsNewEnabled() === true}
+            checked={whatsNewEnabled() === true}
             aria-labelledby="whats-new-toggle-label"
-            onClick={() => void setWhatsNewEnabled(!whatsNewEnabled())}
-            style={{
-              'flex-shrink': '0',
-              width: '40px',
-              height: '22px',
-              'border-radius': '11px',
-              border: 'none',
-              cursor: 'pointer',
-              background: whatsNewEnabled() ? 'var(--accent)' : 'var(--border-default)',
-              position: 'relative',
-              transition: 'background 200ms ease',
-              padding: '0',
-            }}
-          >
-            <div style={{
-              position: 'absolute',
-              top: '3px',
-              left: whatsNewEnabled() ? '21px' : '3px',
-              width: '16px',
-              height: '16px',
-              'border-radius': '50%',
-              background: '#fff',
-              transition: 'left 200ms ease',
-              'box-shadow': '0 1px 3px rgba(0,0,0,0.3)',
-            }} />
-          </button>
+            onChange={(next) => void setWhatsNewEnabled(next)}
+          />
         </div>
       </Show>
 

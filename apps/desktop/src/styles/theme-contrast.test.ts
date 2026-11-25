@@ -221,6 +221,11 @@ const TEXT_TOKENS: ReadonlyArray<{
     used: '.agentic-article-body copy, panel subtitles',
   },
   {
+    token: '--text-muted',
+    backdrops: [BG, SURFACE_1, SURFACE_2],
+    used: 'hints, captions and meta lines across Settings and the shell',
+  },
+  {
     token: '--accent-text',
     backdrops: [BG, SURFACE_1, PANEL],
     used: 'article links, hovered button labels, panel back/expand controls, DataCard amounts',
@@ -317,6 +322,30 @@ describe('theme colour tokens meet their WCAG contrast floor', () => {
           ).toBeGreaterThanOrEqual(GRAPHIC_FLOOR);
         });
       }
+
+      it(`--control-off is a visible control boundary on --surface-1 (>= ${GRAPHIC_FLOOR}:1)`, () => {
+        // Switch off-track. Opaque tokens, so no compositing is involved.
+        const surface = parseColor(resolve(tokens, '--surface-1'));
+        const fg = parseColor(resolve(tokens, '--control-off'));
+        const ratio = contrast(fg, surface);
+        expect(
+          ratio,
+          `${name} theme: --control-off (${toHex(fg)}) on --surface-1 (${toHex(surface)}) ` +
+            `measures ${round(ratio)}:1, needs ${round(GRAPHIC_FLOOR)}:1 (WCAG 1.4.11).`,
+        ).toBeGreaterThanOrEqual(GRAPHIC_FLOOR);
+      });
+
+      it(`--on-accent reads on --accent (>= ${TEXT_FLOOR}:1)`, () => {
+        const fill = parseColor(resolve(tokens, '--accent'));
+        const ink = parseColor(resolve(tokens, '--on-accent'));
+        const ratio = contrast(ink, fill);
+        expect(
+          ratio,
+          `${name} theme: --on-accent (${toHex(ink)}) on --accent (${toHex(fill)}) ` +
+            `measures ${round(ratio)}:1, needs ${round(TEXT_FLOOR)}:1. It is the ink of ` +
+            'the selected Segmented option and every other text-on-accent.',
+        ).toBeGreaterThanOrEqual(TEXT_FLOOR);
+      });
 
       it(`--accent stays visible as a glyph on --accent-bg (>= ${GRAPHIC_FLOOR}:1)`, () => {
         // .icon-btn:hover paints --accent on --accent-bg. The hover tint lightens

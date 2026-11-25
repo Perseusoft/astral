@@ -1,4 +1,5 @@
 import { type Component, For, Show, createSignal, onCleanup, onMount } from 'solid-js';
+import { Switch } from '@astral/astral-ui';
 
 import { t } from '../../i18n';
 import { DEFAULT_ACTION_CUES, DEFAULT_SLOW_API_MS, type DevMcpGroups, type DevMcpScope, type DevMcpSettings } from '../../lib/commands';
@@ -132,44 +133,16 @@ interface SwitchProps {
 
 function ToggleSwitch(props: SwitchProps) {
   return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={props.checked}
+    <Switch
+      checked={props.checked}
+      onChange={() => props.onToggle()}
       aria-label={props.label}
       aria-describedby={props.describedBy}
       title={props.label}
       disabled={props.disabled}
       data-devmcp-switch={props.testId}
-      onClick={() => props.onToggle()}
-      style={{
-        'flex-shrink': '0',
-        width: '40px',
-        height: '22px',
-        'border-radius': '11px',
-        border: 'none',
-        cursor: props.disabled ? 'not-allowed' : 'pointer',
-        background: props.checked ? (props.risky ? RISK : 'var(--accent)') : 'rgba(127,127,127,0.25)',
-        position: 'relative',
-        transition: 'background 200ms ease',
-        padding: '0',
-        opacity: props.disabled ? '0.5' : '1',
-      }}
-    >
-      <span
-        style={{
-          position: 'absolute',
-          top: '3px',
-          left: props.checked ? '21px' : '3px',
-          width: '16px',
-          height: '16px',
-          'border-radius': '50%',
-          background: '#fff',
-          transition: 'left 200ms ease',
-          'box-shadow': '0 1px 3px rgba(0,0,0,0.3)',
-        }}
-      />
-    </button>
+      style={props.checked && props.risky && !props.disabled ? { background: RISK } : undefined}
+    />
   );
 }
 

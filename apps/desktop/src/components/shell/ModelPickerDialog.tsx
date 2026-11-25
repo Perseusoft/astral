@@ -93,7 +93,7 @@ const ModelPickerDialog: Component<Props> = (props) => {
                 {t('modelpicker.title')}
               </span>
               <button onClick={props.onClose} title={t('common.close')} aria-label={t('common.close')} style={{
-                background: 'rgba(255,255,255,0.06)', border: '1px solid var(--border-subtle)',
+                background: 'var(--surface-hover)', border: '1px solid var(--border-subtle)',
                 'border-radius': '8px', cursor: 'pointer', color: 'var(--text-muted)', padding: '4px 7px', display: 'flex',
               }}>
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12" /></svg>
@@ -126,7 +126,7 @@ const ModelPickerDialog: Component<Props> = (props) => {
                 background: props.current === '' ? 'var(--accent-bg)' : 'transparent',
                 'text-align': 'left', 'margin-bottom': '2px',
               }}
-              onMouseEnter={(e) => { if (props.current !== '') e.currentTarget.style.background = 'rgba(255,255,255,0.05)'; }}
+              onMouseEnter={(e) => { if (props.current !== '') e.currentTarget.style.background = 'var(--surface-hover)'; }}
               onMouseLeave={(e) => { if (props.current !== '') e.currentTarget.style.background = 'transparent'; }}
             >
               <span style={{
@@ -169,7 +169,7 @@ const ModelPickerDialog: Component<Props> = (props) => {
                             background: selected() ? 'var(--accent-bg)' : 'transparent', 'text-align': 'left',
                             opacity: m.cooldown ? '0.6' : '1',
                           }}
-                          onMouseEnter={(e) => { if (!selected()) e.currentTarget.style.background = 'rgba(255,255,255,0.05)'; }}
+                          onMouseEnter={(e) => { if (!selected()) e.currentTarget.style.background = 'var(--surface-hover)'; }}
                           onMouseLeave={(e) => { if (!selected()) e.currentTarget.style.background = 'transparent'; }}
                         >
                           <Mark id={m.id} />

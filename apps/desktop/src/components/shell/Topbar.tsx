@@ -726,8 +726,8 @@ const Topbar: Component<Props> = (props) => {
             title={t('settings.close')}
             aria-label={t('settings.close')}
             style={{
-              background: 'rgba(255,255,255,0.06)',
-              border: '1px solid rgba(255,255,255,0.08)',
+              background: 'var(--surface-2)',
+              border: '1px solid var(--border-subtle)',
               'border-radius': '8px',
               cursor: 'pointer',
               color: 'var(--text-muted)',
@@ -735,8 +735,8 @@ const Topbar: Component<Props> = (props) => {
               display: 'flex',
               transition: 'background 150ms',
             }}
-            onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.1)'; }}
-            onMouseLeave={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.06)'; }}
+            onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--surface-hover)'; }}
+            onMouseLeave={(e) => { e.currentTarget.style.background = 'var(--surface-2)'; }}
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M18 6 6 18M6 6l12 12"/>

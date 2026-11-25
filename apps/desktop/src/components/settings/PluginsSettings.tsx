@@ -52,7 +52,7 @@ const smallButton = (primary = false) => ({
   'border-radius': '6px',
   border: primary ? '1px solid var(--accent)' : '1px solid var(--border-subtle)',
   background: primary ? 'var(--accent)' : 'transparent',
-  color: primary ? '#fff' : 'var(--text-secondary, var(--text-muted))',
+  color: primary ? 'var(--on-accent)' : 'var(--text-secondary, var(--text-muted))',
   'font-size': 'var(--font-caption)',
   'font-family': 'inherit',
   cursor: 'pointer',

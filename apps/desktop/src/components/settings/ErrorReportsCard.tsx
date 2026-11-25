@@ -1,5 +1,6 @@
 import { type Component, For, Show, createSignal, onMount } from 'solid-js';
 import { t } from '../../i18n';
+import { Segmented } from '@astral/astral-ui';
 import { isTauri } from '../../lib/platform';
 import {
   errorReportsDismiss,
@@ -128,41 +129,16 @@ const ErrorReportsCard: Component = () => {
               {t('settings.error_reports.hint')}
             </div>
           </div>
-          <div
-            role="radiogroup"
+          <Segmented<ErrorReportsConsent>
             aria-label={t('settings.error_reports')}
-            style={{ 'flex-shrink': '0', display: 'flex', gap: '2px', padding: '2px', 'border-radius': '9px', background: 'rgba(255,255,255,0.06)' }}
-          >
-            <For each={OPTIONS}>
-              {(option) => {
-                const active = () => errorReportsConsent() === option;
-                const tip = t(`settings.error_reports.${option}_tip`);
-                return (
-                  <button
-                    role="radio"
-                    aria-checked={active()}
-                    title={tip}
-                    aria-label={tip}
-                    onClick={() => void choose(option)}
-                    style={{
-                      padding: '6px 12px',
-                      'border-radius': '7px',
-                      border: 'none',
-                      cursor: 'pointer',
-                      'font-size': 'var(--font-caption)',
-                      'font-weight': 'var(--font-weight-bold)',
-                      'font-family': 'inherit',
-                      color: active() ? '#fff' : 'var(--text-secondary)',
-                      background: active() ? 'var(--accent)' : 'transparent',
-                      'white-space': 'nowrap',
-                    }}
-                  >
-                    {t(`settings.error_reports.${option}`)}
-                  </button>
-                );
-              }}
-            </For>
-          </div>
+            value={errorReportsConsent()}
+            onChange={(option) => void choose(option)}
+            options={OPTIONS.map((option) => ({
+              value: option,
+              label: t(`settings.error_reports.${option}`),
+              tip: t(`settings.error_reports.${option}_tip`),
+            }))}
+          />
         </div>
 
         <div style={{ display: 'flex', gap: '8px', 'flex-wrap': 'wrap' }}>

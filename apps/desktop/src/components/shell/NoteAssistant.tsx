@@ -183,14 +183,14 @@ const NoteAssistant: Component = () => {
                     title={qa.tip}
                     style={{
                       padding: '4px 10px', "border-radius": '999px',
-                      background: 'rgba(255,255,255,0.04)',
+                      background: 'var(--surface-2)',
                       border: '1px solid var(--border-subtle)',
                       color: 'var(--text-secondary)',
                       cursor: 'pointer', "font-size": '10px', "font-weight": '500',
                       transition: 'all 120ms ease',
                     }}
                     onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,184,77,0.12)'; e.currentTarget.style.borderColor = 'rgba(255,184,77,0.3)'; e.currentTarget.style.color = '#FFB84D'; }}
-                    onMouseLeave={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.04)'; e.currentTarget.style.borderColor = 'var(--border-subtle)'; e.currentTarget.style.color = 'var(--text-secondary)'; }}
+                    onMouseLeave={(e) => { e.currentTarget.style.background = 'var(--surface-2)'; e.currentTarget.style.borderColor = 'var(--border-subtle)'; e.currentTarget.style.color = 'var(--text-secondary)'; }}
                   >
                     {qa.label}
                   </button>

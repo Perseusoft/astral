@@ -22,7 +22,7 @@ import { LINK_PREFERENCES } from '../../lib/link-open';
 import { linkPreference, setLinkPreference } from '../../store/link-open';
 import { altKeyLabel } from '../../lib/platform';
 import { t } from '../../i18n';
-import { Button } from '@astral/astral-ui';
+import { Button, Segmented, Switch } from '@astral/astral-ui';
 import UpdateRow from './UpdateRow';
 import DefaultBrowserRow from './DefaultBrowserRow';
 import SearchEngineRow from './SearchEngineRow';
@@ -76,49 +76,16 @@ function SegmentedRow<T extends string>(props: SegmentedRowProps<T>) {
         </Show>
       </div>
 
-      <div
-        role="radiogroup"
+      <Segmented
         aria-label={props.title}
-        style={{
-          'flex-shrink': '0',
-          display: 'flex',
-          gap: '2px',
-          padding: '2px',
-          'border-radius': '9px',
-          background: 'rgba(255,255,255,0.06)',
-        }}
-      >
-        <For each={props.options}>
-          {(option) => {
-            const active = () => props.value() === option;
-            const tip = t(`${props.keyPrefix}.${option}_tip`);
-            return (
-              <button
-                role="radio"
-                aria-checked={active()}
-                title={tip}
-                aria-label={tip}
-                onClick={() => props.onSelect(option)}
-                style={{
-                  padding: '6px 12px',
-                  'border-radius': '7px',
-                  border: 'none',
-                  cursor: 'pointer',
-                  'font-size': 'var(--font-caption)',
-                  'font-weight': 'var(--font-weight-bold)',
-                  'font-family': 'inherit',
-                  color: active() ? '#fff' : 'var(--text-secondary)',
-                  background: active() ? 'var(--accent)' : 'transparent',
-                  transition: 'background 200ms ease, color 200ms ease',
-                  'white-space': 'nowrap',
-                }}
-              >
-                {t(`${props.keyPrefix}.${option}`)}
-              </button>
-            );
-          }}
-        </For>
-      </div>
+        value={props.value()}
+        onChange={props.onSelect}
+        options={props.options.map((option) => ({
+          value: option,
+          label: t(`${props.keyPrefix}.${option}`),
+          tip: t(`${props.keyPrefix}.${option}_tip`),
+        }))}
+      />
     </div>
   );
 }
@@ -186,47 +153,12 @@ const GeneralSettings: Component = () => {
         </div>
 
         {/* Segmented control */}
-        <div
-          role="radiogroup"
+        <Segmented
           aria-label={t('settings.language.title')}
-          style={{
-            'flex-shrink': '0',
-            display: 'flex',
-            gap: '2px',
-            padding: '2px',
-            'border-radius': '9px',
-            background: 'rgba(255,255,255,0.06)',
-          }}
-        >
-          <For each={LANGUAGES}>
-            {(lang) => {
-              const active = () => language() === lang.code;
-              return (
-                <button
-                  role="radio"
-                  aria-checked={active()}
-                  title={lang.hint}
-                  onClick={() => setLanguage(lang.code)}
-                  style={{
-                    padding: '6px 12px',
-                    'border-radius': '7px',
-                    border: 'none',
-                    cursor: 'pointer',
-                    'font-size': 'var(--font-caption)',
-                    'font-weight': 'var(--font-weight-bold)',
-                    'font-family': 'inherit',
-                    color: active() ? '#fff' : 'var(--text-secondary)',
-                    background: active() ? 'var(--accent)' : 'transparent',
-                    transition: 'background 200ms ease, color 200ms ease',
-                    'white-space': 'nowrap',
-                  }}
-                >
-                  {lang.label}
-                </button>
-              );
-            }}
-          </For>
-        </div>
+          value={language()}
+          onChange={setLanguage}
+          options={LANGUAGES.map((lang) => ({ value: lang.code, label: lang.label, tip: lang.hint }))}
+        />
       </div>
 
       {/* Demo Mode row */}
@@ -252,37 +184,12 @@ const GeneralSettings: Component = () => {
         </div>
 
         {/* Toggle switch */}
-        <button
-          role="switch"
-          aria-checked={demoMode()}
+        <Switch
+          checked={demoMode()}
+          onChange={setDemoMode}
           title={t(demoMode() ? 'settings.demo.off_hint' : 'settings.demo.on_hint')}
           aria-label={t(demoMode() ? 'settings.demo.off_hint' : 'settings.demo.on_hint')}
-          onClick={() => setDemoMode(!demoMode())}
-          style={{
-            'flex-shrink': '0',
-            width: '40px',
-            height: '22px',
-            'border-radius': '11px',
-            border: 'none',
-            cursor: 'pointer',
-            background: demoMode() ? 'var(--accent)' : 'rgba(255,255,255,0.12)',
-            position: 'relative',
-            transition: 'background 200ms ease',
-            padding: '0',
-          }}
-        >
-          <div style={{
-            position: 'absolute',
-            top: '3px',
-            left: demoMode() ? '21px' : '3px',
-            width: '16px',
-            height: '16px',
-            'border-radius': '50%',
-            background: '#fff',
-            transition: 'left 200ms ease',
-            'box-shadow': '0 1px 3px rgba(0,0,0,0.3)',
-          }} />
-        </button>
+        />
       </div>
 
       {/* Translate content (§19.8) — what Astral does when a service has no
@@ -367,39 +274,13 @@ const GeneralSettings: Component = () => {
           </Show>
         </div>
 
-        <button
-          role="switch"
-          aria-checked={reduceMotionPref()}
+        <Switch
+          checked={reduceMotionPref()}
+          onChange={setReduceMotion}
           disabled={osReducedMotion()}
           title={t(reduceMotionPref() ? 'settings.reduce_motion.off_hint' : 'settings.reduce_motion.on_hint')}
           aria-label={t(reduceMotionPref() ? 'settings.reduce_motion.off_hint' : 'settings.reduce_motion.on_hint')}
-          onClick={() => setReduceMotion(!reduceMotionPref())}
-          style={{
-            'flex-shrink': '0',
-            width: '40px',
-            height: '22px',
-            'border-radius': '11px',
-            border: 'none',
-            cursor: osReducedMotion() ? 'not-allowed' : 'pointer',
-            opacity: osReducedMotion() ? '0.6' : '1',
-            background: motionReduced() ? 'var(--accent)' : 'rgba(255,255,255,0.12)',
-            position: 'relative',
-            transition: 'background 200ms ease',
-            padding: '0',
-          }}
-        >
-          <div style={{
-            position: 'absolute',
-            top: '3px',
-            left: motionReduced() ? '21px' : '3px',
-            width: '16px',
-            height: '16px',
-            'border-radius': '50%',
-            background: '#fff',
-            transition: 'left 200ms ease',
-            'box-shadow': '0 1px 3px rgba(0,0,0,0.3)',
-          }} />
-        </button>
+        />
       </div>
 
       {/* Bookmarks (#35): the same Import / export dialog as the sidebar's. */}

@@ -27,3 +27,12 @@ export type { AstralMarkProps } from './primitives/AstralMark';
 
 export { TooltipLayer, placeTooltip, tipTextFor, TIP_ATTR } from './primitives/Tooltip';
 export type { TooltipLayerProps, TipBox, TipPlacement } from './primitives/Tooltip';
+
+export { Switch } from './primitives/Switch';
+export type { SwitchProps } from './primitives/Switch';
+
+export { Segmented } from './primitives/Segmented';
+export type { SegmentedProps, SegmentedOption } from './primitives/Segmented';
+
+export { Select } from './primitives/Select';
+export type { SelectProps } from './primitives/Select';

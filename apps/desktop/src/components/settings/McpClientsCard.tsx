@@ -290,7 +290,7 @@ export const McpClientsCard: Component<{ bridgeWarning?: string; enabled: boolea
                       'border-radius': '7px',
                       border: `1px solid ${installs() ? 'var(--accent)' : 'var(--border-subtle)'}`,
                       background: installs() ? 'var(--accent)' : 'transparent',
-                      color: installs() ? '#fff' : 'var(--text-secondary)',
+                      color: installs() ? 'var(--on-accent)' : 'var(--text-secondary)',
                       opacity: disabled() ? '0.45' : '1',
                       cursor: disabled() ? 'not-allowed' : 'pointer',
                       'font-size': 'var(--font-caption)',

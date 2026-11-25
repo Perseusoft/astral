@@ -1,5 +1,5 @@
 import { type Component, For, Show, createSignal, createEffect } from 'solid-js';
-import { Button } from '@astral/astral-ui';
+import { Button, Switch } from '@astral/astral-ui';
 import { byokLlmComplete, byokLlmHasKey, secretDelete, secretSet } from '../../lib/commands';
 import type { ByokProvider } from '../../lib/commands';
 import OpenRouterModelPicker from './OpenRouterModelPicker';
@@ -162,7 +162,7 @@ const ProviderCard: Component<{ meta: ProviderMeta; onReload: () => void }> = (p
               <span style={{
                 'font-size': '9px', 'font-weight': '600', 'letter-spacing': '0.03em',
                 'text-transform': 'uppercase', padding: '2px 6px', 'border-radius': '4px',
-                background: 'rgba(255,255,255,0.04)', color: 'var(--text-muted)',
+                background: 'var(--surface-2)', color: 'var(--text-muted)',
                 border: '1px solid var(--border-subtle)',
               }}>
                 {t('byok.not_configured')}
@@ -181,27 +181,14 @@ const ProviderCard: Component<{ meta: ProviderMeta; onReload: () => void }> = (p
             <span style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-muted)' }}>
               {isProviderEnabled(props.meta.id) ? t('byok.enabled') : t('byok.disabled')}
             </span>
-            <button
-              role="switch"
-              aria-checked={isProviderEnabled(props.meta.id)}
+            <Switch
+              checked={isProviderEnabled(props.meta.id)}
+              onChange={(next) => setProviderEnabled(props.meta.id, next)}
               aria-label={isProviderEnabled(props.meta.id)
                 ? t('byok.toggle.disable', { provider: props.meta.name })
                 : t('byok.toggle.enable', { provider: props.meta.name })}
               title={isProviderEnabled(props.meta.id) ? t('byok.toggle.disable_hint') : t('byok.toggle.enable_hint')}
-              onClick={() => setProviderEnabled(props.meta.id, !isProviderEnabled(props.meta.id))}
-              style={{
-                width: '32px', height: '18px', 'border-radius': '9px', border: 'none', cursor: 'pointer',
-                background: isProviderEnabled(props.meta.id) ? 'var(--accent)' : 'rgba(255,255,255,0.12)',
-                position: 'relative', transition: 'background 150ms ease', padding: '0',
-              }}
-            >
-              <div style={{
-                position: 'absolute', top: '2px',
-                left: isProviderEnabled(props.meta.id) ? '16px' : '2px',
-                width: '14px', height: '14px', 'border-radius': '50%', background: '#fff',
-                transition: 'left 150ms ease', 'box-shadow': '0 1px 3px rgba(0,0,0,0.3)',
-              }} />
-            </button>
+            />
           </div>
         </Show>
 
@@ -244,7 +231,7 @@ const ProviderCard: Component<{ meta: ProviderMeta; onReload: () => void }> = (p
         <Show when={state().configured}>
           <div style={{
             flex: '1', padding: '7px 10px',
-            background: 'var(--surface-2, rgba(255,255,255,0.04))',
+            background: 'var(--surface-2)',
             border: '1px solid var(--border-subtle)',
             'border-radius': '7px',
             'font-size': 'var(--font-small)', color: 'var(--text-muted)',

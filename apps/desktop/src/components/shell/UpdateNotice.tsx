@@ -67,7 +67,7 @@ const UpdateNotice: Component = () => {
                   color: 'var(--text-secondary)',
                   'line-height': '1.5',
                   padding: '8px 10px',
-                  background: 'rgba(255,255,255,0.04)',
+                  background: 'var(--surface-2)',
                   'border-radius': '8px',
                   'max-height': '140px',
                   'overflow-y': 'auto',
