@@ -1109,3 +1109,15 @@ button:not(.icon-btn):hover {
 .astral-reader-body h4, .astral-reader-body h5, .astral-reader-body h6 { font-size: calc(17px * var(--uadp-text-scale, 1)); }
 .astral-reader-body figcaption { font-size: calc(13px * var(--uadp-text-scale, 1)); }
 .astral-reader-body table { font-size: calc(15px * var(--uadp-text-scale, 1)); }
+
+/* ─── Top bar: one line at any width (#123) ────────────────────────────
+   The bar is a size container so the status hint and the shortcut badges
+   can give way before the text would wrap. Order of loss as it narrows:
+   the hint after the dash, then the badges, then an ellipsis on the status. */
+.astral-topbar { container-type: inline-size; container-name: astral-topbar; }
+.astral-topbar-status {
+  flex: 0 1 auto; min-width: 0; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; line-height: 1.4;
+}
+@container astral-topbar (max-width: 1100px) { .astral-topbar-hint { display: none; } }
+@container astral-topbar (max-width: 900px) { .astral-topbar-kbd { display: none; } }

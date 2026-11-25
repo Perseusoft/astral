@@ -14,6 +14,7 @@ import { demoMode } from '../../store/demoMode';
 import { updateAvailable, updateStatus } from '../../store/updates';
 import { isTauri } from '../../lib/platform';
 import type { TabProfile } from '../../lib/commands';
+import { splitStatusText } from '../../lib/status-text';
 import { projectDisplayName } from '../../lib/browser-profile';
 import { browserProfiles, refreshBrowserProfiles } from '../../store/browser-profiles';
 import { closeResourcesView, openResourcesView, resourcesViewOpen } from '../../store/resources';
@@ -227,6 +228,7 @@ const Topbar: Component<Props> = (props) => {
     <>
     <div
       data-tauri-drag-region
+      class="astral-topbar"
       style={{
         height: '40px', "flex-shrink": '0',
         display: 'flex', "align-items": 'center',
@@ -240,7 +242,7 @@ const Topbar: Component<Props> = (props) => {
       <div style={{ width: '78px', "flex-shrink": '0' }} aria-hidden="true" />
 
       {/* Left: Workspace toggle + Logo + Orb + Status */}
-      <div style={{ display: 'flex', "align-items": 'center', gap: '10px' }}>
+      <div style={{ display: 'flex', "align-items": 'center', gap: '10px', "min-width": '0', "flex-shrink": '1' }}>
         {/* Workspace sidebar toggle */}
         <button
           data-tour="workspace"
@@ -262,10 +264,10 @@ const Topbar: Component<Props> = (props) => {
           </svg>
         </button>
 
-        <div style={{ width: '1px', height: '14px', background: 'var(--border-subtle)' }} />
+        <div style={{ width: '1px', height: '14px', background: 'var(--border-subtle)', "flex-shrink": '0' }} />
 
         {/* Presence orb */}
-        <div style={{ width: '16px', height: '16px', position: 'relative', display: 'flex', "align-items": 'center', "justify-content": 'center' }}>
+        <div style={{ width: '16px', height: '16px', position: 'relative', display: 'flex', "align-items": 'center', "justify-content": 'center', "flex-shrink": '0' }}>
           <div style={{
             position: 'absolute', inset: '0', "border-radius": '50%',
             border: isActive() ? '1.5px solid var(--accent)' : '1.5px solid rgba(255,122,61,0.25)',
@@ -277,15 +279,27 @@ const Topbar: Component<Props> = (props) => {
           />
         </div>
 
-        {/* Status text */}
-        <span style={{ "font-size": 'var(--font-caption)' }}>
+        {/* Status text. One line always: when the bar runs short the hint after
+            the dash goes first (container query in index.css), then the text
+            is cut with an ellipsis. The full line stays in `title` and in the
+            accessible name. */}
+        <span
+          class="astral-topbar-status"
+          role="group"
+          title={`Astral · ${agentStatus.text}`}
+          aria-label={`Astral · ${agentStatus.text}`}
+          style={{ "font-size": 'var(--font-caption)' }}
+        >
           <span style={{ color: 'var(--accent-text)', "font-weight": '500' }}>Astral</span>
-          <span style={{ color: isActive() ? 'var(--text-secondary)' : 'var(--text-muted)' }}> · {agentStatus.text}</span>
+          <span style={{ color: isActive() ? 'var(--text-secondary)' : 'var(--text-muted)' }}> · {splitStatusText(agentStatus.text).head}</span>
+          <Show when={splitStatusText(agentStatus.text).hint}>
+            <span class="astral-topbar-hint" style={{ color: 'var(--text-muted)' }}> — {splitStatusText(agentStatus.text).hint}</span>
+          </Show>
         </span>
 
         {/* Dots when active */}
         <Show when={isActive()}>
-          <div style={{ display: 'flex', "align-items": 'center', gap: '3px', "margin-left": '2px' }}>
+          <div style={{ display: 'flex', "align-items": 'center', gap: '3px', "margin-left": '2px', "flex-shrink": '0' }}>
             <span class="dot-1" style={{ width: '3px', height: '3px', "border-radius": '50%', background: 'var(--accent)' }} />
             <span class="dot-2" style={{ width: '3px', height: '3px', "border-radius": '50%', background: 'var(--accent)' }} />
             <span class="dot-3" style={{ width: '3px', height: '3px', "border-radius": '50%', background: 'var(--accent)' }} />
@@ -852,7 +866,7 @@ const UrlPill: Component = () => {
       border: `1px solid ${expanded() ? 'var(--accent)' : 'var(--border-subtle)'}`,
       transition: 'all 200ms cubic-bezier(0.22, 1, 0.36, 1)',
       cursor: expanded() ? 'text' : 'pointer',
-      "margin-left": '4px',
+      "margin-left": '4px', "flex-shrink": '0', "white-space": 'nowrap',
     }}
       ref={pillRef}
       data-tour="url"
@@ -872,7 +886,7 @@ const UrlPill: Component = () => {
           "font-size": '10px', color: 'var(--text-muted)', "font-weight": '500',
         }}>
           <span>{t('topbar.url.open')}</span>
-          <span style={{
+          <span class="astral-topbar-kbd" style={{
             padding: '1px 4px', "border-radius": '3px',
             background: 'var(--border-subtle)', color: 'var(--text-ghost)',
             "font-size": '9px', "font-family": 'ui-monospace, monospace',

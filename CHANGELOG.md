@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Top bar status (#123): in a narrow window the "Astral · ready" line no longer wraps onto several lines or pushes its dot out of line. It stays on one line; when space runs short the hint ("ask me anything") goes first, then the shortcut badges on Open URL and Streaming, and the full text is still in the tooltip.
+
 ## [0.2.10] - 2026-11-24
 
 ### Added
