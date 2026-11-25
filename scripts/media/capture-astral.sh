@@ -6,12 +6,14 @@
 #   scripts/media/capture-astral.sh [FOOTAGE_DIR]
 #
 # FOOTAGE_DIR defaults to $STUDIO_FOOTAGE_DIR, or <repo>/target/studio-capture.
-# It ends up with
-#   FOOTAGE_DIR/es/01-guardar.png .. 04-zoom.png     Spanish UI
-#   FOOTAGE_DIR/en/01-guardar.png .. 04-zoom.png     English UI
-# and, because perseu-studio's build.mjs reads one file per slide from
-# `<unit>/footage/<name>.png`, a copy of the Spanish set directly in
-# FOOTAGE_DIR (the main path). Point FOOTAGE_DIR at the unit's footage folder.
+# It ends up with, per language (es, en):
+#   FOOTAGE_DIR/<lang>/01-guardar.png .. 04-zoom.png        crops (about 4:3), for the slides
+#   FOOTAGE_DIR/<lang>/full-01-guardar.png .. full-04-zoom.png   the whole window
+# perseu-studio's build.mjs reads footage/<lang>/<file>: point FOOTAGE_DIR at
+# the unit's footage folder.
+#
+# STUDIO_CAPTURE_ZOOM (default 2.0) emulates a Retina density on a 1x display
+# and STUDIO_CAPTURE_WINDOW (default 1600x1000, logical px) is the window size.
 #
 # What it does, so nothing needs your hands or your data:
 #   * starts DevLab and the Vite dev server of apps/desktop on free ports (never
@@ -26,7 +28,7 @@
 #     window would capture stale pixels), then everything is deleted again.
 #
 # Needs: macOS with Screen Recording granted to the terminal, light appearance,
-# a display large enough for a 1600x900 window, network access for
+# a display large enough for a 1600x1000 window, network access for
 # https://astrallab.dev (shot 4), pnpm and node.
 set -euo pipefail
 
@@ -102,13 +104,12 @@ run_language() {
   cp "$ROOT/target/debug/examples/studio_capture" "$DEMO_HOME/bin/studio_capture"
   cp "$ROOT/target/debug/astral-mcp" "$DEMO_HOME/bin/astral-mcp"
   mkdir -p "$dest"
-  rm -f "$dest"/0?-*.png
   echo "== language: $lang"
   set +e
   # TMPDIR=/tmp: the example refuses a data directory that is not under it.
   CFFIXED_USER_HOME="$DEMO_HOME" HOME="$DEMO_HOME" TMPDIR=/tmp/ ASTRAL_DEV_DIR="$DEMO_HOME/dev" \
     ASTRAL_GATEWAY_URL="http://127.0.0.1:9" SENTINEL_BASE_URL="http://127.0.0.1:9/v1" \
-    STUDIO_CAPTURE_UI="$UI_URL" STUDIO_CAPTURE_DEVLAB="$DEVLAB_URL" STUDIO_CAPTURE_LANG="$lang" STUDIO_CAPTURE_OUT="$dest" \
+    STUDIO_CAPTURE_UI="$UI_URL" STUDIO_CAPTURE_DEVLAB="$DEVLAB_URL" STUDIO_CAPTURE_LANG="$lang" STUDIO_CAPTURE_ZOOM="${STUDIO_CAPTURE_ZOOM:-2.0}" STUDIO_CAPTURE_WINDOW="${STUDIO_CAPTURE_WINDOW:-1600x1000}" STUDIO_CAPTURE_SETTINGS_ZOOM="${STUDIO_CAPTURE_SETTINGS_ZOOM:-3.0}" STUDIO_CAPTURE_OUT="$dest" \
     "$DEMO_HOME/bin/studio_capture" 2>&1 | grep -v "^mise \|^\[WARN\] migrate" | tee "$LOGS/example-$lang.log"
   local rc=${PIPESTATUS[0]}
   set -e
@@ -121,10 +122,10 @@ run_language es
 run_language en
 
 # perseu-studio reads one file per slide from footage/<name>.png: Spanish there.
-cp "$OUT"/es/0?-*.png "$OUT/"
+# (the carousel reads footage/<lang>/<file>)
 
 echo "== written"
-ls -l "$OUT"/*.png "$OUT"/es/*.png "$OUT"/en/*.png | awk '{print $5, $9}'
+ls -l "$OUT"/es/*.png "$OUT"/en/*.png | awk '{print $5, $9}'
 for f in "$OUT"/es/*.png "$OUT"/en/*.png; do
   sips -g pixelWidth -g pixelHeight "$f" | awk -v f="$f" '/pixel/ {printf "%s %s ", $1, $2} END {print f}'
 done
