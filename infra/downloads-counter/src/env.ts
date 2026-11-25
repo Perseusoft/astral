@@ -14,6 +14,11 @@ export interface Env {
   DB: D1Like;
   /** Worker secret. Unset: the stats endpoint answers 404. */
   STATS_TOKEN?: string;
+  /** Cloudflare Access (admin pages). Unset: /admin answers 404. */
+  ACCESS_TEAM_DOMAIN?: string;
+  ACCESS_AUD?: string;
+  /** Comma-separated allowlist of emails, optional. */
+  ADMIN_EMAILS?: string;
 }
 
 export interface Ctx {

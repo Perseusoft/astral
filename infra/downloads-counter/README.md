@@ -3,7 +3,7 @@
 Contador interno, solo para el equipo (#124): cuántos instaladores se descargan
 por sistema operativo y cuántas actualizaciones descarga el updater de la app.
 Es un Worker delante del bucket R2 `astral-storage` (`infra/r2/README.md`), en la
-ruta `downloads.perseusoft.tech/astral-releases/*` (primero una ruta estrecha, ver Despliegue). **Está listo pero no desplegado.**
+ruta `downloads.perseusoft.tech/astral-releases/*` (primero una ruta estrecha, ver Despliegue). **Está listo pero no desplegado.** El mismo Worker sirve además un panel interno en `astrallab.dev/admin/downloads` (sección "Panel de administración").
 
 ## Qué cuenta y qué no
 
@@ -82,6 +82,47 @@ ASTRAL_STATS_TOKEN=<STATS_TOKEN> scripts/stats/downloads.sh --from 2026-11-01
 
 El script no imprime el token (lo pasa a curl por stdin) y muestra tres tablas con `jq`.
 
+## Panel de administración (`astrallab.dev/admin/downloads`)
+
+Una página HTML autocontenida (CSS y JS en línea, sin CDNs ni fuentes externas, CSP estricta
+con hashes, `no-store`, `noindex`) con descargas y actualizaciones por sistema, comprobaciones,
+tabla por versión y gráfico diario en SVG con tabla alternativa, rango 7/30/90 días o todo, tema
+claro/oscuro y apto para móvil. Su JSON es `GET /admin/api/stats?from&to` (mismo formato que
+`/_stats`, mismo origen, sin CORS).
+
+La ruta `astrallab.dev/admin/*` solo captura `/admin/*`; el resto del sitio (Astro tras nginx)
+no pasa por el Worker. `set-route.mjs` la incluye en las etapas `narrow` y `wide`.
+
+**Acceso: solo nosotros, con Cloudflare Access.** Las dos rutas `/admin` exigen un JWT de
+Access válido en `Cf-Access-Jwt-Assertion`, que el Worker verifica él mismo (RS256 con WebCrypto
+contra `https://<equipo>.cloudflareaccess.com/cdn-cgi/access/certs`, claves en caché 10 minutos):
+firma, `aud` = `ACCESS_AUD`, `iss` = `https://<ACCESS_TEAM_DOMAIN>`, `exp` y `nbf`, y opcionalmente
+el `email` contra `ADMIN_EMAILS`. Nunca se confía en `Cf-Access-Authenticated-User-Email`.
+Sin `ACCESS_TEAM_DOMAIN` y `ACCESS_AUD` configurados, `/admin` responde `404` (falla cerrado);
+un token ausente o inválido responde `403`. El bearer `STATS_TOKEN` y `/_stats` siguen igual,
+para scripts (`scripts/stats/downloads.sh`).
+
+Crear la aplicación de Access (plan gratuito de Zero Trust, hasta 50 usuarios):
+
+1. Cloudflare > Zero Trust (si es la primera vez, elige un nombre de equipo y el plan Free).
+   El nombre de equipo da el dominio `<equipo>.cloudflareaccess.com` (Settings > Custom pages
+   o Settings > General): ese es `ACCESS_TEAM_DOMAIN`.
+2. Settings > Authentication > Login methods: deja **One-time PIN** (código por correo).
+3. Access > Applications > Add an application > Self-hosted. Application domain:
+   `astrallab.dev`, path `admin` (cubre `/admin` y subrutas). Session Duration: p. ej. 24 horas.
+4. Policy: Action **Allow**, Include > Emails: los correos del equipo. Sin política de Allow
+   nadie entra.
+5. Guarda y abre la aplicación (Overview): copia el **Application Audience (AUD) Tag**:
+   es `ACCESS_AUD`.
+6. Pon los valores en `wrangler.toml` (`[vars]`: `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` y, para una
+   segunda barrera, `ADMIN_EMAILS` separados por comas). No son secretos. Haz commit y vuelve a
+   lanzar el workflow.
+7. El token de API del workflow necesita además Zone > Workers Routes > Edit sobre la zona
+   `astrallab.dev` (la ruta del panel está en esa zona).
+
+Si la ruta del Worker llegara a casar sin que Access esté delante, el Worker devuelve `403`/`404`
+por sí mismo: la protección no depende solo de la configuración de Access.
+
 ## Despliegue (lo hace el dueño, una vez)
 
 Nada de esto se ha ejecutado. El despliegue es por etapas: primero una ruta estrecha,
@@ -89,7 +130,7 @@ se comprueba, y solo entonces se amplía.
 
 1. **Token de API** (My Profile > API Tokens > Create Token > Custom). Permisos:
    Account / Workers Scripts / Edit; Account / D1 / Edit; Zone / Workers Routes / Edit con
-   el recurso de zona limitado a `perseusoft.tech`. Copia el token y el Account ID.
+   los recursos de zona limitados a `perseusoft.tech` y `astrallab.dev`. Copia el token y el Account ID.
 2. **Entorno de GitHub `downloads-counter`** (Settings > Environments > New environment):
    Required reviewers = el dueño; Deployment branches = solo `main`. Pon ahí los secretos
    `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` y `D1_DATABASE_ID` (no a nivel de repositorio).
@@ -124,6 +165,11 @@ se comprueba, y solo entonces se amplía.
      pasa por el Worker en esta etapa; sirve de control, y se repite tras ampliar).
    - Descarga completa: `curl -s -o /tmp/a.tar.gz -D - $U` termina con `200`, el mismo
      `content-length`/`etag` de antes, y el tamaño del archivo coincide.
+   - Panel (cuando `ACCESS_TEAM_DOMAIN` y `ACCESS_AUD` estén puestos): `curl -sI https://astrallab.dev/admin/downloads`
+     sin sesión redirige (302) a la página de login de Access; en el navegador, tras entrar con el
+     código por correo, se ve el panel; una petición directa al Worker sin el JWT (p. ej. con
+     `curl -H 'Cf-Access-Authenticated-User-Email: x@y.z'`, que no vale) da `403`, o `404` si las
+     variables siguen vacías. El resto de `astrallab.dev` (`/`, `/docs`) no cambia.
    - Estadísticas: `ASTRAL_STATS_TOKEN=... scripts/stats/downloads.sh` muestra 1 `download`
      para `macos-arm64` / `v0.2.10` por la descarga completa (el GET con rango `0-99` y el HEAD no
      cuentan) y sin token la URL da `401`.

@@ -9,6 +9,7 @@
  *
  * The one thing the Worker answers itself is `/astral-releases/_stats`.
  */
+import { handleAdmin, isAdminPath } from "./admin";
 import { classify } from "./classify";
 import { record } from "./count";
 import type { Ctx, Env } from "./env";
@@ -22,7 +23,17 @@ export default {
     // is the origin's, untouched.
     ctx.passThroughOnException();
 
-    if (isStatsPath(new URL(request.url).pathname)) {
+    const { pathname } = new URL(request.url);
+    // astrallab.dev/admin/*: answered here, never proxied. The downloads host has no /admin.
+    if (isAdminPath(pathname)) {
+      try {
+        return await handleAdmin(request, env);
+      } catch {
+        return new Response("Error", { status: 500, headers: { "cache-control": "no-store" } });
+      }
+    }
+
+    if (isStatsPath(pathname)) {
       try {
         return await handleStats(request, env.DB, env.STATS_TOKEN);
       } catch {

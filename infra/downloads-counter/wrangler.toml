@@ -11,7 +11,16 @@ workers_dev = false
 # Only the release folder. /astral-test/* is not counted and never reaches the Worker.
 routes = [
   { pattern = "downloads.perseusoft.tech/astral-releases/*", zone_name = "perseusoft.tech" },
+  # The Access-protected dashboard. Matches only /admin/*; the rest of the site is untouched.
+  { pattern = "astrallab.dev/admin/*", zone_name = "astrallab.dev" },
 ]
+
+# Cloudflare Access for /admin (README.md). None of these is a secret. Empty
+# means the admin pages answer 404 (fail closed). Fill them in and commit.
+[vars]
+ACCESS_TEAM_DOMAIN = ""   # <team>.cloudflareaccess.com
+ACCESS_AUD = ""           # the Access application's AUD tag
+ADMIN_EMAILS = ""         # optional, comma-separated allowlist
 
 [[d1_databases]]
 binding = "DB"

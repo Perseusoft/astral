@@ -13,7 +13,7 @@ const HEADERS = {
   "cache-control": "no-store",
 };
 
-function json(status: number, body: unknown): Response {
+export function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: HEADERS });
 }
 
@@ -78,6 +78,11 @@ export async function handleStats(
     return json(401, { error: "unauthorized" });
   }
 
+  return statsResponse(request, db);
+}
+
+/** The stats JSON for `?from&to`. Callers must have authenticated the request already. */
+export async function statsResponse(request: Request, db: D1Like): Promise<Response> {
   const params = new URL(request.url).searchParams;
   const from = params.get("from");
   const to = params.get("to");
