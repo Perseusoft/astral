@@ -156,13 +156,17 @@ else:
             problems.append(
                 f"platform {target!r} url must sit under {base_url_str!r}: {url!r}"
             )
-        elif target in ALL_TARGETS and not url.endswith(ALL_TARGETS[target]):
+        elif target in ALL_TARGETS and not url.split("?", 1)[0].endswith(ALL_TARGETS[target]):
             # The plugin decides how to install by sniffing the bytes,
             # not by reading this name — so a swapped pair installs
             # the wrong package type instead of failing.
             problems.append(
                 f"platform {target!r} must name a {ALL_TARGETS[target]} artifact, "
-                f"not {url.rsplit('/', 1)[-1]!r}"
+                f"not {url.split('?', 1)[0].rsplit('/', 1)[-1]!r}"
+            )
+        elif not url.endswith("?src=update"):
+            problems.append(
+                f"platform {target!r} url must end with ?src=update (download counter, #124): {url!r}"
             )
         signature = entry.get("signature")
         if not isinstance(signature, str) or not signature.strip():

@@ -1,0 +1,10 @@
+{
+  "name": "astral-downloads-counter",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Cloudflare Worker that counts downloads per OS (#124). Not part of the pnpm workspace: it only pins the deploy tool.",
+  "engines": { "node": ">=22.12.0" },
+  "devDependencies": {
+    "wrangler": "4.168.0"
+  }
+}

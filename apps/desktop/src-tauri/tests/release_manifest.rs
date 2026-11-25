@@ -147,13 +147,21 @@ fn every_published_target_resolves_to_its_artifact_and_a_signature() {
             .download_url(target)
             .unwrap_or_else(|e| panic!("no download URL for `{target}`: {e}"));
         assert!(
-            url.as_str().ends_with(artifact),
+            url.path().ends_with(artifact),
             "`{target}` must resolve to {artifact}, not {url}"
         );
         assert_eq!(
             url.scheme(),
             "https",
             "`{target}` must be fetched over TLS: {url}"
+        );
+        // The downloads Worker (infra/downloads-counter, #124) tells an in-app
+        // update from a website download by this query. The plugin verifies the
+        // signature over the bytes, so the query is harmless to the update.
+        assert_eq!(
+            url.query(),
+            Some("src=update"),
+            "`{target}` must carry ?src=update: {url}"
         );
 
         let signature = release
@@ -210,7 +218,7 @@ fn each_target_names_an_artifact_of_the_kind_that_target_installs() {
     for (target, suffix) in expected {
         let url = release.download_url(target).expect(target);
         assert!(
-            url.as_str().ends_with(suffix),
+            url.path().ends_with(suffix),
             "`{target}` installs {suffix} artifacts but names {url}"
         );
     }

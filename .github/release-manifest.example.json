@@ -13,31 +13,31 @@
   },
   "platforms": {
     "darwin-aarch64": {
-      "url": "https://downloads.perseusoft.tech/astral-releases/v0.9.9/Astral_v0.9.9_aarch64.app.tar.gz",
+      "url": "https://downloads.perseusoft.tech/astral-releases/v0.9.9/Astral_v0.9.9_aarch64.app.tar.gz?src=update",
       "signature": "RXhhbXBsZSBzaWduYXR1cmUsIG5vdCBhIHJlYWwgb25lLiBUaGUgcmVhbCBvbmUgaXMgdGhlIGJhc2U2NCBvZiBhIC5zaWcgZmlsZS4="
     },
     "darwin-x86_64": {
-      "url": "https://downloads.perseusoft.tech/astral-releases/v0.9.9/Astral_v0.9.9_x86_64.app.tar.gz",
+      "url": "https://downloads.perseusoft.tech/astral-releases/v0.9.9/Astral_v0.9.9_x86_64.app.tar.gz?src=update",
       "signature": "RXhhbXBsZSBzaWduYXR1cmUsIG5vdCBhIHJlYWwgb25lLiBUaGUgcmVhbCBvbmUgaXMgdGhlIGJhc2U2NCBvZiBhIC5zaWcgZmlsZS4="
     },
     "windows-x86_64": {
-      "url": "https://downloads.perseusoft.tech/astral-releases/v0.9.9/Astral_v0.9.9_windows.msi",
+      "url": "https://downloads.perseusoft.tech/astral-releases/v0.9.9/Astral_v0.9.9_windows.msi?src=update",
       "signature": "RXhhbXBsZSBzaWduYXR1cmUsIG5vdCBhIHJlYWwgb25lLiBUaGUgcmVhbCBvbmUgaXMgdGhlIGJhc2U2NCBvZiBhIC5zaWcgZmlsZS4="
     },
     "windows-x86_64-msi": {
-      "url": "https://downloads.perseusoft.tech/astral-releases/v0.9.9/Astral_v0.9.9_windows.msi",
+      "url": "https://downloads.perseusoft.tech/astral-releases/v0.9.9/Astral_v0.9.9_windows.msi?src=update",
       "signature": "RXhhbXBsZSBzaWduYXR1cmUsIG5vdCBhIHJlYWwgb25lLiBUaGUgcmVhbCBvbmUgaXMgdGhlIGJhc2U2NCBvZiBhIC5zaWcgZmlsZS4="
     },
     "windows-x86_64-nsis": {
-      "url": "https://downloads.perseusoft.tech/astral-releases/v0.9.9/Astral_v0.9.9_windows-setup.exe",
+      "url": "https://downloads.perseusoft.tech/astral-releases/v0.9.9/Astral_v0.9.9_windows-setup.exe?src=update",
       "signature": "RXhhbXBsZSBzaWduYXR1cmUsIG5vdCBhIHJlYWwgb25lLiBUaGUgcmVhbCBvbmUgaXMgdGhlIGJhc2U2NCBvZiBhIC5zaWcgZmlsZS4="
     },
     "linux-x86_64-appimage": {
-      "url": "https://downloads.perseusoft.tech/astral-releases/v0.9.9/Astral_v0.9.9_linux.AppImage",
+      "url": "https://downloads.perseusoft.tech/astral-releases/v0.9.9/Astral_v0.9.9_linux.AppImage?src=update",
       "signature": "RXhhbXBsZSBzaWduYXR1cmUsIG5vdCBhIHJlYWwgb25lLiBUaGUgcmVhbCBvbmUgaXMgdGhlIGJhc2U2NCBvZiBhIC5zaWcgZmlsZS4="
     },
     "linux-x86_64-deb": {
-      "url": "https://downloads.perseusoft.tech/astral-releases/v0.9.9/Astral_v0.9.9_linux.deb",
+      "url": "https://downloads.perseusoft.tech/astral-releases/v0.9.9/Astral_v0.9.9_linux.deb?src=update",
       "signature": "RXhhbXBsZSBzaWduYXR1cmUsIG5vdCBhIHJlYWwgb25lLiBUaGUgcmVhbCBvbmUgaXMgdGhlIGJhc2U2NCBvZiBhIC5zaWcgZmlsZS4="
     }
   }

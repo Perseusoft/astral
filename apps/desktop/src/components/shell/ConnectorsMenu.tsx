@@ -1020,6 +1020,8 @@ const ConnectorsMenu: Component = () => {
           border: '1px solid var(--border-subtle)',
           cursor: 'pointer',
           'margin-left': '4px',
+          'flex-shrink': '0',
+          'white-space': 'nowrap',
           transition: 'all 200ms cubic-bezier(0.22, 1, 0.36, 1)',
         }}
       >
@@ -1051,6 +1053,7 @@ const ConnectorsMenu: Component = () => {
         >
           <span>{t('topbar.connectors.label')}</span>
           <span
+            class="astral-topbar-kbd"
             style={{
               padding: '1px 4px',
               'border-radius': '3px',

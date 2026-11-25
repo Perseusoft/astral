@@ -58,6 +58,16 @@ export const RELEASE_HOST = "https://downloads.perseusoft.tech";
 /** The single release manifest shared by the download page and the updater. */
 export const DESKTOP_MANIFEST_URL = `${RELEASE_HOST}/astral-releases/latest.json`;
 
+/**
+ * The installer link on the page. `?src=web` tells the downloads Worker
+ * (infra/downloads-counter, #124) this is a website download and not an in-app
+ * update (`?src=update`, added to the manifest's `platforms` by the release
+ * script). The query does not change which object is served.
+ */
+export function webInstallerUrl(baseUrl: string, file: string): string {
+  return `${baseUrl.replace(/\/+$/, "")}/${file.replace(/^\/+/, "")}?src=web`;
+}
+
 /** astral-test's own manifest (see `.github/astral-test-manifest.example.json`). */
 export const ASTRAL_TEST_MANIFEST_URL = `${RELEASE_HOST}/astral-test/latest.json`;
 

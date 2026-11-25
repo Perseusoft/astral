@@ -9,6 +9,7 @@ import {
   DOWNLOADS,
   desktopDownloads,
   toolDownloads,
+  webInstallerUrl,
 } from "./downloads";
 
 const manifestExample = JSON.parse(
@@ -95,6 +96,22 @@ describe("downloads data", () => {
     // that turns all four rows on at once.
     for (const key of ASTRAL_TEST_PUBLISHED) {
       expect(Object.keys(astralTestExample.assets)).toContain(key);
+    }
+  });
+});
+
+describe("webInstallerUrl", () => {
+  it("joins base and file and marks the download as coming from the website", () => {
+    expect(webInstallerUrl("https://h/astral-releases/v1/", "/Astral_v1_linux.deb")).toBe(
+      "https://h/astral-releases/v1/Astral_v1_linux.deb?src=web",
+    );
+  });
+
+  it("keeps the manifest's asset names bare so the file name is still the last path segment", () => {
+    for (const file of Object.values(manifestExample.assets)) {
+      const url = new URL(webInstallerUrl(manifestExample.base_url, file));
+      expect(url.pathname.endsWith(file)).toBe(true);
+      expect(url.search).toBe("?src=web");
     }
   });
 });
