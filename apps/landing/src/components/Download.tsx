@@ -1,3 +1,4 @@
+import { webInstallerUrl } from "../data/downloads";
 import { createSignal, createMemo, onCleanup, onMount, Show, For } from "solid-js";
 import {
   createDownloadClickHandler,
@@ -326,7 +327,7 @@ export default function Download() {
 
   const urlFor = (p: Platform): string => {
     const m = manifest();
-    return `${m.base_url.replace(/\/$/, "")}/${assetFor(p).file}`;
+    return webInstallerUrl(m.base_url, assetFor(p).file);
   };
 
   /** Read at click time, not bind time: the manifest arrives asynchronously. */

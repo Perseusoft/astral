@@ -1,0 +1,24 @@
+# Worker in front of the R2 downloads host (#124). See README.md.
+#
+# Not deployed from here by hand: `.github/workflows/deploy-downloads-counter.yml`
+# (workflow_dispatch) replaces the database_id placeholder from a secret and runs
+# `wrangler d1 migrations apply` and `wrangler deploy`.
+name = "astral-downloads-counter"
+main = "src/index.ts"
+compatibility_date = "2025-01-01"
+workers_dev = false
+
+# Only the release folder. /astral-test/* is not counted and never reaches the Worker.
+routes = [
+  { pattern = "downloads.perseusoft.tech/astral-releases/*", zone_name = "perseusoft.tech" },
+]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "astral-downloads-counter"
+# Placeholder: the real id comes from `wrangler d1 create` (README.md) and is kept
+# in the GitHub secret D1_DATABASE_ID. Never commit it here.
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+migrations_dir = "migrations"
+
+# STATS_TOKEN is a Worker secret (`wrangler secret put STATS_TOKEN`), not a var.

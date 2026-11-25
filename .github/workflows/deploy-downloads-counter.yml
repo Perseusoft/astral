@@ -1,0 +1,68 @@
+# Deploys the downloads counter Worker (#124). Manual only: it never runs on a
+# push, and nothing else triggers it. Read infra/downloads-counter/README.md
+# first (D1 database, STATS_TOKEN, the route's failure mode).
+#
+# Required GitHub Actions secrets:
+#   CLOUDFLARE_API_TOKEN   token with Workers Scripts Edit, Workers Routes Edit
+#                          (zone perseusoft.tech) and D1 Edit
+#   CLOUDFLARE_ACCOUNT_ID  the Cloudflare account id
+#   D1_DATABASE_ID         id printed by `wrangler d1 create astral-downloads-counter`
+#
+# STATS_TOKEN is not a GitHub secret: it is a Worker secret set once with
+# `wrangler secret put STATS_TOKEN` and it survives deploys.
+
+name: Deploy downloads counter
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-downloads-counter
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  # Exact version, no range: a deploy tool that moves under us is not a deploy.
+  WRANGLER_VERSION: 4.168.0
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: infra/downloads-counter
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 20
+
+      - name: Put the D1 database id into wrangler.toml
+        env:
+          D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
+        run: |
+          if [ -z "$D1_DATABASE_ID" ]; then
+            echo "::error::secret D1_DATABASE_ID is not set"
+            exit 1
+          fi
+          sed -i "s/REPLACE_WITH_D1_DATABASE_ID/${D1_DATABASE_ID}/" wrangler.toml
+          if grep -q REPLACE_WITH_D1_DATABASE_ID wrangler.toml; then
+            echo "::error::the placeholder was not replaced"
+            exit 1
+          fi
+
+      - name: Apply D1 migrations
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes wrangler@${{ env.WRANGLER_VERSION }} d1 migrations apply DB --remote
+
+      - name: Deploy the Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes wrangler@${{ env.WRANGLER_VERSION }} deploy

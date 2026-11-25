@@ -36,6 +36,12 @@
 # in prose become \uXXXX escapes. Same string once parsed, and it survives any
 # hop that is unsure about the encoding.
 #
+# Every `platforms.*.url` carries `?src=update`. The Tauri updater verifies the
+# signature over the downloaded bytes, so a query string is safe, and the
+# downloads Worker (infra/downloads-counter, #124) uses it to tell an in-app
+# update from a download on the website (`?src=web`). Same file, same object.
+# The `assets` file names stay bare: the download page appends its own `?src=web`.
+#
 # RELEASE_NOTES_RAW is read from the environment, never interpolated into a
 # `run:` body: a commit message placed there would be shell source.
 set -euo pipefail
@@ -70,7 +76,8 @@ jq -n -a \
          linux_appimage: "Astral_\($version)_linux.AppImage",
          linux_deb: "Astral_\($version)_linux.deb"
        },
-       platforms: $platforms[0]
+       platforms: ($platforms[0]
+                   | map_values(.url |= (if contains("?") then . else . + "?src=update" end)))
      }' > "$OUT"
 
 echo "=== latest.json as written ==="

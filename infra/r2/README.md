@@ -50,3 +50,9 @@ You should see `access-control-allow-origin: https://astrallab.dev`.
 | `http://localhost:1420` | Tauri dev server |
 
 Add more if you deploy preview environments.
+
+## Contador de descargas
+
+Un Worker opcional delante de `astral-releases/*` cuenta descargas y actualizaciones por
+sistema operativo, sin guardar IP ni identificadores: `infra/downloads-counter/README.md`.
+Por eso `platforms.*.url` de `latest.json` lleva `?src=update` y la landing añade `?src=web`.
