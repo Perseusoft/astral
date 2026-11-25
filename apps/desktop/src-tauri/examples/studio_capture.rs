@@ -129,11 +129,8 @@ async fn browser_tab_set_zoom(app: tauri::AppHandle, tab_id: String, factor: f64
 /// Size of the browser panel in the shell's CSS px (the window is 800x500 of them at 2x).
 const PANEL_W: f64 = 480.0;
 const PANEL_H: f64 = 340.0;
-/// The browser panel of the video take, in the shell's CSS px.
 /// Length of the recording: the take (about 38 s, of which the first second or so is the recorder starting) plus slack; the page stays still after it.
 const TAKE_SECS: u64 = 42;
-const VIDEO_PANEL_W: f64 = 1180.0;
-const VIDEO_PANEL_H: f64 = 660.0;
 const DEMO_USER: &str = "demo@devlab.test";
 // DevLab's public fixture password (tools/devlab/server.mjs), not a secret.
 const DEMO_PASSWORD: &str = "Demo1234!";
@@ -335,24 +332,6 @@ async fn resize_panel(app: &tauri::AppHandle, w: f64, h: f64) {
     }
 }
 
-/// Move the front browser panel by dragging its header, as a person would
-/// (mouse events in the shell), so its left edge is at `left` and its top at
-/// `top` CSS px.
-async fn place_panel(app: &tauri::AppHandle, left: f64, top: f64) {
-    let js = format!(
-        "const hs = [...document.querySelectorAll('[data-tour=\"panel-header\"]')]; const h = hs[hs.length - 1]; if (!h) return ''; \
-         const panel = h.closest('.astral-floating-panel') || h.parentElement; const pr = panel.getBoundingClientRect(); \
-         const hr = h.getBoundingClientRect(), x = hr.left + 60, y = hr.top + hr.height / 2; \
-         const ev = (type, cx, cy) => new MouseEvent(type, {{ bubbles: true, clientX: cx, clientY: cy, button: 0 }}); \
-         h.dispatchEvent(ev('mousedown', x, y)); \
-         for (let i = 1; i <= 10; i++) {{ window.dispatchEvent(ev('mousemove', x + ({left} - pr.left) * i / 10, y + ({top} - pr.top) * i / 10)); await new Promise((r) => setTimeout(r, 30)); }} \
-         window.dispatchEvent(ev('mouseup', x + ({left} - pr.left), y + ({top} - pr.top))); return '1'"
-    );
-    if ui(app, &js).await != "1" {
-        fail("no panel header to drag");
-    }
-}
-
 /// Press the button whose title is one of the two languages' strings.
 async fn press_title(app: &tauri::AppHandle, pattern: &str) -> bool {
     let js = format!("const b = [...document.querySelectorAll('button')].find((b) => /^({pattern})$/.test(b.title)); if (b) {{ b.click(); return '1'; }} return '';");
@@ -537,7 +516,8 @@ impl Driver {
         );
         let r = ui(&self.app, &js).await;
         match r.split_once(',').and_then(|(x, y)| Some((x.parse::<f64>().ok()?, y.parse::<f64>().ok()?))) {
-            Some(p) => p,
+            // CSS px of the zoomed shell to screen points.
+            Some((x, y)) => (x * density(), y * density()),
             None => fail(&format!("no element for {expr}")),
         }
     }
@@ -579,7 +559,7 @@ impl Driver {
             let (ox, oy) = self.shell_origin();
             let s = self.app.get_window("main").and_then(|w| w.scale_factor().ok()).unwrap_or(1.0);
             let Ok(p) = tab.position() else { fail("tab position") };
-            self.real_click(ox + f64::from(p.x) / s + x, oy + f64::from(p.y) / s + y).await;
+            self.real_click(ox + f64::from(p.x) / s + x * density(), oy + f64::from(p.y) / s + y * density()).await;
         } else {
             sleep(600).await;
             if let Err(e) = engine::native_input(tab, NativeInput::Click { x, y, count: 1 }).await {
@@ -792,8 +772,8 @@ fn start_recording(path: &std::path::Path, region: (f64, f64, f64, f64), secs: u
 async fn video_scenario(app: tauri::AppHandle, devlab: String, lang: String, out: std::path::PathBuf) {
     let Ok(video) = std::env::var("STUDIO_CAPTURE_VIDEO") else { fail("STUDIO_CAPTURE_VIDEO is not set") };
     let video = std::path::PathBuf::from(video);
-    if density() != 1.0 || settings_zoom() != 1.0 {
-        fail("the video is recorded at density 1 (STUDIO_CAPTURE_ZOOM=1, STUDIO_CAPTURE_SETTINGS_ZOOM=1)");
+    if (settings_zoom() - density()).abs() > f64::EPSILON {
+        fail("the video keeps one density: set STUDIO_CAPTURE_SETTINGS_ZOOM equal to STUDIO_CAPTURE_ZOOM");
     }
     let debug = std::env::var("STUDIO_CAPTURE_DEBUG").is_ok();
     let _ = std::fs::create_dir_all(&out);
@@ -825,7 +805,7 @@ async fn video_scenario(app: tauri::AppHandle, devlab: String, lang: String, out
         "Object.keys(localStorage).filter((k) => k.startsWith('astral:session:')).forEach((k) => localStorage.removeItem(k)); \
          localStorage.setItem('astral:voice-language', {lang:?}); localStorage.setItem('astral:welcome-hidden:v1', '1'); \
          localStorage.setItem('astral:tour:v1', '1'); localStorage.setItem('astral:first-run:v1', '1'); \
-         localStorage.setItem('astral:examples-hint-dismissed', '1'); setTimeout(() => location.reload(), 50); return 'ok'"
+         localStorage.setItem('astral:examples-hint-dismissed', '1'); localStorage.setItem('astral:session:demoMode', 'false'); setTimeout(() => location.reload(), 50); return 'ok'"
     );
     ui(&app, &seed).await;
     sleep(2000).await;
@@ -842,6 +822,13 @@ async fn video_scenario(app: tauri::AppHandle, devlab: String, lang: String, out
         fail("the app is not in the light theme (set the OS to light appearance)");
     }
     step(&format!("shell loaded, language {lang}, light theme"));
+    // A bigger UI (the app's own zoom), so the take reads on a phone.
+    if density() > 1.0 {
+        if let Some(wv) = app.get_webview("main") {
+            let _ = wv.set_zoom(density());
+        }
+        sleep(1500).await;
+    }
     press_title(&app, "Ocultar el chat|Hide chat").await;
     sleep(800).await;
 
@@ -870,12 +857,13 @@ async fn video_scenario(app: tauri::AppHandle, devlab: String, lang: String, out
     let before: HashSet<String> = app.webviews().into_keys().collect();
     open_url(&app, &format!("{devlab}/login")).await;
     sleep(1000).await;
-    resize_panel(&app, VIDEO_PANEL_W, VIDEO_PANEL_H).await;
     let tab = new_tab(&app, &before).await;
     wait_page(&tab, "/login", "return document.querySelector('#login-password') ? '1' : ''", 30).await;
     sleep(800).await;
-    place_panel(&app, (ww - VIDEO_PANEL_W) / 2.0, 58.0).await;
-    sleep(800).await;
+    // Fill the canvas with the panel's own expand control (off camera).
+    let d0 = Driver { app: app.clone(), real: false };
+    d0.click_ui("[...document.querySelectorAll('button')].find((b) => /^(Ampliar el panel|Expand panel)$/.test(b.getAttribute('aria-label') || ''))").await;
+    sleep(1500).await;
     // DevLab follows the system theme unless it has its own saved preference
     // (`devlab:theme`); the take is the light theme end to end.
     page(&tab, "localStorage.setItem('devlab:theme', 'light'); setTimeout(() => location.reload(), 30); return ''").await;
@@ -970,12 +958,15 @@ async fn video_scenario(app: tauri::AppHandle, devlab: String, lang: String, out
     sleep(1200).await;
     d.click_ui("[...document.querySelectorAll('button, [role=\"tab\"]')].find((b) => /^(Contraseñas|Passwords)$/.test(b.textContent.trim()))").await;
     wait_ui(&app, "the saved login in Settings", "return document.body.innerText.includes('demo@devlab.test') ? '1' : ''", 20).await;
-    sleep(6000).await;
+    sleep(4500).await;
     mark("settings, passwords");
     if debug {
         shot(&app, &out.join("debug-6-settings.png"));
     }
-    sleep(1500).await; // lead-out
+    // Close Settings: the take ends on the bright page, which the film's end
+    // card wipes in over (a dimmed frame would leave a flat light frame).
+    d.click_ui("document.querySelector('[aria-label=\"Cerrar ajustes\"], [aria-label=\"Close settings\"]')").await;
+    sleep(2200).await; // lead-out
     mark("done");
     if real {
         hid::move_to(ox + ww + 40.0, oy + wh * 0.6);

@@ -14,7 +14,7 @@
 # the unit's footage folder.
 #
 # --video dia2 records the day-2 film footage instead: one continuous take
-# (about 30 s, Spanish, light theme, window 1600x900 at density 1) of the
+# (about 40 s, Spanish, light theme, window 1600x900, browser panel expanded, UI at 1.5x so it reads on a phone; STUDIO_VIDEO_ZOOM changes that) of the
 # password-manager flow: sign in to DevLab, "Guardar", sign out, fill from the
 # key in the address bar, Settings, Passwords. The window region is recorded
 # with `screencapture -v` (Screen Recording for the terminal). With Accessibility
@@ -141,7 +141,7 @@ run_language() {
 if [[ -n "$VIDEO" ]]; then
   mkdir -p "$(dirname "$VIDEO_OUT")"
   VIDEO_TMP="$LOGS/take.mov"
-  export STUDIO_CAPTURE_VIDEO="$VIDEO_TMP" STUDIO_CAPTURE_ZOOM=1 STUDIO_CAPTURE_SETTINGS_ZOOM=1 STUDIO_CAPTURE_WINDOW=1600x900
+  export STUDIO_CAPTURE_VIDEO="$VIDEO_TMP" STUDIO_CAPTURE_ZOOM="${STUDIO_VIDEO_ZOOM:-1.5}" STUDIO_CAPTURE_SETTINGS_ZOOM="${STUDIO_VIDEO_ZOOM:-1.5}" STUDIO_CAPTURE_WINDOW=1600x900
   run_language es
   [[ -s "$VIDEO_TMP" ]] || { echo "no recording was written" >&2; exit 1; }
   mv "$VIDEO_TMP" "$VIDEO_OUT"
