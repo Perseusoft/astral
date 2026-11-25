@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Download links and the update manifest carry a source tag (`?src=web` or `?src=update`, #124) so the team can count downloads and updates per system. Only daily totals are kept: nothing about you or your device is recorded.
+
 ## [0.2.10] - 2026-11-24
 
 ### Added

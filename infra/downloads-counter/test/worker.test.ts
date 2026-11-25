@@ -4,7 +4,7 @@ import { classify } from "../src/classify";
 import type { D1Like, D1Statement, Env } from "../src/env";
 
 const BASE = "https://downloads.perseusoft.tech/astral-releases";
-const TOKEN = "test-token-not-a-secret";
+const TOKEN = "test-token-not-a-secret-0123456789abcdef";
 
 /** In-memory D1 stand-in: understands the upsert and the three stats selects. */
 function fakeDb(opts: { failRun?: boolean; failAll?: boolean } = {}) {
@@ -52,7 +52,7 @@ function fakeDb(opts: { failRun?: boolean; failAll?: boolean } = {}) {
 
 function ctxCollector() {
   const pending: Promise<unknown>[] = [];
-  return { ctx: { waitUntil: (p: Promise<unknown>) => void pending.push(p) }, settle: () => Promise.all(pending) };
+  return { ctx: { waitUntil: (p: Promise<unknown>) => void pending.push(p), passThroughOnException: () => {} }, settle: () => Promise.all(pending) };
 }
 
 function mockOrigin(response: Response) {
@@ -116,12 +116,16 @@ describe("counting rules", () => {
     expect(db.statements[0]).toContain("ON CONFLICT");
   });
 
-  it("counts a 206 whose range starts at byte 0, not later chunks", async () => {
+  it("counts a 206 only for an open-ended or large first range, never later chunks or probes", async () => {
     const db = fakeDb();
-    await call(deb, { headers: { range: "bytes=0-1023" } }, new Response("a", { status: 206 }), db);
-    await call(deb, { headers: { range: "bytes=1024-2047" } }, new Response("a", { status: 206 }), db);
-    await call(deb, { headers: { range: "bytes=-500" } }, new Response("a", { status: 206 }), db);
-    expect([...db.rows.values()].map((r) => r.hits)).toEqual([1]);
+    const r206 = () => new Response("a", { status: 206 });
+    await call(deb, { headers: { range: "bytes=0-" } }, r206(), db); // counted
+    await call(deb, { headers: { range: "bytes=0-1048575" } }, r206(), db); // counted (1 MiB)
+    await call(deb, { headers: { range: "bytes=0-99" } }, r206(), db); // probe
+    await call(deb, { headers: { range: "bytes=0-1023" } }, r206(), db); // probe
+    await call(deb, { headers: { range: "bytes=1024-" } }, r206(), db); // later chunk
+    await call(deb, { headers: { range: "bytes=-500" } }, r206(), db); // suffix
+    expect([...db.rows.values()].map((r) => r.hits)).toEqual([2]);
   });
 
   it("ignores HEAD, 304, 404 and 500", async () => {
@@ -155,6 +159,13 @@ describe("classification", () => {
     [`${BASE}/v0.2.10/Astral_v0.2.10_windows-setup.exe?src=update`, {}, { kind: "update", platform: "windows-nsis", version: "v0.2.10" }],
     [`${BASE}/v0.2.10/Astral_v0.2.10_linux.AppImage?src=update`, {}, { kind: "update", platform: "linux-appimage", version: "v0.2.10" }],
     [`${BASE}/v0.2.10/Astral_v0.2.10_linux.deb?src=web`, {}, { kind: "download", platform: "linux-deb", version: "v0.2.10" }],
+    [`${BASE}/v0%2E2%2E10/Astral_v0.2.10_linux.deb`, {}, { kind: "download", platform: "linux-deb", version: "v0.2.10" }],
+    [`${BASE}/v%30.2.10/Astral_v0.2.10_linux.deb`, {}, { kind: "download", platform: "linux-deb", version: "v0.2.10" }],
+    [`${BASE}/v0.2.10-rc.1/Astral_v0.2.10-rc.1_linux.deb`, {}, { kind: "download", platform: "linux-deb", version: "v0.2.10-rc.1" }],
+    [`${BASE}/v0.2.10%0Ax/Astral_v0.2.10_linux.deb`, {}, { kind: "download", platform: "linux-deb", version: "other" }],
+    [`${BASE}/v0.2.10-${"a".repeat(21)}/Astral_x_linux.deb`, {}, { kind: "download", platform: "linux-deb", version: "other" }],
+    [`${BASE}/%ZZ/Astral_x_linux.deb`, {}, { kind: "download", platform: "linux-deb", version: "other" }],
+    [`${BASE}/anything/Astral_x_linux.deb`, {}, { kind: "download", platform: "linux-deb", version: "other" }],
     [`${BASE}/v0.2.10/notes.txt`, {}, { kind: "download", platform: "unknown", version: "v0.2.10" }],
     [`${BASE}/latest.json`, { "user-agent": "tauri-plugin-updater/2.14.1" }, { kind: "check", platform: "-", version: "-" }],
     [`${BASE}/latest.json`, { "user-agent": "Mozilla/5.0 (Macintosh)" }, { kind: "manifest", platform: "-", version: "-" }],
@@ -171,6 +182,13 @@ describe("classification", () => {
 });
 
 describe("fail open", () => {
+  it("asks Cloudflare to pass the request through if the script throws", async () => {
+    const passThrough = vi.fn();
+    mockOrigin(new Response("a"));
+    await worker.fetch(new Request(`${BASE}/latest.json`), { DB: fakeDb().db }, { waitUntil() {}, passThroughOnException: passThrough });
+    expect(passThrough).toHaveBeenCalledTimes(1);
+  });
+
   it("returns the response and does not throw when D1 rejects", async () => {
     const origin = new Response("a");
     const { res } = await call(`${BASE}/v0.2.10/Astral_v0.2.10_linux.deb`, {}, origin, fakeDb({ failRun: true }));
@@ -199,6 +217,23 @@ describe("GET /_stats", () => {
     const { res, origin } = await call(stats, { headers: auth }, undefined, await seeded());
     expect(res.status).toBe(404);
     expect(origin).not.toHaveBeenCalled();
+  });
+
+  it("treats a STATS_TOKEN shorter than 32 characters as unset", async () => {
+    const short = "short-token";
+    const { res } = await call(stats, { headers: { authorization: `Bearer ${short}` }, env: { STATS_TOKEN: short } }, undefined, await seeded());
+    expect(res.status).toBe(404);
+  });
+
+  it("orders versions by semver, not text", async () => {
+    const db = fakeDb();
+    for (const v of ["v0.2.10", "v0.2.9", "v0.10.0", "other", "-", "v0.2.1"]) {
+      db.rows.set(v, { day: "2026-11-01", kind: "download", platform: "linux-deb", version: v, hits: 1 });
+    }
+    const { res } = await call(stats, { headers: auth, env: { STATS_TOKEN: TOKEN } }, undefined, db);
+    expect((await res.json()).by_version.map((r: { version: string }) => r.version)).toEqual([
+      "v0.2.1", "v0.2.9", "v0.2.10", "v0.10.0", "-", "other",
+    ]);
   });
 
   it("answers 401 without or with a wrong token", async () => {

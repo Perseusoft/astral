@@ -8,6 +8,10 @@
 set -euo pipefail
 
 URL="${ASTRAL_STATS_URL:-https://downloads.perseusoft.tech/astral-releases/_stats}"
+case "$URL" in
+  https://*|http://127.0.0.1|http://127.0.0.1:*|http://127.0.0.1/*) ;;
+  *) echo "ASTRAL_STATS_URL must start with https:// (or http://127.0.0.1)" >&2; exit 2 ;;
+esac
 : "${ASTRAL_STATS_TOKEN:?set ASTRAL_STATS_TOKEN (the STATS_TOKEN Worker secret)}"
 
 query=()

@@ -3,7 +3,7 @@
 Contador interno, solo para el equipo (#124): cuántos instaladores se descargan
 por sistema operativo y cuántas actualizaciones descarga el updater de la app.
 Es un Worker delante del bucket R2 `astral-storage` (`infra/r2/README.md`), en la
-ruta `downloads.perseusoft.tech/astral-releases/*`. **Está listo pero no desplegado.**
+ruta `downloads.perseusoft.tech/astral-releases/*` (primero una ruta estrecha, ver Despliegue). **Está listo pero no desplegado.**
 
 ## Qué cuenta y qué no
 
@@ -19,8 +19,8 @@ Cuenta, en una tabla D1 de contadores diarios (`daily_counts`):
 
 Reglas:
 
-- Solo `GET` con respuesta `200`, o `206` cuyo `Range` empieza en el byte 0 (un gestor de
-  descargas o el updater puede pedir rangos: no se cuenta cada trozo).
+- Solo `GET` con respuesta `200`, o `206` cuyo `Range` empieza en el byte 0 y es abierto (`bytes=0-`) o llega a 1 MiB
+  (un gestor de descargas o el updater puede pedir rangos: no se cuenta cada trozo ni las sondas).
 - No se cuentan `HEAD`, `304`, `4xx` ni `5xx`, ni los `.sig`.
 - `?src=web` lo añade la landing a sus botones de descarga; `?src=update` lo añade
   `scripts/ci/build-release-manifest.sh` a cada `platforms.*.url` de `latest.json`.
@@ -44,18 +44,34 @@ nuevas, y el Worker no modifica la petición ni la respuesta.
 - La petición pasa a R2 sin cambios (`fetch(request)`) y la respuesta vuelve tal cual
   (estado, cabeceras, cuerpo en streaming, Range/206, HEAD, ETag/304, CORS).
 - El conteo va en `ctx.waitUntil`, dentro de `try/catch`: si D1 falla, la descarga no se entera.
-- **La ruta debe estar en modo "Fail open"** (ver paso 7). Así, si el Worker no puede
-  ejecutarse (límites, error de plataforma), Cloudflare sirve R2 directamente.
+- El script llama a `ctx.passThroughOnException()` al empezar: si lanza una excepción, Cloudflare
+  reenvía la petición al origen (R2) como si no hubiera Worker.
+- El modo **"Fail open"** de la ruta cubre solo el límite diario de peticiones del plan
+  (Workers Free: 100 000 al día; al superarlo, con fail closed las peticiones darían error).
+  **No** cubre errores del script ni de D1: eso lo cubren `passThroughOnException` y el
+  `try/catch`. Aun así hay que ponerlo en "Fail open" (paso 3 del despliegue).
+- Recomendación: Workers Paid, o una regla de rate limit en la zona, para que un pico de
+  descargas (o un abuso) no agote el límite diario del plan gratuito.
 - `GET /astral-releases/_stats` lo responde el propio Worker antes de preguntar al origen:
   ninguna ruta `_stats` (ni `%5Fstats`, ni con `/` final) llega nunca a R2, y los
   artefactos de release (`latest.json`, `vX.Y.Z/<archivo>`) no usan ese nombre.
+
+Los números son una **cota superior**: una descarga cancelada a mitad, un reintento o un
+mirror automático también cuentan. `check` cuenta peticiones de `latest.json`, **no usuarios**
+(cada app comprueba varias veces). Un 206 solo cuenta si el rango es `bytes=0-` o llega hasta
+1 MiB como mínimo (`bytes=0-99` es una sonda, no una descarga). La carpeta de versión solo se
+guarda si es `vX.Y.Z` o `vX.Y.Z-sufijo`; cualquier otra cosa se agrupa como `other`.
+
+**Hasta la próxima release**, el `latest.json` publicado no lleva `?src=update`: las
+actualizaciones que se descarguen antes se cuentan como `download`. El `?src=update` empieza
+a existir con la primera release publicada tras este cambio.
 
 ## Estadísticas
 
 `GET https://downloads.perseusoft.tech/astral-releases/_stats?from=YYYY-MM-DD&to=YYYY-MM-DD`
 con `Authorization: Bearer <STATS_TOKEN>`. `from` y `to` son opcionales. Devuelve JSON con
 `by_platform`, `by_version` y `by_day` (cada uno por `kind`). Sin token o con token malo: `401`.
-Sin `STATS_TOKEN` configurado el endpoint está desactivado (`404`). Sin CORS y con
+Sin `STATS_TOKEN` configurado, o con uno de menos de 32 caracteres, el endpoint está desactivado (`404`). `by_version` va ordenado por semver (v0.2.9 antes que v0.2.10). Sin CORS y con
 `cache-control: no-store`. La comparación del token es en tiempo constante.
 
 Desde la terminal:
@@ -68,40 +84,60 @@ El script no imprime el token (lo pasa a curl por stdin) y muestra tres tablas c
 
 ## Despliegue (lo hace el dueño, una vez)
 
-Nada de esto se ha ejecutado. Pasos en Cloudflare:
+Nada de esto se ha ejecutado. El despliegue es por etapas: primero una ruta estrecha,
+se comprueba, y solo entonces se amplía.
 
 1. **Token de API** (My Profile > API Tokens > Create Token > Custom). Permisos:
    Account / Workers Scripts / Edit; Account / D1 / Edit; Zone / Workers Routes / Edit con
    el recurso de zona limitado a `perseusoft.tech`. Copia el token y el Account ID.
-2. **Secretos de GitHub** (Settings > Secrets and variables > Actions): `CLOUDFLARE_API_TOKEN`
-   y `CLOUDFLARE_ACCOUNT_ID`.
-3. **Base de datos D1**, desde `infra/downloads-counter/` con el token en el entorno
-   (`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`) o tras `wrangler login`:
-   `npx wrangler@4.168.0 d1 create astral-downloads-counter`. Guarda el `database_id` que imprime
-   como secreto de GitHub `D1_DATABASE_ID`. No lo escribas en `wrangler.toml`: el workflow
-   sustituye el marcador `REPLACE_WITH_D1_DATABASE_ID` en la ejecución.
-4. **Primer despliegue**: Actions > "Deploy downloads counter" > Run workflow. Aplica la
-   migración `migrations/0001_daily_counts.sql` y despliega el Worker con la ruta de
-   `wrangler.toml`. Orden recomendado: antes de publicar una release con `?src=update`,
-   para que las primeras actualizaciones ya se cuenten.
-5. **Secreto de estadísticas**: genera un valor aleatorio
+2. **Entorno de GitHub `downloads-counter`** (Settings > Environments > New environment):
+   Required reviewers = el dueño; Deployment branches = solo `main`. Pon ahí los secretos
+   `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` y `D1_DATABASE_ID` (no a nivel de repositorio).
+   El workflow solo corre desde `main`.
+3. **Fail open ANTES del primer despliegue**: no se puede fijar desde `wrangler.toml` (no
+   verificado). Tras crear la ruta se ajusta en el panel (Workers & Pages >
+   `astral-downloads-counter` > Settings > Domains & Routes > la ruta > Edit > Failure mode:
+   **Fail open (proceed)**); como la ruta solo existe tras el primer despliegue, haz el primer
+   despliegue con la ruta estrecha (paso 5), pon Fail open enseguida y no pases a la comprobación
+   ni a ampliar hasta que esté puesto.
+4. **Base de datos D1**, desde `infra/downloads-counter/` (con `npm ci` hecho, wrangler queda
+   fijado a 4.168.0 por `package.json` y `package-lock.json`) y el token en el entorno:
+   `npx wrangler d1 create astral-downloads-counter`. Guarda el `database_id` como secreto
+   `D1_DATABASE_ID` del entorno. No lo escribas en `wrangler.toml`: el workflow lo valida
+   (`^[0-9a-f-]{36}$`) y sustituye el marcador `REPLACE_WITH_D1_DATABASE_ID` en la ejecución.
+5. **Primer despliegue, ruta estrecha**: Actions > "Deploy downloads counter" > Run workflow
+   desde `main` con `route = narrow`. Aplica la migración y despliega con las rutas
+   `downloads.perseusoft.tech/astral-releases/v0.2.10/*` y `.../astral-releases/_stats`
+   (`set-route.mjs` solo acepta `narrow` o `wide`). Nada más pasa por el Worker.
+6. **Secreto de estadísticas**: genera un valor aleatorio de al menos 32 caracteres
    (`node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`) y ponlo con
-   `npx wrangler@4.168.0 secret put STATS_TOKEN` en `infra/downloads-counter/` (te lo pide por
-   stdin). Guárdalo en tu gestor de contraseñas. Persiste entre despliegues.
-6. **Comprobar**: `curl -sI https://downloads.perseusoft.tech/astral-releases/latest.json`
-   debe seguir igual que antes (mismas cabeceras y CORS), y `scripts/stats/downloads.sh`
-   debe mostrar filas tras una descarga de prueba.
-7. **Fail open**: Workers & Pages > `astral-downloads-counter` > Settings > Domains & Routes >
-   la ruta `downloads.perseusoft.tech/astral-releases/*` > Edit > Failure mode: **Fail open
-   (proceed)**. `wrangler.toml` no fija este ajuste (no verificado: confirmar en el panel).
+   `npx wrangler secret put STATS_TOKEN` en `infra/downloads-counter/` (lo pide por stdin).
+   Guárdalo en tu gestor de contraseñas. Persiste entre despliegues.
+7. **Lista de comprobación (pasa / falla)**, con un artefacto de `v0.2.10` (ejemplo:
+   `U=https://downloads.perseusoft.tech/astral-releases/v0.2.10/Astral_v0.2.10_aarch64.app.tar.gz`).
+   Toma antes de desplegar la longitud y el ETag de referencia con `curl -sI $U`.
+   - HEAD: `curl -sI $U` devuelve `200` con el mismo `content-length` y `etag` que antes.
+   - GET con rango: `curl -s -D - -o /dev/null -H 'Range: bytes=0-99' $U` devuelve `206` y
+     una cabecera `content-range: bytes 0-99/<total>`.
+   - CORS: `curl -sI -H 'Origin: https://astrallab.dev' https://downloads.perseusoft.tech/astral-releases/latest.json | grep -i access-control`
+     sigue mostrando `access-control-allow-origin: https://astrallab.dev` (latest.json aún no
+     pasa por el Worker en esta etapa; sirve de control, y se repite tras ampliar).
+   - Descarga completa: `curl -s -o /tmp/a.tar.gz -D - $U` termina con `200`, el mismo
+     `content-length`/`etag` de antes, y el tamaño del archivo coincide.
+   - Estadísticas: `ASTRAL_STATS_TOKEN=... scripts/stats/downloads.sh` muestra 1 `download`
+     para `macos-arm64` / `v0.2.10` por la descarga completa (el GET con rango `0-99` y el HEAD no
+     cuentan) y sin token la URL da `401`.
+   Todo debe pasar. Si algo falla, retrocede (siguiente sección) y no amplíes.
+8. **Ampliar**: vuelve a lanzar el workflow con `route = wide` (`.../astral-releases/*`) y repite
+   la lista de comprobación, esta vez también con `latest.json` (CORS y cuerpo idénticos).
 
-Dry run local (no toca Cloudflare): `npx wrangler@4.168.0 deploy --dry-run --outdir /tmp/out`
-desde una copia de esta carpeta, o desde esta misma.
+Dry run local (no toca Cloudflare), en una copia de esta carpeta tras `npm ci`:
+`npx wrangler deploy --dry-run --outdir /tmp/out`.
 
 ## Retroceder
 
-Borra la ruta (Workers & Pages > el Worker > Settings > Domains & Routes > eliminar la ruta
-`downloads.perseusoft.tech/astral-releases/*`) o `npx wrangler@4.168.0 delete`. Las descargas
+Borra las rutas (Workers & Pages > el Worker > Settings > Domains & Routes > eliminar cada ruta
+`downloads.perseusoft.tech/astral-releases/...`) o `npx wrangler delete`. Las descargas
 siguen funcionando porque el host sigue apuntando a R2. Los datos quedan en D1. Los
 `?src=...` en las URLs son inertes sin el Worker: R2 ignora la query.
 

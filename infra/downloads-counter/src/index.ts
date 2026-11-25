@@ -16,8 +16,18 @@ import { handleStats, isStatsPath } from "./stats";
 
 export default {
   async fetch(request: Request, env: Env, ctx: Ctx): Promise<Response> {
+    // If this script throws for any reason, Cloudflare sends the request on to
+    // the origin (R2) as if there were no Worker. That also covers a throwing
+    // `fetch(request)` below, so there is no extra catch around it: the response
+    // is the origin's, untouched.
+    ctx.passThroughOnException();
+
     if (isStatsPath(new URL(request.url).pathname)) {
-      return handleStats(request, env.DB, env.STATS_TOKEN);
+      try {
+        return await handleStats(request, env.DB, env.STATS_TOKEN);
+      } catch {
+        return new Response("{}", { status: 500, headers: { "cache-control": "no-store" } });
+      }
     }
 
     const response = await fetch(request);

@@ -18,4 +18,5 @@ export interface Env {
 
 export interface Ctx {
   waitUntil(promise: Promise<unknown>): void;
+  passThroughOnException(): void;
 }

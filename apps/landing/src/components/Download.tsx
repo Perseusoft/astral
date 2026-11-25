@@ -1,4 +1,3 @@
-import { webInstallerUrl } from "../data/downloads";
 import { createSignal, createMemo, onCleanup, onMount, Show, For } from "solid-js";
 import {
   createDownloadClickHandler,
@@ -10,6 +9,7 @@ import {
   DESKTOP_MANIFEST_URL,
   RELEASE_HOST,
   desktopDownloads,
+  webInstallerUrl,
   type ReleaseAssetKey,
 } from "../data/downloads";
 

@@ -43,11 +43,28 @@ export function platformFromFile(file: string): Platform {
   return "unknown";
 }
 
-/** True for `bytes=0-...` (and `bytes=0-`): the first chunk of a ranged download. */
+/** A first chunk smaller than this is a probe (a 0-99 peek, a resumable check), not a download. */
+export const MIN_FIRST_CHUNK_END = 1024 * 1024 - 1;
+
+/**
+ * True for the first chunk of a real ranged download: `bytes=0-` (open-ended)
+ * or `bytes=0-N` with N at least 1 MiB - 1. Only the first range spec is read.
+ */
 export function rangeStartsAtZero(range: string | null): boolean {
   if (!range) return false;
-  const m = /^\s*bytes\s*=\s*(\d*)\s*-/i.exec(range);
-  return m !== null && m[1] !== "" && Number(m[1]) === 0;
+  const m = /^\s*bytes\s*=\s*0*(\d+)\s*-\s*(\d*)\s*(?:,|$)/i.exec(range);
+  if (m === null || Number(m[1]) !== 0) return false;
+  return m[2] === "" || Number(m[2]) >= MIN_FIRST_CHUNK_END;
+}
+
+const VERSION = /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.]{1,20})?$/;
+
+function decodeSegment(segment: string): string | null {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return null;
+  }
 }
 
 export function isCountableResponse(method: string, status: number, range: string | null): boolean {
@@ -69,10 +86,14 @@ export function classify(request: Request, response: Response): CountEvent | nul
     return { kind, platform: "-", version: "-" };
   }
 
-  if (parts.length !== 2 || !/^v\d/.test(parts[0])) return null;
-  const file = parts[1];
-  if (/\.(sig|json)$/i.test(file)) return null;
+  if (parts.length !== 2) return null;
+  const folder = decodeSegment(parts[0]);
+  const file = decodeSegment(parts[1]);
+  if (file === null || /\.(sig|json)$/i.test(file)) return null;
+  // Anything that is not a plain version (odd encodings, junk folders) is
+  // grouped as "other" so a caller cannot invent rows in the table.
+  const version = folder !== null && VERSION.test(folder) ? folder : "other";
 
   const kind = url.searchParams.get("src") === "update" ? "update" : "download";
-  return { kind, platform: platformFromFile(file), version: parts[0] };
+  return { kind, platform: platformFromFile(file), version };
 }

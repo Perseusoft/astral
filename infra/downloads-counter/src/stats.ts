@@ -3,6 +3,9 @@ import type { D1Like } from "./env";
 /** Where the stats live. Handled before the origin is ever asked, so no R2 object can shadow it. */
 export const STATS_PATH = "/astral-releases/_stats";
 
+/** A shorter STATS_TOKEN is treated as not configured: the endpoint stays off. */
+export const MIN_TOKEN_LENGTH = 32;
+
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 const HEADERS = {
@@ -39,6 +42,26 @@ export async function tokensMatch(given: string, expected: string): Promise<bool
   return diff === 0;
 }
 
+function semverKey(version: string): number[] | null {
+  const m = /^v(\d+)\.(\d+)\.(\d+)/.exec(version);
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+}
+
+/** Oldest to newest by semver (v0.2.9 before v0.2.10); "-" and "other" last. */
+export function sortByVersion<T extends { version: string; kind: string }>(rows: T[]): T[] {
+  return [...rows].sort((a, b) => {
+    const ka = semverKey(a.version);
+    const kb = semverKey(b.version);
+    if (ka && kb) {
+      for (let i = 0; i < 3; i++) if (ka[i] !== kb[i]) return ka[i] - kb[i];
+      return a.version.localeCompare(b.version) || a.kind.localeCompare(b.kind);
+    }
+    if (ka) return -1;
+    if (kb) return 1;
+    return a.version.localeCompare(b.version) || a.kind.localeCompare(b.kind);
+  });
+}
+
 function bearer(header: string | null): string {
   const m = /^Bearer\s+(.+)$/i.exec(header ?? "");
   return m ? m[1].trim() : "";
@@ -49,7 +72,7 @@ export async function handleStats(
   db: D1Like,
   secret: string | undefined,
 ): Promise<Response> {
-  if (!secret) return json(404, { error: "not found" });
+  if (!secret || secret.length < MIN_TOKEN_LENGTH) return json(404, { error: "not found" });
   if (request.method !== "GET") return json(405, { error: "method not allowed" });
   if (!(await tokensMatch(bearer(request.headers.get("authorization")), secret))) {
     return json(401, { error: "unauthorized" });
@@ -85,14 +108,14 @@ export async function handleStats(
       ),
       run<{ version: string; kind: string; hits: number }>(
         "SELECT version, kind, SUM(hits) AS hits FROM daily_counts",
-        "GROUP BY version, kind ORDER BY version DESC, kind",
+        "GROUP BY version, kind",
       ),
       run<{ day: string; kind: string; hits: number }>(
         "SELECT day, kind, SUM(hits) AS hits FROM daily_counts",
         "GROUP BY day, kind ORDER BY day DESC, kind",
       ),
     ]);
-    return json(200, { from, to, by_platform: byPlatform, by_version: byVersion, by_day: byDay });
+    return json(200, { from, to, by_platform: byPlatform, by_version: sortByVersion(byVersion), by_day: byDay });
   } catch {
     return json(500, { error: "stats unavailable" });
   }
