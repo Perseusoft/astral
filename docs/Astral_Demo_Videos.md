@@ -1275,7 +1275,7 @@ ni la barra lateral: todo eso es ratón.
 
 ## 8. Capturas reales para el carrusel (automáticas)
 
-Las cuatro capturas de pantalla de la app que necesita un carrusel (guardar contraseña, Ajustes → Contraseñas, Ajustes → Developer con la skill instalada, una página con zoom 125 %) se generan sin intervención, en español y en inglés, con un solo comando (solo macOS):
+Las cuatro capturas de pantalla de la app que necesita un carrusel (guardar contraseña, Ajustes → Contraseñas, Ajustes → Desarrollador con la skill instalada, una página con zoom 125 %) se generan sin intervención, en español y en inglés, con un solo comando (solo macOS):
 
 ```bash
 scripts/media/capture-astral.sh [CARPETA_FOOTAGE]
@@ -1287,7 +1287,7 @@ scripts/media/capture-astral.sh [CARPETA_FOOTAGE]
 |---|---|
 | `01-guardar.png` | Tras entrar en DevLab, el aviso «¿Guardar la contraseña…?» con Guardar / Nunca para este sitio / Ahora no |
 | `02-contrasenas.png` | Ajustes → Contraseñas con la entrada de DevLab ya guardada (Astral nunca muestra la contraseña, ni siquiera oculta) |
-| `03-developer.png` | Ajustes → Developer → «Conecta tu herramienta de IA», fila de Claude Code con la línea verde de skill y subagente instalados |
+| `03-developer.png` | Ajustes → Desarrollador → «Conecta tu herramienta de IA», fila de Claude Code con la línea verde de skill y subagente instalados |
 | `04-zoom.png` | `https://astrallab.dev` al 125 % con el indicador de zoom en la barra de direcciones |
 
 Los ficheros salen en `CARPETA/es/` y `CARPETA/en/` (la ruta que lee `build.mjs`): `01-guardar.png`… son los recortes (≈4:3, para los slides) y `full-01-guardar.png`… la ventana entera.

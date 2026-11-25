@@ -250,7 +250,7 @@ const Topbar: Component<Props> = (props) => {
             "align-items": 'center', "justify-content": 'center',
             transition: 'background 120ms, color 120ms',
           }}
-          onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--surface-1)'; e.currentTarget.style.color = 'var(--text-primary)'; }}
+          onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--surface-hover)'; e.currentTarget.style.color = 'var(--text-primary)'; }}
           onMouseLeave={(e) => { e.currentTarget.style.background = 'none'; e.currentTarget.style.color = 'var(--text-muted)'; }}
         >
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
@@ -433,7 +433,7 @@ const Topbar: Component<Props> = (props) => {
           title={t('resources.topbar_tip')}
           aria-label={t('resources.topbar_tip')}
           aria-pressed={resourcesViewOpen()}
-          style={resourcesViewOpen() ? { background: 'var(--surface-1)', color: 'var(--text-primary)' } : {}}
+          style={resourcesViewOpen() ? { background: 'var(--surface-hover)', color: 'var(--text-primary)' } : {}}
         >
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
             <rect x="4" y="6" width="16" height="12" rx="2" />
@@ -520,7 +520,7 @@ const Topbar: Component<Props> = (props) => {
             ? t('topbar.update_available', { version: updateStatus()?.available?.version ?? '' })
             : t('topbar.settings')}
           style={{
-            ...(settingsOpen() ? { background: 'var(--surface-1)', color: 'var(--text-primary)' } : {}),
+            ...(settingsOpen() ? { background: 'var(--surface-hover)', color: 'var(--text-primary)' } : {}),
             position: 'relative',
           }}
         >

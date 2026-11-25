@@ -1,4 +1,4 @@
-import { type Component, type JSX, Show, For, createSignal, createMemo, createUniqueId, onCleanup } from 'solid-js';
+import { type Component, type JSX, Show, For, createSignal, createMemo, createUniqueId, createEffect, onCleanup } from 'solid-js';
 import { dataStore, type FloatingPanel } from '../../store/data';
 import { notesStore, type NoteItem } from '../../store/notes';
 import { SERVICE_COLORS } from '@astral/uadp-core';
@@ -29,7 +29,17 @@ const [toastPos, setToastPos] = createSignal({ x: 0, y: 0 });
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 function showToast(msg: string, e?: MouseEvent) {
   if (toastTimer) clearTimeout(toastTimer);
-  if (e) setToastPos({ x: e.clientX, y: e.clientY - 30 });
+  if (e) {
+    let x = e.clientX;
+    let y = e.clientY;
+    // A keyboard activation (Enter/Space) reports 0,0: place the toast at the row.
+    if (x === 0 && y === 0 && e.currentTarget instanceof HTMLElement) {
+      const rect = e.currentTarget.getBoundingClientRect();
+      x = rect.left + rect.width / 2;
+      y = rect.top + rect.height / 2;
+    }
+    setToastPos({ x, y: y - 30 });
+  }
   setToastMsg(msg);
   toastTimer = setTimeout(() => setToastMsg(''), 1400);
 }
@@ -428,9 +438,13 @@ const TESTS_ICON = 'M9 3h6M10 3v6L4.5 18.5A2 2 0 006.2 21.5h11.6a2 2 0 001.7-3L1
  * (issue #32). Shown in Developer mode, while the panel exists, or once the
  * list has tests, never as noise for someone who has none.
  */
+const testsPanel = () => dataStore.panels.find((p) => p.kind === 'tests') ?? null;
+/** Whether the Tests row is drawn (and so counts as a filter result). */
+const testsRowVisible = () =>
+  (devmcpEnabled() || testsPanel() !== null || savedTests.list().length > 0) && matches(t('tests.title'));
 const TestsSection: Component = () => {
-  const panel = () => dataStore.panels.find((p) => p.kind === 'tests') ?? null;
-  const visible = () => (devmcpEnabled() || panel() !== null || savedTests.list().length > 0) && matches(t('tests.title'));
+  const panel = testsPanel;
+  const visible = testsRowVisible;
   const failing = () => savedTests.list().filter((x) => x.lastRun?.status === 'failed').length;
   return (
     <Show when={visible()}>
@@ -470,6 +484,11 @@ const WorkspaceSidebar: Component<Props> = (props) => {
   const openRegion = createUniqueId();
   const libraryRegion = createUniqueId();
   onCleanup(() => setFilter(''));
+  // The component stays mounted while the sidebar is closed, so onCleanup alone
+  // would keep a stale filter: clear it when the sidebar closes.
+  createEffect(() => {
+    if (!props.open) setFilter('');
+  });
 
   const grouped = createMemo(() => {
     const groups: Record<string, FloatingPanel[]> = {};
@@ -506,7 +525,8 @@ const WorkspaceSidebar: Component<Props> = (props) => {
     grouped().length === 0 &&
     !dataStore.panels.some((p) => isStreamingPanel(p) && matches(p.title, p.streamingServiceId)) &&
     !pluginsStore.list().some((p) => matches(p.name)) &&
-    !notesStore.items.some((i) => matches(i.title, i.content));
+    !notesStore.items.some((i) => matches(i.title, i.content, i.sourceTitle)) &&
+    !testsRowVisible();
 
   return (
     <Show when={props.open}>
@@ -583,7 +603,7 @@ const WorkspaceSidebar: Component<Props> = (props) => {
 
         {/* Panel groups */}
         <div style={{ flex: '1', overflow: 'auto', padding: 'var(--space-1) 0 var(--space-2)' }}>
-          <Show when={dataStore.panels.length === 0}>
+          <Show when={dataStore.panels.length === 0 && needle() === ''}>
             <div style={{
               padding: 'var(--space-5) var(--space-4)', 'text-align': 'center',
               color: 'var(--text-muted)', 'font-size': 'var(--font-small)', 'line-height': '1.5',

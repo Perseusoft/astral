@@ -222,7 +222,7 @@ astral-mcp setup --client claude-code --project . --skills --dry-run
   crean con modo 0644.
 - **Plugin y `--skills` a la vez**: el plugin de Claude Code trae la misma
   skill y subagente, así que usar ambos da dos copias. Usa uno u otro.
-- **Ajustes de Astral**: en Ajustes → Developer, la fila de Claude Code muestra
+- **Ajustes de Astral**: en Ajustes → Desarrollador, la fila de Claude Code muestra
   el estado de "Skill y subagente" (instalado, desactualizado, falta,
   conflicto) y un botón que ejecuta el comando `devmcp_client_install_skills`
   (ámbito de usuario, `~/.claude`, sólo desde la ventana principal; sólo tras

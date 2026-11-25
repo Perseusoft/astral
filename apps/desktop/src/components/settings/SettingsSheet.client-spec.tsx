@@ -18,6 +18,8 @@ vi.mock('./PasswordsSettings', () => ({ default: () => <div>passwords</div> }));
 vi.mock('./DeveloperSettings', () => ({ default: () => <div>developer</div> }));
 
 const { default: SettingsSheet } = await import('./SettingsSheet');
+const { PluginPairDialog } = await import('../plugins/PluginPairDialog');
+const { fixtureMusicSummary } = await import('../../lib/plugin-fixtures');
 const { setLanguage } = await import('../../store/language');
 import type { SettingsTab } from '../../lib/connector-intents';
 
@@ -141,5 +143,32 @@ describe('Settings sheet tabs', () => {
     key(tabs()[5], 'Home');
     await settle();
     expect(tab()).toBe('general');
+  });
+});
+
+describe('Escape with a dialog open inside the sheet', () => {
+  it('closes only the pairing dialog, not the sheet', async () => {
+    const dialogHost = document.createElement('div');
+    document.body.appendChild(dialogHost);
+    let dialogClosed = 0;
+    const disposeDialog = render(
+      () => (
+        <PluginPairDialog
+          summary={fixtureMusicSummary({ status: 'discovered', scopes: [], pairedAt: null })}
+          onClose={() => { dialogClosed++; }}
+          onPaired={() => {}}
+        />
+      ),
+      dialogHost,
+    );
+    await settle();
+    key(document.activeElement ?? document.body, 'Escape');
+    expect(dialogClosed).toBe(1);
+    expect(closed).toBe(0);
+    disposeDialog();
+    dialogHost.remove();
+    // With the dialog gone, Escape closes the sheet again.
+    key(document.activeElement ?? document.body, 'Escape');
+    expect(closed).toBe(1);
   });
 });

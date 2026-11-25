@@ -45,7 +45,7 @@ export function clientState(target: McpClientTarget): RowState {
 /** The status dot. The word next to it carries the meaning; the colour only helps. */
 const STATE_COLOR: Record<RowState, string> = {
   not_detected: 'var(--control-off)',
-  detected: OK,
+  detected: 'var(--info)',
   connected: OK,
   outdated: WARN,
 };

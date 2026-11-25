@@ -141,19 +141,15 @@ const UpdateRow: Component = () => {
                 {[statusLine(), released()].filter(Boolean).join(' · ')}
               </div>
             </Show>
+            {/* The restart and polkit notes stay visible while an update is
+                offered: the user must read them before pressing Install. */}
+            <Show when={offered() && !busy()}>
+              <div data-update-restart-note>{t('settings.update.restart_note')}</div>
+              <Show when={status()?.requires_privileges}>
+                <div data-update-privileges-note>{t('settings.update.privileges_note')}</div>
+              </Show>
+            </Show>
           </>
-        }
-        details={
-          offered() && !busy()
-            ? (
-              <>
-                <div>{t('settings.update.restart_note')}</div>
-                <Show when={status()?.requires_privileges}>
-                  <div>{t('settings.update.privileges_note')}</div>
-                </Show>
-              </>
-            )
-            : undefined
         }
       >
         <Show

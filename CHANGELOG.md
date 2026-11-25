@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Visual refresh (#122). Settings is redesigned: options sit in grouped cards, text is readable in the light theme, and errors are explained in plain words with a Retry button. The Settings window now works as a dialog: Escape closes it (only the innermost dialog when one is open inside it) and its tabs can be used from the keyboard. The workspace sidebar is redesigned with Open and Library sections, a filter, Settings at the bottom and keyboard navigation; the Library sections start collapsed. In Spanish, the Developer tab is now called "Desarrollador".
+
 ### Changed
 
 - Download links and the update manifest carry a source tag (`?src=web` or `?src=update`, #124) so the team can count downloads and updates per system. Only daily totals are kept: nothing about you or your device is recorded.

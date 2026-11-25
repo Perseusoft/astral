@@ -30,6 +30,31 @@ const PasswordsSettings = lazy(() => import('./PasswordsSettings'));
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+/**
+ * Whether the last input before the sheet opened was a key press. Tracked from
+ * module load (the sheet is imported statically) so a keyboard shortcut that
+ * opens it can show the focus ring on the selected tab from the first frame.
+ */
+let lastInputWasKey = false;
+if (typeof document !== 'undefined') {
+  document.addEventListener('keydown', () => { lastInputWasKey = true; }, true);
+  document.addEventListener('pointerdown', () => { lastInputWasKey = false; }, true);
+}
+
+/**
+ * Tab stops the trap may land on: not hidden, not inside a disabled fieldset,
+ * and (when the dialog itself has layout) actually laid out.
+ */
+function tabStops(root: HTMLElement): HTMLElement[] {
+  const hasLayout = root.getClientRects().length > 0; // false in jsdom: skip the layout test there
+  return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
+    (el) =>
+      !el.hidden &&
+      !el.closest('fieldset:disabled') &&
+      (!hasLayout || el.getClientRects().length > 0),
+  );
+}
+
 export interface SettingsSheetProps {
   tab: SettingsTab;
   onTab: (tab: SettingsTab) => void;
@@ -52,7 +77,7 @@ const SettingsSheet: Component<SettingsSheetProps> = (props) => {
     };
     const onTrap = (e: KeyboardEvent) => {
       if (e.key !== 'Tab' || !dialogRef) return;
-      const items = [...dialogRef.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => !el.hidden);
+      const items = tabStops(dialogRef);
       if (items.length === 0) {
         e.preventDefault();
         dialogRef.focus();
@@ -80,6 +105,8 @@ const SettingsSheet: Component<SettingsSheetProps> = (props) => {
     dialogRef?.addEventListener('pointerdown', onPointer, true);
     dialogRef?.addEventListener('keydown', onTrap);
 
+    // Opened from the keyboard: the ring on the selected tab is wanted.
+    if (lastInputWasKey) dialogRef?.setAttribute('data-kbd', '');
     tablistRef?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
 
     onCleanup(() => {

@@ -380,7 +380,7 @@ async fn audit_open_page(app: &tauri::AppHandle, url: &str, suffix: &str, w: f64
 }
 
 /// Scroll container of the open Settings sheet that is taller than its box.
-const SHEET_SCROLLER: &str = "const sheet = document.querySelector('.animate-slide-right'); \
+const SHEET_SCROLLER: &str = "const sheet = document.querySelector('[data-settings-sheet]'); \
     const sc = sheet && [...sheet.querySelectorAll('div')].find((d) => ['auto', 'scroll'].includes(getComputedStyle(d).overflowY) && d.scrollHeight > d.clientHeight + 40);";
 
 /// The UI audit: every main screen, once per theme, at the window's own size
@@ -428,7 +428,7 @@ async fn audit_scenario(app: tauri::AppHandle, devlab: String, out: std::path::P
         // Every Settings section, from the top and then scrolled down page by page.
         for (id, label) in TABS {
             ui(app, &format!("window.dispatchEvent(new CustomEvent('astral:open-settings', {{ detail: {{ tab: {id:?} }} }})); return ''")).await;
-            wait_ui(app, label, &format!("const b = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === {label:?} && getComputedStyle(b).borderBottomWidth === '2px'); return b ? '1' : ''"), 20).await;
+            wait_ui(app, label, &format!("const b = [...document.querySelectorAll('[data-settings-sheet] [role=\"tab\"]')].find((b) => b.textContent.trim() === {label:?} && b.getAttribute('aria-selected') === 'true'); return b ? '1' : ''"), 20).await;
             sleep(2500).await;
             ui(app, &format!("{SHEET_SCROLLER} if (sc) sc.scrollTop = 0; return ''")).await;
             a.snap(&format!("settings-{id}")).await;

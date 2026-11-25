@@ -167,14 +167,6 @@ interface CopyButtonProps {
   label: string;
 }
 
-interface CopyButtonProps {
-  /** The attribute that tags the button for tests, e.g. `data-devmcp-copy`. */
-  attr: string;
-  text: () => string | undefined;
-  /** Tooltip and accessible name, e.g. "Copy the command". */
-  label: string;
-}
-
 /** A small "Copy" button that says "Copied" (with a check) for 1.5 s after it worked. */
 function CopyButton(props: CopyButtonProps) {
   const [copied, setCopied] = createSignal(false);
