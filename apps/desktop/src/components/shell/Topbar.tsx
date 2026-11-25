@@ -1,4 +1,4 @@
-import { type Component, Show, For, Suspense, createSignal, createEffect, lazy, onMount, onCleanup } from 'solid-js';
+import { type Component, Show, For, createSignal, createEffect, lazy, onMount, onCleanup } from 'solid-js';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { t } from '../../i18n';
 import { theme, toggleTheme } from '../../store/theme';
@@ -23,12 +23,7 @@ import {
   OPEN_SETTINGS_EVENT,
   OPEN_URL_BAR_EVENT,
 } from '../../lib/tour-steps';
-const ByokSettings = lazy(() => import('../settings/ByokSettings'));
-const GeneralSettings = lazy(() => import('../settings/GeneralSettings'));
-const ServicesSettings = lazy(() => import('../settings/ServicesSettings'));
-const PluginsSettings = lazy(() => import('../settings/PluginsSettings'));
-const DeveloperSettings = lazy(() => import('../settings/DeveloperSettings'));
-const PasswordsSettings = lazy(() => import('../settings/PasswordsSettings'));
+import SettingsSheet from '../settings/SettingsSheet';
 import { DevMcpTopbarIndicator } from './DevMcpTopbarIndicator';
 import ConnectorsMenu from './ConnectorsMenu';
 import { StreamingNowPlayingPill } from './StreamingNowPlaying';
@@ -37,7 +32,6 @@ import { pickNowPlayingSource } from '../../lib/now-playing-source';
 import { PluginNowPlayingPill } from '../plugins/PluginNowPlayingPill';
 import { pluginNowPlaying, pluginSourceCandidate } from '../../store/plugins';
 import {
-  SETTINGS_TABS,
   isSettingsTab,
   type OpenSettingsDetail,
   type SettingsTab,
@@ -686,106 +680,7 @@ const Topbar: Component<Props> = (props) => {
 
     {/* Settings side-sheet — slides in from the right when settingsOpen() */}
     <Show when={settingsOpen()}>
-      <div
-        onClick={() => setSettingsOpen(false)}
-        style={{
-          position: 'fixed', inset: '0',
-          background: 'rgba(0,0,0,0.45)',
-          'z-index': '9996',
-          'backdrop-filter': 'blur(2px)',
-        }}
-      />
-      <div
-        class="animate-slide-right"
-        style={{
-          position: 'fixed', top: '0', right: '0', bottom: '0',
-          width: '680px', 'max-width': '100vw',
-          'z-index': '9997',
-          display: 'flex', 'flex-direction': 'column',
-          background: 'var(--bg)',
-          'border-left': '1px solid var(--border-subtle)',
-          'box-shadow': '-12px 0 40px rgba(0,0,0,0.4)',
-        }}
-      >
-        {/* Sheet header */}
-        <div style={{
-          padding: '14px 18px',
-          display: 'flex', 'align-items': 'center',
-          'border-bottom': '1px solid var(--border-subtle)',
-          'flex-shrink': '0',
-        }}>
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style={{ 'margin-right': '8px' }}>
-            <circle cx="12" cy="12" r="3"/>
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
-          </svg>
-          <span style={{ 'font-size': 'var(--font-body)', 'font-weight': 'var(--font-weight-bold)', color: 'var(--text-primary)', flex: '1' }}>
-            {t('settings.title')}
-          </span>
-          <button
-            onClick={() => setSettingsOpen(false)}
-            title={t('settings.close')}
-            aria-label={t('settings.close')}
-            style={{
-              background: 'var(--surface-2)',
-              border: '1px solid var(--border-subtle)',
-              'border-radius': '8px',
-              cursor: 'pointer',
-              color: 'var(--text-muted)',
-              padding: '4px 8px',
-              display: 'flex',
-              transition: 'background 150ms',
-            }}
-            onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--surface-hover)'; }}
-            onMouseLeave={(e) => { e.currentTarget.style.background = 'var(--surface-2)'; }}
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M18 6 6 18M6 6l12 12"/>
-            </svg>
-          </button>
-        </div>
-
-        {/* Tab bar */}
-        <div style={{
-          display: 'flex', gap: '4px', padding: '10px 18px 0', 'flex-shrink': '0',
-          'border-bottom': '1px solid var(--border-subtle)',
-        }}>
-          <For each={SETTINGS_TABS}>
-            {(tab) => {
-              const active = () => settingsTab() === tab.id;
-              return (
-                <button
-                  onClick={() => setSettingsTab(tab.id)}
-                  title={t(`${tab.labelKey}_tip`)}
-                  style={{
-                    padding: '8px 14px 10px', border: 'none', background: 'transparent',
-                    cursor: 'pointer', 'font-size': 'var(--font-small)',
-                    'font-weight': active() ? 'var(--font-weight-bold)' : 'var(--font-weight-medium)',
-                    color: active() ? 'var(--accent)' : 'var(--text-muted)',
-                    'border-bottom': `2px solid ${active() ? 'var(--accent)' : 'transparent'}`,
-                    'margin-bottom': '-1px', transition: 'color 120ms ease',
-                  }}
-                  onMouseEnter={(e) => { if (!active()) e.currentTarget.style.color = 'var(--text-primary)'; }}
-                  onMouseLeave={(e) => { if (!active()) e.currentTarget.style.color = 'var(--text-muted)'; }}
-                >
-                  {t(tab.labelKey)}
-                </button>
-              );
-            }}
-          </For>
-        </div>
-
-        {/* Scrollable content */}
-        <div style={{ flex: '1', overflow: 'auto' }}>
-          <Suspense>
-          <Show when={settingsTab() === 'general'}><GeneralSettings /></Show>
-          <Show when={settingsTab() === 'services'}><ServicesSettings /></Show>
-          <Show when={settingsTab() === 'plugins'}><PluginsSettings /></Show>
-          <Show when={settingsTab() === 'keys'}><ByokSettings /></Show>
-          <Show when={settingsTab() === 'passwords'}><PasswordsSettings /></Show>
-          <Show when={settingsTab() === 'developer'}><DeveloperSettings /></Show>
-          </Suspense>
-        </div>
-      </div>
+      <SettingsSheet tab={settingsTab()} onTab={setSettingsTab} onClose={() => setSettingsOpen(false)} />
     </Show>
     </>
   );

@@ -33,12 +33,12 @@ afterEach(() => {
 });
 
 const select = () => host.querySelector<HTMLSelectElement>('[data-search-engine-select]')!;
-const toggle = () => host.querySelector<HTMLInputElement>('[data-search-suggestions-toggle]')!;
+const toggle = () => host.querySelector<HTMLButtonElement>('[data-search-suggestions-toggle]')!;
 
 describe('search engine setting', () => {
   it('defaults to DuckDuckGo with suggestions off', () => {
     expect(select().value).toBe(DEFAULT_SEARCH_ENGINE);
-    expect(toggle().checked).toBe(false);
+    expect(toggle().getAttribute('aria-checked')).toBe('false');
     expect(normalizeUserUrl('hello world')).toBe(store.searchUrlFor('hello world'));
     expect(normalizeUserUrl('')).toBe(store.searchHome());
   });
@@ -69,12 +69,10 @@ describe('search engine setting', () => {
   });
 
   it('the suggestions switch persists, and a stored garbage engine reads as the default', () => {
-    toggle().checked = true;
-    toggle().dispatchEvent(new Event('change', { bubbles: true }));
+    toggle().click();
     expect(store.searchSuggestions()).toBe(true);
     expect(localStorage.getItem('astral:search-suggestions')).toBe('on');
-    toggle().checked = false;
-    toggle().dispatchEvent(new Event('change', { bubbles: true }));
+    toggle().click();
     expect(localStorage.getItem('astral:search-suggestions')).toBe('off');
     localStorage.setItem('astral:search-engine', 'not-an-engine');
     store.setSearchEngine(localStorage.getItem('astral:search-engine')!);

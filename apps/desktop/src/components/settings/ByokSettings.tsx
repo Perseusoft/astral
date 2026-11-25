@@ -10,6 +10,7 @@ import {
   type ByokProviderMeta as ProviderMeta,
 } from '../../lib/byok-providers';
 import { takeByokFocus } from '../../lib/connector-intents';
+import { SettingsPage } from './SettingsLayout';
 
 // ---------------------------------------------------------------------------
 // Provider metadata
@@ -386,30 +387,7 @@ const ByokSettings: Component = () => {
   const selectedMeta = () => PROVIDERS.find((p) => p.id === selected()) ?? PROVIDERS[0];
 
   return (
-    <div style={{
-      display: 'flex',
-      'flex-direction': 'column',
-      gap: '14px',
-      padding: '20px',
-      'max-width': '640px',
-      width: '100%',
-      margin: '0 auto',
-      'box-sizing': 'border-box',
-    }}>
-      {/* Section heading */}
-      <div>
-        <div style={{ display: 'flex', 'align-items': 'center', gap: '8px', 'margin-bottom': '4px' }}>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0 3 3L22 7l-3-3m-3.5 3.5L19 4"/>
-          </svg>
-          <span style={{ 'font-size': 'var(--font-h1)', 'font-weight': 'var(--font-weight-bold)', color: 'var(--text-primary)' }}>
-            {t('byok.title')}
-          </span>
-        </div>
-        <p style={{ 'font-size': 'var(--font-small)', color: 'var(--text-muted)', margin: '0' }}>
-          {t('byok.subtitle')}
-        </p>
-      </div>
+    <SettingsPage title={t('byok.title')} subtitle={t('byok.subtitle')}>
 
       {/* Security banner */}
       <div style={{
@@ -461,7 +439,7 @@ const ByokSettings: Component = () => {
       <p style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-ghost, var(--text-muted))', margin: '0', 'text-align': 'center' }}>
         {t('byok.footer')}
       </p>
-    </div>
+    </SettingsPage>
   );
 };
 

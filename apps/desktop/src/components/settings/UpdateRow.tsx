@@ -1,10 +1,12 @@
 import { type Component, For, Show, createMemo, onMount } from 'solid-js';
 import { t, locale } from '../../i18n';
-import { Switch } from '@astral/astral-ui';
+import { Button, Switch } from '@astral/astral-ui';
+import { SettingsCallout, SettingsRow } from './SettingsLayout';
 import {
   checkForUpdate,
   formatProgress,
   installUpdate,
+  installError,
   updateError,
   updatePhase,
   updateProgress,
@@ -20,7 +22,7 @@ import { parseReleaseNotes, sectionHeadingKey } from '../../lib/whats-new';
 import InlineText from '../shell/InlineText';
 
 /**
- * "What version am I on, and is there a newer one?" — answered in one card.
+ * "What version am I on, and is there a newer one?" — answered in one group of rows.
  *
  * This is the whole update UI. There is no dialog on launch: Tauri 2 ships no
  * built-in prompt (`plugins.updater.dialog` was a Tauri 1 key and is ignored),
@@ -31,22 +33,12 @@ import InlineText from '../shell/InlineText';
  * The one dialog in this area is about the *past*, not the offer: the release
  * notes shown once after an update has already been installed
  * (`WhatsNewDialog`). Its "see what's new" button and its opt-out live at the
- * bottom of this card.
+ * bottom of this group.
  *
  * The version line is unconditional. It renders before the first check lands,
  * while the check is in flight, and after a check that failed — because the
  * first half of the question has an answer even when the second half does not.
  */
-
-const CARD_STYLE = {
-  background: 'var(--surface-1)',
-  border: '1px solid var(--border-subtle)',
-  'border-radius': '12px',
-  padding: '14px 16px',
-  display: 'flex',
-  'flex-direction': 'column',
-  gap: '10px',
-} as const;
 
 const BUTTON_STYLE = {
   padding: '7px 14px',
@@ -122,50 +114,62 @@ const UpdateRow: Component = () => {
 
   const version = () => status()?.current_version ?? '';
 
-  return (
-    <div style={{ ...CARD_STYLE, 'border-color': offered() ? 'rgba(0, 201, 219, 0.2)' : undefined }}>
-      <div style={{ display: 'flex', 'align-items': 'center', gap: '12px' }}>
-        <div style={{ flex: '1', 'min-width': '0' }}>
-          <div style={{ 'font-size': 'var(--font-small)', 'font-weight': 'var(--font-weight-bold)', color: 'var(--text-primary)', 'margin-bottom': '2px' }}>
-            {t('settings.update.title')}
-          </div>
-          <Show when={version()}>
-            <div style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-muted)', 'line-height': '1.5' }}>
-              {t('settings.update.current', { version: version() })}
-            </div>
-          </Show>
-          <div
-            // Announced so a screen reader hears "an update is available"
-            // without the user having to re-read the card.
-            aria-live="polite"
-            style={{
-              'font-size': 'var(--font-caption)',
-              color: offered() ? 'var(--accent)' : 'var(--text-ghost)',
-              'line-height': '1.5',
-              'margin-top': '2px',
-            }}
-          >
-            {line()}
-          </div>
-          <Show when={released()}>
-            <div style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-ghost)', 'line-height': '1.5' }}>
-              {released()}
-            </div>
-          </Show>
-        </div>
+  /** The failure's own sentence, in the user's language; the raw text goes under "Details". */
+  const failureMessage = () => (installError() ? t('settings.update.install_failed') : t('settings.update.check_failed'));
+  const retry = () => (installError() ? void installUpdate() : void checkForUpdate({ force: true }));
 
+  // The state line already says "could not reach the server" for a failed
+  // check; when the callout below carries the failure, the row keeps to the version.
+  const statusLine = () => (updateError() ? null : line());
+
+  return (
+    <>
+      <SettingsRow
+        label={t('settings.update.title')}
+        description={
+          <>
+            <Show when={version()}>
+              <div>{t('settings.update.current', { version: version() })}</div>
+            </Show>
+            <Show when={statusLine() || released()}>
+              <div
+                // Announced so a screen reader hears "an update is available"
+                // without the user having to re-read the card.
+                aria-live="polite"
+                style={{ color: offered() ? 'var(--accent-text, var(--accent))' : undefined }}
+              >
+                {[statusLine(), released()].filter(Boolean).join(' · ')}
+              </div>
+            </Show>
+          </>
+        }
+        details={
+          offered() && !busy()
+            ? (
+              <>
+                <div>{t('settings.update.restart_note')}</div>
+                <Show when={status()?.requires_privileges}>
+                  <div>{t('settings.update.privileges_note')}</div>
+                </Show>
+              </>
+            )
+            : undefined
+        }
+      >
         <Show
           when={offered()}
           fallback={
-            <button
+            <Button
+              variant="secondary"
+              size="sm"
               onClick={() => void checkForUpdate({ force: true })}
               disabled={busy()}
               title={t('settings.update.check_hint')}
               aria-label={t('settings.update.check_hint')}
-              style={{ ...BUTTON_STYLE, 'flex-shrink': '0', opacity: busy() ? '0.6' : '1', cursor: busy() ? 'wait' : 'pointer' }}
+              style={{ cursor: busy() ? 'wait' : 'pointer' }}
             >
               {t('settings.update.check')}
-            </button>
+            </Button>
           }
         >
           {(update) => (
@@ -188,7 +192,7 @@ const UpdateRow: Component = () => {
             </button>
           )}
         </Show>
-      </div>
+      </SettingsRow>
 
       {/* Release notes of the offered version. From latest.json `notes`: the
           version's CHANGELOG.md section (`### Added` + `- item` Markdown), or
@@ -197,6 +201,7 @@ const UpdateRow: Component = () => {
           the What's-new dialog, and capped in height so a long release does
           not push the install button's context off the card. */}
       <Show when={offered() && notesSections().length > 0}>
+        <div data-settings-row style={{ padding: '0 16px 12px' }}>
         <div
           data-update-notes
           role="region"
@@ -255,70 +260,46 @@ const UpdateRow: Component = () => {
             )}
           </For>
         </div>
-      </Show>
-
-      <Show when={offered() && !busy()}>
-        <div style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-ghost)', 'line-height': '1.5' }}>
-          {t('settings.update.restart_note')}
-        </div>
-      </Show>
-
-      {/* Only a Linux package install. The plugin runs `dpkg -i` behind a
-          polkit prompt, and that prompt is the most surprising thing about
-          pressing the button — so it is announced before, not discovered
-          after. */}
-      <Show when={offered() && !busy() && status()?.requires_privileges}>
-        <div style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-ghost)', 'line-height': '1.5' }}>
-          {t('settings.update.privileges_note')}
         </div>
       </Show>
 
       {/* Release notes. Only drawn once the backend has answered — an older
           build without the commands shows nothing rather than a dead button. */}
       <Show when={whatsNewEnabled() !== null}>
-        <div
+        <SettingsRow
           data-whats-new-settings
-          style={{
-            display: 'flex',
-            'align-items': 'center',
-            gap: '12px',
-            'padding-top': '10px',
-            'border-top': '1px solid var(--border-subtle)',
-          }}
+          nested
+          labelId="whats-new-toggle-label"
+          label={t('settings.update.whats_new_toggle')}
+          description={t('settings.update.whats_new_toggle_desc')}
         >
-          <div style={{ flex: '1', 'min-width': '0' }}>
-            <div id="whats-new-toggle-label" style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-secondary)', 'font-weight': 'var(--font-weight-bold)' }}>
-              {t('settings.update.whats_new_toggle')}
-            </div>
-            <div style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-muted)', 'line-height': '1.5' }}>
-              {t('settings.update.whats_new_toggle_desc')}
-            </div>
-          </div>
-          <button
+          <Button
+            variant="secondary"
+            size="sm"
             data-whats-new-open
             onClick={() => void openReleaseNotes()}
             title={t('settings.update.whats_new_hint')}
-            style={{ ...BUTTON_STYLE, 'flex-shrink': '0' }}
           >
             {t('settings.update.whats_new')}
-          </button>
+          </Button>
           <Switch
             data-whats-new-toggle
             checked={whatsNewEnabled() === true}
             aria-labelledby="whats-new-toggle-label"
             onChange={(next) => void setWhatsNewEnabled(next)}
           />
-        </div>
+        </SettingsRow>
       </Show>
 
-      {/* The raw failure, under the translated sentence. The sentence tells the
-          user what to do; this tells whoever reads the bug report what broke. */}
+      {/* The raw failure, behind "Details" under a translated sentence. The
+          sentence tells the user what to do; the raw text tells whoever reads
+          the bug report what broke. */}
       <Show when={updateError()}>
-        <div style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-ghost)', 'line-height': '1.5', 'word-break': 'break-word' }}>
-          {updateError()}
-        </div>
+        <SettingsCallout variant="danger" onRetry={retry} details={updateError()}>
+          {failureMessage()}
+        </SettingsCallout>
       </Show>
-    </div>
+    </>
   );
 };
 

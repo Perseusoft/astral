@@ -56,6 +56,7 @@ import {
   type ConnectorRow,
 } from '../../lib/connectors';
 import { CLOSE_SETTINGS_EVENT } from '../../lib/tour-steps';
+import { SettingsPage } from './SettingsLayout';
 
 /** Same palette as the menu's, minus the states this pane cannot produce. */
 function readinessColor(readiness: ConnectorReadiness): string {
@@ -326,38 +327,11 @@ const ServicesSettings: Component = () => {
   });
 
   return (
-    <div
-      style={{
-        padding: '18px',
-        display: 'flex',
-        'flex-direction': 'column',
-        gap: '10px',
-      }}
+    <SettingsPage
+      title={t('connectors.uadp.title')}
+      subtitle={t('connectors.uadp.body')}
+      actions={<span style={{ 'font-size': 'var(--font-small)', color: 'var(--text-muted)' }}>{rows().length}</span>}
     >
-      <div style={{ display: 'flex', 'flex-direction': 'column', gap: '3px' }}>
-        <div style={{ display: 'flex', 'align-items': 'baseline', gap: '6px' }}>
-          <span
-            style={{
-              'font-size': 'var(--font-small)',
-              'font-weight': 'var(--font-weight-bold)',
-              color: 'var(--text-primary)',
-            }}
-          >
-            {t('connectors.uadp.title')}
-          </span>
-          <span style={{ 'font-size': '9px', color: 'var(--text-muted)' }}>{rows().length}</span>
-        </div>
-        <p
-          style={{
-            'font-size': 'var(--font-caption)',
-            color: 'var(--text-muted)',
-            margin: '0',
-            'line-height': '1.55',
-          }}
-        >
-          {t('connectors.uadp.body')}
-        </p>
-      </div>
 
       <div style={{ display: 'flex', gap: '6px' }}>
         <input
@@ -439,7 +413,7 @@ const ServicesSettings: Component = () => {
       <Show when={notice()}>{(text) => <Note text={text()} />}</Show>
 
       <For each={rows()}>{(row) => <Row row={row} />}</For>
-    </div>
+    </SettingsPage>
   );
 };
 

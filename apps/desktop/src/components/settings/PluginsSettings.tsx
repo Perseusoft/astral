@@ -39,6 +39,7 @@ import {
   setPluginOption,
 } from '../../store/plugins';
 import { PluginPairDialog } from '../plugins/PluginPairDialog';
+import { SettingsPage } from './SettingsLayout';
 
 const TONE: Record<StatusTone, string> = {
   ok: '#22c55e',
@@ -252,21 +253,19 @@ const PluginsSettings: Component = () => {
   });
 
   return (
-    <div data-plugins-settings style={{ padding: '18px', display: 'flex', 'flex-direction': 'column', gap: '10px' }}>
-      <div style={{ display: 'flex', 'flex-direction': 'column', gap: '3px' }}>
-        <div style={{ display: 'flex', 'align-items': 'baseline', gap: '6px' }}>
-          <span style={{ 'font-size': 'var(--font-small)', 'font-weight': 'var(--font-weight-bold)', color: 'var(--text-primary)' }}>
-            {t('plugins.settings.title')}
-          </span>
-          <span style={{ 'font-size': '9px', color: 'var(--text-muted)' }}>{pluginsStore.list().length}</span>
-          <button style={{ ...smallButton(), 'margin-left': 'auto' }} onClick={() => void refreshPlugins()}>
+    <SettingsPage
+      data-plugins-settings
+      title={t('plugins.settings.title')}
+      subtitle={t('plugins.settings.body')}
+      actions={
+        <>
+          <span style={{ 'font-size': 'var(--font-small)', color: 'var(--text-muted)' }}>{pluginsStore.list().length}</span>
+          <button style={smallButton()} onClick={() => void refreshPlugins()}>
             {t('plugins.settings.refresh')}
           </button>
-        </div>
-        <p style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-muted)', margin: '0', 'line-height': '1.55' }}>
-          {t('plugins.settings.body')}
-        </p>
-      </div>
+        </>
+      }
+    >
 
       <Show when={pluginsStore.listError()}>
         {(e) => (
@@ -291,7 +290,7 @@ const PluginsSettings: Component = () => {
       <Show when={pairing()}>
         {(s) => <PluginPairDialog summary={s()} onClose={() => setPairing(null)} />}
       </Show>
-    </div>
+    </SettingsPage>
   );
 };
 

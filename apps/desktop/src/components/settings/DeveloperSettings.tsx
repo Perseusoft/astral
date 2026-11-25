@@ -15,6 +15,7 @@ import {
   refreshDevMcpStatus,
   updateDevMcpSettings,
 } from '../../store/devmcp';
+import { SettingsPage } from './SettingsLayout';
 
 /**
  * Settings → Developer: Developer mode / MCP.
@@ -325,31 +326,7 @@ const DeveloperSettings: Component = () => {
   };
 
   return (
-    <div
-      data-devmcp-settings
-      style={{
-        display: 'flex',
-        'flex-direction': 'column',
-        gap: '14px',
-        padding: '20px',
-        'max-width': '640px',
-        width: '100%',
-        margin: '0 auto',
-        'box-sizing': 'border-box',
-      }}
-    >
-      <div>
-        <div style={{ display: 'flex', 'align-items': 'center', gap: '8px', 'margin-bottom': '4px' }}>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <polyline points="16 18 22 12 16 6" />
-            <polyline points="8 6 2 12 8 18" />
-          </svg>
-          <span style={{ 'font-size': 'var(--font-h1)', 'font-weight': 'var(--font-weight-bold)', color: 'var(--text-primary)' }}>
-            {t('devmcp.title')}
-          </span>
-        </div>
-        <div style={HINT}>{t('devmcp.subtitle')}</div>
-      </div>
+    <SettingsPage data-devmcp-settings title={t('devmcp.title')} subtitle={t('devmcp.subtitle')}>
 
       <Show when={settings()} fallback={<div data-devmcp-loading style={HINT}>{t('devmcp.loading')}</div>}>
         {/* Master switch */}
@@ -984,7 +961,7 @@ const DeveloperSettings: Component = () => {
         {/* Saved-test projects (.astral/config.json), issue #32. */}
         <ProjectsCard />
       </Show>
-    </div>
+    </SettingsPage>
   );
 };
 

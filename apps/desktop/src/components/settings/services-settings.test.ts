@@ -37,6 +37,8 @@ const read = (relative: string): string => readFileSync(join(here, relative), 'u
 
 const pane = read('ServicesSettings.tsx');
 const topbar = read('../shell/Topbar.tsx');
+// The sheet and its tab bar moved out of the topbar into their own component (#122).
+const sheet = read('SettingsSheet.tsx');
 const menu = read('../shell/ConnectorsMenu.tsx');
 
 /** Source with block and line comments stripped, so prose cannot satisfy a test. */
@@ -46,8 +48,8 @@ function code(source: string): string {
 
 describe('the pane is mounted where a user can find it', () => {
   it('is imported and rendered by the settings sheet', () => {
-    expect(topbar).toMatch(/ServicesSettings = lazy\(\(\) => import\('\.\.\/settings\/ServicesSettings'\)\)/);
-    expect(code(topbar)).toMatch(/<ServicesSettings\s*\/>/);
+    expect(sheet).toMatch(/ServicesSettings = lazy\(\(\) => import\('\.\/ServicesSettings'\)\)/);
+    expect(code(sheet)).toMatch(/<ServicesSettings\s*\/>/);
   });
 
   /**
@@ -55,9 +57,9 @@ describe('the pane is mounted where a user can find it', () => {
    * the re-home failing silently. Both halves, pinned.
    */
   it('has a tab in the tab bar and a body behind it', () => {
-    const body = code(topbar);
+    const body = code(sheet);
     expect(SETTINGS_TABS.map((t) => t.id)).toContain('services');
-    expect(body).toMatch(/settingsTab\(\) === 'services'/);
+    expect(body).toMatch(/props\.tab === 'services'/);
     expect(body).toMatch(/For each=\{SETTINGS_TABS\}/);
   });
 

@@ -31,6 +31,7 @@ import {
   passwordsUpdate,
   type PasswordEntry,
 } from '../../lib/passwords';
+import { SettingsPage } from './SettingsLayout';
 
 const CARD = {
   background: 'var(--surface-1)',
@@ -202,11 +203,11 @@ const PasswordsSettings: Component = () => {
         });
 
   return (
-    <div data-passwords-settings style={{ padding: '20px 24px', display: 'flex', 'flex-direction': 'column', gap: '14px', 'max-width': '720px' }}>
-      <div>
-        <h2 style={{ ...TITLE, 'font-size': 'var(--font-body)' }}>{t('passwords.title')}</h2>
-        <p style={{ ...HINT, margin: '4px 0 0' }}>{t(supported() ? 'passwords.intro' : 'passwords.intro_unsupported')}</p>
-      </div>
+    <SettingsPage
+      data-passwords-settings
+      title={t('passwords.title')}
+      subtitle={t(supported() ? 'passwords.intro' : 'passwords.intro_unsupported')}
+    >
 
       <Show when={error()}>
         <div role="alert" data-passwords-error style={{ ...HINT, color: '#ef4444' }}>
@@ -363,7 +364,7 @@ const PasswordsSettings: Component = () => {
           </Show>
         </section>
       </Show>
-    </div>
+    </SettingsPage>
   );
 };
 
