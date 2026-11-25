@@ -135,6 +135,7 @@ async fn sleep(ms: u64) {
 }
 
 /// The `NSWindow` number of the main window, for `screencapture -l`.
+#[cfg(target_os = "macos")]
 fn window_number(app: &tauri::AppHandle) -> isize {
     let (tx, rx) = std::sync::mpsc::channel();
     let a = app.clone();
@@ -149,6 +150,12 @@ fn window_number(app: &tauri::AppHandle) -> isize {
         let _ = tx.send(number.unwrap_or(0isize));
     });
     rx.recv().unwrap_or(0)
+}
+
+/// Elsewhere there is no `NSWindow`; `main` exits before any capture runs.
+#[cfg(not(target_os = "macos"))]
+fn window_number(_app: &tauri::AppHandle) -> isize {
+    0
 }
 
 /// One window, no shadow, at the display's native resolution, even if covered.
