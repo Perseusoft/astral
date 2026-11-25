@@ -4,6 +4,15 @@
 # reales para el carrusel"). macOS only.
 #
 #   scripts/media/capture-astral.sh [FOOTAGE_DIR]
+#   scripts/media/capture-astral.sh --audit [OUT]
+#
+# --audit: the UI audit instead of the carousel. One run, Spanish UI only, full
+# window shots of every main screen (start page, shell with and without the chat
+# column, the workspace sidebar, every Settings section) in the light AND the dark
+# theme, forced with the app's own theme button, so the OS appearance does not
+# matter. Written to OUT/<light|dark>/NN-<name>.png; OUT defaults to
+# <repo>/target/ui-audit. The layout is 1:1 with the window (STUDIO_CAPTURE_ZOOM
+# defaults to 1.0 here, not 2.0).
 #
 # FOOTAGE_DIR defaults to $STUDIO_FOOTAGE_DIR, or <repo>/target/studio-capture.
 # It ends up with, per language (es, en):
@@ -33,11 +42,17 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-OUT="${1:-${STUDIO_FOOTAGE_DIR:-$ROOT/target/studio-capture}}"
+AUDIT=0
+if [[ "${1:-}" == "--audit" ]]; then AUDIT=1; shift; fi
+if [[ $AUDIT == 1 ]]; then
+  OUT="${1:-$ROOT/target/ui-audit}"
+else
+  OUT="${1:-${STUDIO_FOOTAGE_DIR:-$ROOT/target/studio-capture}}"
+fi
 DEMO_HOME=/tmp/astral-demo
 
 [[ "$(uname -s)" == Darwin ]] || { echo "capture-astral.sh: macOS only" >&2; exit 2; }
-if defaults read -g AppleInterfaceStyle >/dev/null 2>&1; then
+if [[ $AUDIT == 0 ]] && defaults read -g AppleInterfaceStyle >/dev/null 2>&1; then
   echo "capture-astral.sh: the system appearance is dark; switch it to light (the shots are light theme)." >&2
   exit 2
 fi
@@ -93,6 +108,7 @@ curl -fs -o /dev/null "$UI_URL/" || { echo "Vite did not start"; cat "$LOGS/vite
 
 run_language() {
   local lang="$1" dest="$OUT/$1"
+  [[ $AUDIT == 1 ]] && dest="$OUT"
   if [[ -e "$DEMO_HOME" && ! -f "$DEMO_HOME/.studio-capture" ]]; then
     echo "capture-astral.sh: $DEMO_HOME exists and is not ours; remove it first." >&2
     exit 2
@@ -109,7 +125,7 @@ run_language() {
   # TMPDIR=/tmp: the example refuses a data directory that is not under it.
   CFFIXED_USER_HOME="$DEMO_HOME" HOME="$DEMO_HOME" TMPDIR=/tmp/ ASTRAL_DEV_DIR="$DEMO_HOME/dev" \
     ASTRAL_GATEWAY_URL="http://127.0.0.1:9" SENTINEL_BASE_URL="http://127.0.0.1:9/v1" \
-    STUDIO_CAPTURE_UI="$UI_URL" STUDIO_CAPTURE_DEVLAB="$DEVLAB_URL" STUDIO_CAPTURE_LANG="$lang" STUDIO_CAPTURE_ZOOM="${STUDIO_CAPTURE_ZOOM:-2.0}" STUDIO_CAPTURE_WINDOW="${STUDIO_CAPTURE_WINDOW:-1600x1000}" STUDIO_CAPTURE_SETTINGS_ZOOM="${STUDIO_CAPTURE_SETTINGS_ZOOM:-3.0}" STUDIO_CAPTURE_OUT="$dest" \
+    STUDIO_CAPTURE_UI="$UI_URL" STUDIO_CAPTURE_DEVLAB="$DEVLAB_URL" STUDIO_CAPTURE_LANG="$lang" STUDIO_CAPTURE_MODE="$([[ $AUDIT == 1 ]] && echo ui-audit || echo carousel)" STUDIO_CAPTURE_ZOOM="${STUDIO_CAPTURE_ZOOM:-$([[ $AUDIT == 1 ]] && echo 1.0 || echo 2.0)}" STUDIO_CAPTURE_WINDOW="${STUDIO_CAPTURE_WINDOW:-1600x1000}" STUDIO_CAPTURE_SETTINGS_ZOOM="${STUDIO_CAPTURE_SETTINGS_ZOOM:-3.0}" STUDIO_CAPTURE_OUT="$dest" \
     "$DEMO_HOME/bin/studio_capture" 2>&1 | grep -v "^mise \|^\[WARN\] migrate" | tee "$LOGS/example-$lang.log"
   local rc=${PIPESTATUS[0]}
   set -e
@@ -119,14 +135,15 @@ run_language() {
 }
 
 run_language es
-run_language en
+[[ $AUDIT == 1 ]] || run_language en
 
 # perseu-studio reads one file per slide from footage/<name>.png: Spanish there.
 # (the carousel reads footage/<lang>/<file>)
 
 echo "== written"
-ls -l "$OUT"/es/*.png "$OUT"/en/*.png | awk '{print $5, $9}'
-for f in "$OUT"/es/*.png "$OUT"/en/*.png; do
+if [[ $AUDIT == 1 ]]; then FILES=("$OUT"/light/*.png "$OUT"/dark/*.png); else FILES=("$OUT"/es/*.png "$OUT"/en/*.png); fi
+ls -l "${FILES[@]}" | awk '{print $5, $9}'
+for f in "${FILES[@]}"; do
   sips -g pixelWidth -g pixelHeight "$f" | awk -v f="$f" '/pixel/ {printf "%s %s ", $1, $2} END {print f}'
 done
 

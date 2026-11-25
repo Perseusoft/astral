@@ -1294,6 +1294,14 @@ Los ficheros salen en `CARPETA/es/` y `CARPETA/en/` (la ruta que lee `build.mjs`
 
 Densidad: en una pantalla 1× se emula Retina con zoom 2× del shell y de las páginas (3× en Ajustes, para que el texto llene el slide). Se puede cambiar con `STUDIO_CAPTURE_ZOOM`, `STUDIO_CAPTURE_SETTINGS_ZOOM` y `STUDIO_CAPTURE_WINDOW`.
 
+Auditoría de interfaz (`--audit`): el mismo ejemplo y las mismas garantías (`HOME` temporal, almacenes en memoria, puertos libres, solo interfaz en español) con otro guion, `STUDIO_CAPTURE_MODE=ui-audit`. Genera capturas de la ventana entera de cada pantalla principal en tema claro y oscuro, para criticar el diseño antes de cambiarlo:
+
+```bash
+scripts/media/capture-astral.sh --audit [SALIDA]     # por defecto <repo>/target/ui-audit
+```
+
+Salen en `SALIDA/light/NN-<nombre>.png` y `SALIDA/dark/NN-<nombre>.png`: página de inicio, shell con DevLab abierto con y sin el chat, el espacio de trabajo expandido y con sus grupos contraídos, y cada sección de Ajustes desde arriba más una captura por cada página que haya que desplazar. El tema se cambia con el propio botón de la barra superior, así que no importa la apariencia del sistema (en este modo el script no la exige clara) y la ventana se captura a 1600×1000 lógicos con zoom 1 (`STUDIO_CAPTURE_ZOOM=1.0` por defecto aquí; en una pantalla más pequeña macOS recorta la ventana).
+
 Cómo funciona y qué garantiza:
 
 - Es el ejemplo `apps/desktop/src-tauri/examples/studio_capture.rs`: arranca la app real (frontend Solid y pestañas reales) en el propio proceso y la maneja desde dentro. El clic de «Entrar» es una entrada nativa de confianza, las demás acciones son los eventos y botones de la propia interfaz. Cada captura es `screencapture -l <ventana>`: una sola ventana, sin sombra, al tamaño nativo de la pantalla.

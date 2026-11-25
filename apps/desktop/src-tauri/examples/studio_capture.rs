@@ -12,6 +12,11 @@
 //! 4. `04-zoom.png`: `https://astrallab.dev` at 125 % with the zoom pill in the
 //!    address bar, zoomed through the app's own `browser:zoom-shortcut` path.
 //!
+//! `STUDIO_CAPTURE_MODE=ui-audit` (`capture-astral.sh --audit`) takes a different
+//! set instead: full-window shots of every main screen in the light and the dark
+//! theme (the app's own theme button, no change of the OS appearance), written to
+//! `<out>/<light|dark>/NN-<name>.png`. See `audit_scenario`.
+//!
 //! Content is demo-only: DevLab's seeded `demo@devlab.test` account (the
 //! password `Demo1234!` is DevLab's public fixture value) and Astral's own site.
 //!
@@ -335,6 +340,127 @@ impl passwords::SecretBackend for MemKeychain {
     }
 }
 
+/// Numbered full-window shots of one theme: `<dir>/NN-<name>.png`.
+struct Audit {
+    app: tauri::AppHandle,
+    dir: std::path::PathBuf,
+    n: u32,
+}
+
+impl Audit {
+    async fn snap(&mut self, name: &str) {
+        sleep(900).await;
+        self.n += 1;
+        shot(&self.app, &self.dir.join(format!("{:02}-{name}.png", self.n)));
+    }
+}
+
+/// Force the app's theme with its own top-bar button (the theme is a signal in
+/// the shell, not the OS appearance, so this does not depend on the system).
+async fn audit_set_theme(app: &tauri::AppHandle, theme: &str) {
+    let js = format!(
+        "const want = {theme:?}; const cur = () => document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark'; \
+         if (cur() !== want) {{ const b = document.querySelector('[data-tour=\"theme\"]'); if (!b) return ''; b.click(); await new Promise((r) => setTimeout(r, 400)); }} \
+         return cur() === want ? '1' : ''"
+    );
+    if ui(app, &js).await != "1" {
+        fail(&format!("could not switch the app to the {theme} theme"));
+    }
+}
+
+/// Open a DevLab page as a browser panel and wait until it has loaded.
+async fn audit_open_page(app: &tauri::AppHandle, url: &str, suffix: &str, w: f64, h: f64) {
+    let before: HashSet<String> = app.webviews().into_keys().collect();
+    open_url(app, url).await;
+    sleep(1000).await;
+    resize_panel(app, w, h).await;
+    let tab = new_tab(app, &before).await;
+    wait_page(&tab, suffix, "return document.readyState === 'complete' ? '1' : ''", 30).await;
+    sleep(1000).await;
+}
+
+/// Scroll container of the open Settings sheet that is taller than its box.
+const SHEET_SCROLLER: &str = "const sheet = document.querySelector('.animate-slide-right'); \
+    const sc = sheet && [...sheet.querySelectorAll('div')].find((d) => ['auto', 'scroll'].includes(getComputedStyle(d).overflowY) && d.scrollHeight > d.clientHeight + 40);";
+
+/// The UI audit: every main screen, once per theme, at the window's own size
+/// (use `STUDIO_CAPTURE_ZOOM=1`, the script default in this mode).
+async fn audit_scenario(app: tauri::AppHandle, devlab: String, out: std::path::PathBuf) -> ! {
+    const TABS: [(&str, &str); 6] = [("general", "General"), ("services", "Servicios"), ("plugins", "Plugins"), ("keys", "Claves API"), ("passwords", "Contrase\u{f1}as"), ("developer", "Developer")];
+    for theme in ["light", "dark"] {
+        let dir = out.join(theme);
+        let _ = std::fs::remove_dir_all(&dir);
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            fail(&format!("cannot create {}: {e}", dir.display()));
+        }
+        let mut a = Audit { app: app.clone(), dir, n: 0 };
+        let app = &a.app.clone();
+        audit_set_theme(app, theme).await;
+        step(&format!("audit: {theme} theme"));
+
+        // The start page: the empty canvas, chat column visible.
+        a.snap("start-page-chat").await;
+
+        // A shell with two DevLab pages open and the chat column visible.
+        audit_open_page(app, &format!("{devlab}/"), "/", 720.0, 460.0).await;
+        audit_open_page(app, &format!("{devlab}/login"), "/login", 620.0, 420.0).await;
+        a.snap("shell-chat-visible").await;
+
+        // The chat column hidden.
+        press_title(app, "Ocultar el chat|Hide chat").await;
+        a.snap("shell-chat-hidden").await;
+        press_title(app, "Abrir el chat|Open chat").await;
+        sleep(800).await;
+
+        // The workspace sidebar (open panels, bookmarks, notes), expanded and with its groups collapsed.
+        if !press_title(app, "Mostrar los paneles abiertos|Show the open panels").await {
+            fail("no workspace sidebar button");
+        }
+        sleep(900).await;
+        a.snap("workspace-expanded").await;
+        ui(app, "document.querySelectorAll('[data-workspace-section]').forEach((b) => { if (/^(Contraer|Collapse)/.test(b.title)) b.click(); }); return ''").await;
+        a.snap("workspace-groups-collapsed").await;
+        ui(app, "document.querySelectorAll('[data-workspace-section]').forEach((b) => { if (/^(Desplegar|Expand)/.test(b.title)) b.click(); }); return ''").await;
+        sleep(400).await;
+        press_title(app, "Ocultar la lista de paneles|Hide the panel list").await;
+        sleep(600).await;
+
+        // Every Settings section, from the top and then scrolled down page by page.
+        for (id, label) in TABS {
+            ui(app, &format!("window.dispatchEvent(new CustomEvent('astral:open-settings', {{ detail: {{ tab: {id:?} }} }})); return ''")).await;
+            wait_ui(app, label, &format!("const b = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === {label:?} && getComputedStyle(b).borderBottomWidth === '2px'); return b ? '1' : ''"), 20).await;
+            sleep(2500).await;
+            ui(app, &format!("{SHEET_SCROLLER} if (sc) sc.scrollTop = 0; return ''")).await;
+            a.snap(&format!("settings-{id}")).await;
+            for page_no in 0..6 {
+                let more = ui(app, &format!("{SHEET_SCROLLER} if (!sc) return ''; if (sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 4) return ''; sc.scrollTop = Math.min(sc.scrollTop + sc.clientHeight * 0.85, sc.scrollHeight); return '1'")).await;
+                if more != "1" {
+                    break;
+                }
+                a.snap(&format!("settings-{id}-scrolled-{}", page_no + 1)).await;
+            }
+            ui(app, &format!("{SHEET_SCROLLER} if (sc) sc.scrollTop = 0; return ''")).await;
+        }
+        ui(app, "window.dispatchEvent(new CustomEvent('astral:close-settings')); return ''").await;
+        sleep(800).await;
+
+        // Back to an empty canvas for the next theme: close every panel from the sidebar.
+        press_title(app, "Mostrar los paneles abiertos|Show the open panels").await;
+        sleep(600).await;
+        for _ in 0..10 {
+            if ui(app, "const b = document.querySelector('[data-workspace-panel] button[title=\"Cerrar definitivamente\"], [data-workspace-panel] button[title=\"Close permanently\"]'); if (!b) return ''; b.click(); return '1'").await != "1" {
+                break;
+            }
+            sleep(700).await;
+        }
+        press_title(app, "Ocultar la lista de paneles|Hide the panel list").await;
+        sleep(800).await;
+        step(&format!("audit: {theme} done, {} shots", a.n));
+    }
+    println!("PASS studio_capture ui-audit");
+    std::process::exit(0);
+}
+
 async fn scenario(app: tauri::AppHandle, devlab: String, lang: String, out: std::path::PathBuf) {
     if let Err(e) = std::fs::create_dir_all(&out) {
         fail(&format!("cannot create {}: {e}", out.display()));
@@ -385,15 +511,19 @@ async fn scenario(app: tauri::AppHandle, devlab: String, lang: String, out: std:
     sleep(2000).await;
     wait_ui(&app, "the shell after the reload", "return document.querySelector('[data-tour=\"url\"]') ? '1' : ''", 40).await;
     sleep(1500).await;
-    if ui(&app, "return document.documentElement.getAttribute('data-theme') === 'light' || window.matchMedia('(prefers-color-scheme: light)').matches ? '1' : ''").await != "1" {
+    let audit = std::env::var("STUDIO_CAPTURE_MODE").is_ok_and(|m| m == "ui-audit");
+    if !audit && ui(&app, "return document.documentElement.getAttribute('data-theme') === 'light' || window.matchMedia('(prefers-color-scheme: light)').matches ? '1' : ''").await != "1" {
         fail("the app is not in the light theme (set the OS to light appearance)");
     }
-    step(&format!("shell loaded, language {lang}, light theme"));
+    step(&format!("shell loaded, language {lang}{}", if audit { ", theme chosen per shot" } else { ", light theme" }));
     if density() > 1.0 {
         if let Some(wv) = app.get_webview("main") {
             let _ = wv.set_zoom(density());
         }
         sleep(1500).await;
+    }
+    if audit {
+        audit_scenario(app, devlab, out).await;
     }
     // The chat column is not part of these shots.
     press_title(&app, "Ocultar el chat|Hide chat").await;
