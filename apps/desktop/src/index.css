@@ -1221,3 +1221,23 @@ button[role="switch"][data-locked][disabled] {
   outline-offset: 2px;
   border-radius: 2px;
 }
+
+/* ─── Workspace sidebar rows (#122) ─────────────────────────────────────
+   Hover and focus states for rows built in WorkspaceSidebar / sidebar-parts.
+   A row's hide/close/remove buttons are always in the DOM and the tab order;
+   they are only transparent until the row is hovered or holds focus. */
+[data-ws-row]:hover,
+[data-ws-row]:focus-within {
+  background: var(--surface-hover);
+}
+[data-ws-row] [data-ws-actions] {
+  opacity: 0;
+  transition: opacity 100ms ease;
+}
+[data-ws-row]:hover [data-ws-actions],
+[data-ws-row]:focus-within [data-ws-actions] {
+  opacity: 1;
+}
+@media (hover: none) {
+  [data-ws-row] [data-ws-actions] { opacity: 1; }
+}

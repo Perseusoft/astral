@@ -1,7 +1,8 @@
 /**
  * Switch: the one on/off control. 40x24 track, `--control-off` when off,
  * `--accent` when on, white knob. Disabled keeps the off track colour and
- * dims the label, never a faded accent. Extra attributes (`data-*`, `title`,
+ * dims the label, never a faded accent. Locked and on is the one exception: a
+ * muted accent track (with the lock glyph) so it still reads as "on". Extra attributes (`data-*`, `title`,
  * `aria-label`) land on the button so existing test hooks keep working.
  */
 import { Component, JSX, Show, splitProps } from 'solid-js';
@@ -24,7 +25,8 @@ export const Switch: Component<SwitchProps> = (props) => {
   const [local, rest] = splitProps(props, ['checked', 'onChange', 'label', 'style', 'disabled', 'locked']);
   // The track is only ever --accent when on and enabled; disabled falls back to
   // the off colour so it cannot be mistaken for a live "on".
-  const trackOn = () => local.checked && !local.disabled;
+  const trackOn = () => local.checked && !local.disabled && !local.locked;
+  const lockedOn = () => local.checked && !!local.locked;
 
   return (
     <span
@@ -52,7 +54,11 @@ export const Switch: Component<SwitchProps> = (props) => {
           border: 'none',
           'border-radius': '12px',
           cursor: local.disabled ? 'not-allowed' : 'pointer',
-          background: trackOn() ? 'var(--accent)' : 'var(--control-off)',
+          // On and locked reads as "on, but not yours to change": the accent at
+          // reduced strength over the off colour, plus the lock on the knob.
+          background: lockedOn()
+            ? 'color-mix(in srgb, var(--accent) 45%, var(--control-off))'
+            : trackOn() ? 'var(--accent)' : 'var(--control-off)',
           transition: 'background 200ms ease',
           opacity: local.disabled && !local.label && !local.locked ? '0.5' : '1',
           ...(local.style as JSX.CSSProperties | undefined),

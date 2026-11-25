@@ -130,31 +130,14 @@ const ProviderCard: Component<{ meta: ProviderMeta; onReload: () => void }> = (p
 
   return (
     <>
-      {/* The provider and whether it has a key. The state is a dot and a word. */}
-      <SettingsRow
-        label={
-          <span style={{ display: 'inline-flex', 'align-items': 'center', gap: '8px' }}>
-            {props.meta.name}
-            <span
-              data-byok-status={state().configured ? 'configured' : 'missing'}
-              style={{ display: 'inline-flex', 'align-items': 'center', gap: '6px', 'font-size': 'var(--font-small)', 'font-weight': '400', color: 'var(--text-secondary)' }}
-            >
-              <span
-                aria-hidden="true"
-                style={{ width: '8px', height: '8px', 'border-radius': '50%', background: state().configured ? 'var(--success)' : 'var(--control-off)' }}
-              />
-              {state().configured ? t('byok.configured') : t('byok.not_configured')}
-            </span>
-          </span>
-        }
-        description={t(props.meta.descKey)}
-      >
-        {/* Enable/disable: hides this provider's models from the picker
-            without touching the stored key. Only meaningful once configured. */}
-        <Show when={state().configured}>
-          <span style={{ 'font-size': 'var(--font-small)', color: 'var(--text-muted)' }}>
-            {enabled() ? t('byok.enabled') : t('byok.disabled')}
-          </span>
+      {/* Enable/disable: hides this provider's models from the picker without
+          touching the stored key. Only meaningful once configured. The provider's
+          name and whether it has a key are in the Provider row above. */}
+      <Show when={state().configured}>
+        <SettingsRow
+          label={enabled() ? t('byok.enabled') : t('byok.disabled')}
+          description={enabled() ? t('byok.toggle.disable_hint') : t('byok.toggle.enable_hint')}
+        >
           <Switch
             checked={enabled()}
             onChange={(next) => setProviderEnabled(props.meta.id, next)}
@@ -163,8 +146,8 @@ const ProviderCard: Component<{ meta: ProviderMeta; onReload: () => void }> = (p
               : t('byok.toggle.enable', { provider: props.meta.name })}
             title={enabled() ? t('byok.toggle.disable_hint') : t('byok.toggle.enable_hint')}
           />
-        </Show>
-      </SettingsRow>
+        </SettingsRow>
+      </Show>
 
       {/* The key. Write-only: what is stored is never read back, only whether one exists. */}
       <SettingsRow stacked label={t('byok.key.label')}>
@@ -354,7 +337,18 @@ const ByokSettings: Component = () => {
         {/* One statement about where keys live; it replaces the old banner and the footnote that repeated it. */}
         <SettingsCallout variant="info" data-byok-security>{t('byok.security')}</SettingsCallout>
 
-        <SettingsRow labelId="byok-provider-label" label={t('byok.provider_label')}>
+        <SettingsRow labelId="byok-provider-label" label={t('byok.provider_label')} description={t(selectedMeta().descKey)}>
+          {/* Whether the selected provider has a key: a dot and a word, next to its name. */}
+          <span
+            data-byok-status={configuredIds().has(selected()) ? 'configured' : 'missing'}
+            style={{ display: 'inline-flex', 'align-items': 'center', gap: '6px', 'font-size': 'var(--font-small)', color: 'var(--text-secondary)', 'white-space': 'nowrap' }}
+          >
+            <span
+              aria-hidden="true"
+              style={{ width: '8px', height: '8px', 'border-radius': '50%', background: configuredIds().has(selected()) ? 'var(--success)' : 'var(--control-off)' }}
+            />
+            {configuredIds().has(selected()) ? t('byok.configured') : t('byok.not_configured')}
+          </span>
           <Select
             aria-labelledby="byok-provider-label"
             value={selected()}

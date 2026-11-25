@@ -9,9 +9,9 @@
  * theme switch, settings, and where this guide lives afterwards. A tour that
  * names five of thirteen things teaches someone that the other eight do not
  * exist. What is deliberately NOT here: `components/command/CommandBar.tsx`,
- * `components/nav/NavRail.tsx`, `components/shell/PresenceStrip.tsx`,
- * `components/agent/AgentPanel.tsx` and `components/playground/DataPlayground.tsx`
- * — all five are unmounted code that nothing in `App.tsx` renders, and a tour
+ * `components/shell/PresenceStrip.tsx`, `components/agent/AgentPanel.tsx` and
+ * `components/playground/DataPlayground.tsx` (and the deleted `NavRail`)
+ * — all are unmounted code that nothing in `App.tsx` renders, and a tour
  * must not teach a control that is not on screen.
  *
  * **Every step anchors to an identifier, never a coordinate.** `data-tour="…"`
