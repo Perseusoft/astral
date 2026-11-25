@@ -20,7 +20,6 @@ const SearchEngineRow: Component = () => {
         data-search-engine-row
         label={t('settings.search_engine')}
         description={t('settings.search_engine.summary')}
-        details={t('settings.search_engine.hint')}
       >
         <Select
           data-search-engine-select

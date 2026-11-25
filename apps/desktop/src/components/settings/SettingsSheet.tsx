@@ -70,7 +70,14 @@ const SettingsSheet: Component<SettingsSheetProps> = (props) => {
         first.focus();
       }
     };
+    // The tab ring is for keyboard use: the programmatic focus on open must not
+    // paint it. `data-kbd` is set by a key press inside the sheet and cleared by
+    // a pointer press (the CSS lives in index.css).
+    const onKbd = () => dialogRef?.setAttribute('data-kbd', '');
+    const onPointer = () => dialogRef?.removeAttribute('data-kbd');
     document.addEventListener('keydown', onDocKey);
+    dialogRef?.addEventListener('keydown', onKbd, true);
+    dialogRef?.addEventListener('pointerdown', onPointer, true);
     dialogRef?.addEventListener('keydown', onTrap);
 
     tablistRef?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
@@ -78,6 +85,8 @@ const SettingsSheet: Component<SettingsSheetProps> = (props) => {
     onCleanup(() => {
       document.removeEventListener('keydown', onDocKey);
       dialogRef?.removeEventListener('keydown', onTrap);
+      dialogRef?.removeEventListener('keydown', onKbd, true);
+      dialogRef?.removeEventListener('pointerdown', onPointer, true);
       if (returnTo?.isConnected) returnTo.focus();
     });
   });
@@ -181,6 +190,7 @@ const SettingsSheet: Component<SettingsSheetProps> = (props) => {
             {(tab) => {
               const active = () => props.tab === tab.id;
               return (
+                <>
                 <button
                   type="button"
                   role="tab"
@@ -189,7 +199,7 @@ const SettingsSheet: Component<SettingsSheetProps> = (props) => {
                   aria-controls="settings-panel"
                   tabindex={active() ? 0 : -1}
                   onClick={() => props.onTab(tab.id)}
-                  title={t(`${tab.labelKey}_tip`)}
+                  aria-describedby={`${tabId(tab.id)}-tip`}
                   style={{
                     padding: '8px 14px 10px', border: 'none', background: 'transparent',
                     cursor: 'pointer', 'font-size': 'var(--font-small)', 'font-family': 'inherit',
@@ -203,6 +213,11 @@ const SettingsSheet: Component<SettingsSheetProps> = (props) => {
                 >
                   {t(tab.labelKey)}
                 </button>
+                {/* The description is read by assistive tech but never painted: a hover
+                    tooltip on the selected tab covered the page title. It sits beside the
+                    tab, not in it, so the tab's own text stays just its name. */}
+                <span id={`${tabId(tab.id)}-tip`} hidden>{t(`${tab.labelKey}_tip`)}</span>
+                </>
               );
             }}
           </For>

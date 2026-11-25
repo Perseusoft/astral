@@ -1,5 +1,5 @@
 import { type Component, For, Show, createSignal, createEffect } from 'solid-js';
-import { Button, Switch } from '@astral/astral-ui';
+import { Button, Select, Switch } from '@astral/astral-ui';
 import { byokLlmComplete, byokLlmHasKey, secretDelete, secretSet } from '../../lib/commands';
 import type { ByokProvider } from '../../lib/commands';
 import OpenRouterModelPicker from './OpenRouterModelPicker';
@@ -10,7 +10,7 @@ import {
   type ByokProviderMeta as ProviderMeta,
 } from '../../lib/byok-providers';
 import { takeByokFocus } from '../../lib/connector-intents';
-import { SettingsPage } from './SettingsLayout';
+import { SettingsCallout, SettingsGroup, SettingsPage, SettingsRow } from './SettingsLayout';
 
 // ---------------------------------------------------------------------------
 // Provider metadata
@@ -126,109 +126,50 @@ const ProviderCard: Component<{ meta: ProviderMeta; onReload: () => void }> = (p
     }
   }
 
-  const cardBorder = () =>
-    state().configured
-      ? '1px solid rgba(0, 201, 219, 0.2)'
-      : '1px solid var(--border-subtle)';
+  const enabled = () => isProviderEnabled(props.meta.id);
 
   return (
-    <div style={{
-      background: 'var(--surface-1)',
-      border: cardBorder(),
-      'border-radius': '12px',
-      padding: '14px 16px',
-      display: 'flex',
-      'flex-direction': 'column',
-      gap: '10px',
-      transition: 'border-color 200ms ease',
-    }}>
-      {/* Header row */}
-      <div style={{ display: 'flex', 'align-items': 'flex-start', 'justify-content': 'space-between', gap: '8px' }}>
-        <div>
-          <div style={{ display: 'flex', 'align-items': 'center', gap: '8px' }}>
-            <span style={{ 'font-size': 'var(--font-small)', 'font-weight': 'var(--font-weight-bold)', color: 'var(--text-primary)' }}>
-              {props.meta.name}
+    <>
+      {/* The provider and whether it has a key. The state is a dot and a word. */}
+      <SettingsRow
+        label={
+          <span style={{ display: 'inline-flex', 'align-items': 'center', gap: '8px' }}>
+            {props.meta.name}
+            <span
+              data-byok-status={state().configured ? 'configured' : 'missing'}
+              style={{ display: 'inline-flex', 'align-items': 'center', gap: '6px', 'font-size': 'var(--font-small)', 'font-weight': '400', color: 'var(--text-secondary)' }}
+            >
+              <span
+                aria-hidden="true"
+                style={{ width: '8px', height: '8px', 'border-radius': '50%', background: state().configured ? 'var(--success)' : 'var(--control-off)' }}
+              />
+              {state().configured ? t('byok.configured') : t('byok.not_configured')}
             </span>
-            <Show when={state().configured}>
-              <span style={{
-                'font-size': '9px', 'font-weight': '700', 'letter-spacing': '0.04em',
-                'text-transform': 'uppercase', padding: '2px 6px', 'border-radius': '4px',
-                background: 'rgba(0,201,219,0.12)', color: '#00C9DB',
-                border: '1px solid rgba(0,201,219,0.25)',
-              }}>
-                {t('byok.configured')}
-              </span>
-            </Show>
-            <Show when={!state().configured}>
-              <span style={{
-                'font-size': '9px', 'font-weight': '600', 'letter-spacing': '0.03em',
-                'text-transform': 'uppercase', padding: '2px 6px', 'border-radius': '4px',
-                background: 'var(--surface-2)', color: 'var(--text-muted)',
-                border: '1px solid var(--border-subtle)',
-              }}>
-                {t('byok.not_configured')}
-              </span>
-            </Show>
-          </div>
-          <div style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-muted)', 'margin-top': '2px' }}>
-            {t(props.meta.descKey)}
-          </div>
-        </div>
-
-        {/* Enable/disable — hides this provider's models from the picker
+          </span>
+        }
+        description={t(props.meta.descKey)}
+      >
+        {/* Enable/disable: hides this provider's models from the picker
             without touching the stored key. Only meaningful once configured. */}
         <Show when={state().configured}>
-          <div style={{ display: 'flex', 'align-items': 'center', gap: '6px', 'flex-shrink': '0' }}>
-            <span style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-muted)' }}>
-              {isProviderEnabled(props.meta.id) ? t('byok.enabled') : t('byok.disabled')}
-            </span>
-            <Switch
-              checked={isProviderEnabled(props.meta.id)}
-              onChange={(next) => setProviderEnabled(props.meta.id, next)}
-              aria-label={isProviderEnabled(props.meta.id)
-                ? t('byok.toggle.disable', { provider: props.meta.name })
-                : t('byok.toggle.enable', { provider: props.meta.name })}
-              title={isProviderEnabled(props.meta.id) ? t('byok.toggle.disable_hint') : t('byok.toggle.enable_hint')}
-            />
-          </div>
+          <span style={{ 'font-size': 'var(--font-small)', color: 'var(--text-muted)' }}>
+            {enabled() ? t('byok.enabled') : t('byok.disabled')}
+          </span>
+          <Switch
+            checked={enabled()}
+            onChange={(next) => setProviderEnabled(props.meta.id, next)}
+            aria-label={enabled()
+              ? t('byok.toggle.disable', { provider: props.meta.name })
+              : t('byok.toggle.enable', { provider: props.meta.name })}
+            title={enabled() ? t('byok.toggle.disable_hint') : t('byok.toggle.enable_hint')}
+          />
         </Show>
+      </SettingsRow>
 
-        {/* Test status indicator */}
-        <Show when={state().testStatus === 'ok'}>
-          <div style={{ 'flex-shrink': '0', color: '#22c55e', display: 'flex', 'align-items': 'center', gap: '4px', 'font-size': 'var(--font-caption)', 'font-weight': 'var(--font-weight-semibold)' }}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-              <path d="M20 6L9 17l-5-5"/>
-            </svg>
-            {t('byok.test.ok')}
-          </div>
-        </Show>
-        <Show when={state().testStatus === 'error'}>
-          <div style={{ 'flex-shrink': '0', color: '#ef4444', display: 'flex', 'align-items': 'center', gap: '4px', 'font-size': 'var(--font-caption)', 'font-weight': 'var(--font-weight-semibold)' }}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-              <path d="M18 6 6 18M6 6l12 12"/>
-            </svg>
-            {t('byok.test.failed')}
-          </div>
-        </Show>
-        <Show when={state().testStatus === 'pending'}>
-          <div style={{ 'flex-shrink': '0', color: 'var(--text-muted)', 'font-size': '11px' }}>{t('byok.test.pending')}</div>
-        </Show>
-      </div>
-
-      {/* Error message */}
-      <Show when={state().testStatus === 'error' && state().testError}>
-        <div style={{
-          'font-size': 'var(--font-caption)', color: '#ef4444',
-          background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.2)',
-          'border-radius': '6px', padding: '6px 10px',
-          'word-break': 'break-word',
-        }}>
-          {state().testError}
-        </div>
-      </Show>
-
-      {/* Key input + actions */}
-      <div style={{ display: 'flex', gap: '6px', 'align-items': 'center' }}>
+      {/* The key. Write-only: what is stored is never read back, only whether one exists. */}
+      <SettingsRow stacked label={t('byok.key.label')}>
+        <div style={{ display: 'flex', 'flex-direction': 'column', gap: '8px', width: '100%' }}>
+          <div style={{ display: 'flex', gap: '8px', 'align-items': 'center' }}>
         <Show when={state().configured}>
           <div style={{
             flex: '1', padding: '7px 10px',
@@ -331,12 +272,12 @@ const ProviderCard: Component<{ meta: ProviderMeta; onReload: () => void }> = (p
 
         <Show when={state().configured}>
           <Button
-            variant="danger"
+            variant="secondary"
             size="sm"
             disabled={state().deleting}
             onClick={handleDelete}
             title={t('byok.delete_hint', { provider: props.meta.name })}
-            style={{ 'flex-shrink': '0', opacity: state().deleting ? '0.6' : '1' }}
+            style={{ 'flex-shrink': '0', color: 'var(--danger)', opacity: state().deleting ? '0.6' : '1' }}
           >
             {state().deleting ? t('common.removing') : t('common.delete')}
           </Button>
@@ -353,11 +294,32 @@ const ProviderCard: Component<{ meta: ProviderMeta; onReload: () => void }> = (p
           {t('byok.test')}
         </Button>
       </div>
+          <Show when={state().testStatus === 'ok'}>
+            <div role="status" style={{ color: 'var(--success)', display: 'flex', 'align-items': 'center', gap: '6px', 'font-size': 'var(--font-small)' }}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
+                <path d="M20 6L9 17l-5-5"/>
+              </svg>
+              {t('byok.test.ok')}
+            </div>
+          </Show>
+          <Show when={state().testStatus === 'pending'}>
+            <div style={{ color: 'var(--text-muted)', 'font-size': 'var(--font-small)' }}>{t('byok.test.pending')}</div>
+          </Show>
+        </div>
+      </SettingsRow>
+
+      <Show when={state().testStatus === 'error'}>
+        <SettingsCallout variant="danger" details={state().testError || null}>
+          {t('byok.test.failed')}
+        </SettingsCallout>
+      </Show>
 
       <Show when={props.meta.id === 'openrouter' && state().configured}>
-        <OpenRouterModelPicker />
+        <div data-settings-row style={{ padding: '12px 16px', 'box-sizing': 'border-box' }}>
+          <OpenRouterModelPicker />
+        </div>
       </Show>
-    </div>
+    </>
   );
 };
 
@@ -388,57 +350,25 @@ const ByokSettings: Component = () => {
 
   return (
     <SettingsPage title={t('byok.title')} subtitle={t('byok.subtitle')}>
+      <SettingsGroup>
+        {/* One statement about where keys live; it replaces the old banner and the footnote that repeated it. */}
+        <SettingsCallout variant="info" data-byok-security>{t('byok.security')}</SettingsCallout>
 
-      {/* Security banner */}
-      <div style={{
-        display: 'flex',
-        gap: '10px',
-        'align-items': 'flex-start',
-        padding: '12px 14px',
-        background: 'rgba(0,201,219,0.06)',
-        border: '1px solid rgba(0,201,219,0.18)',
-        'border-radius': '10px',
-      }}>
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#00C9DB" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style={{ 'flex-shrink': '0', 'margin-top': '1px' }}>
-          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-          <path d="m9 12 2 2 4-4"/>
-        </svg>
-        <p style={{ 'font-size': 'var(--font-caption)', color: '#00C9DB', margin: '0', 'line-height': '1.6' }}>
-          {t('byok.security')}
-        </p>
-      </div>
+        <SettingsRow labelId="byok-provider-label" label={t('byok.provider_label')}>
+          <Select
+            aria-labelledby="byok-provider-label"
+            value={selected()}
+            onChange={(e) => setSelected(e.currentTarget.value as ByokProvider)}
+          >
+            <For each={PROVIDERS}>
+              {(p) => <option value={p.id} selected={selected() === p.id}>{p.name}{configuredIds().has(p.id) ? t('byok.option.configured_suffix') : ''}</option>}
+            </For>
+          </Select>
+        </SettingsRow>
 
-      {/* Provider select */}
-      <div style={{ display: 'flex', 'flex-direction': 'column', gap: '6px' }}>
-        <label style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-muted)' }}>{t('byok.provider_label')}</label>
-        <select
-          value={selected()}
-          onChange={(e) => setSelected(e.currentTarget.value as ByokProvider)}
-          style={{
-            padding: '9px 12px',
-            background: 'var(--input-bg-rest)',
-            border: '1px solid var(--input-border-rest)',
-            'border-radius': '8px',
-            color: 'var(--text-primary)',
-            'font-size': 'var(--font-small)',
-            'font-family': 'inherit',
-            outline: 'none',
-            cursor: 'pointer',
-          }}
-        >
-          <For each={PROVIDERS}>
-            {(p) => <option value={p.id}>{p.name}{configuredIds().has(p.id) ? t('byok.option.configured_suffix') : ''}</option>}
-          </For>
-        </select>
-      </div>
-
-      {/* Selected provider's card */}
-      <ProviderCard meta={selectedMeta()} onReload={forceReload} />
-
-      {/* Bottom hint */}
-      <p style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-ghost, var(--text-muted))', margin: '0', 'text-align': 'center' }}>
-        {t('byok.footer')}
-      </p>
+        {/* Selected provider's rows */}
+        <ProviderCard meta={selectedMeta()} onReload={forceReload} />
+      </SettingsGroup>
     </SettingsPage>
   );
 };

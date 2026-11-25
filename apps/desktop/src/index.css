@@ -128,6 +128,7 @@
   --font-weight-semibold: 600;
   --font-weight-bold: 700;
   --font-weight-ui: 500;
+  --font-sans: 'Space Grotesk', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, 'Cascadia Code', 'Fira Code', monospace;
 
   /* Legacy --c-* aliases (deprecated — use canonical tokens above) */
@@ -1174,6 +1175,44 @@ button:not(.icon-btn):hover {
   right: 0;
   height: 1px;
   background: var(--border-subtle);
+}
+/* Button's global `button[disabled]` fade must not wash a locked switch out:
+   it keeps its --control-off track and shows a lock glyph instead. */
+button[role="switch"][data-locked][disabled] {
+  opacity: 1 !important;
+}
+/* A whole row that is one button (the Developer scope radios). */
+[data-settings-card] > button[data-settings-row] {
+  display: flex;
+  width: 100%;
+  border: none;
+  background: transparent;
+  text-align: left;
+  font-family: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+[data-settings-card] > button[data-settings-row]:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+[data-settings-card] > button[data-settings-row]:disabled {
+  cursor: not-allowed;
+  /* Button's global disabled fade is 0.5, too faint for a row whose text still has to be read. */
+  opacity: 0.75 !important;
+}
+[data-settings-sheet] [role="tab"]:focus-visible {
+  outline: none;
+}
+[data-settings-sheet][data-kbd] [role="tab"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+[data-settings-more] {
+  text-decoration: none;
+}
+[data-settings-more]:hover,
+[data-settings-more]:focus-visible {
+  text-decoration: underline;
 }
 [data-settings-more]:focus-visible,
 [data-settings-callout-retry]:focus-visible,

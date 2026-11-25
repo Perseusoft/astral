@@ -39,22 +39,26 @@ import {
   setPluginOption,
 } from '../../store/plugins';
 import { PluginPairDialog } from '../plugins/PluginPairDialog';
-import { SettingsPage } from './SettingsLayout';
+import { Switch } from '@astral/astral-ui';
+import { SettingsCallout, SettingsGroup, SettingsPage } from './SettingsLayout';
 
 const TONE: Record<StatusTone, string> = {
-  ok: '#22c55e',
-  info: '#60a5fa',
-  error: '#FF8A8A',
+  ok: 'var(--success)',
+  info: 'var(--info)',
+  error: 'var(--danger)',
   muted: 'var(--text-muted)',
 };
 
-const smallButton = (primary = false) => ({
-  padding: '3px 9px',
-  'border-radius': '6px',
-  border: primary ? '1px solid var(--accent)' : '1px solid var(--border-subtle)',
-  background: primary ? 'var(--accent)' : 'transparent',
-  color: primary ? 'var(--on-accent)' : 'var(--text-secondary, var(--text-muted))',
-  'font-size': 'var(--font-caption)',
+/** Every plugin action is secondary: the page has no primary action. `danger` is only the confirm step. */
+const smallButton = (danger = false) => ({
+  height: '28px',
+  padding: '0 10px',
+  'border-radius': 'var(--radius-md)',
+  border: '1px solid var(--border-default)',
+  background: 'var(--surface-2)',
+  color: danger ? 'var(--danger)' : 'var(--text-primary)',
+  'font-size': 'var(--font-small)',
+  'font-weight': '500',
   'font-family': 'inherit',
   cursor: 'pointer',
 });
@@ -63,7 +67,7 @@ export const TypeBadge: Component<{ type: string }> = (props) => (
   <span
     data-plugin-type-badge={profileOf(props.type).id}
     style={{
-      'font-size': '9px', 'font-weight': '600', 'letter-spacing': '0.04em', 'text-transform': 'uppercase',
+      'font-size': '10px', 'font-weight': '600', 'letter-spacing': '0.04em', 'text-transform': 'uppercase',
       padding: '1px 6px', 'border-radius': '999px', border: '1px solid var(--border-subtle)', color: 'var(--text-secondary)',
     }}
   >
@@ -74,9 +78,9 @@ export const TypeBadge: Component<{ type: string }> = (props) => (
 export const StatusPill: Component<{ summary: PluginSummary }> = (props) => (
   <span
     data-plugin-status={props.summary.status}
-    style={{ display: 'inline-flex', 'align-items': 'center', gap: '5px', 'font-size': 'var(--font-caption)', color: TONE[statusTone(props.summary.status)] }}
+    style={{ display: 'inline-flex', 'align-items': 'center', gap: '5px', 'font-size': 'var(--font-small)', color: 'var(--text-secondary)' }}
   >
-    <span style={{ width: '6px', height: '6px', 'border-radius': '50%', background: TONE[statusTone(props.summary.status)] }} />
+    <span aria-hidden="true" style={{ width: '8px', height: '8px', 'border-radius': '50%', background: TONE[statusTone(props.summary.status)] }} />
     {t(statusLabelKey(props.summary.status))}
   </span>
 );
@@ -100,7 +104,7 @@ const Activity: Component<{ pluginId: string }> = (props) => {
           <span class="mono">
             {formatDate(l.ts, { hour: '2-digit', minute: '2-digit', second: '2-digit' })} · {String(l.tool)} · {String(l.via)}
             <Show when={!l.ok}>
-              <span style={{ color: '#FF8A8A' }}> · {t('plugins.settings.activity_failed')}{l.error ? `: ${String(l.error)}` : ''}</span>
+              <span style={{ color: 'var(--danger)' }}> · {t('plugins.settings.activity_failed')}{l.error ? `: ${String(l.error)}` : ''}</span>
             </Show>
           </span>
         )}
@@ -131,10 +135,8 @@ const Row: Component<{ summary: PluginSummary; onPair: (s: PluginSummary) => voi
   return (
     <div
       data-plugin-row={s().id}
-      style={{
-        display: 'flex', 'flex-direction': 'column', gap: '6px', padding: '10px 12px',
-        'border-radius': '10px', border: '1px solid var(--border-subtle)', background: 'var(--surface-1, transparent)',
-      }}
+      data-settings-row
+      style={{ display: 'flex', 'flex-direction': 'column', gap: '8px', padding: '12px 16px', 'box-sizing': 'border-box' }}
     >
       <div style={{ display: 'flex', 'align-items': 'center', gap: '8px', 'flex-wrap': 'wrap' }}>
         <span data-plugin-name style={{ 'font-size': 'var(--font-small)', 'font-weight': '600', color: 'var(--text-primary)' }}>
@@ -169,15 +171,15 @@ const Row: Component<{ summary: PluginSummary; onPair: (s: PluginSummary) => voi
       </Show>
 
       <Show when={nowPlaying() && isPaired(s())}>
-        <label style={{ display: 'flex', 'align-items': 'center', gap: '6px', 'font-size': 'var(--font-caption)', color: 'var(--text-secondary)', cursor: 'pointer' }}>
-          <input
-            type="checkbox"
+        <div style={{ display: 'flex', 'align-items': 'center', gap: '12px', 'font-size': 'var(--font-small)', color: 'var(--text-secondary)' }}>
+          <span id={`plugin-pause-${s().id}`} style={{ flex: '1' }}>{t('plugins.settings.pause_video', { app: s().name })}</span>
+          <Switch
             data-plugin-pause-video
+            aria-labelledby={`plugin-pause-${s().id}`}
             checked={s().options?.[PAUSE_ASTRAL_VIDEO_OPTION] === true}
-            onChange={(e) => void setPluginOption(s().id, PAUSE_ASTRAL_VIDEO_OPTION, e.currentTarget.checked)}
+            onChange={(next) => void setPluginOption(s().id, PAUSE_ASTRAL_VIDEO_OPTION, next)}
           />
-          {t('plugins.settings.pause_video', { app: s().name })}
-        </label>
+        </div>
       </Show>
 
       <Show
@@ -198,17 +200,17 @@ const Row: Component<{ summary: PluginSummary; onPair: (s: PluginSummary) => voi
       >
         <div style={{ display: 'flex', gap: '6px', 'flex-wrap': 'wrap' }}>
           <Show when={s().status === 'discovered' || s().status === 'pairing'}>
-            <button data-plugin-pair-open style={smallButton(true)} onClick={() => props.onPair(s())}>
+            <button data-plugin-pair-open style={smallButton()} onClick={() => props.onPair(s())}>
               {t('plugins.action.pair')}
             </button>
           </Show>
           <Show when={s().status === 'unauthorized'}>
-            <button data-plugin-pair-open style={smallButton(true)} onClick={() => props.onPair(s())}>
+            <button data-plugin-pair-open style={smallButton()} onClick={() => props.onPair(s())}>
               {t('plugins.action.reconnect')}
             </button>
           </Show>
           <Show when={canLaunch(s())}>
-            <button data-plugin-launch style={smallButton(true)} onClick={() => void open()}>
+            <button data-plugin-launch style={smallButton()} onClick={() => void open()}>
               {t('plugins.action.open_app', { app: s().name })}
             </button>
           </Show>
@@ -236,7 +238,7 @@ const Row: Component<{ summary: PluginSummary; onPair: (s: PluginSummary) => voi
       </Show>
 
       <Show when={note()}>
-        <div role="alert" style={{ 'font-size': 'var(--font-caption)', color: '#FF8A8A' }}>{note()}</div>
+        <div role="alert" style={{ 'font-size': 'var(--font-caption)', color: 'var(--danger)' }}>{note()}</div>
       </Show>
       <Show when={showActivity()}>
         <Activity pluginId={s().id} />
@@ -269,23 +271,28 @@ const PluginsSettings: Component = () => {
 
       <Show when={pluginsStore.listError()}>
         {(e) => (
-          <div data-plugins-unavailable style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-muted)', 'line-height': '1.55' }}>
-            {t('plugins.settings.unavailable', { error: e() })}
-          </div>
+          <SettingsGroup>
+            <SettingsCallout data-plugins-unavailable variant="danger" onRetry={() => void refreshPlugins()} details={e()}>
+              {t('plugins.settings.unavailable_short')}
+            </SettingsCallout>
+          </SettingsGroup>
         )}
       </Show>
 
-      <Show when={pluginsStore.loaded() && !pluginsStore.listError() && pluginsStore.list().length === 0}>
-        <div data-plugins-empty style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-muted)', 'line-height': '1.55' }}>
-          {t('plugins.settings.empty')}
-        </div>
+      <Show when={pluginsStore.loaded() && !pluginsStore.listError()}>
+        <SettingsGroup>
+          <Show when={pluginsStore.list().length === 0}>
+            <div data-settings-row data-plugins-empty style={{ padding: '14px 16px', 'font-size': 'var(--font-small)', color: 'var(--text-muted)', 'line-height': '1.55' }}>
+              {t('plugins.settings.empty')}
+            </div>
+          </Show>
+          {/* Keyed by id, so a presence update re-renders a row in place instead of
+              remounting it (and losing an open confirmation). */}
+          <For each={pluginsStore.list().map((p) => p.id)}>
+            {(id) => <Show when={pluginsStore.get(id)}>{(s) => <Row summary={s()} onPair={setPairing} />}</Show>}
+          </For>
+        </SettingsGroup>
       </Show>
-
-      {/* Keyed by id, so a presence update re-renders a row in place instead of
-          remounting it (and losing an open confirmation). */}
-      <For each={pluginsStore.list().map((p) => p.id)}>
-        {(id) => <Show when={pluginsStore.get(id)}>{(s) => <Row summary={s()} onPair={setPairing} />}</Show>}
-      </For>
 
       <Show when={pairing()}>
         {(s) => <PluginPairDialog summary={s()} onClose={() => setPairing(null)} />}

@@ -191,7 +191,6 @@ const GeneralSettings: Component = () => {
           data-settings-bookmarks
           label={t('settings.bookmarks.title')}
           description={t('settings.bookmarks.summary')}
-          details={t('settings.bookmarks.desc')}
         >
           <Button variant="secondary" size="sm" data-settings-bookmarks-open onClick={() => openBookmarksImportDialog()}>
             {t('bookmarks.action.import_export')}
@@ -207,7 +206,6 @@ const GeneralSettings: Component = () => {
         <SegmentedRow
           title={t('settings.translate_content')}
           hint={t('settings.translate_content.summary')}
-          details={t('settings.translate_content.hint')}
           options={TRANSLATE_CONTENT_MODES}
           value={translateContent}
           onSelect={setTranslateContent}
@@ -218,7 +216,6 @@ const GeneralSettings: Component = () => {
           labelId="demo-mode-label"
           label={t('settings.demo.title')}
           description={t('settings.demo.summary')}
-          details={t('settings.demo.desc')}
         >
           <Switch
             checked={demoMode()}

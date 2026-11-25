@@ -15,7 +15,7 @@ export const Select: Component<SelectProps> = (props) => {
       style={{
         height: '32px',
         padding: '0 var(--space-3, 12px)',
-        'font-family': 'inherit',
+        'font-family': 'var(--font-sans, system-ui, sans-serif)',
         'font-size': 'var(--font-ui, 13px)',
         'font-weight': '500',
         color: 'var(--text-primary)',

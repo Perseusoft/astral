@@ -213,10 +213,9 @@ describe('Settings → Plugins', () => {
     dispose = render(() => <PluginsSettings />, host);
     await settle();
     const row = () => q('[data-plugin-row="homefi"]', host)!;
-    const pause = q<HTMLInputElement>('[data-plugin-pause-video]', row())!;
-    expect(pause.checked).toBe(false);
-    pause.checked = true;
-    pause.dispatchEvent(new Event('change', { bubbles: true }));
+    const pause = q<HTMLButtonElement>('[data-plugin-pause-video]', row())!;
+    expect(pause.getAttribute('aria-checked')).toBe('false');
+    pause.click();
     await settle();
     expect(spy.mock.calls.filter((c) => c[0] === 'plugin_set_option')).toEqual([
       ['plugin_set_option', { pluginId: 'homefi', key: 'pauseAstralVideo', value: true }],

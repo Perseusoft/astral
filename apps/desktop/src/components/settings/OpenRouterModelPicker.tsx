@@ -125,7 +125,7 @@ const OpenRouterModelPicker: Component = () => {
         </div>
       </Show>
       <Show when={status() === 'error'}>
-        <div style={{ 'font-size': 'var(--font-caption)', color: '#ef4444', padding: '4px 0' }}>
+        <div style={{ 'font-size': 'var(--font-caption)', color: 'var(--danger)', padding: '4px 0' }}>
           {t('orpicker.offline')}
         </div>
       </Show>
@@ -189,7 +189,7 @@ const OpenRouterModelPicker: Component = () => {
           {t('orpicker.save')}
         </Button>
         <Show when={saved()}>
-          <span style={{ display: 'inline-flex', 'align-items': 'center', gap: '4px', 'font-size': 'var(--font-caption)', color: '#22c55e' }}>
+          <span style={{ display: 'inline-flex', 'align-items': 'center', gap: '4px', 'font-size': 'var(--font-caption)', color: 'var(--success)' }}>
             <CheckIcon size={13} /> {t('common.saved')}
           </span>
         </Show>

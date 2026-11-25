@@ -386,7 +386,7 @@ const SHEET_SCROLLER: &str = "const sheet = document.querySelector('.animate-sli
 /// The UI audit: every main screen, once per theme, at the window's own size
 /// (use `STUDIO_CAPTURE_ZOOM=1`, the script default in this mode).
 async fn audit_scenario(app: tauri::AppHandle, devlab: String, out: std::path::PathBuf) -> ! {
-    const TABS: [(&str, &str); 6] = [("general", "General"), ("services", "Servicios"), ("plugins", "Plugins"), ("keys", "Claves API"), ("passwords", "Contrase\u{f1}as"), ("developer", "Developer")];
+    const TABS: [(&str, &str); 6] = [("general", "General"), ("services", "Servicios"), ("plugins", "Plugins"), ("keys", "Claves API"), ("passwords", "Contrase\u{f1}as"), ("developer", "Desarrollador")];
     for theme in ["light", "dark"] {
         let dir = out.join(theme);
         let _ = std::fs::remove_dir_all(&dir);

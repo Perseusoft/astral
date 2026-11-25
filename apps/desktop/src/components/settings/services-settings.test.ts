@@ -158,7 +158,9 @@ describe('the three-way verdict survived the move', () => {
   it('shows the catalog module’s own sentence when the fetch fails', () => {
     const body = code(pane);
     expect(body).toMatch(/catalogError\(\)/);
-    expect(body).toMatch(/connectors\.retry/);
+    // The retry is the callout's own button, wired to the same reload; the raw sentence sits behind Details.
+    expect(body).toMatch(/onRetry=\{reload\}/);
+    expect(body).toMatch(/details=\{catalogError\(\)\}/);
   });
 });
 

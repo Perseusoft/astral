@@ -195,8 +195,7 @@ export function SettingsRow(props: SettingsRowProps): JSX.Element {
             'font-family': 'inherit',
             'font-size': 'var(--font-small)',
             'font-weight': '500',
-            color: 'var(--accent-text, var(--text-secondary))',
-            'text-decoration': 'underline',
+            color: 'var(--text-muted)',
             'text-underline-offset': '2px',
           }}
         >
@@ -302,7 +301,7 @@ function StatusIcon(props: { variant: SettingsCalloutVariant }): JSX.Element {
 }
 
 export function SettingsCallout(props: SettingsCalloutProps): JSX.Element {
-  const [local, rest] = splitProps(props, ['variant', 'children', 'onRetry', 'details', 'style']);
+  const [local, rest] = splitProps(props, ['variant', 'children', 'onRetry', 'details', 'style', 'role']);
   const [open, setOpen] = createSignal(false);
   const detailsId = `settings-callout-${createUniqueId()}`;
   const linkButton = {
@@ -323,7 +322,7 @@ export function SettingsCallout(props: SettingsCalloutProps): JSX.Element {
       {...rest}
       data-settings-row
       data-settings-callout={local.variant}
-      role={local.variant === 'danger' ? 'alert' : 'status'}
+      role={local.role ?? (local.variant === 'danger' ? 'alert' : 'status')}
       style={{ padding: '12px 16px', 'box-sizing': 'border-box', ...(local.style as JSX.CSSProperties | undefined) }}
     >
       <div
