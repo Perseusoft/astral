@@ -9,6 +9,7 @@ import {
   DESKTOP_MANIFEST_URL,
   RELEASE_HOST,
   desktopDownloads,
+  webInstallerUrl,
   type ReleaseAssetKey,
 } from "../data/downloads";
 
@@ -326,7 +327,7 @@ export default function Download() {
 
   const urlFor = (p: Platform): string => {
     const m = manifest();
-    return `${m.base_url.replace(/\/$/, "")}/${assetFor(p).file}`;
+    return webInstallerUrl(m.base_url, assetFor(p).file);
   };
 
   /** Read at click time, not bind time: the manifest arrives asynchronously. */

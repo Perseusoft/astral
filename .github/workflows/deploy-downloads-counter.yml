@@ -1,0 +1,88 @@
+# Deploys the downloads counter Worker (#124). Manual only: it never runs on a
+# push, and nothing else triggers it. Read infra/downloads-counter/README.md
+# first (D1 database, STATS_TOKEN, the route's failure mode, the staged rollout).
+#
+# The secrets live in the GitHub *environment* `downloads-counter`, not at
+# repository level: create it with the owner as required reviewer and
+# deployment branches limited to `main`, then put these there:
+#   CLOUDFLARE_API_TOKEN   token with Workers Scripts Edit, Workers Routes Edit
+#                          (zone perseusoft.tech) and D1 Edit
+#   CLOUDFLARE_ACCOUNT_ID  the Cloudflare account id
+#   D1_DATABASE_ID         id printed by `wrangler d1 create astral-downloads-counter`
+#
+# STATS_TOKEN is not a GitHub secret: it is a Worker secret set once with
+# `wrangler secret put STATS_TOKEN` and it survives deploys.
+
+name: Deploy downloads counter
+
+on:
+  workflow_dispatch:
+    inputs:
+      route:
+        description: "narrow = only /astral-releases/v0.2.10/* (+ _stats); wide = /astral-releases/*"
+        type: choice
+        options:
+          - narrow
+          - wide
+        default: narrow
+
+concurrency:
+  group: deploy-downloads-counter
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: downloads-counter
+    defaults:
+      run:
+        working-directory: infra/downloads-counter
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      # wrangler 4.168.0 needs Node >= 22.12.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      # Exact version from package.json + package-lock.json, not a bare npx.
+      - name: Install wrangler
+        run: |
+          npm ci --ignore-scripts
+          npx wrangler --version
+
+      - name: Pick the route and the D1 database
+        env:
+          D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
+          ROUTE_STAGE: ${{ inputs.route }}
+        run: |
+          if ! printf '%s' "$D1_DATABASE_ID" | grep -Eq '^[0-9a-f-]{36}$'; then
+            echo "::error::secret D1_DATABASE_ID is missing or is not a database id"
+            exit 1
+          fi
+          sed -i "s/REPLACE_WITH_D1_DATABASE_ID/${D1_DATABASE_ID}/" wrangler.toml
+          if grep -q REPLACE_WITH_D1_DATABASE_ID wrangler.toml; then
+            echo "::error::the placeholder was not replaced"
+            exit 1
+          fi
+          # Refuses anything but narrow or wide.
+          node set-route.mjs "$ROUTE_STAGE"
+
+      - name: Apply D1 migrations
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler d1 migrations apply DB --remote
+
+      - name: Deploy the Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler deploy
