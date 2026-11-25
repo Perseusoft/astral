@@ -1,0 +1,138 @@
+#!/usr/bin/env bash
+# The four real Astral screenshots of the social carousel, in Spanish and in
+# English, with no one at the keyboard (docs/Astral_Demo_Videos.md, "Capturas
+# reales para el carrusel"). macOS only.
+#
+#   scripts/media/capture-astral.sh [FOOTAGE_DIR]
+#
+# FOOTAGE_DIR defaults to $STUDIO_FOOTAGE_DIR, or <repo>/target/studio-capture.
+# It ends up with
+#   FOOTAGE_DIR/es/01-guardar.png .. 04-zoom.png     Spanish UI
+#   FOOTAGE_DIR/en/01-guardar.png .. 04-zoom.png     English UI
+# and, because perseu-studio's build.mjs reads one file per slide from
+# `<unit>/footage/<name>.png`, a copy of the Spanish set directly in
+# FOOTAGE_DIR (the main path). Point FOOTAGE_DIR at the unit's footage folder.
+#
+# What it does, so nothing needs your hands or your data:
+#   * starts DevLab and the Vite dev server of apps/desktop on free ports (never
+#     4555 or 1420, which your own copies may be using);
+#   * runs the `studio_capture` example (apps/desktop/src-tauri/examples) once
+#     per language, each with a fresh throwaway HOME at /tmp/astral-demo (also
+#     CFFIXED_USER_HOME, so WebKit's data store stays in it), a short
+#     ASTRAL_DEV_DIR, the in-memory secret store and an in-memory password
+#     keychain: it never touches your Astral, your Application Support folder or
+#     your keychain, and never prompts for it;
+#   * the example's window is raised for about a minute per language (a covered
+#     window would capture stale pixels), then everything is deleted again.
+#
+# Needs: macOS with Screen Recording granted to the terminal, light appearance,
+# a display large enough for a 1600x900 window, network access for
+# https://astrallab.dev (shot 4), pnpm and node.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+OUT="${1:-${STUDIO_FOOTAGE_DIR:-$ROOT/target/studio-capture}}"
+DEMO_HOME=/tmp/astral-demo
+
+[[ "$(uname -s)" == Darwin ]] || { echo "capture-astral.sh: macOS only" >&2; exit 2; }
+if defaults read -g AppleInterfaceStyle >/dev/null 2>&1; then
+  echo "capture-astral.sh: the system appearance is dark; switch it to light (the shots are light theme)." >&2
+  exit 2
+fi
+mkdir -p "$OUT"
+
+free_port() {
+  local p="$1"
+  while lsof -iTCP:"$p" -sTCP:LISTEN >/dev/null 2>&1; do p=$((p + 1)); done
+  echo "$p"
+}
+
+DEVLAB_PORT="$(free_port 4566)"
+UI_PORT="$(free_port 1431)"
+DEVLAB_URL="http://127.0.0.1:$DEVLAB_PORT"
+UI_URL="http://localhost:$UI_PORT"
+PIDS=()
+LOGS="$(mktemp -d /tmp/studio-capture-logs.XXXXXX)"
+
+cleanup() {
+  local p
+  for p in ${PIDS[@]+"${PIDS[@]}"}; do kill "$p" 2>/dev/null || true; done
+  rm -rf "$DEMO_HOME" "$LOGS"
+}
+trap cleanup EXIT
+
+# What the examples can write in the real Application Support folder, so the
+# run can prove it left them alone (your running Astral writes other files).
+REAL_DATA="$HOME/Library/Application Support/astral"
+snapshot() {
+  local f
+  for f in passwords.sqlite passwords.sqlite-wal devmcp-settings.json projects.json test-runs collection-runs; do
+    if [[ -e "$REAL_DATA/$f" ]]; then stat -f "$f %m %z" "$REAL_DATA/$f"; else echo "$f absent"; fi
+  done
+}
+SNAP_BEFORE="$(snapshot)"
+
+echo "== building (astral-mcp, studio_capture)"
+cd "$ROOT"
+cargo build -p astral-mcp
+cargo build -p astral-desktop --example studio_capture
+
+echo "== DevLab on $DEVLAB_URL, UI on $UI_URL"
+node "$ROOT/tools/devlab/server.mjs" --port "$DEVLAB_PORT" >"$LOGS/devlab.log" 2>&1 &
+PIDS+=($!)
+(cd "$ROOT/apps/desktop" && exec pnpm exec vite --port "$UI_PORT" --strictPort --host 127.0.0.1) >"$LOGS/vite.log" 2>&1 &
+PIDS+=($!)
+for _ in $(seq 1 100); do
+  if curl -fs -o /dev/null "$DEVLAB_URL/login" && curl -fs -o /dev/null "$UI_URL/"; then break; fi
+  sleep 0.3
+done
+curl -fs -o /dev/null "$DEVLAB_URL/login" || { echo "DevLab did not start"; cat "$LOGS/devlab.log"; exit 1; }
+curl -fs -o /dev/null "$UI_URL/" || { echo "Vite did not start"; cat "$LOGS/vite.log"; exit 1; }
+
+run_language() {
+  local lang="$1" dest="$OUT/$1"
+  if [[ -e "$DEMO_HOME" && ! -f "$DEMO_HOME/.studio-capture" ]]; then
+    echo "capture-astral.sh: $DEMO_HOME exists and is not ours; remove it first." >&2
+    exit 2
+  fi
+  rm -rf "$DEMO_HOME"
+  mkdir -p "$DEMO_HOME/Library/Application Support" "$DEMO_HOME/.claude" "$DEMO_HOME/bin" "$DEMO_HOME/dev"
+  : >"$DEMO_HOME/.studio-capture"
+  # Developer mode looks for astral-mcp next to the running executable.
+  cp "$ROOT/target/debug/examples/studio_capture" "$DEMO_HOME/bin/studio_capture"
+  cp "$ROOT/target/debug/astral-mcp" "$DEMO_HOME/bin/astral-mcp"
+  mkdir -p "$dest"
+  rm -f "$dest"/0?-*.png
+  echo "== language: $lang"
+  set +e
+  # TMPDIR=/tmp: the example refuses a data directory that is not under it.
+  CFFIXED_USER_HOME="$DEMO_HOME" HOME="$DEMO_HOME" TMPDIR=/tmp/ ASTRAL_DEV_DIR="$DEMO_HOME/dev" \
+    ASTRAL_GATEWAY_URL="http://127.0.0.1:9" SENTINEL_BASE_URL="http://127.0.0.1:9/v1" \
+    STUDIO_CAPTURE_UI="$UI_URL" STUDIO_CAPTURE_DEVLAB="$DEVLAB_URL" STUDIO_CAPTURE_LANG="$lang" STUDIO_CAPTURE_OUT="$dest" \
+    "$DEMO_HOME/bin/studio_capture" 2>&1 | grep -v "^mise \|^\[WARN\] migrate" | tee "$LOGS/example-$lang.log"
+  local rc=${PIPESTATUS[0]}
+  set -e
+  pkill -f "$DEMO_HOME/bin/studio_capture" 2>/dev/null || true
+  rm -rf "$DEMO_HOME"
+  if [[ $rc -ne 0 ]]; then echo "studio_capture failed for $lang (exit $rc)" >&2; exit 1; fi
+}
+
+run_language es
+run_language en
+
+# perseu-studio reads one file per slide from footage/<name>.png: Spanish there.
+cp "$OUT"/es/0?-*.png "$OUT/"
+
+echo "== written"
+ls -l "$OUT"/*.png "$OUT"/es/*.png "$OUT"/en/*.png | awk '{print $5, $9}'
+for f in "$OUT"/es/*.png "$OUT"/en/*.png; do
+  sips -g pixelWidth -g pixelHeight "$f" | awk -v f="$f" '/pixel/ {printf "%s %s ", $1, $2} END {print f}'
+done
+
+SNAP_AFTER="$(snapshot)"
+if [[ "$SNAP_BEFORE" != "$SNAP_AFTER" ]]; then
+  echo "WARNING: files the examples could write in $REAL_DATA changed during the run:" >&2
+  diff <(echo "$SNAP_BEFORE") <(echo "$SNAP_AFTER") >&2 || true
+  exit 1
+fi
+echo "== the real Application Support folder was not touched by the run"
