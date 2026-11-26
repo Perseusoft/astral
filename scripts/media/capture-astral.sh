@@ -142,7 +142,8 @@ if [[ -n "$VIDEO" ]]; then
   mkdir -p "$(dirname "$VIDEO_OUT")"
   VIDEO_TMP="$LOGS/take.mov"
   export STUDIO_CAPTURE_VIDEO="$VIDEO_TMP" STUDIO_CAPTURE_ZOOM="${STUDIO_VIDEO_ZOOM:-1.5}" STUDIO_CAPTURE_SETTINGS_ZOOM="${STUDIO_VIDEO_ZOOM:-1.5}" STUDIO_CAPTURE_WINDOW=1600x900
-  run_language es
+  # The app language of the take: English by default (most posts go out in English).
+  run_language "${STUDIO_VIDEO_LANG:-en}"
   [[ -s "$VIDEO_TMP" ]] || { echo "no recording was written" >&2; exit 1; }
   mv "$VIDEO_TMP" "$VIDEO_OUT"
   echo "== video written"
