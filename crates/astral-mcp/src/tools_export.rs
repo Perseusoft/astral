@@ -46,7 +46,7 @@ fn group_id(g: ToolGroup) -> &'static str {
 pub fn render() -> Value {
     let settings = Settings {
         enabled: true,
-        groups: Groups { evaluate: true, script: true, tests: true, ..Groups::default() },
+        groups: Groups { evaluate: true, fetch: true, script: true, tests: true, ..Groups::default() },
         compact_tools: false,
         ..Settings::default()
     };

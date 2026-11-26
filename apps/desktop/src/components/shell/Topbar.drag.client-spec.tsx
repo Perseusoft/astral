@@ -16,11 +16,20 @@ vi.mock('@tauri-apps/api/event', () => ({ listen: () => Promise.resolve(() => {}
 const { default: Topbar } = await import('./Topbar');
 
 const CLICKABLE = new Set(['A', 'BUTTON', 'INPUT', 'SELECT', 'TEXTAREA', 'LABEL', 'SUMMARY']);
+const INTERACTIVE_ROLES = new Set(['button', 'link', 'menuitem', 'tab', 'checkbox', 'radio', 'switch', 'option']);
+/** `isClickableElement` of tauri 2.12 `window/scripts/drag.js`. */
+function isClickable(el: HTMLElement): boolean {
+  return (
+    CLICKABLE.has(el.tagName) ||
+    (el.hasAttribute('contenteditable') && el.getAttribute('contenteditable') !== 'false') ||
+    (el.hasAttribute('tabindex') && el.getAttribute('tabindex') !== '-1') ||
+    INTERACTIVE_ROLES.has(el.getAttribute('role') ?? '')
+  );
+}
 function wouldDrag(target: HTMLElement): boolean {
   for (let el: HTMLElement | null = target; el; el = el.parentElement) {
     const attr = el.getAttribute('data-tauri-drag-region');
-    const clickable = CLICKABLE.has(el.tagName) || ['button', 'tab', 'option', 'link'].includes(el.getAttribute('role') ?? '');
-    if (clickable && attr === null) return false;
+    if (isClickable(el) && attr === null) return false;
     if (attr === null) continue;
     if (attr === 'false') return false;
     if (attr === 'deep') return true;
@@ -64,5 +73,29 @@ describe('Topbar drag region', () => {
     for (const b of buttons) expect(wouldDrag(b)).toBe(false);
     const pill = host.querySelector<HTMLElement>('[data-tour="url"]')!;
     expect(wouldDrag(pill)).toBe(false);
+  });
+
+  it('mirrors the script: anything focusable or editable inside a deep region blocks the drag', () => {
+    const region = document.createElement('div');
+    region.setAttribute('data-tauri-drag-region', 'deep');
+    host.appendChild(region);
+    const plain = document.createElement('span');
+    region.appendChild(plain);
+    expect(wouldDrag(plain)).toBe(true);
+    const make = (attrs: Record<string, string>) => {
+      const el = document.createElement('span');
+      for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+      region.appendChild(el);
+      return el;
+    };
+    expect(wouldDrag(make({ tabindex: '0' }))).toBe(false);
+    expect(wouldDrag(make({ tabindex: '-1' }))).toBe(true);
+    expect(wouldDrag(make({ contenteditable: '' }))).toBe(false);
+    expect(wouldDrag(make({ contenteditable: 'true' }))).toBe(false);
+    expect(wouldDrag(make({ contenteditable: 'false' }))).toBe(true);
+    for (const role of ['button', 'link', 'menuitem', 'tab', 'checkbox', 'radio', 'switch', 'option']) {
+      expect(wouldDrag(make({ role })), role).toBe(false);
+    }
+    expect(wouldDrag(make({ role: 'presentation' }))).toBe(true);
   });
 });

@@ -416,11 +416,21 @@ async fn snapshot(webview: &tauri::Webview, full_height: Option<f64>) -> Result<
 }
 
 /// `region` is a viewport region in CSS px (`x, y, w, h`), scaled to
-/// `scale` output pixels per CSS pixel: WebKit's `snapshotWidth` is in
-/// points, and the image has the window's backing scale on top of it, so
-/// the width asked for is divided by that.
+/// `scale` output pixels per CSS pixel. WebKit's rect and `snapshotWidth` are
+/// in view points: a CSS px is `pageZoom * magnification` points, and the image
+/// has the window's backing scale on top of the width asked for, so the width
+/// is `w_css * scale / backing` (see [`region_geometry`]).
 async fn snapshot_region(webview: &tauri::Webview, region: astral_mcp::shots::Region, scale: f64) -> Result<Vec<u8>, String> {
     snapshot_with(webview, Some(SnapRect::Region(region)), Some(scale)).await
+}
+
+/// A CSS-px region as WebKit wants it: `(x, y, w, h)` in view points, and the
+/// `snapshotWidth` (points) that makes the image `w_css * scale` pixels wide.
+/// `zoom` is `pageZoom * magnification`, `backing` the window's backing scale.
+fn region_geometry(r: astral_mcp::shots::Region, zoom: f64, backing: f64, scale: f64) -> ((f64, f64, f64, f64), f64) {
+    let zoom = if zoom.is_finite() && zoom > 0.0 { zoom } else { 1.0 };
+    let backing = backing.max(1.0);
+    ((r.x * zoom, r.y * zoom, r.w * zoom, r.h * zoom), r.w * scale / backing)
 }
 
 /// What a snapshot covers besides the viewport.
@@ -439,14 +449,18 @@ async fn snapshot_with(webview: &tauri::Webview, rect: Option<SnapRect>, scale: 
         unsafe {
             let cfg = WKSnapshotConfiguration::new(mtm);
             if let Some(rect) = rect {
-                let (x, y, w, h) = match rect {
-                    SnapRect::FromTop(h) => (0.0, 0.0, wk.frame().size.width, h),
-                    SnapRect::Region(r) => (r.x, r.y, r.w, r.h),
+                let ((x, y, w, h), snapshot_width) = match rect {
+                    SnapRect::FromTop(h) => ((0.0, 0.0, wk.frame().size.width, h), None),
+                    SnapRect::Region(r) => {
+                        let zoom = wk.pageZoom() * wk.magnification();
+                        let backing = wk.window().map_or(1.0, |win| win.backingScaleFactor());
+                        let (rect, width) = region_geometry(r, zoom, backing, scale.unwrap_or(1.0));
+                        (rect, scale.map(|_| width))
+                    }
                 };
                 cfg.setRect(CGRect::new(CGPoint::new(x, y), CGSize::new(w, h)));
-                if let Some(scale) = scale {
-                    let backing = wk.window().map_or(1.0, |win| win.backingScaleFactor()).max(1.0);
-                    cfg.setSnapshotWidth(Some(&objc2_foundation::NSNumber::new_f64(w * scale / backing)));
+                if let Some(width) = snapshot_width {
+                    cfg.setSnapshotWidth(Some(&objc2_foundation::NSNumber::new_f64(width)));
                 }
             }
             let block = RcBlock::new(move |image: *mut NSImage, error: *mut NSError| {
@@ -527,5 +541,26 @@ impl super::Engine for Mac {
 
     async fn clear_site_data(webview: &tauri::Webview, host: String, kinds: Vec<SiteDataKind>) -> Result<Vec<String>, String> {
         crate::commands::browser_site_data::imp::clear(webview, host, kinds).await
+    }
+}
+
+#[cfg(test)]
+mod region_tests {
+    use super::region_geometry;
+    use astral_mcp::shots::Region;
+
+    #[test]
+    fn a_css_region_follows_the_zoom_and_the_output_width_does_not() {
+        let r = Region { x: 10.0, y: 20.0, w: 300.0, h: 100.0 };
+        // 150% zoom, a 2x display, 2 output pixels per CSS px.
+        let ((x, y, w, h), width) = region_geometry(r, 1.5, 2.0, 2.0);
+        assert_eq!((x, y, w, h), (15.0, 30.0, 450.0, 150.0), "view points");
+        assert_eq!(width, 300.0, "points of snapshot width: 300 css px * 2 / backing 2");
+        // 1x display, no zoom: the old behaviour.
+        let ((_, _, w, _), width) = region_geometry(r, 1.0, 1.0, 1.0);
+        assert_eq!((w, width), (300.0, 300.0));
+        // A nonsense zoom or backing falls back to 1.
+        let ((x, ..), width) = region_geometry(r, 0.0, 0.0, 1.0);
+        assert_eq!((x, width), (10.0, 300.0));
     }
 }

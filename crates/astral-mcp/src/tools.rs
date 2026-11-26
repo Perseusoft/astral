@@ -274,7 +274,11 @@ impl<H: Host> Handler<H> {
                         if !closed.is_empty() {
                             let _ = write!(trailer, "A tab that was shared ({}) has been closed; a new tab is never shared automatically. ", closed.join(", "));
                         }
-                        trailer.push_str("Ask the user to share a tab with AI in Astral, or open one with open_tab.");
+                        // Only when sharing is what is missing: not for a list of unshared
+                        // tabs the scope lets the agent use anyway.
+                        if visible.is_empty() || wanted.is_some() || !closed.is_empty() {
+                            trailer.push_str("Ask the user to share a tab with AI in Astral, or open one with open_tab.");
+                        }
                     }
                     for t in visible.iter().filter(|t| t.shared) {
                         if let Some(h) = listing::origin_of(&t.url).and_then(|o| host.hub().session_hint(&t.id, &o)) {

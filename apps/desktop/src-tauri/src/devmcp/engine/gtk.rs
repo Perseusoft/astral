@@ -384,20 +384,29 @@ fn png_of(surface: &gtk::cairo::Surface, height: Option<i32>) -> Result<Vec<u8>,
     Ok(png)
 }
 
+/// Surface pixels per CSS pixel, for the visible-area snapshot and the
+/// full-document one alike: a CSS px is `zoom` widget px (`webkit_web_view_get_zoom_level`),
+/// and the surface is `surface_w` px for a widget `widget_w` px wide (more than
+/// 1:1 on a HiDPI display).
+fn surface_px_per_css(zoom: f64, surface_w: f64, widget_w: f64) -> f64 {
+    let zoom = if zoom.is_finite() && zoom > 0.0 { zoom } else { 1.0 };
+    zoom * surface_w / widget_w.max(1.0)
+}
+
 async fn snapshot(webview: &tauri::Webview, full_height: Option<f64>) -> Result<Vec<u8>, String> {
     on_webview(webview, Duration::from_secs(15), move |wv, tx| {
         let region = if full_height.is_some() { SnapshotRegion::FullDocument } else { SnapshotRegion::Visible };
-        // CSS px → surface px: page zoom, then whatever scale the surface has
-        // over the widget's width (the device scale on HiDPI).
+        // CSS px → surface px: see `surface_px_per_css`, the one mapping the
+        // region capture uses as well.
         let (zoom, widget_w) = (wv.zoom_level(), f64::from(wv.allocated_width().max(1)));
         wv.snapshot(region, SnapshotOptions::NONE, None::<&gtk::gio::Cancellable>, move |r| {
             let png = r.map_err(|e| format!("screenshot failed: {e}")).and_then(|surface| {
                 let cut = match (full_height, gtk::cairo::ImageSurface::try_from(surface.clone())) {
                     (Some(h), Ok(img)) => {
-                        let scale = f64::from(img.width()) / (widget_w * zoom);
+                        let per_css = surface_px_per_css(zoom, f64::from(img.width()), widget_w);
                         // Rounded and clamped to the surface by `png_of`.
                         #[allow(clippy::cast_possible_truncation)]
-                        Some((h * zoom * scale).round().min(f64::from(i32::MAX)) as i32)
+                        Some((h * per_css).round().min(f64::from(i32::MAX)) as i32)
                     }
                     _ => None,
                 };
@@ -444,8 +453,7 @@ async fn snapshot_region(webview: &tauri::Webview, region: astral_mcp::shots::Re
         wv.snapshot(SnapshotRegion::Visible, SnapshotOptions::NONE, None::<&gtk::gio::Cancellable>, move |r| {
             let png = r.map_err(|e| format!("screenshot failed: {e}")).and_then(|surface| {
                 let img = gtk::cairo::ImageSurface::try_from(surface.clone()).map_err(|_| "the snapshot is not an image surface".to_owned())?;
-                // CSS px -> surface px: page zoom, then the surface's density over the widget.
-                let per_css = zoom * f64::from(img.width()) / widget_w;
+                let per_css = surface_px_per_css(zoom, f64::from(img.width()), widget_w);
                 let crop = (region.x.max(0.0) * per_css, region.y.max(0.0) * per_css, region.w * per_css, region.h * per_css);
                 #[allow(clippy::cast_possible_truncation)]
                 let (out_w, out_h) = ((region.w * scale).round() as i32, (region.h * scale).round() as i32);
@@ -794,5 +802,19 @@ mod tests {
         assert_eq!(keyval_char(0xe9), 0xe9);
         assert_eq!(keyval_char(0x0100_65e5), 0x65e5);
         assert_eq!(keyval_char(0xff0d), 0, "Return has no text");
+    }
+}
+
+#[cfg(test)]
+mod mapping_tests {
+    use super::surface_px_per_css;
+
+    #[test]
+    fn one_mapping_covers_zoom_and_density() {
+        assert_eq!(surface_px_per_css(1.0, 1000.0, 1000.0), 1.0);
+        assert_eq!(surface_px_per_css(1.5, 1000.0, 1000.0), 1.5, "150% zoom: a CSS px is 1.5 widget px");
+        assert_eq!(surface_px_per_css(1.0, 2000.0, 1000.0), 2.0, "a 2x display");
+        assert_eq!(surface_px_per_css(1.25, 2000.0, 1000.0), 2.5);
+        assert_eq!(surface_px_per_css(0.0, 1000.0, 1000.0), 1.0, "a nonsense zoom counts as 1");
     }
 }

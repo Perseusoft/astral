@@ -1861,6 +1861,33 @@ impl<H: Host> Handler<H> {
     /// for a secret, the field is a sensitive one. The value is masked in
     /// the result and the error, and never reaches the script, the audit log
     /// or a progress message.
+    pub(crate) async fn credential_type(&self, project: Option<Arc<ProjectCtx>>, args: Value, default_tab: Option<&str>, run: &str) -> CredOut {
+        let Value::Object(mut a) = args else { return CredOut { result: Err("arguments must be an object".into()), secret_value: None } };
+        if !a.contains_key("tabId") {
+            if let Some(t) = default_tab {
+                a.insert("tabId".into(), json!(t));
+            }
+        }
+        let tab = a.get("tabId").and_then(Value::as_str).map(str::to_owned);
+        let mut typed: Option<(String, bool)> = None;
+        let result = self.credential_type_inner(project, &mut a, tab.as_deref(), &mut typed).await;
+        drop(a);
+        let result = match (&typed, result) {
+            (Some((v, _)), Err(e)) if !v.is_empty() => Err(e.replace(v.as_str(), MASK)),
+            (Some((v, _)), Ok(mut val)) if !v.is_empty() => {
+                mask_value(&mut val, v);
+                Ok(val)
+            }
+            (_, r) => r,
+        };
+        self.record_via("run_script:type", tab, result.as_ref().err().map(String::as_str), Some(&format!("run_script:{run}")));
+        CredOut { result, secret_value: typed.filter(|(_, secret)| *secret).map(|(v, _)| v) }
+    }
+
+    /// `astral.fill/type({fromEval})` (#139): evaluate the expression in the
+    /// tab, type the value natively and give back only that it was typed. The
+    /// value is registered as a secret (masked everywhere it could show up) and
+    /// never reaches the script, the audit log or a progress message.
     pub(crate) async fn type_value_from_eval(&self, args: Value, default_tab: Option<&str>, run: &str) -> CredOut {
         let Value::Object(mut a) = args else { return CredOut { result: Err("arguments must be an object".into()), secret_value: None } };
         if !a.contains_key("tabId") {
@@ -1898,29 +1925,6 @@ impl<H: Host> Handler<H> {
         };
         self.record_via("run_script:type", tab, result.as_ref().err().map(String::as_str), Some(&format!("run_script:{run}")));
         CredOut { result, secret_value: value.filter(|v| v.chars().count() >= crate::tools::MIN_MASKED_CHARS) }
-    }
-
-    pub(crate) async fn credential_type(&self, project: Option<Arc<ProjectCtx>>, args: Value, default_tab: Option<&str>, run: &str) -> CredOut {
-        let Value::Object(mut a) = args else { return CredOut { result: Err("arguments must be an object".into()), secret_value: None } };
-        if !a.contains_key("tabId") {
-            if let Some(t) = default_tab {
-                a.insert("tabId".into(), json!(t));
-            }
-        }
-        let tab = a.get("tabId").and_then(Value::as_str).map(str::to_owned);
-        let mut typed: Option<(String, bool)> = None;
-        let result = self.credential_type_inner(project, &mut a, tab.as_deref(), &mut typed).await;
-        drop(a);
-        let result = match (&typed, result) {
-            (Some((v, _)), Err(e)) if !v.is_empty() => Err(e.replace(v.as_str(), MASK)),
-            (Some((v, _)), Ok(mut val)) if !v.is_empty() => {
-                mask_value(&mut val, v);
-                Ok(val)
-            }
-            (_, r) => r,
-        };
-        self.record_via("run_script:type", tab, result.as_ref().err().map(String::as_str), Some(&format!("run_script:{run}")));
-        CredOut { result, secret_value: typed.filter(|(_, secret)| *secret).map(|(v, _)| v) }
     }
 
     async fn credential_type_inner(&self, project: Option<Arc<ProjectCtx>>, a: &mut Map<String, Value>, tab: Option<&str>, typed: &mut Option<(String, bool)>) -> Result<Value, String> {

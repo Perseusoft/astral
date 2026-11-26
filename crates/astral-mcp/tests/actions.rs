@@ -58,6 +58,10 @@ struct Fake {
     cue_fails: Mutex<bool>,
     /// The page navigates while the pointer glides (right after answering `cue`).
     nav_on_cue: Mutex<bool>,
+    /// A different tab list than the single shared `p1` (the #135 hint tests).
+    tabs_override: Mutex<Option<Vec<TabInfo>>>,
+    /// `Settings.scope` is `browser` (every browser tab reachable, shared or not).
+    scope_browser: Mutex<bool>,
 }
 
 const TREE: &str = "- document \"Fake\" [url=https://fake.test/]\n  - button \"Go\" [ref=e1]\n  - link \"Next\" [ref=e2] [url=/next]\n  - text: 3 items";
@@ -84,6 +88,8 @@ impl Fake {
             cue_draws: Mutex::new(true),
             cue_fails: Mutex::new(false),
             nav_on_cue: Mutex::new(false),
+            tabs_override: Mutex::new(None),
+            scope_browser: Mutex::new(false),
         }
     }
     /// Advance the simulated navigation; returns `loading`.
@@ -102,12 +108,16 @@ impl Fake {
 
 impl Host for Fake {
     fn settings(&self) -> Settings {
-        Settings { enabled: true, groups: Groups { evaluate: true, ..Groups::default() }, ..Settings::default() }
+        let scope = if *self.scope_browser.lock().unwrap() { astral_mcp::policy::Scope::Browser } else { astral_mcp::policy::Scope::Shared };
+        Settings { enabled: true, scope, groups: Groups { evaluate: true, ..Groups::default() }, ..Settings::default() }
     }
     fn hub(&self) -> &DevHub {
         &self.hub
     }
     async fn list_tabs(&self) -> Vec<TabInfo> {
+        if let Some(t) = self.tabs_override.lock().unwrap().clone() {
+            return t;
+        }
         let url = self.page.lock().unwrap().url.clone();
         vec![TabInfo { id: "p1".into(), title: "Fake".into(), url, kind: TabKind::Browser, shared: true, active: true, profile: TabProfile::Default }]
     }
@@ -539,6 +549,32 @@ async fn list_tabs_filters_shared_tabs_by_origin_or_prefix() {
     let t = text(&none);
     assert!(t.contains("No shared tab matches") && t.contains("share a tab"), "{t}");
     assert!(!t.contains("fake.test"), "an unmatched filter reveals nothing about other tabs: {t}");
+    server.stop();
+}
+
+/// #135: a new tab never inherits the share of a closed one, and the "ask the user to share"
+/// line is said only when sharing is what is missing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_tab_is_not_shared_and_the_share_hint_is_said_only_when_it_helps() {
+    let (host, server, mut c, _d) = connect().await;
+    let tab = |id: &str| TabInfo { id: id.into(), title: "New".into(), url: "https://fake.test/new".into(), kind: TabKind::Browser, shared: false, active: true, profile: TabProfile::Default };
+    // p1 (shared) was closed and a new tab p2 took its place: p2 is not shared, so it is not listed.
+    host.hub.note_shared_closed("p1");
+    *host.tabs_override.lock().unwrap() = Some(vec![tab("p2")]);
+    let r = c.call("list_tabs", json!({})).await;
+    assert!(body(&r)["tabs"].as_array().unwrap().is_empty(), "the new tab is not shared: {r}");
+    let t = text(&r);
+    assert!(t.contains("has been closed") && t.contains("never shared automatically") && t.contains("Ask the user to share"), "{t}");
+    host.hub.clear_closed_shared();
+    // Nothing shared at all: the user is asked.
+    assert!(text(&c.call("list_tabs", json!({})).await).contains("No tabs are shared with you. Ask the user to share"));
+    // Scope `browser` lists the unshared tab: nothing is missing, so nobody is asked.
+    *host.scope_browser.lock().unwrap() = true;
+    let r = c.call("list_tabs", json!({})).await;
+    assert_eq!(body(&r)["tabs"][0]["shared"], false, "{r}");
+    assert!(!text(&r).contains("Ask the user to share"), "{}", text(&r));
+    // A url filter that matches nothing still asks.
+    assert!(text(&c.call("list_tabs", json!({"url": "https://nowhere.test"})).await).contains("Ask the user to share"));
     server.stop();
 }
 
