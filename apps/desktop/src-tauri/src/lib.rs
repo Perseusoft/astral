@@ -11,6 +11,7 @@ pub mod default_browser;
 pub mod device;
 pub mod embed;
 pub mod gateway_auth;
+pub mod history;
 #[cfg(target_os = "linux")]
 pub mod linux_panels;
 pub mod os_media;

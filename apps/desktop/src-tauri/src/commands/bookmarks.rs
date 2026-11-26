@@ -48,6 +48,12 @@ async fn store() -> Result<&'static BookmarkStore, String> {
         .map_err(|e| err(&e))
 }
 
+/// The shared store, for the history suggestions (`commands/history.rs`), which
+/// only ever read it.
+pub(crate) async fn shared_store() -> Result<&'static BookmarkStore, String> {
+    store().await
+}
+
 fn err(e: &BookmarkError) -> String {
     if let BookmarkError::Storage(inner) = e {
         tracing::warn!(error = %inner, "bookmarks: storage error");

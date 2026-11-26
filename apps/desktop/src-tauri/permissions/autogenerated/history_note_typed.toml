@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-history-note-typed"
+description = "Enables the history_note_typed command without any pre-configured scope."
+commands.allow = ["history_note_typed"]
+
+[[permission]]
+identifier = "deny-history-note-typed"
+description = "Denies the history_note_typed command without any pre-configured scope."
+commands.deny = ["history_note_typed"]

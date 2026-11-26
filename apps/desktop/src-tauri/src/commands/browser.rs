@@ -560,6 +560,8 @@ pub async fn browser_tab_open(
                 let url = payload.url().to_string();
                 // Password manager: saved logins exist for this page (no secret in the event).
                 crate::passwords::tabs::on_page_loaded(&app_for_handler, wv.clone(), tab_id_for_handler.clone(), &url);
+                // Local history (#132): only normal user tabs, filtered in Rust.
+                super::history::on_page_finished(wv.clone(), tab_id_for_handler.clone(), url.clone());
                 let tid = tab_id_for_handler.clone();
                 let app = app_for_handler.clone();
                 tauri::async_runtime::spawn(async move {

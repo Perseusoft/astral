@@ -180,6 +180,12 @@
     "allow-passwords-suggest-get",
     "allow-passwords-suggest-set",
     "allow-passwords-suggest-pick",
-    "allow-passwords-suggest-close"
+    "allow-passwords-suggest-close",
+    "allow-history-query",
+    "allow-history-note-typed",
+    "allow-history-remove",
+    "allow-history-clear",
+    "allow-history-enabled-get",
+    "allow-history-enabled-set"
   ]
 }

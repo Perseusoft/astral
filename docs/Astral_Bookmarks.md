@@ -81,3 +81,16 @@ Frontend en `apps/desktop/src/`: envoltorios tipados en `lib/commands.ts`, ayuda
 - **Sección MARCADORES** en el Workspace (con Notas/Tareas/Portapapeles): árbol plegable con favicon guardado o un globo (no se pide ningún favicon a la red para dibujar la lista), clic abre en un panel nuevo (`spawnBrowserPanel`), búsqueda con `bookmarks_search`. Como en Astral no hay clic derecho, cada fila tiene un menú "⋯" (`role="menu"`): abrir, renombrar, mover a…, eliminar (una carpeta con contenido pide confirmación). El "⋯" de la cabecera: nueva carpeta e importar/exportar. Sin arrastrar y soltar: "Mover a…" añade al final.
 - **Importar / exportar** (diálogo modal, desde el "⋯" de la sección, su estado vacío o Ajustes → General): fuentes detectadas con recuento y botón; las que macOS bloquea explican el acceso total al disco, abren directamente Ajustes del Sistema → Privacidad y seguridad → Acceso total al disco (`x-apple.systempreferences:…Privacy_AllFiles`, el único esquema extra que la capability concede al plugin opener) y ofrecen la vía HTML, con instrucciones de exportación para Safari, Chrome/Edge/Brave y Firefox. Cada importación termina con un resumen (añadidos, duplicados y no compatibles omitidos). Exportar usa el diálogo de guardar.
 - **Pruebas.** `lib/bookmarks.test.ts`, `store/bookmarks.test.ts` (suite raíz) y `components/bookmarks/*.client-spec.tsx` (`vitest -c apps/desktop/vitest.solid.config.ts`).
+
+## Historial
+
+Astral guarda un historial local de las páginas que visitas, solo para sugerirlas en la barra de direcciones (junto con tus marcadores, antes que las sugerencias del buscador). Ver #132.
+
+- **Dónde vive**: `<directorio de datos>/astral/history.sqlite`, un archivo SQLite en tu equipo, aparte de los marcadores. No se envía a ningún servidor ni al gateway, y no entra en las sugerencias del buscador. Máximo 10 000 direcciones: al pasarse se descartan las menos recientes.
+- **Qué guarda**: por dirección, el título, el dominio, cuántas veces la visitaste, cuántas veces la escribiste a mano y la fecha de la última visita. Las visitas se registran en Rust cuando una pestaña de navegador termina de cargar.
+- **Qué no se guarda nunca**: pestañas privadas (perfil efímero), pestañas de proyecto, pestañas abiertas por el chat o por un agente MCP, direcciones que no sean `http`/`https`, direcciones con usuario o contraseña (`user:pass@`, se descartan enteras) y el fragmento `#...`. Con "Guardar historial" apagado no se registra nada (lo ya guardado se conserva hasta que lo borres).
+- **El agente no puede leerlo**: no existe ninguna herramienta MCP ni comando para agentes que devuelva el historial; solo la ventana principal de Astral puede consultarlo.
+- **Orden**: "frecencia" (visitas recientes y frecuentes primero; lo que escribiste a mano pesa el doble). Coincide con el dominio (también sin `www.`), la URL o las palabras del título.
+- **Cómo borrarlo**: `history_remove` quita una dirección, `history_clear` borra todo y compacta el archivo (en Ajustes → General → Historial: "Borrar historial"). También puedes borrar `history.sqlite` con Astral cerrado.
+
+Sin verificar en Windows ni en Linux.
