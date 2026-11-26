@@ -35,6 +35,11 @@ use crate::history::{self, BookmarkHit, HistoryStore, Suggestion, TypedPending};
 
 static STORE: OnceCell<HistoryStore> = OnceCell::const_new();
 static PENDING: OnceLock<TypedPending> = OnceLock::new();
+static FLOOD: OnceLock<history::FloodGuard> = OnceLock::new();
+
+fn flood() -> &'static history::FloodGuard {
+    FLOOD.get_or_init(history::FloodGuard::default)
+}
 
 fn pending() -> &'static TypedPending {
     PENDING.get_or_init(TypedPending::default)
@@ -103,8 +108,12 @@ pub async fn history_remove(webview: tauri::Webview, url: String) -> Result<(), 
 #[tauri::command]
 pub async fn history_clear(webview: tauri::Webview) -> Result<(), String> {
     main_only(&webview)?;
+    // Before and after: a visit already in flight must not land in the cleared file.
+    history::bump_generation();
     pending().clear();
-    store().await?.clear().await.map_err(e)
+    let r = store().await?.clear().await.map_err(e);
+    history::bump_generation();
+    r
 }
 
 #[tauri::command]
@@ -117,39 +126,99 @@ pub async fn history_enabled_get(webview: tauri::Webview) -> Result<bool, String
 pub async fn history_enabled_set(webview: tauri::Webview, enabled: bool) -> Result<(), String> {
     main_only(&webview)?;
     if !enabled {
+        history::bump_generation();
         pending().clear();
     }
     store().await?.set_enabled(enabled).await.map_err(e)
 }
 
-/// Whether a panel's visits may be recorded: a normal user tab on the default
-/// profile. Never a private (ephemeral) one, a project profile, a tab Astral's
-/// chat or an MCP agent opened (`panel-chat-*`, `panel-mcp-*`), or one Rust has
-/// no profile record of.
-fn recordable_tab(tab_id: &str) -> bool {
+/// Whether a panel's visits may be recorded, given what is known about it: a
+/// normal user tab on the default profile that no agent can reach. Never a
+/// private (ephemeral) one, a project profile, a tab Astral's chat or an MCP
+/// agent opened (`panel-chat-*`, `panel-mcp-*`), one shared with or held by an
+/// agent (same rule as the password manager), or one Rust has no profile
+/// record of.
+fn recordable(tab_id: &str, profile: Option<astral_mcp::server::TabProfile>, agent_reachable: bool) -> bool {
     !tab_id.starts_with("panel-chat-")
         && !tab_id.starts_with("panel-mcp-")
-        && super::browser_profile::known_profile_of(tab_id) == Some(astral_mcp::server::TabProfile::Default)
+        && profile == Some(astral_mcp::server::TabProfile::Default)
+        && !agent_reachable
+}
+
+fn recordable_tab(tab_id: &str) -> bool {
+    recordable(tab_id, super::browser_profile::known_profile_of(tab_id), crate::devmcp::tab_reachable_by_agent(tab_id))
+}
+
+/// How long to wait for `browser_tab_open` to record the tab's profile: on
+/// macOS it runs after a store check that can take several seconds, and the
+/// first page may finish loading before it.
+const PROFILE_WAIT: Duration = Duration::from_secs(6);
+const PROFILE_POLL: Duration = Duration::from_millis(100);
+
+/// A tab closed: forget its flood counter.
+pub fn tab_closed(tab_id: &str) {
+    flood().forget(tab_id);
 }
 
 /// A page finished loading in a browser panel: record the visit. Called from
 /// `browser_tab_open`'s `on_page_load`. Errors are logged, never surfaced: a
 /// history failure must not disturb browsing.
 pub fn on_page_finished(wv: tauri::Webview, tab_id: String, url: String) {
-    if !recordable_tab(&tab_id) || history::sanitize_url(&url).is_none() {
+    if tab_id.starts_with("panel-chat-") || tab_id.starts_with("panel-mcp-") || history::sanitize_url(&url).is_none() {
         return;
     }
+    // Captured before anything is checked: a clear or a switch-off after this
+    // point cancels the visit.
+    let generation = history::generation();
     tauri::async_runtime::spawn(async move {
         // Brief delay so document.title is populated by the page.
         tokio::time::sleep(Duration::from_millis(60)).await;
         let Ok(store) = store().await else { return };
-        if !store.enabled().await.unwrap_or(false) || !recordable_tab(&tab_id) {
+        if !store.enabled().await.unwrap_or(false) {
             return;
         }
+        let waited = Instant::now();
+        while super::browser_profile::known_profile_of(&tab_id).is_none() {
+            if waited.elapsed() >= PROFILE_WAIT {
+                return;
+            }
+            tokio::time::sleep(PROFILE_POLL).await;
+        }
+        if !recordable_tab(&tab_id) || !flood().allow(&tab_id, Instant::now()) {
+            return;
+        }
+        // Not verified on Windows: reading the title there opens a CDP session
+        // per load, so it is left empty (the UI falls back to the host).
+        #[cfg(windows)]
+        let title = {
+            let _ = &wv;
+            String::new()
+        };
+        #[cfg(not(windows))]
         let title = crate::devmcp::engine::title(&wv).await.unwrap_or_default();
         let typed = history::sanitize_url(&url).is_some_and(|(u, _)| pending().take(&u, Instant::now()));
+        if history::generation() != generation || !recordable_tab(&tab_id) {
+            return;
+        }
         if let Err(err) = store.record_visit(&url, &title, typed, history::now_ms()).await {
             tracing::warn!(error = %err, "history: could not record a visit");
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use astral_mcp::server::TabProfile;
+
+    #[test]
+    fn only_unshared_default_profile_user_tabs_are_recordable() {
+        assert!(recordable("panel-1", Some(TabProfile::Default), false));
+        assert!(!recordable("panel-1", Some(TabProfile::Default), true), "agent-reachable tab");
+        assert!(!recordable("panel-1", Some(TabProfile::Ephemeral), false));
+        assert!(!recordable("panel-1", Some(TabProfile::Project { id: "p".into() }), false));
+        assert!(!recordable("panel-1", None, false), "unknown tab");
+        assert!(!recordable("panel-chat-1", Some(TabProfile::Default), false));
+        assert!(!recordable("panel-mcp-1", Some(TabProfile::Default), false));
+    }
 }

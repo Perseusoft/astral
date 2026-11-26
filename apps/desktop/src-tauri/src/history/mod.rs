@@ -10,7 +10,9 @@
 //!
 //! [`sanitize_url`] is the single gate: only `http`/`https`, never a URL with
 //! userinfo (`user:pass@`, dropped entirely rather than scrubbed), the
-//! `#fragment` stripped, absurdly long URLs dropped. Private (ephemeral)
+//! `#fragment` stripped, absurdly long URLs dropped, and any URL whose query
+//! carries a credential-looking key (`access_token`, `code`+`state`, `sig`, …)
+//! not recorded at all. Private (ephemeral)
 //! panels, agent-opened panels and the "save history" switch are checked by the
 //! caller (`commands/history.rs`) before anything gets here.
 //!
@@ -22,6 +24,8 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -48,6 +52,30 @@ const BOOKMARK_BASE: f64 = 0.5;
 /// Multiplier for a visited page that is also bookmarked.
 const BOOKMARK_BOOST: f64 = 1.5;
 const DAY_MS: f64 = 86_400_000.0;
+/// Prune once per this many inserts (and at open).
+const PRUNE_EVERY: u64 = 50;
+/// Most visits recorded per tab per window (flood limit).
+pub const FLOOD_MAX: usize = 30;
+pub const FLOOD_WINDOW: Duration = Duration::from_secs(60);
+const FLOOD_MAX_TABS: usize = 256;
+/// Query keys that make a URL carry a credential: such a URL is not recorded.
+const SECRET_QUERY_KEYS: &[&str] = &[
+    "access_token", "id_token", "refresh_token", "token", "password", "passwd", "pwd", "secret", "otp", "api_key", "apikey", "key",
+    "sig", "signature", "x-amz-signature", "x-amz-credential", "x-goog-signature", "auth", "session", "sessionid",
+];
+
+/// Bumped by every clear and every "stop recording": a visit that started
+/// before the bump must not be written after it.
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+#[must_use]
+pub fn generation() -> u64 {
+    GENERATION.load(Ordering::SeqCst)
+}
+
+pub fn bump_generation() {
+    GENERATION.fetch_add(1, Ordering::SeqCst);
+}
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS history (
@@ -61,6 +89,7 @@ CREATE TABLE IF NOT EXISTS history (
 );
 CREATE INDEX IF NOT EXISTS history_by_last ON history (last_visit_ms);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);
+INSERT OR IGNORE INTO meta (key, value) VALUES ('schema', '1');
 ";
 
 #[derive(Debug, thiserror::Error)]
@@ -122,6 +151,14 @@ pub fn sanitize_url(raw: &str) -> Option<(String, String)> {
     }
     let host = url.host_str()?.to_owned();
     if host.is_empty() {
+        return None;
+    }
+    let keys: Vec<String> = url.query_pairs().map(|(k, _)| k.to_lowercase()).collect();
+    if keys.iter().any(|k| SECRET_QUERY_KEYS.contains(&k.as_str())) {
+        return None;
+    }
+    let has = |n: &str| keys.iter().any(|k| k == n);
+    if has("code") && has("state") {
         return None;
     }
     url.set_fragment(None);
@@ -192,8 +229,61 @@ impl TypedPending {
     }
 }
 
+/// At most [`FLOOD_MAX`] recorded visits per tab per [`FLOOD_WINDOW`], so a
+/// page that redirects in a loop cannot fill the history.
+#[derive(Default)]
+pub struct FloodGuard {
+    map: Mutex<HashMap<String, VecDeque<Instant>>>,
+}
+
+impl FloodGuard {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, VecDeque<Instant>>> {
+        self.map.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Whether `tab` may record one more visit now; counts it when it may.
+    pub fn allow(&self, tab: &str, now: Instant) -> bool {
+        let mut map = self.lock();
+        if map.len() >= FLOOD_MAX_TABS && !map.contains_key(tab) {
+            map.retain(|_, q| q.back().is_some_and(|t| now.saturating_duration_since(*t) < FLOOD_WINDOW));
+            if map.len() >= FLOOD_MAX_TABS {
+                return false;
+            }
+        }
+        let q = map.entry(tab.to_owned()).or_default();
+        while q.front().is_some_and(|t| now.saturating_duration_since(*t) >= FLOOD_WINDOW) {
+            q.pop_front();
+        }
+        if q.len() >= FLOOD_MAX {
+            return false;
+        }
+        q.push_back(now);
+        true
+    }
+
+    /// The tab closed.
+    pub fn forget(&self, tab: &str) {
+        self.lock().remove(tab);
+    }
+}
+
 pub struct HistoryStore {
     pool: SqlitePool,
+    inserts: AtomicU64,
+}
+
+/// Owner-only permissions on the database and its sidecar files.
+#[cfg(unix)]
+fn restrict_permissions(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let base = path.as_os_str().to_owned();
+    for suffix in ["", "-wal", "-shm"] {
+        let mut p = base.clone();
+        p.push(suffix);
+        if std::path::Path::new(&p).exists() {
+            let _ = std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600));
+        }
+    }
 }
 
 impl HistoryStore {
@@ -205,13 +295,24 @@ impl HistoryStore {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| HistoryError::Io(e.to_string()))?;
         }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            // Created owner-only from the start (an existing file is kept).
+            let _ = std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(path);
+        }
         let options = SqliteConnectOptions::new()
             .filename(path)
             .create_if_missing(true)
             .journal_mode(SqliteJournalMode::Wal)
+            // Freed pages are zeroed, so a deleted URL does not linger in the file.
+            .pragma("secure_delete", "ON")
             .busy_timeout(Duration::from_secs(5));
         let pool = SqlitePoolOptions::new().max_connections(1).connect_with(options).await?;
-        Self::init(pool).await
+        let store = Self::init(pool).await?;
+        #[cfg(unix)]
+        restrict_permissions(path);
+        Ok(store)
     }
 
     /// A private in-memory database (tests).
@@ -232,11 +333,14 @@ impl HistoryStore {
 
     async fn init(pool: SqlitePool) -> Result<Self> {
         sqlx::raw_sql(SCHEMA).execute(&pool).await?;
-        Ok(Self { pool })
+        let store = Self { pool, inserts: AtomicU64::new(0) };
+        store.prune(MAX_ROWS).await?;
+        Ok(store)
     }
 
     /// Record one visit. Returns `false` when `raw_url` is not recordable.
-    /// An empty `title` keeps the stored one. Prunes past [`MAX_ROWS`].
+    /// An empty `title` keeps the stored one. Prunes past [`MAX_ROWS`] at open
+    /// and every 50 inserts.
     ///
     /// # Errors
     /// `Storage`.
@@ -266,7 +370,9 @@ impl HistoryStore {
         .bind(now)
         .execute(&self.pool)
         .await?;
-        self.prune(max_rows).await?;
+        if (self.inserts.fetch_add(1, Ordering::Relaxed) + 1).is_multiple_of(PRUNE_EVERY) {
+            self.prune(max_rows).await?;
+        }
         Ok(true)
     }
 
@@ -333,6 +439,13 @@ impl HistoryStore {
     pub async fn remove(&self, raw_url: &str) -> Result<()> {
         let url = sanitize_url(raw_url).map_or_else(|| raw_url.to_owned(), |(u, _)| u);
         sqlx::query("DELETE FROM history WHERE url = ?1").bind(url).execute(&self.pool).await?;
+        self.checkpoint().await
+    }
+
+    /// Fold the WAL into the database and truncate it, so deleted rows are not
+    /// left in the `-wal` file.
+    async fn checkpoint(&self) -> Result<()> {
+        sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)").execute(&self.pool).await?;
         Ok(())
     }
 
@@ -343,7 +456,7 @@ impl HistoryStore {
     pub async fn clear(&self) -> Result<()> {
         sqlx::query("DELETE FROM history").execute(&self.pool).await?;
         sqlx::query("VACUUM").execute(&self.pool).await?;
-        Ok(())
+        self.checkpoint().await
     }
 
     pub async fn count(&self) -> Result<i64> {
@@ -434,6 +547,92 @@ mod tests {
         assert!(sanitize_url("https://user@example.com/").is_none());
         assert!(sanitize_url("not a url").is_none());
         assert!(sanitize_url(&format!("https://e.com/{}", "a".repeat(3000))).is_none());
+    }
+
+    #[test]
+    fn urls_carrying_credentials_in_the_query_are_not_recorded() {
+        for u in [
+            "https://e.com/cb?access_token=x",
+            "https://e.com/cb?ID_TOKEN=x",
+            "https://e.com/?a=1&Refresh_Token=x",
+            "https://e.com/?token=x",
+            "https://e.com/?code=1&state=2",
+            "https://e.com/?state=2&code=1",
+            "https://e.com/?password=x",
+            "https://e.com/?passwd=x",
+            "https://e.com/?pwd=x",
+            "https://e.com/?secret=x",
+            "https://e.com/?otp=1",
+            "https://e.com/?api_key=x",
+            "https://e.com/?apikey=x",
+            "https://e.com/?key=x",
+            "https://e.com/?sig=x",
+            "https://e.com/?signature=x",
+            "https://e.com/?X-Amz-Signature=x",
+            "https://e.com/?X-Amz-Credential=x",
+            "https://e.com/?X-Goog-Signature=x",
+            "https://e.com/?auth=x",
+            "https://e.com/?session=x",
+            "https://e.com/?sessionid=x",
+        ] {
+            assert!(sanitize_url(u).is_none(), "{u} must not be recorded");
+        }
+        assert!(sanitize_url("https://e.com/?code=1").is_some(), "code alone is fine");
+        assert!(sanitize_url("https://e.com/?state=1").is_some(), "state alone is fine");
+        assert!(sanitize_url("https://e.com/search?q=token").is_some(), "a value is not a key");
+        assert!(sanitize_url("https://e.com/?keyword=a&page=2").is_some());
+    }
+
+    #[test]
+    fn flood_guard_caps_per_tab_and_forgets() {
+        let g = FloodGuard::default();
+        let t0 = Instant::now();
+        for _ in 0..FLOOD_MAX {
+            assert!(g.allow("a", t0));
+        }
+        assert!(!g.allow("a", t0 + Duration::from_secs(1)));
+        assert!(g.allow("b", t0), "another tab is unaffected");
+        assert!(g.allow("a", t0 + FLOOD_WINDOW + Duration::from_secs(1)), "window slides");
+        for _ in 0..FLOOD_MAX {
+            g.allow("a", t0 + FLOOD_WINDOW * 3);
+        }
+        g.forget("a");
+        assert!(g.allow("a", t0 + FLOOD_WINDOW * 3));
+    }
+
+    #[tokio::test]
+    async fn schema_version_is_written() {
+        let s = store().await;
+        let v: String = sqlx::query_scalar("SELECT value FROM meta WHERE key = 'schema'").fetch_one(&s.pool).await.unwrap();
+        assert_eq!(v, "1");
+    }
+
+    #[tokio::test]
+    async fn clear_and_remove_leave_no_url_on_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history.sqlite");
+        let s = HistoryStore::open(&path).await.unwrap();
+        let needle = "https://needle-unique-host.example/secret-looking-path";
+        s.record_visit(needle, "Needle title", false, NOW).await.unwrap();
+        s.record_visit("https://other.example/keep", "Keep", false, NOW).await.unwrap();
+        s.remove(needle).await.unwrap();
+        let wal = dir.path().join("history.sqlite-wal");
+        assert!(std::fs::metadata(&wal).map_or(true, |m| m.len() == 0), "wal truncated after remove");
+        let db = std::fs::read(&path).unwrap();
+        assert!(!db.windows(b"needle-unique-host".len()).any(|w| w == b"needle-unique-host"), "removed URL not in db file");
+
+        s.record_visit(needle, "Needle title", false, NOW).await.unwrap();
+        s.clear().await.unwrap();
+        assert!(std::fs::metadata(&wal).map_or(true, |m| m.len() == 0), "wal truncated after clear");
+        let db = std::fs::read(&path).unwrap();
+        for n in [&b"needle-unique-host"[..], b"other.example", b"Needle title"] {
+            assert!(!db.windows(n.len()).any(|w| w == n), "{} left in db", String::from_utf8_lossy(n));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        }
     }
 
     #[tokio::test]
@@ -541,6 +740,8 @@ mod tests {
         for i in 0..10 {
             s.record_visit_capped(&format!("https://s{i}.com/"), "", false, NOW + i, 5).await.unwrap();
         }
+        assert_eq!(s.count().await.unwrap(), 10, "pruning is periodic, not per insert");
+        s.prune(5).await.unwrap();
         assert_eq!(s.count().await.unwrap(), 5);
         let r = s.query("s", 20, NOW + 100).await.unwrap();
         let mut urls: Vec<_> = r.into_iter().map(|x| x.url).collect();

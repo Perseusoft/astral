@@ -911,6 +911,7 @@ pub async fn browser_tab_close(app: AppHandle, tab_id: String) -> Result<(), Str
     super::browser_profile::forget(&tab_id);
     crate::devmcp::tab_closed(&tab_id);
     crate::passwords::tab_closed(&tab_id);
+    super::history::tab_closed(&tab_id);
     Ok(())
 }
 

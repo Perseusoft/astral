@@ -1219,6 +1219,39 @@ fn the_saved_test_commands_are_main_window_only_and_never_return_a_secret() {
     assert!(!code.contains("-> Result<String, String>"), "no saved-test command returns a bare string (a secret could hide there)");
 }
 
+/// Local browsing history (#132): the six commands are main-window only, are
+/// not granted to any other capability, and each re-checks the caller's label.
+#[test]
+fn the_history_commands_are_main_window_only() {
+    let default = granted_by("capabilities/default.json");
+    let commands = [
+        "history-query",
+        "history-note-typed",
+        "history-remove",
+        "history-clear",
+        "history-enabled-get",
+        "history-enabled-set",
+    ];
+    let others: Vec<_> = std::fs::read_dir(src_tauri().join("capabilities"))
+        .expect("capabilities dir")
+        .filter_map(std::result::Result::ok)
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.ends_with(".json") && n != "default.json")
+        .collect();
+    assert!(!others.is_empty(), "other capability files exist");
+    for cmd in commands {
+        assert!(default.contains(cmd), "default.json must grant {cmd}");
+        for f in &others {
+            assert!(!granted_by(&format!("capabilities/{f}")).contains(cmd), "{cmd} granted by {f}");
+        }
+    }
+    let source = std::fs::read_to_string(src_tauri().join("src/commands/history.rs")).expect("commands/history.rs");
+    let code = strip_comments(&source);
+    let before_tests = code.split("#[cfg(test)]").next().unwrap_or(&code);
+    assert_eq!(before_tests.matches("#[tauri::command]").count(), commands.len(), "one command per grant");
+    assert_eq!(before_tests.matches("main_only(&webview)?;").count(), commands.len(), "every history command re-checks the caller's label");
+}
+
 /// The chat's confirmation prompt (#22): only the main window may answer it, so
 /// a page (a browser panel, PiP, a streaming page) cannot approve a submit, and
 /// the command re-checks the caller's label.
