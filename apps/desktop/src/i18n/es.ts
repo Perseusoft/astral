@@ -1206,6 +1206,16 @@ export default {
   'settings.search_suggestions.hint': 'Desactivado por defecto. Si lo activas, el texto que escribes se envía al buscador elegido (DuckDuckGo o Wikipedia), desde Astral y sin cookies, tras una breve pausa. Nunca en pestañas privadas, ni para texto que parezca una dirección.',
   'settings.search_suggestions.unavailable': '{engine} no tiene sugerencias en Astral; la búsqueda funciona igual.',
   'search.suggest.label': 'Sugerencias de búsqueda',
+  'settings.history.group': 'Historial',
+  'settings.history.enabled': 'Guardar historial',
+  'settings.history.enabled.hint': 'Las páginas que visitas se sugieren al escribir en una barra de direcciones. Se queda en este equipo y nunca se guarda en pestañas privadas.',
+  'settings.history.clear': 'Borrar historial',
+  'settings.history.clear.hint': 'Quita todas las páginas guardadas. Los marcadores no se tocan.',
+  'settings.history.clear.action': 'Borrar historial',
+  'settings.history.clear.confirm': '¿Borrar todo el historial?',
+  'settings.history.clear.yes': 'Borrar',
+  'settings.history.cleared': 'Historial borrado',
+  'settings.history.error': 'No se pudo borrar el historial',
 
   // ── Notificaciones de demo (solo con el modo demo activo) ─────────────
   'notif.macbook.title': 'Nuevo MacBook Pro M5 disponible',

@@ -13,7 +13,9 @@ import { workspaceOpen, setWorkspaceOpen } from '../../store/workspace';
 import { demoMode } from '../../store/demoMode';
 import { updateAvailable, updateStatus } from '../../store/updates';
 import { isTauri } from '../../lib/platform';
-import type { TabProfile } from '../../lib/commands';
+import { type TabProfile, historyNoteTyped } from '../../lib/commands';
+import { typedAddress } from '../../lib/history-suggest';
+import { SearchSuggestList, createSearchSuggest } from '../browser/SearchSuggest';
 import { splitStatusText } from '../../lib/status-text';
 import { projectDisplayName } from '../../lib/browser-profile';
 import { browserProfiles, refreshBrowserProfiles } from '../../store/browser-profiles';
@@ -707,6 +709,7 @@ const UrlPill: Component = () => {
   function close() {
     setExpanded(false);
     setValue('');
+    suggest.close();
   }
 
   /** `default` | `ephemeral` | `project:<id>` — the jar the new panel opens on. */
@@ -724,8 +727,20 @@ const UrlPill: Component = () => {
     return undefined;
   }
 
+  // Local history and bookmarks under the field (#132); no engine suggestions
+  // here. Nothing is asked or saved when the new panel will be private.
+  const suggest = createSearchSuggest('', () => profileChoice() === 'ephemeral', { search: false });
+  useBrowserBlocker('url-suggest', () => suggest.count() > 0);
+  function openHistoryUrl(url: string) {
+    suggest.close();
+    dataStore.spawnBrowserPanel(url, { profile: chosenProfile() });
+    close();
+  }
+
   function submit() {
     const raw = value().trim();
+    const typed = profileChoice() === 'ephemeral' ? null : typedAddress(raw);
+    if (typed) void historyNoteTyped(typed).catch(() => {});
     // Spawn a new browser FloatingPanel — normalizeUserUrl handles empty/search/domain
     dataStore.spawnBrowserPanel(raw, { profile: chosenProfile() });
     close();
@@ -743,7 +758,7 @@ const UrlPill: Component = () => {
         e.preventDefault();
         open();
       }
-      if (e.key === 'Escape' && expanded()) {
+      if (e.key === 'Escape' && expanded() && !e.defaultPrevented) {
         e.preventDefault();
         close();
       }
@@ -762,6 +777,7 @@ const UrlPill: Component = () => {
       transition: 'all 200ms cubic-bezier(0.22, 1, 0.36, 1)',
       cursor: expanded() ? 'text' : 'pointer',
       "margin-left": '4px', "flex-shrink": '0', "white-space": 'nowrap',
+      position: 'relative',
     }}
       ref={pillRef}
       data-tour="url"
@@ -792,8 +808,17 @@ const UrlPill: Component = () => {
           ref={inputRef}
           type="text"
           value={value()}
-          onInput={(e) => setValue(e.currentTarget.value)}
+          onInput={(e) => {
+            setValue(e.currentTarget.value);
+            suggest.onInput(e.currentTarget.value);
+          }}
+          role="combobox"
+          aria-expanded={suggest.count() > 0}
+          aria-autocomplete="list"
+          aria-controls={suggest.count() > 0 ? 'url-pill-suggest' : undefined}
+          aria-activedescendant={suggest.active() >= 0 ? `url-pill-suggest-${suggest.active()}` : undefined}
           onKeyDown={(e) => {
+            if (suggest.onKeyDown(e, () => {}, openHistoryUrl)) return;
             if (e.key === 'Enter') { e.preventDefault(); submit(); }
             if (e.key === 'Escape') { e.preventDefault(); close(); }
           }}
@@ -801,6 +826,7 @@ const UrlPill: Component = () => {
             // Moving to the profile picker beside it is not leaving the pill.
             const next = e.relatedTarget as Node | null;
             if (next && pillRef?.contains(next)) return;
+            suggest.close();
             if (!value().trim()) close();
           }}
           placeholder={t('topbar.url.placeholder')}
@@ -837,6 +863,7 @@ const UrlPill: Component = () => {
             {(p) => <option value={`project:${p.id}`}>{t('profile.project', { name: projectDisplayName(p) })}</option>}
           </For>
         </select>
+        <SearchSuggestList id="url-pill-suggest" controller={suggest} onPick={() => {}} onPickUrl={openHistoryUrl} variant="popup" />
       </Show>
     </div>
   );
