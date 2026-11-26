@@ -491,7 +491,7 @@ impl<H: Host> Handler<H> {
                     }
                     Ok(Out::Page(format!("an Error Inbox group of tab {id}"), json!({ "group": group, "samples": samples })))
                 }
-                "screenshot" => Ok(Out::Image(crate::server::screenshot_clean(host, id, arg_bool(args, "fullPage")).await?)),
+                "screenshot" => self.screenshot_tool(id, settings, args).await,
                 "evaluate" => {
                     let expr = require(args, "expression")?;
                     if expr.len() > 100_000 {

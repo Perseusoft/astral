@@ -18,6 +18,12 @@ fn agent_js_cues_under_node() {
     run_node_test(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/js/agent_cue.test.mjs"));
 }
 
+/// Screenshot evidence (#134, #136, #139): region, masks, drawer, clean-up.
+#[test]
+fn agent_js_shots_under_node() {
+    run_node_test(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/js/agent_shot.test.mjs"));
+}
+
 /// `js/capture.js`'s Error Inbox half: actions, failed/slow/aborted requests,
 /// console errors, exceptions, rejections, resources, redaction, modes.
 #[test]

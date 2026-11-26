@@ -151,7 +151,7 @@
       "name": "batch"
     },
     {
-      "description": "Show the user a tab's DevTools drawer. For demos, recordings and live reviews: opens the browser tab's drawer in Astral at view issues (the Error Inbox), network, console or performance, or switches the open drawer to that view; close: true closes it. requestId (a request id or the seq that network_requests prints) selects that request in Network and opens its Timing details. It changes only what the user sees; read the data with network_requests, console_messages, errors and page_performance. Returns what is shown: {tabId, drawer, view, request?}.",
+      "description": "Show the user a tab's DevTools drawer. For demos, recordings and live reviews: opens the browser tab's drawer in Astral at view issues (the Error Inbox), network, console or performance, or switches the open drawer to that view; close: true closes it. requestId (a request id or the seq that network_requests prints) selects that request in Network and opens its Timing details, or the Response tab with detail: response (preview is the same tab: the drawer pretty-prints JSON; there is no way to open Headers). It changes only what the user sees; read the data with network_requests, console_messages, errors and page_performance. Returns what is shown: {tabId, drawer, view, request?}.",
       "group": "read",
       "inputSchema": {
         "additionalProperties": false,
@@ -159,6 +159,15 @@
           "close": {
             "description": "Close the drawer instead",
             "type": "boolean"
+          },
+          "detail": {
+            "description": "With requestId: the detail tab to open (default timing)",
+            "enum": [
+              "timing",
+              "response",
+              "preview"
+            ],
+            "type": "string"
           },
           "requestId": {
             "description": "Network: the request to select, by id or seq",
@@ -1274,13 +1283,84 @@
       "name": "console_messages"
     },
     {
-      "description": "PNG of a tab (viewport, or fullPage up to 16384 px tall). Prefer snapshot: it is smaller and gives refs.",
+      "description": "PNG of a tab (viewport, or fullPage up to 16384 px tall). Prefer snapshot: it is smaller and gives refs. Evidence options: selector (CSS) or clip {x,y,w,h} (document CSS px) for one region, scale 1-3 for more pixels (output at most 4096 px a side and 8 MiB; out-of-range values are an error); mask [selectors] paints opaque boxes over them before the image is taken, and password fields are always masked (best effort: this document and open shadow roots, not iframes or canvas; not a guarantee); drawer: true draws a read-only DevTools Network panel over the viewport from the redacted capture network_requests returns (never headers), with requestId (id or seq) and detail response|preview|timing opening that request. The drawer needs the network group. Cues are never in the image.",
       "group": "screenshot",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "clip": {
+            "additionalProperties": false,
+            "description": "Region in document CSS px",
+            "properties": {
+              "h": {
+                "maximum": 16384,
+                "minimum": 1,
+                "type": "number"
+              },
+              "w": {
+                "maximum": 16384,
+                "minimum": 1,
+                "type": "number"
+              },
+              "x": {
+                "minimum": 0,
+                "type": "number"
+              },
+              "y": {
+                "minimum": 0,
+                "type": "number"
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "w",
+              "h"
+            ],
+            "type": "object"
+          },
+          "detail": {
+            "description": "With drawer and requestId: the detail tab (default response; there is no headers tab)",
+            "enum": [
+              "response",
+              "preview",
+              "timing"
+            ],
+            "type": "string"
+          },
+          "drawer": {
+            "description": "Draw the redacted DevTools Network drawer over the viewport",
+            "type": "boolean"
+          },
           "fullPage": {
             "type": "boolean"
+          },
+          "mask": {
+            "description": "CSS selectors to cover with opaque boxes before the capture",
+            "items": {
+              "maxLength": 500,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "requestId": {
+            "description": "With drawer: the request to open, by id or seq",
+            "type": [
+              "string",
+              "integer"
+            ]
+          },
+          "scale": {
+            "description": "Output pixels per CSS pixel (default 1)",
+            "maximum": 3,
+            "minimum": 1,
+            "type": "number"
+          },
+          "selector": {
+            "description": "CSS selector of the element to capture (scrolled into view)",
+            "maxLength": 500,
+            "type": "string"
           },
           "tabId": {
             "description": "A tab id from list_tabs",

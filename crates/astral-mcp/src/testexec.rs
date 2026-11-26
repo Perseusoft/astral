@@ -360,7 +360,8 @@ impl<H: Host> Handler<H> {
                 let r = s.active.as_mut().ok_or("astral.screenshot({name}) saves to a test run: call it inside astral.test")?;
                 let name = s_of(&args, "name").map_or_else(|| "screenshot".into(), |n| clean_text(&n, 80, false));
                 let label = r.step.as_ref().map_or(0, |o| o.step.index);
-                let shot = self.save_shot(r, label, &name, false, arg_bool(args.as_object().unwrap_or(&Map::new()), "fullPage"), run).await?;
+                let opts = crate::shots::ShotOpts::parse(args.as_object().unwrap_or(&Map::new()))?;
+                let shot = self.save_shot(r, label, &name, false, &opts, run).await?;
                 let out = json!({ "taken": true, "file": shot.file, "bytes": shot.bytes });
                 match r.step.as_mut() {
                     Some(o) => o.step.evidence.screenshots.push(shot),
@@ -795,7 +796,7 @@ impl<H: Host> Handler<H> {
         ev.url = Some(clean_text(&redact_url(&url), 500, false));
         ev.title = Some(clean_text(&info.title, 200, false));
         if shot {
-            match self.save_shot(r, label, shot_name, true, false, run).await {
+            match self.save_shot(r, label, shot_name, true, &crate::shots::ShotOpts::viewport(false), run).await {
                 Ok(s) => ev.screenshots.push(s),
                 Err(e) => r.note_once(&mut ev, format!("screenshot unavailable: {e}")),
             }
@@ -912,7 +913,7 @@ impl<H: Host> Handler<H> {
     }
 
     /// Take a screenshot of the run's tab and save it in the run folder.
-    async fn save_shot(&self, r: &mut ActiveRun, label: usize, name: &str, auto: bool, full_page: bool, run: &str) -> Result<Shot, String> {
+    async fn save_shot(&self, r: &mut ActiveRun, label: usize, name: &str, auto: bool, opts: &crate::shots::ShotOpts, run: &str) -> Result<Shot, String> {
         let tab = r.tab.clone().ok_or("no tab: pass tabId to run_script or to astral.test")?;
         if r.shots >= testrun::MAX_SCREENSHOTS {
             return Err(format!("a test run saves at most {} screenshots", testrun::MAX_SCREENSHOTS));
@@ -921,7 +922,9 @@ impl<H: Host> Handler<H> {
             return self.save_dom(r, &tab, label, name, auto, run).await;
         }
         self.allowed("screenshot", &tab).await?;
-        let png = tokio::time::timeout(SHOT_TIMEOUT, crate::server::screenshot_clean(&*self.shared.host, &tab, full_page)).await.map_err(|_| "the screenshot timed out".to_owned())??;
+        // Password fields are masked in every shot (shots.rs).
+        let settings = self.shared.host.settings();
+        let png = tokio::time::timeout(SHOT_TIMEOUT, self.screenshot_with(&tab, &settings, opts)).await.map_err(|_| "the screenshot timed out".to_owned())??;
         r.shots += 1;
         // File names never carry page or typed text: the step number and a
         // slug of the shot's name (masked first).
@@ -1107,7 +1110,7 @@ impl<H: Host> Handler<H> {
                         // before it runs, while the marker shows its target.
                         if guided && r.report.record.action_shots() && matches!(tool_name, "click" | "press_key" | "select") && pre_shot_room(r.shots) {
                             let label = r.step.as_ref().map_or(0, |o| o.step.index);
-                            if let Ok(sh) = self.save_shot(r, label, &format!("{tool_name}-before"), true, false, run).await {
+                            if let Ok(sh) = self.save_shot(r, label, &format!("{tool_name}-before"), true, &crate::shots::ShotOpts::viewport(false), run).await {
                                 guide_shot = Some(sh.file);
                             }
                         }
@@ -1173,7 +1176,7 @@ impl<H: Host> Handler<H> {
         let mut shot = None;
         if marked && r.report.record.action_shots() && result.is_ok() {
             let label = r.step.as_ref().map_or(0, |o| o.step.index);
-            if let Ok(sh) = self.save_shot(r, label, tool_name, true, false, run).await {
+            if let Ok(sh) = self.save_shot(r, label, tool_name, true, &crate::shots::ShotOpts::viewport(false), run).await {
                 shot = Some(sh.file);
             }
         }
@@ -1367,7 +1370,7 @@ impl<H: Host> Handler<H> {
         if let Some(r) = s.active.as_mut() {
             check.step = r.step.as_ref().map_or(0, |o| o.step.index);
             if !check.findings.is_empty() && self.page(&tab, "layoutMarks", check.marks_args(), LAYOUT_PAGE_TIMEOUT).await.is_ok() {
-                let shot = self.save_shot(r, check.step, &format!("layout {}", check.viewport), false, true, run).await;
+                let shot = self.save_shot(r, check.step, &format!("layout {}", check.viewport), false, &crate::shots::ShotOpts::viewport(true), run).await;
                 let _ = self.page(&tab, "layoutClear", json!({}), LAYOUT_PAGE_TIMEOUT).await;
                 match shot {
                     Ok(shot) => {

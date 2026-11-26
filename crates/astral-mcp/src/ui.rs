@@ -50,7 +50,7 @@ pub struct DevtoolsShow {
     /// The drawer's request id (`NetRequest.id`) to select, Network only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub request_id: Option<String>,
-    /// The request detail's tab to show (`timing`), with `request_id`.
+    /// The request detail's tab to show (`timing` or `response`), with `request_id`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail_tab: Option<&'static str>,
     pub ts: i64,
@@ -69,6 +69,8 @@ pub struct ShowArgs {
     pub close: bool,
     pub view: Option<DevtoolsView>,
     pub request: Option<RequestRef>,
+    /// The request detail tab to open (`timing` unless `detail` says so).
+    pub detail: Option<&'static str>,
 }
 
 /// Validate `devtools_show`'s arguments (the tab is checked by the policy).
@@ -95,16 +97,29 @@ pub fn show_args(args: &Map<String, Value>) -> Result<ShowArgs, String> {
         }
         Some(_) => return Err("requestId must be a request id or a positive seq".into()),
     };
+    let detail = match args.get("detail") {
+        None | Some(Value::Null) => None,
+        // The drawer's Response tab pretty-prints JSON, so Preview is it. No Headers.
+        Some(Value::String(s)) => Some(match s.as_str() {
+            "timing" => "timing",
+            "response" | "preview" => "response",
+            _ => return Err("detail must be timing, response or preview (headers cannot be shown)".into()),
+        }),
+        Some(_) => return Err("detail must be timing, response or preview".into()),
+    };
     let view = match args.get("view") {
         None | Some(Value::Null) => None,
         Some(Value::String(s)) => Some(DevtoolsView::parse(s).ok_or_else(|| format!("view must be issues, network, console or performance, not {:?}", clean_text(s, 20, false)))?),
         Some(_) => return Err("view must be issues, network, console or performance".into()),
     };
+    if detail.is_some() && request.is_none() && !close {
+        return Err("detail needs the requestId of the request to open".into());
+    }
     if close {
-        if view.is_some() || request.is_some() {
+        if view.is_some() || request.is_some() || detail.is_some() {
             return Err("close: true closes the drawer; leave out view and requestId".into());
         }
-        return Ok(ShowArgs { close, view: None, request: None });
+        return Ok(ShowArgs { close, view: None, request: None, detail: None });
     }
     let view = match (view, &request) {
         (None, Some(_)) | (Some(DevtoolsView::Network), _) => DevtoolsView::Network,
@@ -112,7 +127,7 @@ pub fn show_args(args: &Map<String, Value>) -> Result<ShowArgs, String> {
         (Some(v), None) => v,
         (None, None) => return Err("missing view (issues, network, console or performance), or close: true".into()),
     };
-    Ok(ShowArgs { close, view: Some(view), request })
+    Ok(ShowArgs { close, view: Some(view), request, detail })
 }
 
 impl<H: Host> Handler<H> {
@@ -150,7 +165,7 @@ impl<H: Host> Handler<H> {
             tab_id: id.to_owned(),
             close: a.close,
             view: a.view,
-            detail_tab: request_id.as_ref().map(|_| "timing"),
+            detail_tab: request_id.as_ref().map(|_| a.detail.unwrap_or("timing")),
             request_id,
             ts: crate::server::now_ms(),
         };
@@ -161,7 +176,7 @@ impl<H: Host> Handler<H> {
         let mut shown = json!({ "tabId": id, "drawer": "open", "view": a.view });
         if let Some(r) = shown_request {
             shown["request"] = r;
-            shown["detailTab"] = json!("timing");
+            shown["detailTab"] = json!(a.detail.unwrap_or("timing"));
             return Ok(Out::Page(format!("the request shown in tab {id}'s DevTools drawer"), shown));
         }
         Ok(Out::Plain(shown))
@@ -180,13 +195,25 @@ mod tests {
     #[test]
     fn a_view_is_required_unless_closing() {
         assert!(show_args(&args(json!({}))).unwrap_err().contains("missing view"));
-        assert_eq!(show_args(&args(json!({"view": "console"}))).unwrap(), ShowArgs { close: false, view: Some(DevtoolsView::Console), request: None });
+        assert_eq!(show_args(&args(json!({"view": "console"}))).unwrap(), ShowArgs { close: false, view: Some(DevtoolsView::Console), request: None, detail: None });
         assert_eq!(show_args(&args(json!({"view": "performance"}))).unwrap().view, Some(DevtoolsView::Performance));
         assert!(show_args(&args(json!({"view": "elements"}))).unwrap_err().contains("issues, network, console or performance"));
         assert!(show_args(&args(json!({"view": 3}))).is_err());
-        assert_eq!(show_args(&args(json!({"close": true}))).unwrap(), ShowArgs { close: true, view: None, request: None });
+        assert_eq!(show_args(&args(json!({"close": true}))).unwrap(), ShowArgs { close: true, view: None, request: None, detail: None });
         assert!(show_args(&args(json!({"close": true, "view": "network"}))).is_err());
         assert!(show_args(&args(json!({"close": "yes"}))).is_err());
+    }
+
+    #[test]
+    fn a_detail_tab_goes_with_a_request_and_never_means_headers() {
+        let a = show_args(&args(json!({"requestId": 4, "detail": "response"}))).unwrap();
+        assert_eq!(a.detail, Some("response"));
+        assert_eq!(show_args(&args(json!({"requestId": 4, "detail": "preview"}))).unwrap().detail, Some("response"));
+        assert_eq!(show_args(&args(json!({"requestId": 4, "detail": "timing"}))).unwrap().detail, Some("timing"));
+        assert_eq!(show_args(&args(json!({"requestId": 4}))).unwrap().detail, None);
+        assert!(show_args(&args(json!({"requestId": 4, "detail": "headers"}))).unwrap_err().contains("headers"));
+        assert!(show_args(&args(json!({"view": "network", "detail": "response"}))).is_err());
+        assert!(show_args(&args(json!({"close": true, "detail": "response"}))).is_err());
     }
 
     #[test]

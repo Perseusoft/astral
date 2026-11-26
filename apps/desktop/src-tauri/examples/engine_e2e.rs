@@ -244,6 +244,92 @@ async fn scenario(app: tauri::AppHandle, home: PathBuf) {
         let _ = std::fs::write(dir.join("engine_e2e-screenshot.png"), &png);
     }
 
+    // ── Screenshot evidence (#134, #136, #139): region, scale, caps, masks, drawer ──
+    let nav = text(&mcp.call("navigate", json!({"tabId": tab, "url": format!("{base}/login")})).await);
+    check("open DevLab's sign-in page", nav.contains("\"navigated\":true"), &nav);
+    // A failed sign-in: the page's own fetch (wrapped by the capture) with a JSON error body.
+    let snap = text(&mcp.call("snapshot", json!({"tabId": tab, "compact": false})).await);
+    let ref_of = |needle: &str| snap.lines().find(|l| l.contains(needle)).and_then(|l| l.split("[ref=").nth(1)).and_then(|r| r.split(']').next()).unwrap_or("e0").to_owned();
+    let (email_ref, pass_ref, submit_ref) = (ref_of("textbox \"Email\""), ref_of("textbox \"Password\""), ref_of("button \"Sign in\""));
+    for (r, v) in [(&email_ref, "nobody@devlab.test"), (&pass_ref, "not-the-password")] {
+        let t = mcp.call("type", json!({"tabId": tab, "ref": r, "text": v})).await;
+        check("type into the sign-in form", t["isError"] != true, &text(&t));
+    }
+    let c = mcp.call("click", json!({"tabId": tab, "ref": submit_ref})).await;
+    check("click Sign in (wrong password)", c["isError"] != true, &text(&c));
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    let shot_png = |r: &Value| r["content"][0]["data"].as_str().and_then(|d| base64::engine::general_purpose::STANDARD.decode(d).ok()).unwrap_or_default();
+    let dims = |p: &[u8]| png::Decoder::new(std::io::Cursor::new(p)).read_info().map(|r| (r.info().width, r.info().height)).unwrap_or((0, 0));
+    // Share of pixels that are near-black (the mask boxes are #000).
+    let dark = |p: &[u8]| -> f64 {
+        let mut reader = match png::Decoder::new(std::io::Cursor::new(p)).read_info() {
+            Ok(r) => r,
+            Err(_) => return -1.0,
+        };
+        let mut buf = vec![0; reader.output_buffer_size().unwrap_or(0)];
+        let Ok(info) = reader.next_frame(&mut buf) else { return -1.0 };
+        let n = info.color_type.samples();
+        let px = &buf[..info.buffer_size()];
+        let total = px.len() / n;
+        px.chunks(n).filter(|c| c[0] < 12 && c[1] < 12 && c[2] < 12).count() as f64 / total.max(1) as f64
+    };
+    let email = shot_png(&mcp.call("screenshot", json!({"tabId": tab, "selector": "#login-email"})).await);
+    check("selector: a region of the page, not the window", dims(&email).0 > 50 && dims(&email).1 > 10 && dims(&email).0 < 800 && dark(&email) < 0.2, &format!("{:?} dark={}", dims(&email), dark(&email)));
+    let pass = shot_png(&mcp.call("screenshot", json!({"tabId": tab, "selector": "#login-password"})).await);
+    check("a password field is masked without asking (solid box)", dims(&pass).0 > 50 && dark(&pass) > 0.97, &format!("{:?} dark={}", dims(&pass), dark(&pass)));
+    let masked = shot_png(&mcp.call("screenshot", json!({"tabId": tab, "selector": "#login-email", "mask": ["#login-email"]})).await);
+    check("mask: [selector] covers that element", dark(&masked) > 0.97, &format!("dark={}", dark(&masked)));
+    let page = mcp.call("screenshot", json!({"tabId": tab})).await;
+    let plain_before = page["content"][0]["data"].as_str().unwrap_or_default().to_owned();
+    check("the page is back to normal after a masked shot (no boxes left)", dark(&shot_png(&page)) < 0.5 && plain_before == mcp.call("screenshot", json!({"tabId": tab})).await["content"][0]["data"].as_str().unwrap_or_default(), "the boxes stayed or the page changed");
+    let wh = |c: &Value, s: Option<u32>| {
+        let mut a = json!({"tabId": tab, "clip": c});
+        if let Some(s) = s {
+            a["scale"] = json!(s);
+        }
+        a
+    };
+    let c = json!({"x": 20, "y": 30, "w": 300, "h": 200});
+    for s in [1, 2, 3] {
+        let p = shot_png(&mcp.call("screenshot", wh(&c, Some(s))).await);
+        check(&format!("clip 300x200 at scale {s} is {}x{} px", 300 * s, 200 * s), dims(&p) == (300 * s, 200 * s), &format!("{:?}", dims(&p)));
+    }
+    let p = shot_png(&mcp.call("screenshot", wh(&c, None)).await);
+    check("a clip without scale is 1 pixel per CSS pixel", dims(&p) == (300, 200), &format!("{:?}", dims(&p)));
+    for (what, args) in [
+        ("scale over 3", json!({"tabId": tab, "scale": 4})),
+        ("a clip over the pixel cap", json!({"tabId": tab, "clip": {"x": 0, "y": 0, "w": 2000, "h": 50}, "scale": 3})),
+        ("selector with clip", json!({"tabId": tab, "selector": "#login-email", "clip": c})),
+        ("fullPage with a region", json!({"tabId": tab, "selector": "#login-email", "fullPage": true})),
+        ("a selector that matches nothing", json!({"tabId": tab, "selector": "#nothing-here"})),
+        ("a clip outside the page", json!({"tabId": tab, "clip": {"x": 0, "y": 90000, "w": 10, "h": 10}})),
+    ] {
+        let r = mcp.call("screenshot", args).await;
+        check(&format!("refused: {what}"), r["isError"] == true, &text(&r));
+    }
+    // The drawer: DevTools-style panel from the redacted capture, gone afterwards.
+    let drawer = mcp.call("screenshot", json!({"tabId": tab, "drawer": true})).await;
+    let drawer_png = shot_png(&drawer);
+    check("drawer: true draws the Network panel over the page", drawer["isError"] != true && drawer_png.starts_with(b"\x89PNG") && drawer_png != shot_png(&page), &text(&drawer));
+    let net = text(&mcp.call("network_requests", json!({"tabId": tab, "urlContains": "/api/auth/login"})).await);
+    let seq: u64 = net.lines().find(|l| l.contains("/api/auth/login")).and_then(|l| l.split_whitespace().next()).and_then(|n| n.parse().ok()).unwrap_or(0);
+    let detail = mcp.call("screenshot", json!({"tabId": tab, "drawer": true, "requestId": seq, "detail": "response"})).await;
+    check("drawer with a request's Response tab", detail["isError"] != true && shot_png(&detail) != drawer_png, &format!("seq {seq} from {net:?}: {}", text(&detail)));
+    if let Some(dir) = &out {
+        let _ = std::fs::write(dir.join("engine_e2e-drawer-response.png"), shot_png(&detail));
+        let _ = std::fs::write(dir.join("engine_e2e-masked-field.png"), &pass);
+    }
+    let bad = mcp.call("screenshot", json!({"tabId": tab, "drawer": true, "requestId": 99999})).await;
+    check("drawer: an unknown request is refused", bad["isError"] == true, &text(&bad));
+    let after = mcp.call("screenshot", json!({"tabId": tab})).await["content"][0]["data"].as_str().unwrap_or_default().to_owned();
+    check("the drawer is gone afterwards", after == plain_before, "the overlay stayed on the page");
+    let shown = text(&mcp.call("devtools_show", json!({"tabId": tab, "requestId": seq, "detail": "response"})).await);
+    check("devtools_show opens the Response tab", shown.contains("\"detailTab\":\"response\""), &shown);
+    let _ = mcp.call("devtools_show", json!({"tabId": tab, "close": true})).await;
+    // Inside a script: the same options, as a note about the image.
+    let r = text(&mcp.call("run_script", json!({"tabId": tab, "code": "const s = await astral.screenshot({selector: '#login-email', scale: 2}); return s.taken && s.bytes > 100;"})).await);
+    check("astral.screenshot({selector, scale}) in a script", r.contains("\"result\":true"), &r);
+
     // ── Layout check at a viewport (#39): the panel is resized, the rest is not emulated ──
     let width_before = mcp.eval(&tab, "innerWidth").await;
     let nav = text(&mcp.call("navigate", json!({"tabId": tab, "url": format!("{base}/layout/broken.html")})).await);

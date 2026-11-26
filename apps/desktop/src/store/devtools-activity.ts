@@ -390,7 +390,7 @@ export type DrawerView = 'issues' | 'network' | 'console' | 'perf';
 export interface DrawerFocus {
   view: DrawerView;
   requestId?: string;
-  detailTab?: 'timing';
+  detailTab?: 'timing' | 'response';
   seq: number;
 }
 
@@ -432,7 +432,7 @@ export function applyDevtoolsShow(e: DevMcpDevtoolsShowEvent | null | undefined)
   const focus: DrawerFocus = { view, seq: ++focusSeq };
   if (view === 'network' && typeof e.requestId === 'string' && e.requestId) {
     focus.requestId = e.requestId;
-    if (e.detailTab === 'timing') focus.detailTab = 'timing';
+    if (e.detailTab === 'timing' || e.detailTab === 'response') focus.detailTab = e.detailTab;
   }
   const next = new Map(focuses());
   next.set(e.tabId, focus);

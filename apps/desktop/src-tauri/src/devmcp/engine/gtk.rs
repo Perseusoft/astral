@@ -409,6 +409,54 @@ async fn snapshot(webview: &tauri::Webview, full_height: Option<f64>) -> Result<
     .await
 }
 
+/// PNG of the `crop` box `(x, y, w, h)` of `surface` (surface px), drawn
+/// into an image `out_w` x `out_h` px. A bigger output is an enlargement of
+/// the surface's own pixels (WebKitGTK renders no finer than the display).
+fn png_region(surface: &gtk::cairo::Surface, crop: (f64, f64, f64, f64), out_w: i32, out_h: i32) -> Result<Vec<u8>, String> {
+    let image = gtk::cairo::ImageSurface::try_from(surface.clone()).map_err(|_| "the snapshot is not an image surface".to_owned())?;
+    let (cx, cy, cw, ch) = crop;
+    if cw < 1.0 || ch < 1.0 || out_w < 1 || out_h < 1 {
+        return Err("the region has no size".into());
+    }
+    let out = gtk::cairo::ImageSurface::create(gtk::cairo::Format::ARgb32, out_w, out_h).map_err(|e| e.to_string())?;
+    let cr = gtk::cairo::Context::new(&out).map_err(|e| e.to_string())?;
+    cr.scale(f64::from(out_w) / cw, f64::from(out_h) / ch);
+    cr.set_source_surface(&image, -cx, -cy).map_err(|e| e.to_string())?;
+    cr.paint().map_err(|e| e.to_string())?;
+    drop(cr);
+    let mut png = Vec::new();
+    out.write_to_png(&mut png).map_err(|e| format!("could not encode the screenshot as PNG: {e}"))?;
+    Ok(png)
+}
+
+/// A region of the visible viewport (CSS px) at `scale` output pixels per
+/// CSS pixel. WebKitGTK snapshots the visible area or the whole document
+/// from its top, so a region has to be inside the view; Astral's callers
+/// scroll it there first.
+async fn snapshot_region(webview: &tauri::Webview, region: astral_mcp::shots::Region, scale: f64) -> Result<Vec<u8>, String> {
+    on_webview(webview, Duration::from_secs(15), move |wv, tx| {
+        let (zoom, widget_w, widget_h) = (wv.zoom_level(), f64::from(wv.allocated_width().max(1)), f64::from(wv.allocated_height().max(1)));
+        let (view_w, view_h) = (widget_w / zoom, widget_h / zoom);
+        if region.x < -0.5 || region.y < -0.5 || region.x + region.w > view_w + 1.0 || region.y + region.h > view_h + 1.0 {
+            reply(&tx, Err("on WebKitGTK a clip or selector must lie inside the tab's visible area: use a smaller region".into()));
+            return;
+        }
+        wv.snapshot(SnapshotRegion::Visible, SnapshotOptions::NONE, None::<&gtk::gio::Cancellable>, move |r| {
+            let png = r.map_err(|e| format!("screenshot failed: {e}")).and_then(|surface| {
+                let img = gtk::cairo::ImageSurface::try_from(surface.clone()).map_err(|_| "the snapshot is not an image surface".to_owned())?;
+                // CSS px -> surface px: page zoom, then the surface's density over the widget.
+                let per_css = zoom * f64::from(img.width()) / widget_w;
+                let crop = (region.x.max(0.0) * per_css, region.y.max(0.0) * per_css, region.w * per_css, region.h * per_css);
+                #[allow(clippy::cast_possible_truncation)]
+                let (out_w, out_h) = ((region.w * scale).round() as i32, (region.h * scale).round() as i32);
+                png_region(&surface, crop, out_w, out_h)
+            });
+            reply(&tx, png);
+        });
+    })
+    .await
+}
+
 // ── Site data ────────────────────────────────────────────────────────────────
 
 /// The `WebKitWebsiteDataTypes` a kind covers.
@@ -703,6 +751,10 @@ impl super::Engine for Gtk {
 
     async fn snapshot(webview: &tauri::Webview, full_height: Option<f64>) -> Result<Vec<u8>, String> {
         snapshot(webview, full_height).await
+    }
+
+    async fn snapshot_region(webview: &tauri::Webview, region: astral_mcp::shots::Region, scale: f64) -> Result<Vec<u8>, String> {
+        snapshot_region(webview, region, scale).await
     }
 
     async fn hard_reload(webview: &tauri::Webview) -> Result<(), String> {

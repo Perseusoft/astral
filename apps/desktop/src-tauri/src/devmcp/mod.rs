@@ -936,6 +936,11 @@ impl Host for DevMcp {
         engine::snapshot(&wv, height).await
     }
 
+    async fn screenshot_region(&self, tab_id: &str, region: astral_mcp::shots::Region, scale: f64) -> Result<Vec<u8>, String> {
+        let wv = self.webview(tab_id)?;
+        engine::snapshot_region(&wv, region, scale).await
+    }
+
     /// The app's engines (WKWebView, WebView2, WebKitGTK) resize the tab's
     /// panel to the viewport's CSS size; DPR, touch and the user agent stay
     /// the system's and are reported `notEmulated` (#39).
