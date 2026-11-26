@@ -252,6 +252,8 @@ async fn scenario(app: tauri::AppHandle) {
 fn main() {
     // No gateway or Sentinel call of an example may leave this machine.
     astral_desktop::gateway_auth::keep_examples_offline();
+    // This example tests the default store itself (listed in tests/shipped_config.rs).
+    astral_desktop::commands::browser_profile::examples_use_default_store();
     tauri::Builder::default()
         .setup(|app| {
             let handle = app.handle().clone();

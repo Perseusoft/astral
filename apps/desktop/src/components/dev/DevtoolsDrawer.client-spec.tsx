@@ -54,7 +54,7 @@ const status = (enabled = true): DevMcpStatus => ({
   settings: {
     enabled,
     scope: 'shared',
-    groups: { read: true, navigate: true, interact: true, network: true, console: true, screenshot: true, evaluate: false, passwordFields: false },
+    groups: { read: true, navigate: true, interact: true, network: true, console: true, screenshot: true, evaluate: false, fetch: false, passwordFields: false },
     slowApiMs: 1000,
   },
   listening: true,
@@ -824,6 +824,16 @@ describe('agent-driven (devmcp:devtools-show)', () => {
     emit({ tabId: TAB, entries: [] });
     await settle();
     expect(q('[data-devtools-detail] [aria-selected="true"]')?.getAttribute('data-devtools-tab')).toBe('headers');
+  });
+
+  it("opens a request's Response tab when the agent asks for it", async () => {
+    stopBridge = activity.installDevtoolsActivityBridge();
+    mount();
+    await settle();
+    show({ tabId: TAB, close: false, view: 'network', requestId: 'r-pay-1', detailTab: 'response' });
+    await settle();
+    expect(q('[data-devtools-detail="r-pay-1"]')).not.toBeNull();
+    expect(q('[data-devtools-detail] [aria-selected="true"]')?.getAttribute('data-devtools-tab')).toBe('response');
   });
 
   it('ignores malformed asks', () => {

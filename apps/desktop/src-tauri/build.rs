@@ -258,6 +258,13 @@ fn main() {
                 "passwords_suggest_set",
                 "passwords_suggest_pick",
                 "passwords_suggest_close",
+                // `commands/history.rs`: local browsing history (#132). Main window only.
+                "history_query",
+                "history_note_typed",
+                "history_remove",
+                "history_clear",
+                "history_enabled_get",
+                "history_enabled_set",
             ]),
         ),
     )

@@ -43,6 +43,7 @@ Fuente de verdad: `crates/astral-mcp/src/policy.rs`.
 | `console` | sí | Mensajes de consola |
 | `screenshot` | sí | Capturas |
 | `evaluate` | no | Ejecutar JavaScript en la página |
+| `fetch` | no | `page_fetch` / `astral.fetch`: peticiones (también POST y DELETE) con tu sesión al sitio de la pestaña compartida |
 | `passwordFields` | no | Escribir en campos de contraseña |
 | `script` | no | `run_script` (modo código, sandbox QuickJS) |
 | `tests` | sí | Test runs y pruebas guardadas; **sólo efectivo con `script` activo** |
@@ -50,6 +51,30 @@ Fuente de verdad: `crates/astral-mcp/src/policy.rs`.
 El Error Inbox (`errors`, `error_detail`) se ve cuando `console` o `network`
 están activos. Con *compact tools* el agente ve sólo `run_script` y unas pocas
 herramientas esenciales.
+
+### Pestañas: id estable, buscar por URL, sesión vencida (#135)
+
+- **El id de una pestaña no cambia mientras la pestaña existe**: recargar
+  (`reload`, `hard_reload`), navegar y volver atrás conservan el id. Un id nuevo
+  sólo aparece si se cierra el panel y se abre otro (por ejemplo, abrir la
+  página en otro perfil); la pestaña nueva **nunca hereda** el permiso de
+  compartir (`shared: false`): compartir sigue siendo un gesto del usuario. El
+  agente puede pedirlo, no hacerlo. Si una pestaña compartida se cerró,
+  `list_tabs` lo dice y recuerda que hay que pedir que se comparta la nueva.
+- **`list_tabs({url})`**: sólo pestañas **compartidas** cuya URL empieza por
+  `url`, o cuyo origen coincide cuando `url` es un origen sin ruta
+  (`https://app.example`). De las no compartidas no devuelve nada (ni título,
+  ni URL, ni cuántas hay); sin coincidencias dice "No shared tab matches" y
+  que se pida al usuario compartirla.
+- **Sesión vencida**: si una pestaña compartida recibe 401/403 en peticiones a
+  su propio origen después de haber recibido 2xx, `network_requests`,
+  `network_stats` y `list_tabs` añaden un aviso corto ("the session looks
+  expired"). Sale del registro de red que el agente ya puede leer: no expone
+  datos nuevos. Si después vuelve un 2xx (el usuario inició sesión), el aviso
+  desaparece.
+- Verificado en macOS con `devmcp_e2e` (id tras recargar y navegar, filtro por
+  URL, aviso) y pruebas de `crates/astral-mcp`. Windows y Linux: no
+  verificado (sólo CI).
 
 ## 3. Cajón de DevTools
 
@@ -62,6 +87,47 @@ captura por MCP (`network_requests`, `console_messages`, `errors`,
 cajón y se abre en su propia ventana.
 
 Código: `apps/desktop/src/components/dev/DevtoolsDrawer.tsx`.
+
+## 3a. Capturas como evidencia (#134, #136, #139)
+
+`screenshot` acepta, además de `fullPage`:
+
+| Argumento | Efecto |
+|---|---|
+| `selector` | Captura sólo ese elemento (CSS; se lleva a la vista; el primero visible). |
+| `clip: {x, y, w, h}` | Región en píxeles CSS de documento; la página se desplaza a ella y se restaura al terminar. |
+| `scale` (1 a 3) | Píxeles de salida por píxel CSS en una región o en el viewport. Sin `scale`, una captura normal sale a la densidad de la pantalla y una región a 1. |
+| `mask: [selectores]` | Pinta cajas opacas sobre esos elementos **antes** de que el motor haga la imagen. |
+| `drawer: true` | Dibuja el panel Network encima del viewport; con `requestId` (id o `seq`) y `detail: 'response'\|'preview'\|'timing'` abre esa petición. |
+
+Límites (un valor fuera de rango es un error, no se recorta): `scale` de 1 a 3;
+`clip.w` y `clip.h` de 1 a 16384 px CSS; la imagen final, como mucho 4096 px por
+lado y 8 MiB; hasta 50 selectores en `mask`. `fullPage` no se combina con región,
+`scale` ni `drawer`; `selector` y `clip` son excluyentes; el cajón va sobre el
+viewport (sin región).
+
+**Tapado.** Los campos de contraseña (`input[type=password]` y los
+`autocomplete` de contraseña) se tapan **siempre** en las capturas del agente y
+de los test runs; `mask` añade los que el agente indique. Es una ayuda, **no una
+garantía**: cubre el documento y sus shadow roots abiertos, no iframes ni
+`canvas`, ni un dato que la página muestre de otra forma. Si el tapado falla, la
+captura falla: nunca sale sin tapar. Las señales de acción no salen en ninguna
+captura.
+
+**El cajón de la captura no es el del usuario.** El cajón real vive en la
+ventana de Astral, junto a otros paneles; la captura del agente lo redibuja sobre
+la página con **los mismos datos ya redactados** que devuelve `network_requests`
+(el feed de `capture.rs`: URL sin tokens, cuerpo sin campos secretos) y nada más:
+método, URL, estado, duración y el cuerpo o los tiempos de la petición elegida.
+No hay pestaña Headers, ni siquiera con cabeceras redactadas. Necesita el grupo
+`network` (si no, error). Todo texto entra como texto, nunca como HTML.
+
+Dentro de un test, `astral.screenshot({name, ...})` acepta los mismos
+argumentos; fuera, es la herramienta. Motores: macOS (WKWebView) y Windows
+(WebView2, por CDP) capturan a la resolución pedida; en Linux (WebKitGTK) la
+región debe estar dentro del área visible y `scale` amplía los píxeles del
+motor (no añade detalle). Verificado de extremo a extremo sólo en macOS
+(`engine_e2e`); Linux y Windows no verificados.
 
 ## 3b. Señales de acción (#112)
 
@@ -107,6 +173,145 @@ mismas herramientas). Ajuste en el JSON de Developer mode
   `elementFromPoint`, ni el snapshot, ni `find`/`verify_element`, ni la consola,
   ni la captura. Windows (CDP) y GTK: no verificado localmente, sólo en CI.
 
+## 3c. Peticiones desde la página y valores sin pasar por el modelo (#138, #139)
+
+Dos capacidades de `run_script` que abren un canal que el modelo no ve del todo.
+Por eso están acotadas, y esta sección dice lo que **no** se puede garantizar.
+
+### `astral.fetch(url, init)` (herramienta `page_fetch`, grupo `fetch`)
+
+El grupo `fetch` está **apagado por defecto** y se activa en Ajustes → Desarrollador
+(«Enviar peticiones»): con él encendido el agente puede enviar peticiones, también
+`POST` y `DELETE`, con tu sesión al sitio de la pestaña compartida. Sin él,
+`page_fetch` no aparece y `astral.fetch` en un script se rechaza con un mensaje que
+lo explica. Que `interact` esté activo no basta.
+
+Hace una petición HTTP **desde la página de la pestaña**, con su sesión (cookies,
+`credentials: 'same-origin'`). Pasa por el mismo `fetch` que captura la red, así
+que aparece en Network (`networkRequests`, cajón de DevTools) con sus cabeceras y
+cuerpos, redactados igual que cualquier petición. `init` es `{method, headers,
+body, tabId}`; devuelve `{status, ok, headers, body, bodyNote?, redirected?}`.
+
+```js
+const me = await astral.fetch('/api/me');
+await astral.fetch('/api/items', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'x' }) });
+```
+
+Reglas (la lógica está en `crates/astral-mcp/src/pagefetch.rs`):
+
+- **Sólo el origen de la pestaña** (relativo o absoluto, mismo esquema, host y
+  puerto). Otro origen, otro puerto, `user:pass@` o un esquema que no sea
+  http(s) se rechazan **antes de enviar**. Se comprueba con la URL del motor, otra
+  vez justo antes de la petición y una tercera dentro de la página, en la misma
+  tarea que el `fetch` (si la pestaña navega entre medias, no sale).
+- **Redirecciones: no se siguen** (`redirect: 'manual'`). Una redirección vuelve
+  como `redirected: true`, sin cuerpo; el script pide la URL final si es del mismo
+  origen. Así ninguna redirección puede llevar la petición a otro sitio.
+- **Métodos:** `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`.
+- **Cabeceras:** nunca `Authorization`, `Cookie`, `Proxy-*` ni ninguna cuyo nombre
+  parezca una credencial (`*token*`, `*key*`, `*secret*`, `*session*`, `*csrf*`,
+  `*auth*`…), sea cual sea el valor; tampoco `Host`, `Origin`, `Referer`, `Sec-*`
+  ni `X-HTTP-Method-Override` y parientes (convertirían un `GET` en una escritura).
+  Un valor que parece una credencial (JWT, `Bearer …`, clave con prefijo) también
+  se rechaza. **No hay credenciales por nombre para cabeceras** (las credenciales
+  de `.astral/config.json` se teclean en campos, no se envían en cabeceras), así
+  que no hay forma de poner una. Una API que pida un token en cabecera se prueba
+  desde la interfaz (`click` y `type`), no con `astral.fetch`.
+- **Cuerpo:** una cadena, hasta 256 KB, nunca en `GET`/`HEAD`.
+- **Respuesta:** sólo texto (JSON, XML, `text/*`, formularios, JavaScript), hasta
+  1 MB, **redactada** como el log de Network (claves como `token` o `password`,
+  JWT, `Bearer …`, cabeceras `Set-Cookie`). Lo que no es texto se describe, no se
+  devuelve.
+- **Es una acción.** Entra en el informe de la prueba como un paso (`page_fetch`,
+  con `GET /ruta`, la URL redactada) y se anuncia en la pestaña con una etiqueta
+  `astral.fetch GET /ruta` (señal de acción, sin el *query* ni el cuerpo).
+- **Entornos protegidos (#97, #115).** Si el origen de la pestaña está protegido en
+  el `.astral/config.json` de un proyecto conocido (raíces del cliente MCP y
+  carpetas añadidas en Astral), **la propia herramienta** (también `page_fetch`
+  directa, no sólo `astral.fetch`) envía únicamente `GET` y `HEAD` sin cuerpo; un
+  `POST`/`PUT`/`PATCH`/`DELETE` se rechaza antes de enviar. Se planifica una sola vez
+  la petición, se comprueba esa misma y se vuelve a leer la URL del motor justo
+  antes de enviar: si el origen cambió, no sale. En una prueba guardada rige además
+  la regla de las acciones: sólo pruebas `readOnly` aprobadas, y la comprobación
+  falla cerrada (una URL ilegible o un error al planificar es un error, no un
+  permiso). Un `POST` contra producción falla aunque la prueba sea `readOnly`.
+  La herramienta directa también falla cerrada con un config ilegible: si el
+  `.astral/config.json` de un proyecto conocido no se puede leer o no es válido, no
+  se puede descartar que el origen esté protegido y sólo se envía `GET` o `HEAD`
+  (un `POST`/`PUT`/`PATCH`/`DELETE` se rechaza) hasta que se corrija. Un proyecto
+  sin `.astral/config.json`, o un proyecto que Astral no conoce, no protege nada.
+
+Límites que no se pueden hacer cumplir:
+
+- Un script que llama a `astral.fetch` **fuera de una prueba guardada** (un
+  `run_script` suelto) no tiene la aprobación `readOnly` de una persona (no hay
+  prueba): sólo le alcanza la regla de «sólo `GET`/`HEAD`» de arriba, y sólo si el
+  origen está protegido en un proyecto conocido.
+- **Integridad de la evidencia.** La petición sale **de la página**, por su
+  `fetch`. Una página hostil puede observarla (ver URL, cabeceras y cuerpo),
+  reemplazar `window.fetch` o falsificar entradas del log de Network y la respuesta
+  que ve el script. Lo que devuelve `astral.fetch` y lo que se ve en Network es,
+  como todo lo que viene de una página, dato no fiable: no es una prueba de lo que
+  el servidor recibió o contestó.
+- La petición sólo queda en el log de Network **mientras la captura está activa**
+  (grupo `network` encendido y la captura instalada en la pestaña). Sin ella la
+  respuesta sí se devuelve al script (redactada), pero no hay entrada en Network.
+- El valor devuelto está redactado por forma (claves y patrones): un dato sensible
+  sin clave reconocible (un número de documento en un campo `value`) **no se
+  detecta**.
+- Windows (WebView2/CDP) y el runner `astral-test` implementan lo mismo, pero no
+  se han verificado; en Windows el código sólo se compila y prueba en CI (#34).
+
+### `type` / `fill` con `fromEval`
+
+`fromEval` escribe en un campo un valor **calculado en la propia página**, sin que
+el valor vuelva al agente. Sirve para mover un dato (el email que devolvió otra
+llamada) a una acción.
+
+```js
+await astral.fill({ locator: { role: 'textbox', name: 'Email' }, fromEval: "document.querySelector('#owner-email').textContent" });
+```
+
+- La expresión se evalúa **en la misma pestaña y el mismo origen** que el campo, en
+  el momento de escribir: se comprueba el origen (URL del motor) antes, la propia
+  página lo comprueba al evaluar, el campo debe estar en **el mismo documento** en
+  que corrió la expresión, y el origen se vuelve a comprobar justo antes de teclear.
+  No hay forma de leer en una pestaña y escribir en otra, ni de copiar de un sitio
+  a otro. Los marcos de otro origen son inalcanzables por construcción (el motor no
+  entra en ellos).
+- Es una **evaluación de código**: exige el grupo `evaluate` (apagado por defecto);
+  con él apagado la llamada se rechaza. La expresión corre en el mundo aislado (ve
+  el DOM, no las variables globales de la página), como la herramienta `evaluate`.
+- El valor **no sale de Rust**: no está en el resultado (`{typed: true, masked:
+  true}`, sin longitud), ni en errores, el log de auditoría, los mensajes de
+  progreso, los eventos de la app, los informes, el NDJSON/JUnit de `astral-test`
+  ni los subtítulos de una guía (se muestra `••••••`, igual que una credencial
+  tecleada por nombre). En una prueba se registra como secreto y se enmascara donde
+  aparezca. Un error de la expresión se devuelve sin su mensaje (podría llevar el
+  valor).
+- Es una acción: las reglas de entornos protegidos se aplican como a `type`.
+- El interruptor «campos de contraseña» sigue mandando: `fromEval` sólo escribe en
+  un campo de contraseña si el usuario lo permitió.
+
+Límites que no se pueden hacer cumplir:
+
+- **El valor está en la página.** Una vez escrito en un campo normal, el agente
+  puede leerlo con `snapshot`, `find` o `verify_value`, como cualquier cosa que la
+  página muestre. `fromEval` evita que el valor pase por la respuesta de *esa*
+  llamada, no que el agente lo vea después en la página.
+- **Contraseñas:** se rechaza un valor igual a (o que contiene, si tiene ≥ 4
+  caracteres) el contenido de un `input[type=password]` del documento. Es la copia
+  directa; **no** detecta un valor transformado (invertido, troceado, en base64) ni
+  un campo de contraseña dentro de un *shadow root* cerrado. No es una garantía;
+  el agente con el grupo `evaluate` puede leer el DOM por otros medios.
+- **También por la red.** Si el campo se envía en un formulario o una petición, el
+  valor viaja en esa petición y puede volver al agente por el log de Network
+  (`network_requests`, el cajón de DevTools). El log redacta por forma (claves y
+  patrones), no por el valor que `fromEval` escribió.
+- Los valores de menos de 4 caracteres no se buscan en informes y resultados
+  (sustituir uno o dos caracteres estropearía todo el texto); el valor tampoco
+  aparece allí por sí mismo.
+
 ## 4. Test runs (#31)
 
 Dentro de `run_script`, `astral.test` / `astral.step` / `astral.expect`
@@ -114,7 +319,8 @@ convierten un script en una prueba. Cada ejecución deja una carpeta en
 `<data_dir>/astral/test-runs/<id>/` con `report.html` (legible),
 `report.json`, una captura por paso, errores de red y consola, y una sección
 de rendimiento. Con `record: 'video'` se graba además `recording.mp4` (macOS).
-El agente las consulta con `test_runs_list` y `test_run_get`. Ajustes →
+El agente las consulta con `test_runs_list` y `test_run_get`, y puede copiar la
+evidencia a una carpeta con `test_run_export` (#137; ver `docs/Astral_Tests.md`). Ajustes →
 Desarrollador permite apagar los test runs y fijar cuántos se conservan
 (`testRunsKeep`, por defecto 50).
 
@@ -283,6 +489,7 @@ no se cumple, no que no se sepa.
 |---|---|---|---|---|
 | Modo Desarrollador: servidor MCP y motor de página | I V D | I V D (X11; Wayland no) | I D | Motor elegido en compilación por `cfg`: `mac.rs` (WKWebView), `gtk.rs` (WebKitGTK, exige ≥ 2.40 en ejecución; si no, `platformSupported` es falso), `cdp.rs` (WebView2); `stub.rs` en otros Unix. V: job `desktop-e2e` de CI (`collections_e2e` por el puente MCP) en macOS y Ubuntu, bloqueante; en Windows es `continue-on-error` (#34). Linux además a mano en contenedor ([Astral_Tests.md](Astral_Tests.md#verificación-en-linux)). D: `release.yml` comprueba que `astral-mcp` va dentro del `.dmg` (con `codesign`), del `.deb` y el AppImage (`check-linux-bundles.sh`) y del `.msi` y el instalador NSIS. |
 | Cajón de DevTools (Problems, Network, Console, Performance) | I D | I D | I D | El feed lo captura el motor en los tres. La interfaz Solid no tiene cobertura de CI (los tests `*.client-spec.tsx` no corren en CI); el feed se probó a mano con `devtools_feed_e2e` sólo en Linux (documentado). Sin V documentada en macOS ni Windows para la interfaz. |
+| Capturas por región, `scale`, `mask` y cajón (#134, #136, #139) | I V D | I D (región dentro del área visible; `scale` amplía) | I D (por CDP) | Sección 3a. V sólo en macOS: `engine_e2e` a mano (tamaños exactos de `clip` a escala 1, 2 y 3, caja sólida sobre la contraseña, el cajón desaparece después). Linux y Windows no verificados. |
 | Test runs e informe (`report.html`, capturas, red y consola) | I V D | I V D | I D | V en macOS y Linux: `collections_e2e` en CI ejecuta pruebas contra DevLab; informes con evidencia, `test_runs_e2e` a mano en Linux (34/34). Windows: sin V. |
 | Vídeo de las pruebas | MP4: I D | MP4: —; PNG animado: I V | MP4: —; PNG animado: I | `video.rs` (AVFoundation) es sólo macOS; el resto recurre al PNG animado (`engine/mod.rs`, `cdp.rs`, `gtk.rs`). El MP4 no tiene cobertura de CI. |
 | Pruebas guardadas y colecciones (`.astral/`, ▶ Play, entornos protegidos) | I V D | I V D | I D | `collections_e2e` y `saved_tests_e2e`; `desktop-e2e` bloqueante en macOS y Ubuntu, informativo en Windows. Credenciales del llavero: V sólo a mano en Linux (Secret Service, `engine_e2e`). |

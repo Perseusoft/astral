@@ -273,6 +273,12 @@ describe('in the Workspace sidebar', () => {
     dispose = render(() => <WorkspaceSidebar open onClose={() => {}} />, host);
     await settle();
     expect(host.querySelector('[data-bookmarks-section]')).not.toBeNull();
+    // The Library lists Bookmarks collapsed; a click opens it.
+    const header = host.querySelector<HTMLButtonElement>('[data-workspace-section="bookmarks"]')!;
+    expect(header.getAttribute('aria-expanded')).toBe('false');
+    expect(host.querySelector('[data-bookmark-row="a"]')).toBeNull();
+    header.click();
+    expect(header.getAttribute('aria-expanded')).toBe('true');
     expect(host.querySelector('[data-bookmark-row="a"]')).not.toBeNull();
   });
 });

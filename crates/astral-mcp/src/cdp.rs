@@ -353,6 +353,39 @@ pub fn screenshot(full: Option<(f64, f64)>) -> Command {
     Command::new("Page.captureScreenshot", p)
 }
 
+/// `Page.captureScreenshot` of a region given in document CSS px (also past
+/// the viewport). `scale` is the protocol's own clip scale, which the browser
+/// multiplies by the device pixel ratio: use [`clip_scale`] to turn "output
+/// pixels per CSS pixel" into it.
+#[must_use]
+pub fn screenshot_clip(x: f64, y: f64, w: f64, h: f64, scale: f64) -> Command {
+    Command::new(
+        "Page.captureScreenshot",
+        json!({ "format": "png", "fromSurface": true, "captureBeyondViewport": true, "clip": { "x": x, "y": y, "width": w, "height": h, "scale": scale } }),
+    )
+}
+
+/// The clip `scale` that yields `wanted` output pixels per CSS pixel on a
+/// page whose `devicePixelRatio` is `dpr` (the capture is already `dpr` times
+/// denser than the clip scale says). A missing or absurd ratio counts as 1.
+#[must_use]
+pub fn clip_scale(wanted: f64, dpr: f64) -> f64 {
+    let dpr = if dpr.is_finite() && (0.25..=16.0).contains(&dpr) { dpr } else { 1.0 };
+    wanted / dpr
+}
+
+/// `Runtime.evaluate` of `window.devicePixelRatio` (the zoom is part of it).
+#[must_use]
+pub fn device_pixel_ratio() -> Command {
+    Command::new("Runtime.evaluate", json!({ "expression": "window.devicePixelRatio", "returnByValue": true }))
+}
+
+/// The number [`device_pixel_ratio`] returned; 1 when the answer is not one.
+#[must_use]
+pub fn parse_device_pixel_ratio(result: &Value) -> f64 {
+    result.pointer("/result/value").and_then(Value::as_f64).filter(|v| v.is_finite() && *v > 0.0).unwrap_or(1.0)
+}
+
 /// `Page.navigate` to `url`.
 #[must_use]
 pub fn navigate(url: &str) -> Command {
@@ -463,6 +496,17 @@ pub fn history_target(history: &Value, back: bool) -> Result<i64, String> {
 pub fn decode_screenshot(v: &Value) -> Result<Vec<u8>, String> {
     let data = v.get("data").and_then(Value::as_str).ok_or("screenshot failed: no image")?;
     base64::engine::general_purpose::STANDARD.decode(data).map_err(|_| "screenshot failed: the image is not base64".to_owned())
+}
+
+/// Where the viewport's top-left is in the document, in CSS px, from
+/// `Page.getLayoutMetrics`.
+#[must_use]
+pub fn page_offset(metrics: &Value) -> (f64, f64) {
+    let n = |p: &str| metrics.pointer(p).and_then(Value::as_f64).filter(|v| v.is_finite());
+    (
+        n("/cssVisualViewport/pageX").or_else(|| n("/visualViewport/pageX")).unwrap_or(0.0),
+        n("/cssVisualViewport/pageY").or_else(|| n("/visualViewport/pageY")).unwrap_or(0.0),
+    )
 }
 
 /// The CSS size of the layout viewport from `Page.getLayoutMetrics`.
@@ -728,6 +772,19 @@ impl<C: Channel> Session<C> {
         decode_screenshot(&self.send(screenshot(full)).await?)
     }
 
+    /// PNG of a region given in viewport CSS px, at `scale` output pixels
+    /// per CSS pixel.
+    ///
+    /// # Errors
+    ///
+    /// The protocol error, or an undecodable image.
+    pub async fn screenshot_region(&self, region: crate::shots::Region, scale: f64) -> Result<Vec<u8>, String> {
+        let m = self.send(Command::new("Page.getLayoutMetrics", json!({}))).await?;
+        let (ox, oy) = page_offset(&m);
+        let dpr = parse_device_pixel_ratio(&self.send(device_pixel_ratio()).await.unwrap_or(Value::Null));
+        decode_screenshot(&self.send(screenshot_clip(region.x + ox, region.y + oy, region.w, region.h, clip_scale(scale, dpr))).await?)
+    }
+
     /// A trusted click at CSS px `(x, y)` of the viewport.
     ///
     /// # Errors
@@ -910,6 +967,20 @@ mod tests {
         assert_eq!(decode_screenshot(&json!({ "data": "iVBORw0KGgo=" })).unwrap(), b"\x89PNG\r\n\x1a\n");
         assert!(decode_screenshot(&json!({})).is_err());
         assert!(decode_screenshot(&json!({ "data": "%%%" })).is_err());
+        let c = screenshot_clip(10.0, 20.0, 300.0, 200.0, 2.0);
+        assert_eq!(c.params["clip"], json!({ "x": 10.0, "y": 20.0, "width": 300.0, "height": 200.0, "scale": 2.0 }));
+        assert_eq!(c.params["captureBeyondViewport"], true);
+        assert_eq!(clip_scale(2.0, 2.0), 1.0, "a 2x display already doubles the clip scale");
+        assert_eq!(clip_scale(3.0, 1.5), 2.0);
+        assert_eq!(clip_scale(2.0, 1.0), 2.0);
+        for bad in [0.0, -1.0, f64::NAN, 1000.0] {
+            assert_eq!(clip_scale(2.0, bad), 2.0, "{bad}");
+        }
+        assert_eq!(parse_device_pixel_ratio(&json!({ "result": { "type": "number", "value": 1.25 } })), 1.25);
+        assert_eq!(parse_device_pixel_ratio(&json!({})), 1.0);
+        assert_eq!(device_pixel_ratio().method, "Runtime.evaluate");
+        assert_eq!(page_offset(&json!({ "cssVisualViewport": { "pageX": 5.0, "pageY": 1500.5 } })), (5.0, 1500.5));
+        assert_eq!(page_offset(&json!({})), (0.0, 0.0));
         assert_eq!(layout_width(&json!({ "cssLayoutViewport": { "clientWidth": 1024 } })), Some(1024.0));
         assert_eq!(layout_width(&json!({ "cssLayoutViewport": { "clientWidth": 0 } })), None);
     }

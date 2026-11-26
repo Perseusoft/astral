@@ -19,7 +19,7 @@
 //!   enabled: boolean;            // default false
 //!   scope: Scope;                // default 'shared'
 //!   groups: { read, navigate, interact, network, console, screenshot: boolean;  // default true
-//!             evaluate, passwordFields: boolean;                                // default false
+//!             evaluate, fetch, passwordFields: boolean;                         // default false
 //!             script: boolean;     // default false: the `run_script` tool (agent JS in Astral's sandbox)
 //!             tests: boolean };    // default true, effective only with script: astral.test + test_runs_* tools
 //!   slowApiMs: number;           // default 1500 (clamped to 100..=120000): Error Inbox `slow` threshold
@@ -898,6 +898,13 @@ impl Host for DevMcp {
         engine::call_js(&wv, engine::World::Page, scripts::CAPTURE_DRAIN_BODY.into(), vec![("key", self.capture_key.clone())], Duration::from_secs(3)).await
     }
 
+    async fn page_fetch(&self, tab_id: &str, req: String, timeout: Duration) -> Result<String, String> {
+        let wv = self.webview(tab_id)?;
+        engine::call_js(&wv, engine::World::Page, scripts::CAPTURE_FETCH_BODY.into(), vec![("key", self.capture_key.clone()), ("req", req)], timeout)
+            .await?
+            .ok_or_else(|| "the page returned nothing".to_owned())
+    }
+
     async fn navigate(&self, tab_id: &str, action: NavAction) -> Result<(), String> {
         let wv = self.webview(tab_id)?;
         match action {
@@ -934,6 +941,11 @@ impl Host for DevMcp {
             None
         };
         engine::snapshot(&wv, height).await
+    }
+
+    async fn screenshot_region(&self, tab_id: &str, region: astral_mcp::shots::Region, scale: f64) -> Result<Vec<u8>, String> {
+        let wv = self.webview(tab_id)?;
+        engine::snapshot_region(&wv, region, scale).await
     }
 
     /// The app's engines (WKWebView, WebView2, WebKitGTK) resize the tab's
@@ -1281,6 +1293,10 @@ pub fn tab_closed(tab_id: &str) {
         ip.tab_closed(tab_id);
     }
     lock(&st.watched).remove(tab_id);
+    if st.is_shared(tab_id) {
+        // So list_tabs can say a shared tab is gone and a new one is not shared.
+        st.hub.note_shared_closed(tab_id);
+    }
     st.hub.forget(tab_id);
     lock(&st.installed).remove(tab_id);
     lock(&st.errors_throttle).remove(tab_id);

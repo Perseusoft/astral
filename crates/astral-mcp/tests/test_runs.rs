@@ -89,6 +89,9 @@ impl Host for Fake {
         let ok = |v: Value| Ok(json!({"ok": true, "value": v}).to_string());
         let r = ref_of(&args);
         match op {
+            // The screenshot's masking step (shots.rs): nothing to cover, no region.
+            "shotBegin" => ok(json!({"region": null, "masked": 0, "drawn": false, "scroll": {"x": 0, "y": 0}, "changed": false})),
+            "shotEnd" => ok(json!({"cleared": true, "intact": true})),
             "info" => ok(json!({"doc": "d1", "url": "https://shop.test/", "readyState": "complete", "lastResourceMsAgo": 10_000})),
             "point" => ok(json!({"x": 100, "y": 50, "ref": r, "doc": "d1", "url": "https://shop.test/", "obscuredBy": null, "fingerprint": {"role": "button", "name": "x"}})),
             "click" => {
@@ -646,4 +649,30 @@ async fn a_secret_named_field_never_sends_its_text_to_the_page() {
         }
         assert!(!all_text(&dir.path().join("test-runs")).contains("123456"));
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_run_export_copies_the_evidence_into_the_project_and_takes_no_path() {
+    let (host, _server, mut c, dir) = connect().await;
+    let proj = std::fs::canonicalize(dir.path()).unwrap().join("proj");
+    std::fs::create_dir_all(proj.join(".astral")).unwrap();
+    host.projects.lock().unwrap().push(proj.clone());
+    let code = format!("return await astral.test('Login and payment', async () => {{{FLOW}}}, {{tabId: 'p1', continueOnFailure: true}});");
+    let id = body(&c.call("run_script", json!({"code": code, "timeoutMs": 30000})).await)["result"]["id"].as_str().unwrap().to_owned();
+    let r = c.call("test_run_export", json!({"id": id})).await;
+    assert_ne!(r["isError"], true, "{}", text(&r));
+    let v = body(&r);
+    let want = proj.join(".astral/exports").join(&id);
+    assert_eq!(v["dir"], want.display().to_string(), "{v}");
+    assert!(want.join("report.html").is_file());
+    assert!(v["files"].as_array().unwrap().iter().any(|f| f.as_str().unwrap().ends_with(".png")), "{v}");
+    assert!(!want.join("report.json").exists());
+    // The exported report is the run's already-redacted one: no secret.
+    assert!(!all_text(&want).contains(PASSWORD), "no secret in the export");
+    // No path argument exists, and an id is not a path.
+    for bad in ["../../etc", "/etc/passwd", ".."] {
+        assert_eq!(c.call("test_run_export", json!({"id": bad})).await["isError"], true, "{bad}");
+    }
+    let r = c.call("test_run_export", json!({"id": id, "outDir": "/tmp/x"})).await;
+    assert!(!std::path::Path::new("/tmp/x").join("report.html").exists(), "{}", text(&r));
 }

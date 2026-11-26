@@ -31,6 +31,7 @@
 import { type Component, For, Index, Match, Show, Switch, createSignal, onMount } from 'solid-js';
 
 import { t } from '../../i18n';
+import { SettingsGroup, SettingsRow } from './SettingsLayout';
 import {
   astralConfigGet,
   astralProjectsAdd,
@@ -45,14 +46,6 @@ import {
   type CredentialSource,
 } from '../../lib/commands';
 
-const CARD = {
-  background: 'var(--surface-1)',
-  border: '1px solid var(--border-subtle)',
-  'border-radius': '12px',
-  padding: '14px 16px',
-} as const;
-
-const TITLE = { 'font-size': 'var(--font-small)', 'font-weight': 'var(--font-weight-bold)', color: 'var(--text-primary)' } as const;
 const SUBTITLE = { 'font-size': 'var(--font-caption)', 'font-weight': 'var(--font-weight-bold)', color: 'var(--text-secondary)', margin: '0' } as const;
 const HINT = { 'font-size': 'var(--font-caption)', color: 'var(--text-muted)', 'line-height': '1.5' } as const;
 
@@ -81,8 +74,8 @@ const INPUT = {
   'font-family': 'inherit',
 } as const;
 
-const OK = 'var(--green)';
-const MISSING = 'var(--amber)';
+const OK = 'var(--success)';
+const MISSING = 'var(--warning)';
 
 /**
  * The help's example: the one in `docs/Astral_Tests.md`. No secret appears in
@@ -201,7 +194,7 @@ export const SecretField: Component<{
           </button>
         </Show>
       </div>
-      <span role="status" aria-live="polite" data-secret-note={note()?.tone} style={{ 'font-size': '10.5px', color: note()?.tone === 'error' ? 'var(--red)' : 'var(--green)', 'min-height': '1em' }}>
+      <span role="status" aria-live="polite" data-secret-note={note()?.tone} style={{ 'font-size': '10.5px', color: note()?.tone === 'error' ? 'var(--danger)' : 'var(--green)', 'min-height': '1em' }}>
         {note()?.text ?? ''}
       </span>
     </form>
@@ -234,7 +227,7 @@ const FieldHint: Component<{ field: AstralCredentialField; localIgnored: boolean
 const ProjectConfigView: Component<{ root: string; config: AstralProjectConfig; reload: () => void }> = (props) => (
   <div data-project-config={props.root} style={{ display: 'flex', 'flex-direction': 'column', gap: '12px', 'padding-top': '8px' }}>
     <Show when={props.config.warnings.length > 0}>
-      <div role="note" aria-label={t('projects.warnings')} data-project-warnings style={{ padding: '8px 10px', 'border-radius': '8px', border: '1px solid var(--amber)', color: 'var(--amber)', 'font-size': 'var(--font-caption)' }}>
+      <div role="note" aria-label={t('projects.warnings')} data-project-warnings style={{ padding: '8px 10px', 'border-radius': '8px', border: '1px solid var(--warning)', color: 'var(--warning)', 'font-size': 'var(--font-caption)' }}>
         <ul style={{ margin: '0', 'padding-left': '16px', display: 'flex', 'flex-direction': 'column', gap: '2px' }}>
           <For each={props.config.warnings}>{(w) => <li>{w}</li>}</For>
         </ul>
@@ -370,10 +363,10 @@ const ProjectRow: Component<{ project: AstralProject; onRemoved: () => void }> =
         </Show>
       </div>
       <Show when={props.project.error}>
-        {(err) => <div role="alert" data-project-config-error style={{ 'font-size': 'var(--font-caption)', color: 'var(--red)', 'margin-top': '4px', 'overflow-wrap': 'anywhere' }}>{err()}</div>}
+        {(err) => <div role="alert" data-project-config-error style={{ 'font-size': 'var(--font-caption)', color: 'var(--danger)', 'margin-top': '4px', 'overflow-wrap': 'anywhere' }}>{err()}</div>}
       </Show>
       <Show when={error()}>
-        {(err) => <div role="alert" style={{ 'font-size': 'var(--font-caption)', color: 'var(--red)', 'margin-top': '4px' }}>{err()}</div>}
+        {(err) => <div role="alert" style={{ 'font-size': 'var(--font-caption)', color: 'var(--danger)', 'margin-top': '4px' }}>{err()}</div>}
       </Show>
       <div id={bodyId()} hidden={!open()}>
         <Show when={open()}>
@@ -439,14 +432,12 @@ export const ProjectsCard: Component = () => {
   onMount(() => void refresh());
 
   return (
-    <section data-projects-card aria-labelledby="projects-title" style={{ ...CARD, display: 'flex', 'flex-direction': 'column', gap: '10px' }}>
-      <div>
-        <h3 id="projects-title" style={{ ...TITLE, margin: '0 0 2px' }}>{t('projects.title')}</h3>
-        <div style={HINT}>{t('projects.desc')}</div>
-      </div>
+    <SettingsGroup data-projects-card label={t('devmcp.section.projects')}>
+      <SettingsRow label={<span id="projects-title">{t('projects.title')}</span>} description={t('projects.desc')} />
+      <div data-settings-row style={{ display: 'flex', 'flex-direction': 'column', gap: '12px', padding: '12px 16px', 'box-sizing': 'border-box' }}>
 
       <Show when={error()}>
-        {(err) => <div role="alert" data-projects-error style={{ 'font-size': 'var(--font-caption)', color: 'var(--red)' }}>{err()}</div>}
+        {(err) => <div role="alert" data-projects-error style={{ 'font-size': 'var(--font-caption)', color: 'var(--danger)' }}>{err()}</div>}
       </Show>
 
       <Show when={projects()} fallback={<div style={HINT}>{t('common.loading')}</div>}>
@@ -512,7 +503,8 @@ export const ProjectsCard: Component = () => {
           <p style={{ ...HINT, margin: '0' }}>{t('projects.help_script_fields')}</p>
         </div>
       </details>
-    </section>
+      </div>
+    </SettingsGroup>
   );
 };
 

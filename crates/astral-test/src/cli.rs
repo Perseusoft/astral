@@ -164,6 +164,9 @@ pub struct RunArgs {
     /// Stop at the first failing test (the rest are reported skipped).
     #[arg(long)]
     pub bail: bool,
+    /// Let tests call astral.fetch (requests with the page's session, any method, POST and DELETE included). Off by default: without this flag astral.fetch fails as a tool that is turned off.
+    #[arg(long)]
+    pub allow_fetch: bool,
     /// Evidence recorded per test, over each test's own setting.
     #[arg(long, value_enum)]
     pub record: Option<RecordArg>,
@@ -325,6 +328,12 @@ mod tests {
             Command::Run(r) => r,
             other => panic!("not run: {other:?}"),
         }
+    }
+
+    #[test]
+    fn allow_fetch_is_off_unless_the_flag_is_given() {
+        assert!(!run(&["run"]).allow_fetch);
+        assert!(run(&["run", "--allow-fetch"]).allow_fetch);
     }
 
     #[test]

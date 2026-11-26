@@ -47,12 +47,20 @@ pub const BATCH_TOOLS: &[&str] = &[
 ];
 pub const MAX_BATCH_STEPS: usize = 30;
 
+/// A `fromEval` value shorter than this is not hunted for in results and
+/// reports: replacing one or two characters would mangle every string. The
+/// value itself is never in a result in the first place.
+pub(crate) const MIN_MASKED_CHARS: usize = 4;
+
 /// Extra checks of a `type` made for a credential (see `type_text_with`).
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct TypeOpts<'a> {
     pub(crate) require_sensitive: bool,
     pub(crate) origin: Option<&'a str>,
     pub(crate) hide_count: bool,
+    /// The document a `fromEval` value was computed in: the field must be in
+    /// that same document, or nothing is typed.
+    pub(crate) doc: Option<&'a str>,
 }
 
 /// How the agent asked for input to be delivered.
@@ -246,12 +254,37 @@ impl<H: Host> Handler<H> {
             let host = &*self.shared.host;
             match spec.name {
                 "list_tabs" => {
-                    let visible: Vec<&TabInfo> = tabs.iter().filter(|t| policy::tab_reachable(settings, t.kind, t.shared)).collect();
-                    let trailer = if visible.is_empty() {
-                        "No tabs are shared with you. Ask the user to share a tab with AI in Astral, or open one with open_tab.".to_owned()
+                    let wanted = arg_str(args, "url").map(str::trim).filter(|u| !u.is_empty());
+                    let visible: Vec<&TabInfo> = tabs
+                        .iter()
+                        .filter(|t| policy::tab_reachable(settings, t.kind, t.shared))
+                        // The url filter looks at shared tabs only.
+                        .filter(|t| wanted.is_none_or(|u| t.shared && listing::url_matches(&t.url, u)))
+                        .collect();
+                    let mut trailer = String::new();
+                    if visible.iter().any(|t| t.shared) {
+                        host.hub().clear_closed_shared();
                     } else {
-                        String::new()
-                    };
+                        let closed = host.hub().closed_shared();
+                        if wanted.is_some() {
+                            trailer.push_str("No shared tab matches. ");
+                        } else if visible.is_empty() {
+                            trailer.push_str("No tabs are shared with you. ");
+                        }
+                        if !closed.is_empty() {
+                            let _ = write!(trailer, "A tab that was shared ({}) has been closed; a new tab is never shared automatically. ", closed.join(", "));
+                        }
+                        // Only when sharing is what is missing: not for a list of unshared
+                        // tabs the scope lets the agent use anyway.
+                        if visible.is_empty() || wanted.is_some() || !closed.is_empty() {
+                            trailer.push_str("Ask the user to share a tab with AI in Astral, or open one with open_tab.");
+                        }
+                    }
+                    for t in visible.iter().filter(|t| t.shared) {
+                        if let Some(h) = listing::origin_of(&t.url).and_then(|o| host.hub().session_hint(&t.id, &o)) {
+                            let _ = write!(trailer, "{}{} [{}]", if trailer.is_empty() { "" } else { " " }, h, t.id);
+                        }
+                    }
                     Ok(Out::PageText {
                         what: "the list of Astral tabs (titles and URLs are page-controlled)".into(),
                         body: json_text(&json!({ "tabs": visible })),
@@ -291,6 +324,7 @@ impl<H: Host> Handler<H> {
                 "hard_reload" => self.navigate(id, tab, NavAction::HardReload, args).await,
                 "click" => self.click(id, args).await,
                 "type" => self.type_text(id, args, settings).await,
+                "page_fetch" => self.page_fetch(id, tab, args).await,
                 "select" => {
                     let mut a = target(args, true)?;
                     let values: Vec<String> = args
@@ -377,6 +411,7 @@ impl<H: Host> Handler<H> {
                 "test_runs_list" => self.test_runs_list(args).await,
                 "test_run_get" => self.test_run_get(args, settings).await,
                 "guide_export" => self.guide_export_tool(args).await,
+                "test_run_export" => self.test_run_export_tool(args).await,
                 "test_save" => self.test_save(args).await,
                 "test_list" => self.test_list(args).await,
                 "test_get" => self.test_get(args).await,
@@ -413,6 +448,10 @@ impl<H: Host> Handler<H> {
                         objects.iter().map(crate::server::json_compact).collect::<Vec<_>>().join("\n")
                     };
                     let mut trailer = format!("{} shown · nextSince={next} (pass since={next} for only newer entries).", entries.len());
+                    if let Some(h) = origin.as_deref().and_then(|o| host.hub().session_hint(id, o)) {
+                        trailer.push(' ');
+                        trailer.push_str(&h);
+                    }
                     if detail == listing::Detail::Compact && !entries.is_empty() {
                         trailer.push_str(" Lines: seq METHOD path status duration size initiator (- = unknown; ERR = no response). verbose=true or fields=[requestHeaders,responseHeaders,timing,…] for detail.");
                     } else if !entries.is_empty() {
@@ -428,7 +467,8 @@ impl<H: Host> Handler<H> {
                 "network_stats" => {
                     refresh_capture(host, id).await;
                     let stats = host.hub().stats(id);
-                    Ok(Out::PageText { what: format!("per-endpoint network latency of tab {id}"), body: json_text(&stats), trailer: String::new() })
+                    let trailer = tab.and_then(|t| listing::origin_of(&t.url)).and_then(|o| host.hub().session_hint(id, &o)).unwrap_or_default();
+                    Ok(Out::PageText { what: format!("per-endpoint network latency of tab {id}"), body: json_text(&stats), trailer })
                 }
                 "page_performance" => {
                     refresh_capture(host, id).await;
@@ -491,7 +531,7 @@ impl<H: Host> Handler<H> {
                     }
                     Ok(Out::Page(format!("an Error Inbox group of tab {id}"), json!({ "group": group, "samples": samples })))
                 }
-                "screenshot" => Ok(Out::Image(crate::server::screenshot_clean(host, id, arg_bool(args, "fullPage")).await?)),
+                "screenshot" => self.screenshot_tool(id, settings, args).await,
                 "evaluate" => {
                     let expr = require(args, "expression")?;
                     if expr.len() > 100_000 {
@@ -883,7 +923,132 @@ impl<H: Host> Handler<H> {
     }
 
     async fn type_text(&self, id: &str, args: &Map<String, Value>, settings: &Settings) -> ToolOut {
+        if args.contains_key("fromEval") {
+            return self.type_from_eval(id, args, settings).await.0;
+        }
+        if !args.contains_key("text") {
+            return Err("pass text, or fromEval to type a value computed in the page".into());
+        }
         self.type_text_with(id, args, settings, TypeOpts::default()).await
+    }
+
+    /// `type({fromEval})` (#139): evaluate the expression in this tab, on the
+    /// page the field is on, and type its value, which only this process ever
+    /// holds: it is not in the result, the error, the audit line or the
+    /// report. Returns the value too, so a test run can mask it wherever it
+    /// turns up (a credential typed by name is handled the same way).
+    ///
+    /// Same tab and same origin by construction: the expression runs in the
+    /// tab that is typed into, checked against the engine's URL before it runs
+    /// (the page checks it again, in the same task) and again right before the
+    /// keys; the field must be in the document the expression ran in. The
+    /// expression is arbitrary code, so it needs the `evaluate` group, which
+    /// the user leaves off by default.
+    pub(crate) async fn type_from_eval(&self, id: &str, args: &Map<String, Value>, settings: &Settings) -> (ToolOut, Option<String>) {
+        let mut value = None;
+        let out = self.type_from_eval_inner(id, args, settings, &mut value).await;
+        let out = match (out, value.as_deref()) {
+            (Err(e), Some(v)) if v.chars().count() >= MIN_MASKED_CHARS => Err(e.replace(v, crate::testrun::MASK)),
+            (Ok(Out::Page(w, mut j)), Some(v)) if v.chars().count() >= MIN_MASKED_CHARS => {
+                crate::testexec::mask_value(&mut j, v);
+                Ok(Out::Page(w, j))
+            }
+            (o, _) => o,
+        };
+        (out, value)
+    }
+
+    async fn type_from_eval_inner(&self, id: &str, args: &Map<String, Value>, settings: &Settings, value: &mut Option<String>) -> ToolOut {
+        let expr = require(args, "fromEval")?;
+        if args.contains_key("text") {
+            return Err("pass either text or fromEval, not both".into());
+        }
+        if expr.trim().is_empty() || expr.len() > 10_000 {
+            return Err("fromEval must be an expression of 1 to 10000 bytes".into());
+        }
+        if !settings.groups.evaluate {
+            return Err("fromEval runs code in the page, so it needs the evaluate tool group, which the user turned off (Astral → Settings → Developer)".into());
+        }
+        let url = self.tab_url_now(id).await?;
+        let url = Url::parse(&url).ok().filter(|u| u.origin().is_tuple() && matches!(u.scheme(), "http" | "https")).ok_or("refused: fromEval needs a tab on an http(s) page")?;
+        let (want, want_js) = (crate::project::origin_of(&url), url.origin().ascii_serialization());
+        let v = self.page(id, "evalValue", json!({ "expression": expr, "expectOrigin": want_js }), PAGE_CALL_TIMEOUT).await?;
+        let text = v.get("value").and_then(Value::as_str).ok_or("the expression gave no value")?.to_owned();
+        *value = Some(text.clone());
+        let doc = v.get("doc").and_then(Value::as_str).unwrap_or_default().to_owned();
+        if v.get("origin").and_then(Value::as_str) != Some(want_js.as_str()) || doc.is_empty() {
+            return Err(format!("refused: the expression did not run on {want}"));
+        }
+        let mut a = args.clone();
+        a.remove("fromEval");
+        a.insert("text".into(), json!(text));
+        let opts = TypeOpts { require_sensitive: false, origin: Some(&want), hide_count: true, doc: Some(&doc) };
+        self.type_text_with(id, &a, settings, opts).await
+    }
+
+    /// The tab's address as the engine says it, else as the tab list does.
+    pub(crate) async fn tab_url_now(&self, id: &str) -> Result<String, String> {
+        let host = &*self.shared.host;
+        if let Ok(p) = host.page_state(id).await {
+            return Ok(p.url);
+        }
+        host.list_tabs().await.into_iter().find(|t| t.id == id).map(|t| t.url).ok_or_else(|| "the tab's address cannot be read".to_owned())
+    }
+
+    /// `page_fetch` / `astral.fetch` (#138). All the rules are in
+    /// `pagefetch.rs`; this is the order: plan (refuses anything off-origin
+    /// before sending), cue, read the origin once more, send from the page.
+    async fn page_fetch(&self, id: &str, _tab: Option<&TabInfo>, args: &Map<String, Value>) -> ToolOut {
+        // One read of the tab's address, one plan: the plan that is checked is the plan that is sent.
+        let req = crate::pagefetch::plan(args, &self.tab_url_now(id).await?)?;
+        self.fetch_protected(&req).await?;
+        let (method, path) = req.cue_parts();
+        let _ = self.cue(id, "fetch", json!({ "method": method, "path": path })).await;
+        // Right before the request, as every acting call does: the engine's
+        // URL, not the page's claim. The page checks it again when it sends.
+        let now = self.tab_url_now(id).await.ok().and_then(|u| Url::parse(&u).ok()).map(|u| u.origin().ascii_serialization());
+        if now.as_deref() != Some(req.origin.as_str()) {
+            return Err(format!("refused: the tab left {} before the request was sent", req.origin));
+        }
+        let raw = self.shared.host.page_fetch(id, req.page_json(), Duration::from_secs(30)).await.map_err(|e| crate::capture::clean_text(&e, 500, false))?;
+        let v = crate::pagefetch::finish(&raw, &req)?;
+        Ok(Out::Page(format!("the response to {} {} from tab {id}", req.method, req.shown_url()), v))
+    }
+
+    /// The protected-env rule for the direct tool (#138): when the tab's origin
+    /// is protected in the config of any project this session knows (client
+    /// roots, folders the user added), only GET or HEAD without a body goes
+    /// out. It fails closed: when the `.astral/config.json` of a known project
+    /// cannot be read or parsed, protection cannot be ruled out, so anything
+    /// but GET or HEAD is refused. A project with no config file protects
+    /// nothing.
+    async fn fetch_protected(&self, req: &crate::pagefetch::FetchReq) -> Result<(), String> {
+        if req.is_read() && req.body.is_none() {
+            return Ok(());
+        }
+        let origin = req.origin.clone();
+        let projects = self.projects().await;
+        let (protected, unreadable) = tokio::task::spawn_blocking(move || {
+            let mut protected = false;
+            let mut unreadable = false;
+            for (root, _) in &projects {
+                match crate::project::load_config(root) {
+                    Ok(Some(cfg)) => protected |= crate::savedexec::url_is_protected(&cfg, &origin),
+                    Ok(None) => {}
+                    Err(_) => unreadable = true,
+                }
+            }
+            (protected, unreadable)
+        })
+        .await
+        .unwrap_or((true, true));
+        if protected {
+            return crate::pagefetch::check_protected(req);
+        }
+        if unreadable {
+            return Err("refused: the .astral/config.json of a project this session knows could not be read, so a protected env cannot be ruled out; astral.fetch and page_fetch only send GET or HEAD until it is fixed".into());
+        }
+        Ok(())
     }
 
     /// `type`, with the checks a credential fill adds (`testexec.rs`): the
@@ -913,6 +1078,11 @@ impl<H: Host> Handler<H> {
         a.insert("append".into(), json!(append));
         a.insert("allowPassword".into(), json!(allow_password));
         let f = self.page(id, "focusField", Value::Object(a), PAGE_CALL_TIMEOUT).await?;
+        if let Some(doc) = opts.doc {
+            if f.get("doc").and_then(Value::as_str) != Some(doc) {
+                return Err("refused: the page changed between computing the value and typing it (a new document): nothing was typed".into());
+            }
+        }
         if opts.require_sensitive && f.get("sensitive").and_then(Value::as_bool) != Some(true) {
             return Err("refused: a secret is only typed into a password, one-time-code or other sensitive field (one the page can never read back to you); this field is not one".into());
         }
@@ -1095,7 +1265,10 @@ impl<H: Host> Handler<H> {
             let mut step_args = step.get("args").and_then(Value::as_object).cloned().unwrap_or_default();
             // Every step runs on the batch's tab, whatever it says.
             step_args.insert("tabId".into(), json!(id));
-            let outcome = if BATCH_TOOLS.contains(&tool) {
+            let outcome = if tool == "type" && step_args.contains_key("fromEval") {
+                // The value is computed and typed in one flow that does not fit a batch's per-step guard.
+                Err("fromEval cannot run in a batch: call type with fromEval on its own (or from run_script)".to_owned())
+            } else if BATCH_TOOLS.contains(&tool) {
                 match policy::authorize(settings, tool, Some(id), facts) {
                     Ok(spec) => {
                         let allowed = match guard {

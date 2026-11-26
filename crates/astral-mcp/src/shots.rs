@@ -1,0 +1,646 @@
+//! Screenshot evidence (#134, #136, #139): a region (`selector` or `clip`),
+//! a `scale`, `mask` selectors, and a read-only `DevTools` drawer.
+//!
+//! What leaves the engine is always covered or capped first:
+//!
+//! * **Masks.** `mask: [selectors]` and every password field (always, in
+//!   every agent screenshot) are painted over with opaque boxes in the page
+//!   before the engine takes the picture (`shotBegin` in `js/agent.js`), so
+//!   the covered pixels never reach the image. Best effort, not a guarantee:
+//!   it covers this document and its open shadow roots, not iframes, canvas
+//!   content or a secret the page shows by other means. If the masking step
+//!   fails the screenshot fails; it is never taken unmasked.
+//! * **The drawer.** `drawer: true` draws a DevTools-style panel over the
+//!   page from [`NetRequest`]s of the tab's feed, which `capture.rs` already
+//!   redacted (the same data `network_requests` returns). It never has a
+//!   Headers tab, and nothing but the fields written in [`drawer_payload`]
+//!   goes in. It is a synthetic overlay, not a picture of the user's own
+//!   drawer, which lives in another webview with other panels around it.
+//! * **Caps.** `scale` is 1 to 3; the output is at most [`MAX_OUTPUT_SIDE_PX`]
+//!   pixels a side and [`MAX_IMAGE_BYTES`] bytes. Out-of-range values are an
+//!   error, not a silent clamp.
+//!
+//! Regions are given to the host in the tab's viewport CSS pixels
+//! ([`Region`]); the page scrolls to bring a clip into view and is scrolled
+//! back afterwards.
+
+use std::fmt::Write as _;
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock};
+use std::time::Duration;
+
+use serde_json::{json, Map, Value};
+
+use crate::capture::clean_text;
+use crate::feed::NetRequest;
+use crate::policy::Settings;
+use crate::server::{refresh_capture, Handler, Host, Out, ToolOut, PAGE_CALL_TIMEOUT};
+use crate::ui::RequestRef;
+
+/// Largest output side, in pixels, after `scale`.
+pub const MAX_OUTPUT_SIDE_PX: f64 = 4096.0;
+/// Largest `clip` side as given, in CSS px (the page-height cap of `fullPage`).
+pub const MAX_CLIP_SIDE: f64 = 16_384.0;
+/// Largest PNG a region, scaled, masked or drawer screenshot may return.
+pub const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
+/// Most `mask` selectors, and their longest.
+pub const MAX_MASKS: usize = 50;
+pub const MAX_SELECTOR_LEN: usize = 500;
+/// Requests listed in the drawer, and the characters of a body it shows.
+const DRAWER_ROWS: usize = 14;
+const DRAWER_BODY_CHARS: usize = 4000;
+/// Pause for a paint after the page was changed for the shot.
+const PAINT_MS: u64 = 80;
+
+/// A rectangle in CSS px: a `clip` in document coordinates, or the region
+/// handed to the host in viewport coordinates.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Region {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+/// The drawer's request detail tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DrawerDetail {
+    /// The captured body as text.
+    Response,
+    /// The captured body, pretty-printed when it is JSON.
+    Preview,
+    Timing,
+}
+
+impl DrawerDetail {
+    pub(crate) fn parse(s: &str) -> Option<Self> {
+        match s {
+            "response" => Some(Self::Response),
+            "preview" => Some(Self::Preview),
+            "timing" => Some(Self::Timing),
+            _ => None,
+        }
+    }
+    fn label(self) -> &'static str {
+        match self {
+            Self::Response => "Response",
+            Self::Preview => "Preview",
+            Self::Timing => "Timing",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DrawerOpts {
+    pub request: Option<RequestRef>,
+    pub detail: DrawerDetail,
+}
+
+/// The validated arguments of `screenshot`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShotOpts {
+    pub full_page: bool,
+    pub selector: Option<String>,
+    /// In document CSS px.
+    pub clip: Option<Region>,
+    /// Output pixels per CSS pixel for a region or the viewport. `None`: a
+    /// plain viewport or full-page shot at the screen's own density, and 1 for a region.
+    pub scale: Option<f64>,
+    pub mask: Vec<String>,
+    pub drawer: Option<DrawerOpts>,
+}
+
+impl ShotOpts {
+    /// The plain viewport or full-page screenshot (passwords still masked).
+    #[must_use]
+    pub fn viewport(full_page: bool) -> Self {
+        Self { full_page, selector: None, clip: None, scale: None, mask: Vec::new(), drawer: None }
+    }
+
+    /// Validate `screenshot`'s arguments (the tab is checked by the policy).
+    ///
+    /// # Errors
+    ///
+    /// A value out of range or of the wrong type, `selector` with `clip`,
+    /// `fullPage` with a region, `scale` or the drawer, or a region whose
+    /// scaled size is over [`MAX_OUTPUT_SIDE_PX`].
+    pub fn parse(args: &Map<String, Value>) -> Result<Self, String> {
+        let full_page = match args.get("fullPage") {
+            None | Some(Value::Null) => false,
+            Some(Value::Bool(b)) => *b,
+            Some(_) => return Err("fullPage must be a boolean".into()),
+        };
+        let selector = match args.get("selector") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) if !s.trim().is_empty() && s.len() <= MAX_SELECTOR_LEN => Some(s.trim().to_owned()),
+            Some(_) => return Err(format!("selector must be a CSS selector of at most {MAX_SELECTOR_LEN} characters")),
+        };
+        let clip = match args.get("clip") {
+            None | Some(Value::Null) => None,
+            Some(Value::Object(obj)) => {
+                let num = |k: &str| obj.get(k).and_then(Value::as_f64).filter(|v| v.is_finite()).ok_or_else(|| format!("clip.{k} must be a number"));
+                let region = Region { x: num("x")?, y: num("y")?, w: num("w")?, h: num("h")? };
+                let Region { x, y, w, h } = region;
+                if x < 0.0 || y < 0.0 {
+                    return Err("clip.x and clip.y are document coordinates in CSS px and cannot be negative".into());
+                }
+                if !(1.0..=MAX_CLIP_SIDE).contains(&w) || !(1.0..=MAX_CLIP_SIDE).contains(&h) {
+                    return Err(format!("clip.w and clip.h must be between 1 and {MAX_CLIP_SIDE} CSS px"));
+                }
+                Some(region)
+            }
+            Some(_) => return Err("clip must be an object {x, y, w, h} in CSS px".into()),
+        };
+        let scale = match args.get("scale") {
+            None | Some(Value::Null) => None,
+            Some(v) => Some(v.as_f64().filter(|s| (1.0..=3.0).contains(s)).ok_or("scale must be a number from 1 to 3")?),
+        };
+        let mask = match args.get("mask") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(Value::Array(a)) => {
+                if a.len() > MAX_MASKS {
+                    return Err(format!("mask takes at most {MAX_MASKS} selectors"));
+                }
+                a.iter()
+                    .map(|v| match v {
+                        Value::String(s) if !s.trim().is_empty() && s.len() <= MAX_SELECTOR_LEN => Ok(s.trim().to_owned()),
+                        _ => Err(format!("mask must be a list of CSS selectors of at most {MAX_SELECTOR_LEN} characters")),
+                    })
+                    .collect::<Result<Vec<_>, _>>()?
+            }
+            Some(_) => return Err("mask must be a list of CSS selectors".into()),
+        };
+        let drawer_on = match args.get("drawer") {
+            None | Some(Value::Null) => false,
+            Some(Value::Bool(b)) => *b,
+            Some(_) => return Err("drawer must be a boolean".into()),
+        };
+        let request = match args.get("requestId") {
+            None | Some(Value::Null) => None,
+            Some(Value::Number(n)) => Some(RequestRef::Seq(n.as_u64().filter(|n| *n > 0).ok_or("requestId must be a request id or a positive seq")?)),
+            Some(Value::String(s)) if !s.trim().is_empty() && s.chars().count() <= 200 => {
+                let s = s.trim();
+                Some(s.parse::<u64>().ok().filter(|n| *n > 0).map_or_else(|| RequestRef::Id(s.to_owned()), RequestRef::Seq))
+            }
+            Some(_) => return Err("requestId must be a request id or a positive seq".into()),
+        };
+        let detail = match args.get("detail") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) => Some(DrawerDetail::parse(s).ok_or("detail must be response, preview or timing (headers are never shown)")?),
+            Some(_) => return Err("detail must be response, preview or timing".into()),
+        };
+        if !drawer_on && (request.is_some() || detail.is_some()) {
+            return Err("requestId and detail go with drawer: true".into());
+        }
+        if detail.is_some() && request.is_none() {
+            return Err("detail needs the requestId of the request to open".into());
+        }
+        if selector.is_some() && clip.is_some() {
+            return Err("pass selector or clip, not both".into());
+        }
+        let region = selector.is_some() || clip.is_some();
+        if full_page && (region || scale.is_some() || drawer_on) {
+            return Err("fullPage cannot be combined with selector, clip, scale or drawer".into());
+        }
+        if drawer_on && region {
+            return Err("the drawer is drawn over the viewport: leave out selector and clip".into());
+        }
+        if let Some(c) = clip {
+            check_output(c.w, c.h, scale.unwrap_or(1.0))?;
+        }
+        let drawer = drawer_on.then(|| DrawerOpts { request, detail: detail.unwrap_or(DrawerDetail::Response) });
+        Ok(Self { full_page, selector, clip, scale, mask, drawer })
+    }
+}
+
+/// Refuse an output over [`MAX_OUTPUT_SIDE_PX`] pixels on a side.
+///
+/// # Errors
+///
+/// The scaled size, naming the limit.
+pub fn check_output(w: f64, h: f64, scale: f64) -> Result<(), String> {
+    let (pw, ph) = ((w * scale).ceil(), (h * scale).ceil());
+    if pw > MAX_OUTPUT_SIDE_PX || ph > MAX_OUTPUT_SIDE_PX {
+        return Err(format!("the image would be {pw}x{ph} px; the limit is {MAX_OUTPUT_SIDE_PX} px a side: use a smaller region or a lower scale"));
+    }
+    Ok(())
+}
+
+fn find<'a>(all: &'a [NetRequest], r: &RequestRef) -> Option<&'a NetRequest> {
+    all.iter().find(|q| match r {
+        RequestRef::Id(x) => &q.id == x,
+        RequestRef::Seq(n) => q.seq == *n,
+    })
+}
+
+fn is_bad(q: &NetRequest) -> bool {
+    q.failed.is_some() || q.status.is_some_and(|s| s >= 400)
+}
+
+fn row(q: &NetRequest, selected: bool) -> Value {
+    // `ERR`: no response (network error, CORS, cancelled); `-`: the browser did not say (a cross-origin resource).
+    let status = q.status.map_or_else(|| if q.pending { "…" } else if q.failed.is_some() { "ERR" } else { "-" }.to_owned(), |s| s.to_string());
+    let ms = q.duration_ms.map_or_else(String::new, |d| format!(" {d:.0}ms"));
+    json!({ "text": clean_text(&format!("{} {} {} {}{}", q.seq, q.method, q.url, status, ms), 160, false), "selected": selected, "bad": is_bad(q) })
+}
+
+fn timing_text(q: &NetRequest) -> String {
+    let Some(t) = &q.timing else { return "No timing was captured for this request.".into() };
+    if t.restricted {
+        return format!("Phases withheld by the browser (cross-origin without Timing-Allow-Origin).\ntotal {} ms", q.duration_ms.map_or_else(|| "?".into(), |d| format!("{d:.0}")));
+    }
+    let mut out = String::new();
+    for (name, v) in [("queue", t.queue_ms), ("dns", t.dns_ms), ("connect", t.connect_ms), ("tls", t.tls_ms), ("ttfb", t.ttfb_ms), ("download", t.download_ms)] {
+        if let Some(v) = v {
+            let _ = writeln!(out, "{name:<9}{v:.1} ms");
+        }
+    }
+    if let Some(d) = q.duration_ms {
+        let _ = write!(out, "{:<9}{d:.0} ms", "total");
+    }
+    out
+}
+
+/// The text of the Response or Preview tab: the body `capture.rs` kept,
+/// redacted, and run through the text redactor again on its way out.
+fn body_text(q: &NetRequest, detail: DrawerDetail) -> String {
+    let Some(raw) = q.response_body_preview.as_deref() else { return "No response body was captured for this request.".into() };
+    let shown = match (detail, serde_json::from_str::<Value>(raw)) {
+        (DrawerDetail::Preview, Ok(v)) => serde_json::to_string_pretty(&v).unwrap_or_else(|_| raw.to_owned()),
+        _ => raw.to_owned(),
+    };
+    clean_text(&crate::redact::redact_text(&shown), DRAWER_BODY_CHARS, true)
+}
+
+/// What `shotBegin` draws: the newest requests of the feed and, for a
+/// chosen request, one detail tab. Only the fields built here reach the
+/// page: method, URL (query secrets already redacted), status, duration and
+/// the redacted body or timing. No header, not even a redacted one.
+///
+/// # Errors
+///
+/// A `requestId` that is not in the tab's log.
+pub fn drawer_payload(tab: &str, all: &[NetRequest], d: &DrawerOpts) -> Result<Value, String> {
+    let chosen = match &d.request {
+        None => None,
+        Some(r) => Some(find(all, r).ok_or_else(|| format!("no such request in tab {tab}'s DevTools log: use network_requests for its seq (or id={{request id}}) first"))?),
+    };
+    let skip = all.len().saturating_sub(DRAWER_ROWS);
+    let mut rows: Vec<Value> = all.iter().skip(skip).map(|q| row(q, chosen.is_some_and(|c| c.id == q.id))).collect();
+    // The chosen request stays visible even when it is older than the window.
+    if let Some(c) = chosen.filter(|c| all.iter().position(|q| q.id == c.id).is_some_and(|i| i < skip)) {
+        rows.remove(0);
+        rows.insert(0, row(c, true));
+    }
+    let detail = chosen.map(|q| {
+        let text = match d.detail {
+            DrawerDetail::Timing => timing_text(q),
+            other => body_text(q, other),
+        };
+        json!({ "title": clean_text(&format!("{} {} → {}", q.method, q.url, q.status.map_or_else(|| "no response".to_owned(), |s| s.to_string())), 200, false), "tab": d.detail.label(), "text": text })
+    });
+    Ok(json!({ "rows": rows, "detail": detail }))
+}
+
+/// One cover slot lives in each tab (`shotHost` in `js/agent.js`), so a
+/// picture is prepared, taken and undone by one caller at a time per tab: the
+/// recorder's frames and a script's screenshot would otherwise replace each
+/// other's cover (#137). The token `shotBegin` returns is the second guard.
+static SHOT_LOCKS: LazyLock<std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = LazyLock::new(Default::default);
+
+/// Wait for this tab's turn to put a cover on the page.
+pub(crate) async fn shot_turn(tab: &str) -> tokio::sync::OwnedMutexGuard<()> {
+    let lock = {
+        let mut map = SHOT_LOCKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Forget tabs nobody is using or waiting for.
+        map.retain(|_, l| Arc::strong_count(l) > 1);
+        Arc::clone(map.entry(tab.to_owned()).or_default())
+    };
+    lock.lock_owned().await
+}
+
+/// After a timeout dropped a capture half way: take the tab's turn and remove
+/// whatever cover is left, best effort, so no boxes stay on the page (#137).
+pub(crate) async fn clear_cover<H: Host>(host: &H, tab: &str) {
+    let _turn = shot_turn(tab).await;
+    let _ = host.call_isolated(tab, "shotEnd", json!({}).to_string(), PAGE_CALL_TIMEOUT).await;
+}
+
+impl<H: Host> Handler<H> {
+    /// `screenshot`: validate, prepare the page (region, masks, drawer),
+    /// capture, always restore the page, then cap the result.
+    pub(crate) async fn screenshot_tool(&self, id: &str, settings: &Settings, args: &Map<String, Value>) -> ToolOut {
+        let opts = ShotOpts::parse(args)?;
+        self.screenshot_with(id, settings, &opts).await.map(Out::Image)
+    }
+
+    /// The pipeline behind the `screenshot` tool and `astral.screenshot` in
+    /// a test run.
+    pub(crate) async fn screenshot_with(&self, id: &str, settings: &Settings, opts: &ShotOpts) -> Result<Vec<u8>, String> {
+        let host = &*self.shared.host;
+        let drawer = match &opts.drawer {
+            None => None,
+            Some(d) => {
+                if !settings.groups.network {
+                    return Err("drawer: true shows captured network requests, which needs the network tool group (the user turned it off)".into());
+                }
+                refresh_capture(host, id).await;
+                let (all, _) = host.hub().feed.network(id, 0, None);
+                let navs = host.hub().feed.navigations(id, 0);
+                let all = current_page_requests(all, navs.last().map(|n| (n.nav_id, n.url.as_str())));
+                Some(drawer_payload(id, &all, d)?)
+            }
+        };
+        let _turn = shot_turn(id).await;
+        crate::server::hide_cue(host, id).await;
+        let begin = json!({
+            "selector": opts.selector,
+            "clip": opts.clip.map(|c| json!({ "x": c.x, "y": c.y, "w": c.w, "h": c.h })),
+            "viewport": opts.scale.is_some(),
+            "masks": opts.mask,
+            "drawer": drawer,
+        });
+        // Fail closed: a page that cannot be masked is not photographed.
+        let prepared = match self.page(id, "shotBegin", begin, PAGE_CALL_TIMEOUT).await {
+            Ok(p) => p,
+            Err(e) => {
+                let _ = self.page(id, "shotEnd", json!({}), PAGE_CALL_TIMEOUT).await;
+                return Err(format!("could not prepare the screenshot (masking and region): {e}"));
+            }
+        };
+        let taken = self.capture_prepared(id, opts, &prepared).await;
+        // Undo whatever happened above, even on an error; the answer says whether
+        // the covers were still in place when the picture was taken.
+        let end = self.page(id, "shotEnd", json!({ "scroll": prepared.get("scroll"), "token": prepared.get("token") }), PAGE_CALL_TIMEOUT).await;
+        let png = taken?;
+        cover_intact(&end)?;
+        let special = opts.selector.is_some() || opts.clip.is_some() || opts.scale.is_some() || opts.drawer.is_some() || !opts.mask.is_empty();
+        if special && png.len() > MAX_IMAGE_BYTES {
+            return Err(format!("the image is {} bytes, over the {} byte limit: use a smaller region or a lower scale", png.len(), MAX_IMAGE_BYTES));
+        }
+        Ok(png)
+    }
+
+    async fn capture_prepared(&self, id: &str, opts: &ShotOpts, prepared: &Value) -> Result<Vec<u8>, String> {
+        let host = &*self.shared.host;
+        if prepared.get("changed").and_then(Value::as_bool).unwrap_or(false) {
+            tokio::time::sleep(Duration::from_millis(PAINT_MS)).await;
+        }
+        let Some(r) = prepared.get("region").filter(|r| r.is_object()) else {
+            return host.screenshot(id, opts.full_page).await;
+        };
+        let n = |k: &str| r.get(k).and_then(Value::as_f64).filter(|v| v.is_finite()).ok_or_else(|| "the page returned no region".to_owned());
+        let region = Region { x: n("x")?, y: n("y")?, w: n("w")?, h: n("h")? };
+        if region.w < 1.0 || region.h < 1.0 {
+            return Err("the region has no size".into());
+        }
+        let scale = opts.scale.unwrap_or(1.0);
+        check_output(region.w, region.h, scale)?;
+        host.screenshot_region(id, region, scale).await
+    }
+}
+
+/// The requests the drawer may draw: only those of the document on screen
+/// (`nav_id`) and only to the page's own origin. A request of an earlier page
+/// or to another site (a payment provider, an analytics host) is not in a
+/// picture of this one, and with no navigation known there is nothing to draw.
+#[must_use]
+pub(crate) fn current_page_requests(all: Vec<NetRequest>, current: Option<(u64, &str)>) -> Vec<NetRequest> {
+    let Some((nav_id, url)) = current else { return Vec::new() };
+    let Some(origin) = url::Url::parse(url).ok().map(|u| u.origin()).filter(url::Origin::is_tuple) else { return Vec::new() };
+    all.into_iter().filter(|q| q.nav_id == nav_id && url::Url::parse(&q.url).is_ok_and(|u| u.origin() == origin)).collect()
+}
+
+/// Was the mask overlay still in place when the picture was taken? `shotEnd`
+/// answers `intact: true` only when the cover was in the document, shown, and
+/// held every box it was given. Anything else (the page removed or hid it, it
+/// navigated, the call failed) means the image may show what it should not.
+///
+/// # Errors
+///
+/// The picture must be discarded.
+pub(crate) fn cover_intact(end: &Result<Value, String>) -> Result<(), String> {
+    match end {
+        Ok(v) if v.get("intact").and_then(Value::as_bool) == Some(true) => Ok(()),
+        Ok(_) => Err("the screenshot was discarded: the page removed or hid Astral's mask overlay (or changed document) while it was taken".into()),
+        Err(e) => Err(format!("the screenshot was discarded: the mask overlay could not be verified ({})", clean_text(e, 200, false))),
+    }
+}
+
+/// A screenshot of `tab` with every password and sensitive field covered
+/// (nothing else asked for), for the callers that have no [`Handler`]: the
+/// recorded frames of a test run and the layout check's picture. Fails closed:
+/// a page that cannot be masked, or whose overlay was disturbed, gives no
+/// image at all, never an unmasked one.
+///
+/// # Errors
+///
+/// The page could not be prepared or the overlay was not intact.
+pub(crate) async fn masked_screenshot<H: Host>(host: &H, tab: &str, full_page: bool) -> Result<Vec<u8>, String> {
+    let _turn = shot_turn(tab).await;
+    crate::server::hide_cue(host, tab).await;
+    let call = |op: &'static str, args: Value| async move {
+        let raw = host.call_isolated(tab, op, args.to_string(), PAGE_CALL_TIMEOUT).await?;
+        crate::scripts::parse_op_result(&raw)
+    };
+    let prepared = match call("shotBegin", json!({ "masks": [], "viewport": false, "drawer": null })).await {
+        Ok(p) => p,
+        Err(e) => {
+            let _ = call("shotEnd", json!({})).await;
+            return Err(format!("could not prepare the screenshot (masking): {e}"));
+        }
+    };
+    if prepared.get("changed").and_then(Value::as_bool).unwrap_or(false) {
+        tokio::time::sleep(Duration::from_millis(PAINT_MS)).await;
+    }
+    let taken = host.screenshot(tab, full_page).await;
+    let end = call("shotEnd", json!({ "scroll": prepared.get("scroll"), "token": prepared.get("token") })).await;
+    let png = taken?;
+    cover_intact(&end)?;
+    Ok(png)
+}
+
+/// [`masked_screenshot`] with a time limit. When the limit fires the capture
+/// is dropped half way, so the cover is removed before this returns.
+///
+/// # Errors
+///
+/// The picture failed or took longer than `limit`.
+pub(crate) async fn masked_screenshot_within<H: Host>(host: &H, tab: &str, full_page: bool, limit: Duration) -> Result<Vec<u8>, String> {
+    if let Ok(r) = tokio::time::timeout(limit, masked_screenshot(host, tab, full_page)).await {
+        return r;
+    }
+    clear_cover(host, tab).await;
+    Err("the screenshot timed out".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn one_cover_at_a_time_per_tab() {
+        let first = shot_turn("tab-lock-test").await;
+        // Another tab does not wait.
+        drop(shot_turn("tab-lock-test-other").await);
+        // The same tab waits until the first turn ends.
+        let waiting = tokio::time::timeout(Duration::from_millis(50), shot_turn("tab-lock-test")).await;
+        assert!(waiting.is_err(), "the second caller must wait");
+        drop(first);
+        assert!(tokio::time::timeout(Duration::from_millis(500), shot_turn("tab-lock-test")).await.is_ok());
+    }
+    use crate::feed::RequestKind;
+
+    fn args(v: Value) -> Map<String, Value> {
+        let Value::Object(m) = v else { panic!("not an object") };
+        m
+    }
+
+    fn req(seq: u64, status: u16, body: Option<&str>) -> NetRequest {
+        NetRequest {
+            seq,
+            id: format!("r{seq}"),
+            nav_id: 1,
+            method: "POST".into(),
+            url: "http://x.test/api/pay?token=%5Bredacted%5D".into(),
+            status: Some(status),
+            status_text: None,
+            kind: RequestKind::Fetch,
+            start_ts: 0,
+            duration_ms: Some(120.0),
+            size_bytes: None,
+            pending: false,
+            failed: None,
+            request_headers: vec![("authorization".into(), "Bearer [redacted]".into()), ("x-trace".into(), "TRACE-HEADER".into())],
+            response_headers: vec![("set-cookie".into(), "SESSION-HEADER".into())],
+            request_body_preview: Some("REQUEST-BODY".into()),
+            response_body_preview: body.map(str::to_owned),
+            server_timing: None,
+            timing: None,
+            action: None,
+            initiator: None,
+            error_group_id: None,
+        }
+    }
+
+    #[test]
+    fn the_drawer_lists_only_the_current_document_and_its_own_origin() {
+        let mut same = req(1, 200, None);
+        same.nav_id = 3;
+        same.url = "https://app.test/api/a".into();
+        let mut older = req(2, 200, None);
+        older.nav_id = 2;
+        older.url = "https://app.test/api/b".into();
+        let mut other_site = req(3, 200, None);
+        other_site.nav_id = 3;
+        other_site.url = "https://pay.example/charge".into();
+        let mut other_port = req(4, 200, None);
+        other_port.nav_id = 3;
+        other_port.url = "https://app.test:8443/x".into();
+        let mut junk = req(5, 200, None);
+        junk.nav_id = 3;
+        junk.url = "not a url".into();
+        let all = vec![same.clone(), older, other_site, other_port, junk];
+        let kept = current_page_requests(all.clone(), Some((3, "https://app.test/page")));
+        assert_eq!(kept.iter().map(|q| q.seq).collect::<Vec<_>>(), [1]);
+        assert!(current_page_requests(all.clone(), None).is_empty());
+        assert!(current_page_requests(all, Some((3, "about:blank"))).is_empty());
+    }
+
+    #[test]
+    fn only_an_intact_cover_keeps_the_picture() {
+        assert!(cover_intact(&Ok(json!({"cleared": true, "intact": true}))).is_ok());
+        for bad in [Ok(json!({"cleared": true})), Ok(json!({"intact": false})), Ok(json!({"intact": "true"})), Err("timeout".to_owned())] {
+            assert!(cover_intact(&bad).unwrap_err().contains("discarded"), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn plain_arguments_are_a_viewport_shot() {
+        assert_eq!(ShotOpts::parse(&args(json!({}))).unwrap(), ShotOpts::viewport(false));
+        assert!(ShotOpts::parse(&args(json!({"fullPage": true}))).unwrap().full_page);
+    }
+
+    #[test]
+    fn region_and_scale_are_range_checked() {
+        let ok = ShotOpts::parse(&args(json!({"clip": {"x": 10, "y": 20, "w": 300, "h": 200}, "scale": 2.5}))).unwrap();
+        assert_eq!((ok.clip, ok.scale), (Some(Region { x: 10.0, y: 20.0, w: 300.0, h: 200.0 }), Some(2.5)));
+        for bad in [json!({"scale": 0.5}), json!({"scale": 3.5}), json!({"scale": "2"}), json!({"clip": {"x": 0, "y": 0, "w": 0, "h": 5}}), json!({"clip": {"x": -1, "y": 0, "w": 5, "h": 5}}), json!({"clip": {"x": 0, "y": 0, "w": 5}}), json!({"clip": {"x": 0, "y": 0, "w": 20000, "h": 5}}), json!({"clip": 5})] {
+            assert!(ShotOpts::parse(&args(bad.clone())).is_err(), "{bad}");
+        }
+        let big = ShotOpts::parse(&args(json!({"clip": {"x": 0, "y": 0, "w": 2000, "h": 100}, "scale": 3}))).unwrap_err();
+        assert!(big.contains("4096"), "{big}");
+        assert!(ShotOpts::parse(&args(json!({"clip": {"x": 0, "y": 0, "w": 1365, "h": 100}, "scale": 3}))).is_ok());
+    }
+
+    #[test]
+    fn combinations_that_make_no_sense_are_refused() {
+        let clip = json!({"x": 0, "y": 0, "w": 5, "h": 5});
+        for bad in [
+            json!({"selector": "#a", "clip": clip}),
+            json!({"fullPage": true, "selector": "#a"}),
+            json!({"fullPage": true, "scale": 2}),
+            json!({"fullPage": true, "drawer": true}),
+            json!({"drawer": true, "selector": "#a"}),
+            json!({"requestId": 3}),
+            json!({"drawer": true, "detail": "response"}),
+            json!({"drawer": true, "requestId": 3, "detail": "headers"}),
+        ] {
+            assert!(ShotOpts::parse(&args(bad.clone())).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn masks_are_bounded_selectors() {
+        let m = ShotOpts::parse(&args(json!({"mask": [" #email ", ".card"]}))).unwrap().mask;
+        assert_eq!(m, vec!["#email", ".card"]);
+        assert!(ShotOpts::parse(&args(json!({"mask": [""]}))).is_err());
+        assert!(ShotOpts::parse(&args(json!({"mask": "#a"}))).is_err());
+        assert!(ShotOpts::parse(&args(json!({"mask": vec!["a"; 51]}))).is_err());
+        assert!(ShotOpts::parse(&args(json!({"mask": ["a".repeat(501)]}))).is_err());
+    }
+
+    #[test]
+    fn the_drawer_defaults_to_the_response_tab_and_a_seq_as_text_works() {
+        let d = ShotOpts::parse(&args(json!({"drawer": true, "requestId": "42"}))).unwrap().drawer.unwrap();
+        assert_eq!((d.request, d.detail), (Some(RequestRef::Seq(42)), DrawerDetail::Response));
+        let p = ShotOpts::parse(&args(json!({"drawer": true, "requestId": "r-9", "detail": "preview"}))).unwrap().drawer.unwrap();
+        assert_eq!((p.request, p.detail), (Some(RequestRef::Id("r-9".into())), DrawerDetail::Preview));
+    }
+
+    #[test]
+    fn the_drawer_payload_carries_no_header_and_only_redacted_data() {
+        let all = vec![req(1, 200, Some(r#"{"ok":true}"#)), req(2, 500, Some(r#"{"error":"boom","api_key":"LEAK-ME"}"#))];
+        let p = drawer_payload("t", &all, &DrawerOpts { request: Some(RequestRef::Seq(2)), detail: DrawerDetail::Preview }).unwrap();
+        let s = p.to_string();
+        for forbidden in ["TRACE-HEADER", "SESSION-HEADER", "authorization", "set-cookie", "REQUEST-BODY", "Bearer", "LEAK-ME"] {
+            assert!(!s.contains(forbidden), "{forbidden} in {s}");
+        }
+        assert!(s.contains("boom") && s.contains("[redacted]"), "{s}");
+        assert_eq!(p["detail"]["tab"], "Preview");
+        assert_eq!(p["rows"].as_array().unwrap().len(), 2);
+        assert_eq!(p["rows"][1]["selected"], true);
+        assert_eq!(p["rows"][1]["bad"], true);
+        let t = drawer_payload("t", &all, &DrawerOpts { request: Some(RequestRef::Id("r1".into())), detail: DrawerDetail::Timing }).unwrap();
+        assert_eq!(t["detail"]["tab"], "Timing");
+        assert!(t["detail"]["text"].as_str().unwrap().contains("No timing"));
+    }
+
+    #[test]
+    fn the_drawer_refuses_an_unknown_request_and_keeps_an_old_chosen_one_listed() {
+        assert!(drawer_payload("t", &[req(1, 200, None)], &DrawerOpts { request: Some(RequestRef::Seq(9)), detail: DrawerDetail::Response }).unwrap_err().contains("no such request"));
+        let all: Vec<NetRequest> = (1..=30).map(|n| req(n, 200, Some("x"))).collect();
+        let p = drawer_payload("t", &all, &DrawerOpts { request: Some(RequestRef::Seq(2)), detail: DrawerDetail::Response }).unwrap();
+        let rows = p["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), DRAWER_ROWS);
+        assert_eq!(rows[0]["selected"], true);
+        let none = drawer_payload("t", &[], &DrawerOpts { request: None, detail: DrawerDetail::Response }).unwrap();
+        assert!(none["detail"].is_null() && none["rows"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_output_over_the_side_cap_is_refused() {
+        assert!(check_output(4096.0, 10.0, 1.0).is_ok());
+        assert!(check_output(1366.0, 10.0, 3.0).is_err());
+    }
+}

@@ -21,6 +21,7 @@ const GROUPS: &[(&str, ToolGroup, &str, &str)] = &[
     ("console", ToolGroup::Console, "Console", "Read the page's console messages."),
     ("screenshot", ToolGroup::Screenshot, "Screenshot", "Capture screenshots and recordings of a tab."),
     ("evaluate", ToolGroup::Evaluate, "Evaluate", "Run JavaScript in the page. Off by default."),
+    ("fetch", ToolGroup::Fetch, "Fetch", "page_fetch: send requests, any method, with the shared tab's session to that tab's own site. Off by default."),
     ("errors", ToolGroup::Errors, "Errors", "The Error Inbox: grouped page errors. Visible when Console or Network is on."),
     ("script", ToolGroup::Script, "Scripts", "run_script: agent-written JavaScript in a sandbox that calls the other tools. Off by default."),
     ("tests", ToolGroup::Tests, "Tests", "Test runs and saved tests. Needs the Scripts group as well."),
@@ -45,7 +46,7 @@ fn group_id(g: ToolGroup) -> &'static str {
 pub fn render() -> Value {
     let settings = Settings {
         enabled: true,
-        groups: Groups { evaluate: true, script: true, tests: true, ..Groups::default() },
+        groups: Groups { evaluate: true, fetch: true, script: true, tests: true, ..Groups::default() },
         compact_tools: false,
         ..Settings::default()
     };

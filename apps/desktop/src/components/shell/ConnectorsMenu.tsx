@@ -1156,8 +1156,8 @@ const ConnectorsMenu: Component = () => {
                 title={t('connectors.close')}
                 aria-label={t('connectors.close')}
                 style={{
-                  background: 'rgba(255,255,255,0.06)',
-                  border: '1px solid rgba(255,255,255,0.08)',
+                  background: 'var(--surface-hover)',
+                  border: '1px solid var(--border-subtle)',
                   'border-radius': '8px',
                   cursor: 'pointer',
                   color: 'var(--text-muted)',

@@ -146,7 +146,7 @@ export const DevtoolsDrawer: Component<{ tabId: string }> = (props) => {
   const setTab = (next: DrawerTab) => setChosen(next);
 
   /* An agent's devtools_show: its view (and request, with Timing), once. */
-  const [detailFocus, setDetailFocus] = createSignal<{ id: string; tab: 'timing'; seq: number } | null>(null);
+  const [detailFocus, setDetailFocus] = createSignal<{ id: string; tab: 'timing' | 'response'; seq: number } | null>(null);
   createEffect(
     on(
       () => drawerFocus(props.tabId),

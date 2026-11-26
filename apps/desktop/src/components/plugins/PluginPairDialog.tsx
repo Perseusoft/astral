@@ -63,14 +63,17 @@ export const PluginPairDialog: Component<{
     const tick = setInterval(() => setNow(Date.now()), 1000);
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        // Capture phase + stopPropagation: when this dialog is open inside the
+        // Settings sheet, Escape closes only the dialog, not the sheet.
         e.preventDefault();
+        e.stopPropagation();
         props.onClose();
       }
     };
-    document.addEventListener('keydown', onKey);
+    document.addEventListener('keydown', onKey, true);
     onCleanup(() => {
       clearInterval(tick);
-      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('keydown', onKey, true);
     });
   });
 

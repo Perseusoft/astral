@@ -1,4 +1,4 @@
-import { type Component, Show, For, Suspense, createSignal, createEffect, lazy, onMount, onCleanup } from 'solid-js';
+import { type Component, Show, For, createSignal, createEffect, lazy, onMount, onCleanup } from 'solid-js';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { t } from '../../i18n';
 import { theme, toggleTheme } from '../../store/theme';
@@ -13,7 +13,9 @@ import { workspaceOpen, setWorkspaceOpen } from '../../store/workspace';
 import { demoMode } from '../../store/demoMode';
 import { updateAvailable, updateStatus } from '../../store/updates';
 import { isTauri } from '../../lib/platform';
-import type { TabProfile } from '../../lib/commands';
+import { type TabProfile } from '../../lib/commands';
+import { noteTypedAddress } from '../../lib/history-suggest';
+import { SearchSuggestList, createSearchSuggest } from '../browser/SearchSuggest';
 import { splitStatusText } from '../../lib/status-text';
 import { projectDisplayName } from '../../lib/browser-profile';
 import { browserProfiles, refreshBrowserProfiles } from '../../store/browser-profiles';
@@ -23,12 +25,7 @@ import {
   OPEN_SETTINGS_EVENT,
   OPEN_URL_BAR_EVENT,
 } from '../../lib/tour-steps';
-const ByokSettings = lazy(() => import('../settings/ByokSettings'));
-const GeneralSettings = lazy(() => import('../settings/GeneralSettings'));
-const ServicesSettings = lazy(() => import('../settings/ServicesSettings'));
-const PluginsSettings = lazy(() => import('../settings/PluginsSettings'));
-const DeveloperSettings = lazy(() => import('../settings/DeveloperSettings'));
-const PasswordsSettings = lazy(() => import('../settings/PasswordsSettings'));
+import SettingsSheet from '../settings/SettingsSheet';
 import { DevMcpTopbarIndicator } from './DevMcpTopbarIndicator';
 import ConnectorsMenu from './ConnectorsMenu';
 import { StreamingNowPlayingPill } from './StreamingNowPlaying';
@@ -37,7 +34,6 @@ import { pickNowPlayingSource } from '../../lib/now-playing-source';
 import { PluginNowPlayingPill } from '../plugins/PluginNowPlayingPill';
 import { pluginNowPlaying, pluginSourceCandidate } from '../../store/plugins';
 import {
-  SETTINGS_TABS,
   isSettingsTab,
   type OpenSettingsDetail,
   type SettingsTab,
@@ -239,10 +235,10 @@ const Topbar: Component<Props> = (props) => {
       }}
     >
       {/* macOS traffic-lights spacer — keeps content clear of window controls (~78px) */}
-      <div style={{ width: '78px', "flex-shrink": '0' }} aria-hidden="true" />
+      <div data-tauri-drag-region style={{ width: '78px', "flex-shrink": '0' }} aria-hidden="true" />
 
       {/* Left: Workspace toggle + Logo + Orb + Status */}
-      <div style={{ display: 'flex', "align-items": 'center', gap: '10px', "min-width": '0', "flex-shrink": '1' }}>
+      <div data-tauri-drag-region style={{ display: 'flex', "align-items": 'center', gap: '10px', "min-width": '0', "flex-shrink": '1' }}>
         {/* Workspace sidebar toggle */}
         <button
           data-tour="workspace"
@@ -256,7 +252,7 @@ const Topbar: Component<Props> = (props) => {
             "align-items": 'center', "justify-content": 'center',
             transition: 'background 120ms, color 120ms',
           }}
-          onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--surface-1)'; e.currentTarget.style.color = 'var(--text-primary)'; }}
+          onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--surface-hover)'; e.currentTarget.style.color = 'var(--text-primary)'; }}
           onMouseLeave={(e) => { e.currentTarget.style.background = 'none'; e.currentTarget.style.color = 'var(--text-muted)'; }}
         >
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
@@ -264,10 +260,10 @@ const Topbar: Component<Props> = (props) => {
           </svg>
         </button>
 
-        <div style={{ width: '1px', height: '14px', background: 'var(--border-subtle)', "flex-shrink": '0' }} />
+        <div data-tauri-drag-region style={{ width: '1px', height: '14px', background: 'var(--border-subtle)', "flex-shrink": '0' }} />
 
         {/* Presence orb */}
-        <div style={{ width: '16px', height: '16px', position: 'relative', display: 'flex', "align-items": 'center', "justify-content": 'center', "flex-shrink": '0' }}>
+        <div data-tauri-drag-region="deep" style={{ width: '16px', height: '16px', position: 'relative', display: 'flex', "align-items": 'center', "justify-content": 'center', "flex-shrink": '0' }}>
           <div style={{
             position: 'absolute', inset: '0', "border-radius": '50%',
             border: isActive() ? '1.5px solid var(--accent)' : '1.5px solid rgba(255,122,61,0.25)',
@@ -285,6 +281,7 @@ const Topbar: Component<Props> = (props) => {
             accessible name. */}
         <span
           class="astral-topbar-status"
+          data-tauri-drag-region="deep"
           role="group"
           title={`Astral · ${agentStatus.text}`}
           aria-label={`Astral · ${agentStatus.text}`}
@@ -299,7 +296,7 @@ const Topbar: Component<Props> = (props) => {
 
         {/* Dots when active */}
         <Show when={isActive()}>
-          <div style={{ display: 'flex', "align-items": 'center', gap: '3px', "margin-left": '2px', "flex-shrink": '0' }}>
+          <div data-tauri-drag-region="deep" style={{ display: 'flex', "align-items": 'center', gap: '3px', "margin-left": '2px', "flex-shrink": '0' }}>
             <span class="dot-1" style={{ width: '3px', height: '3px', "border-radius": '50%', background: 'var(--accent)' }} />
             <span class="dot-2" style={{ width: '3px', height: '3px', "border-radius": '50%', background: 'var(--accent)' }} />
             <span class="dot-3" style={{ width: '3px', height: '3px', "border-radius": '50%', background: 'var(--accent)' }} />
@@ -337,7 +334,7 @@ const Topbar: Component<Props> = (props) => {
           };
 
           return (
-            <div style={{
+            <div data-tauri-drag-region style={{
               display: 'flex', "align-items": 'center', gap: '8px',
               padding: '0 12px', "max-width": '380px',
               animation: 'fadeIn 0.3s ease',
@@ -424,7 +421,7 @@ const Topbar: Component<Props> = (props) => {
       <div data-tauri-drag-region style={{ flex: '1', "align-self": 'stretch' }} />
 
       {/* Right: chat toggle + cart + theme toggle + settings */}
-      <div style={{ display: 'flex', "align-items": 'center', gap: '2px' }}>
+      <div data-tauri-drag-region style={{ display: 'flex', "align-items": 'center', gap: '2px' }}>
         {/* Show-chat moved to a floating bubble (FAB) in App.tsx so the
             topbar stays clean when the sidebar is collapsed. */}
 
@@ -439,7 +436,7 @@ const Topbar: Component<Props> = (props) => {
           title={t('resources.topbar_tip')}
           aria-label={t('resources.topbar_tip')}
           aria-pressed={resourcesViewOpen()}
-          style={resourcesViewOpen() ? { background: 'var(--surface-1)', color: 'var(--text-primary)' } : {}}
+          style={resourcesViewOpen() ? { background: 'var(--surface-hover)', color: 'var(--text-primary)' } : {}}
         >
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
             <rect x="4" y="6" width="16" height="12" rx="2" />
@@ -526,7 +523,7 @@ const Topbar: Component<Props> = (props) => {
             ? t('topbar.update_available', { version: updateStatus()?.available?.version ?? '' })
             : t('topbar.settings')}
           style={{
-            ...(settingsOpen() ? { background: 'var(--surface-1)', color: 'var(--text-primary)' } : {}),
+            ...(settingsOpen() ? { background: 'var(--surface-hover)', color: 'var(--text-primary)' } : {}),
             position: 'relative',
           }}
         >
@@ -686,106 +683,7 @@ const Topbar: Component<Props> = (props) => {
 
     {/* Settings side-sheet — slides in from the right when settingsOpen() */}
     <Show when={settingsOpen()}>
-      <div
-        onClick={() => setSettingsOpen(false)}
-        style={{
-          position: 'fixed', inset: '0',
-          background: 'rgba(0,0,0,0.45)',
-          'z-index': '9996',
-          'backdrop-filter': 'blur(2px)',
-        }}
-      />
-      <div
-        class="animate-slide-right"
-        style={{
-          position: 'fixed', top: '0', right: '0', bottom: '0',
-          width: '680px', 'max-width': '100vw',
-          'z-index': '9997',
-          display: 'flex', 'flex-direction': 'column',
-          background: 'var(--bg)',
-          'border-left': '1px solid var(--border-subtle)',
-          'box-shadow': '-12px 0 40px rgba(0,0,0,0.4)',
-        }}
-      >
-        {/* Sheet header */}
-        <div style={{
-          padding: '14px 18px',
-          display: 'flex', 'align-items': 'center',
-          'border-bottom': '1px solid var(--border-subtle)',
-          'flex-shrink': '0',
-        }}>
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style={{ 'margin-right': '8px' }}>
-            <circle cx="12" cy="12" r="3"/>
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
-          </svg>
-          <span style={{ 'font-size': 'var(--font-body)', 'font-weight': 'var(--font-weight-bold)', color: 'var(--text-primary)', flex: '1' }}>
-            {t('settings.title')}
-          </span>
-          <button
-            onClick={() => setSettingsOpen(false)}
-            title={t('settings.close')}
-            aria-label={t('settings.close')}
-            style={{
-              background: 'rgba(255,255,255,0.06)',
-              border: '1px solid rgba(255,255,255,0.08)',
-              'border-radius': '8px',
-              cursor: 'pointer',
-              color: 'var(--text-muted)',
-              padding: '4px 8px',
-              display: 'flex',
-              transition: 'background 150ms',
-            }}
-            onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.1)'; }}
-            onMouseLeave={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.06)'; }}
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M18 6 6 18M6 6l12 12"/>
-            </svg>
-          </button>
-        </div>
-
-        {/* Tab bar */}
-        <div style={{
-          display: 'flex', gap: '4px', padding: '10px 18px 0', 'flex-shrink': '0',
-          'border-bottom': '1px solid var(--border-subtle)',
-        }}>
-          <For each={SETTINGS_TABS}>
-            {(tab) => {
-              const active = () => settingsTab() === tab.id;
-              return (
-                <button
-                  onClick={() => setSettingsTab(tab.id)}
-                  title={t(`${tab.labelKey}_tip`)}
-                  style={{
-                    padding: '8px 14px 10px', border: 'none', background: 'transparent',
-                    cursor: 'pointer', 'font-size': 'var(--font-small)',
-                    'font-weight': active() ? 'var(--font-weight-bold)' : 'var(--font-weight-medium)',
-                    color: active() ? 'var(--accent)' : 'var(--text-muted)',
-                    'border-bottom': `2px solid ${active() ? 'var(--accent)' : 'transparent'}`,
-                    'margin-bottom': '-1px', transition: 'color 120ms ease',
-                  }}
-                  onMouseEnter={(e) => { if (!active()) e.currentTarget.style.color = 'var(--text-primary)'; }}
-                  onMouseLeave={(e) => { if (!active()) e.currentTarget.style.color = 'var(--text-muted)'; }}
-                >
-                  {t(tab.labelKey)}
-                </button>
-              );
-            }}
-          </For>
-        </div>
-
-        {/* Scrollable content */}
-        <div style={{ flex: '1', overflow: 'auto' }}>
-          <Suspense>
-          <Show when={settingsTab() === 'general'}><GeneralSettings /></Show>
-          <Show when={settingsTab() === 'services'}><ServicesSettings /></Show>
-          <Show when={settingsTab() === 'plugins'}><PluginsSettings /></Show>
-          <Show when={settingsTab() === 'keys'}><ByokSettings /></Show>
-          <Show when={settingsTab() === 'passwords'}><PasswordsSettings /></Show>
-          <Show when={settingsTab() === 'developer'}><DeveloperSettings /></Show>
-          </Suspense>
-        </div>
-      </div>
+      <SettingsSheet tab={settingsTab()} onTab={setSettingsTab} onClose={() => setSettingsOpen(false)} />
     </Show>
     </>
   );
@@ -812,6 +710,7 @@ const UrlPill: Component = () => {
   function close() {
     setExpanded(false);
     setValue('');
+    suggest.close();
   }
 
   /** `default` | `ephemeral` | `project:<id>` — the jar the new panel opens on. */
@@ -829,8 +728,24 @@ const UrlPill: Component = () => {
     return undefined;
   }
 
+  // Local history and bookmarks under the field (#132); no engine suggestions
+  // here. Nothing is asked or saved when the new panel will be private.
+  const suggest = createSearchSuggest('', () => profileChoice() === 'ephemeral', { search: false });
+  // Choosing Private with rows on screen: drop them and ignore pending replies.
+  createEffect(() => {
+    if (profileChoice() === 'ephemeral') suggest.close();
+  });
+  useBrowserBlocker('url-suggest', () => suggest.count() > 0);
+  function openHistoryUrl(url: string) {
+    suggest.close();
+    dataStore.spawnBrowserPanel(url, { profile: chosenProfile() });
+    close();
+  }
+
   function submit() {
     const raw = value().trim();
+    // Default profile only: never noted for private or project panels.
+    noteTypedAddress(raw, chosenProfile());
     // Spawn a new browser FloatingPanel — normalizeUserUrl handles empty/search/domain
     dataStore.spawnBrowserPanel(raw, { profile: chosenProfile() });
     close();
@@ -848,7 +763,7 @@ const UrlPill: Component = () => {
         e.preventDefault();
         open();
       }
-      if (e.key === 'Escape' && expanded()) {
+      if (e.key === 'Escape' && expanded() && !e.defaultPrevented) {
         e.preventDefault();
         close();
       }
@@ -867,6 +782,7 @@ const UrlPill: Component = () => {
       transition: 'all 200ms cubic-bezier(0.22, 1, 0.36, 1)',
       cursor: expanded() ? 'text' : 'pointer',
       "margin-left": '4px', "flex-shrink": '0', "white-space": 'nowrap',
+      position: 'relative',
     }}
       ref={pillRef}
       data-tour="url"
@@ -897,8 +813,17 @@ const UrlPill: Component = () => {
           ref={inputRef}
           type="text"
           value={value()}
-          onInput={(e) => setValue(e.currentTarget.value)}
+          onInput={(e) => {
+            setValue(e.currentTarget.value);
+            suggest.onInput(e.currentTarget.value);
+          }}
+          role="combobox"
+          aria-expanded={suggest.count() > 0}
+          aria-autocomplete="list"
+          aria-controls={suggest.count() > 0 ? 'url-pill-suggest' : undefined}
+          aria-activedescendant={suggest.active() >= 0 ? `url-pill-suggest-${suggest.active()}` : undefined}
           onKeyDown={(e) => {
+            if (suggest.onKeyDown(e, () => {}, openHistoryUrl)) return;
             if (e.key === 'Enter') { e.preventDefault(); submit(); }
             if (e.key === 'Escape') { e.preventDefault(); close(); }
           }}
@@ -906,6 +831,7 @@ const UrlPill: Component = () => {
             // Moving to the profile picker beside it is not leaving the pill.
             const next = e.relatedTarget as Node | null;
             if (next && pillRef?.contains(next)) return;
+            suggest.close();
             if (!value().trim()) close();
           }}
           placeholder={t('topbar.url.placeholder')}
@@ -942,6 +868,7 @@ const UrlPill: Component = () => {
             {(p) => <option value={`project:${p.id}`}>{t('profile.project', { name: projectDisplayName(p) })}</option>}
           </For>
         </select>
+        <SearchSuggestList id="url-pill-suggest" controller={suggest} onPick={() => {}} onPickUrl={openHistoryUrl} variant="popup" />
       </Show>
     </div>
   );

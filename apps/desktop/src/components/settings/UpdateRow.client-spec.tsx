@@ -107,3 +107,64 @@ describe('UpdateRow release notes', () => {
     expect(box.textContent).toContain('<img src=x onerror=alert(1)>');
   });
 });
+
+describe('UpdateRow failures and notes', () => {
+  const available = (requires_privileges: boolean) => ({
+    current_version: '0.1.10',
+    state: 'available' as const,
+    available: { version: '0.1.11', notes: null, date: '2026-11-03' },
+    detail: null,
+    requires_privileges,
+  });
+
+  it('keeps the restart and privileges notes visible while an update is offered', async () => {
+    setLanguage('en');
+    updates.setUpdateBridge({
+      check: async () => available(true),
+      install: async () => {},
+      onProgress: async () => () => {},
+    });
+    dispose = render(() => <UpdateRow />, host);
+    await settle();
+    expect(host.querySelector('[data-update-restart-note]')?.textContent).toContain('restarts itself');
+    expect(host.querySelector('[data-update-privileges-note]')?.textContent).toContain('password');
+  });
+
+  it('retries the operation that failed last: install fails, then a check fails, Retry re-checks', async () => {
+    setLanguage('en');
+    let checks = 0;
+    let installs = 0;
+    let checkFails = false;
+    updates.setUpdateBridge({
+      check: async () => {
+        checks++;
+        if (checkFails) throw new Error('offline');
+        return available(false);
+      },
+      install: async () => {
+        installs++;
+        throw new Error('disk full');
+      },
+      onProgress: async () => () => {},
+    });
+    dispose = render(() => <UpdateRow />, host);
+    await settle();
+
+    const installButton = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Update now')!;
+    installButton.click();
+    await settle();
+    expect(host.querySelector('[data-settings-callout]')?.textContent).toContain('could not install');
+
+    checkFails = true;
+    await updates.checkForUpdate({ force: true });
+    await settle();
+    const callout = host.querySelector('[data-settings-callout]')!;
+    expect(callout.textContent).toContain('could not check');
+
+    const checksBefore = checks;
+    host.querySelector<HTMLElement>('[data-settings-callout-retry]')!.click();
+    await settle();
+    expect(checks).toBe(checksBefore + 1);
+    expect(installs).toBe(1);
+  });
+});

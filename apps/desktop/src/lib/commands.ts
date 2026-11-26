@@ -225,6 +225,41 @@ export async function searchSuggest(tabId: string, engine: string, lang: string,
   return invoke<string[]>('search_suggest', { tabId, engine, lang, query });
 }
 
+/** One local history or bookmark suggestion (#132). Mirrors the Rust `history_query` answer. */
+export interface HistorySuggestion {
+  url: string;
+  title: string;
+  visitCount: number;
+  lastVisitMs: number;
+  source: 'history' | 'bookmark';
+}
+
+/** Local history and bookmarks matching half-typed text, best first. Never leaves the device. */
+export async function historyQuery(text: string, limit?: number): Promise<HistorySuggestion[]> {
+  return invoke<HistorySuggestion[]>('history_query', { text, limit });
+}
+
+/** The user typed and submitted this address by hand (weighs more in the ranking). */
+export async function historyNoteTyped(url: string): Promise<void> {
+  await invoke('history_note_typed', { url });
+}
+
+export async function historyRemove(url: string): Promise<void> {
+  await invoke('history_remove', { url });
+}
+
+export async function historyClear(): Promise<void> {
+  await invoke('history_clear');
+}
+
+export async function historyEnabledGet(): Promise<boolean> {
+  return invoke<boolean>('history_enabled_get');
+}
+
+export async function historyEnabledSet(enabled: boolean): Promise<void> {
+  await invoke('history_enabled_set', { enabled });
+}
+
 export async function browserTabClose(tabId: string): Promise<void> {
   await invoke('browser_tab_close', { tabId });
 }
@@ -486,6 +521,8 @@ export interface DevMcpGroups {
   console: boolean;
   screenshot: boolean;
   evaluate: boolean;
+  /** `page_fetch` / `astral.fetch`: requests with the shared tab's session. Off by default. */
+  fetch: boolean;
   passwordFields: boolean;
   /**
    * Code mode (issue #26): agents may call `run_script`, sandboxed JavaScript
@@ -635,7 +672,7 @@ export interface DevMcpDevtoolsShowEvent {
   view?: DevtoolsShowView;
   /** The drawer's request id (`NetRequest.id`). */
   requestId?: string;
-  detailTab?: 'timing';
+  detailTab?: 'timing' | 'response';
   ts?: number;
 }
 

@@ -1,4 +1,5 @@
 import { type Component, For, Show, createSignal, onCleanup, onMount } from 'solid-js';
+import { Switch } from '@astral/astral-ui';
 
 import { t } from '../../i18n';
 import { DEFAULT_ACTION_CUES, DEFAULT_SLOW_API_MS, type DevMcpGroups, type DevMcpScope, type DevMcpSettings } from '../../lib/commands';
@@ -14,6 +15,7 @@ import {
   refreshDevMcpStatus,
   updateDevMcpSettings,
 } from '../../store/devmcp';
+import { SettingsCallout, SettingsGroup, SettingsPage, SettingsRow } from './SettingsLayout';
 
 /**
  * Settings → Developer: Developer mode / MCP.
@@ -77,29 +79,11 @@ const GROUPS: ReadonlyArray<{ key: keyof DevMcpGroups; risky: boolean }> = [
   { key: 'console', risky: false },
   { key: 'screenshot', risky: false },
   { key: 'evaluate', risky: true },
+  { key: 'fetch', risky: true },
   { key: 'passwordFields', risky: true },
 ];
 
-const CARD = {
-  background: 'var(--surface-1)',
-  border: '1px solid var(--border-subtle)',
-  'border-radius': '12px',
-  padding: '14px 16px',
-} as const;
-
-const TITLE = {
-  'font-size': 'var(--font-small)',
-  'font-weight': 'var(--font-weight-bold)',
-  color: 'var(--text-primary)',
-} as const;
-
 const HINT = { 'font-size': 'var(--font-caption)', color: 'var(--text-muted)', 'line-height': '1.5' } as const;
-
-const SUBTITLE = {
-  'font-size': 'var(--font-caption)',
-  'font-weight': 'var(--font-weight-bold)',
-  color: 'var(--text-secondary)',
-} as const;
 
 /**
  * Monospace text that wraps instead of scrolling or clipping: breaks at spaces
@@ -116,8 +100,38 @@ const WRAPPING_CODE = {
   'user-select': 'all',
 } as const;
 
-const RISK = '#ef4444';
-const OK = '#10b981';
+// Status colours come from the tokens, so they follow the theme and keep contrast.
+const RISK = 'var(--danger)';
+const OK = 'var(--success)';
+
+/** A small pill: a status word, never colour alone. */
+const pill = (color: string) => ({
+  'font-size': '10px',
+  'font-weight': '600',
+  'text-transform': 'uppercase',
+  'letter-spacing': '0.04em',
+  color,
+  border: `1px solid color-mix(in srgb, ${color} 40%, transparent)`,
+  background: `color-mix(in srgb, ${color} 8%, transparent)`,
+  padding: '1px 6px',
+  'border-radius': '999px',
+  'white-space': 'nowrap',
+}) as const;
+
+/** The number inputs of the Advanced group. */
+const NUMBER_INPUT = (invalid: boolean, width: string) => ({
+  width,
+  height: '32px',
+  padding: '0 10px',
+  'border-radius': 'var(--radius-md)',
+  border: `1px solid ${invalid ? RISK : 'var(--border-default)'}`,
+  background: 'var(--surface-2)',
+  color: 'var(--text-primary)',
+  'font-size': 'var(--font-ui)',
+  'font-family': 'inherit',
+  'text-align': 'right',
+  'box-sizing': 'border-box',
+}) as const;
 
 interface SwitchProps {
   checked: boolean;
@@ -132,44 +146,17 @@ interface SwitchProps {
 
 function ToggleSwitch(props: SwitchProps) {
   return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={props.checked}
+    <Switch
+      checked={props.checked}
+      onChange={() => props.onToggle()}
       aria-label={props.label}
       aria-describedby={props.describedBy}
       title={props.label}
       disabled={props.disabled}
+      locked={props.disabled}
       data-devmcp-switch={props.testId}
-      onClick={() => props.onToggle()}
-      style={{
-        'flex-shrink': '0',
-        width: '40px',
-        height: '22px',
-        'border-radius': '11px',
-        border: 'none',
-        cursor: props.disabled ? 'not-allowed' : 'pointer',
-        background: props.checked ? (props.risky ? RISK : 'var(--accent)') : 'rgba(127,127,127,0.25)',
-        position: 'relative',
-        transition: 'background 200ms ease',
-        padding: '0',
-        opacity: props.disabled ? '0.5' : '1',
-      }}
-    >
-      <span
-        style={{
-          position: 'absolute',
-          top: '3px',
-          left: props.checked ? '21px' : '3px',
-          width: '16px',
-          height: '16px',
-          'border-radius': '50%',
-          background: '#fff',
-          transition: 'left 200ms ease',
-          'box-shadow': '0 1px 3px rgba(0,0,0,0.3)',
-        }}
-      />
-    </button>
+      style={props.checked && props.risky && !props.disabled ? { background: RISK } : undefined}
+    />
   );
 }
 
@@ -215,7 +202,7 @@ function CopyButton(props: CopyButtonProps) {
         padding: '3px 8px',
         'border-radius': '6px',
         border: '1px solid var(--border-default)',
-        background: 'var(--surface-1)',
+        background: 'var(--surface-2)',
         color: copied() ? 'var(--text-primary)' : 'var(--text-secondary)',
         cursor: 'pointer',
         'font-size': 'var(--font-caption)',
@@ -232,7 +219,7 @@ function CopyButton(props: CopyButtonProps) {
           </svg>
         }
       >
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke={OK} stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--success)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <polyline points="20 6 9 17 4 12" />
         </svg>
       </Show>
@@ -240,7 +227,6 @@ function CopyButton(props: CopyButtonProps) {
     </button>
   );
 }
-
 const DeveloperSettings: Component = () => {
   const [saveError, setSaveError] = createSignal<string | null>(null);
 
@@ -351,41 +337,33 @@ const DeveloperSettings: Component = () => {
     return { text: t('devmcp.connection.not_listening'), tone: 'muted' };
   };
 
-  return (
-    <div
-      data-devmcp-settings
-      style={{
-        display: 'flex',
-        'flex-direction': 'column',
-        gap: '14px',
-        padding: '20px',
-        'max-width': '640px',
-        width: '100%',
-        margin: '0 auto',
-        'box-sizing': 'border-box',
-      }}
-    >
-      <div>
-        <div style={{ display: 'flex', 'align-items': 'center', gap: '8px', 'margin-bottom': '4px' }}>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <polyline points="16 18 22 12 16 6" />
-            <polyline points="8 6 2 12 8 18" />
-          </svg>
-          <span style={{ 'font-size': 'var(--font-h1)', 'font-weight': 'var(--font-weight-bold)', color: 'var(--text-primary)' }}>
-            {t('devmcp.title')}
-          </span>
-        </div>
-        <div style={HINT}>{t('devmcp.subtitle')}</div>
+  const lockedNote = () => (
+    <Show when={!enabled()}>
+      <div
+        data-settings-row
+        data-devmcp-locked-note
+        style={{ display: 'flex', 'align-items': 'center', gap: '8px', padding: '10px 16px', 'font-size': 'var(--font-small)', color: 'var(--text-muted)' }}
+      >
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style={{ 'flex-shrink': '0' }}>
+          <rect x="5" y="11" width="14" height="10" rx="2" />
+          <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+        </svg>
+        <span>{t('devmcp.disabled_note')}</span>
       </div>
+    </Show>
+  );
+
+  return (
+    <SettingsPage data-devmcp-settings title={t('devmcp.title')} subtitle={t('devmcp.subtitle')}>
 
       <Show when={settings()} fallback={<div data-devmcp-loading style={HINT}>{t('devmcp.loading')}</div>}>
-        {/* Master switch */}
-        <div style={{ ...CARD, display: 'flex', 'flex-direction': 'column', gap: '10px', 'border-color': enabled() ? 'var(--accent)' : 'var(--border-subtle)' }}>
-          <div style={{ display: 'flex', 'align-items': 'center', gap: '12px' }}>
-            <div style={{ flex: '1', 'min-width': '0' }}>
-              <div style={{ ...TITLE, 'margin-bottom': '2px' }}>{t('devmcp.enable.title')}</div>
-              <div style={HINT}>{t('devmcp.enable.desc')}</div>
-            </div>
+        {/* Mode: the master switch is the only primary action while the mode is off. */}
+        <SettingsGroup label={t('devmcp.section.mode')}>
+          <SettingsRow
+            labelId="devmcp-enable-label"
+            label={t('devmcp.enable.title')}
+            description={t('devmcp.enable.desc')}
+          >
             <ToggleSwitch
               testId="enabled"
               checked={enabled()}
@@ -395,37 +373,23 @@ const DeveloperSettings: Component = () => {
               disabled={!supported() && !enabled()}
               onToggle={() => void setEnabled(!enabled())}
             />
-          </div>
-          <div
-            role="note"
-            data-devmcp-warning
-            style={{
-              display: 'flex',
-              gap: '8px',
-              padding: '8px 10px',
-              'border-radius': '8px',
-              background: 'rgba(245,158,11,0.10)',
-              border: '1px solid rgba(245,158,11,0.30)',
-              'font-size': 'var(--font-caption)',
-              color: 'var(--text-secondary)',
-              'line-height': '1.5',
-            }}
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style={{ 'flex-shrink': '0', 'margin-top': '1px' }} aria-hidden="true">
-              <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
-              <path d="M12 9v4M12 17h.01" />
-            </svg>
-            <span>{t('devmcp.enable.warning')}</span>
-          </div>
+          </SettingsRow>
+          <SettingsCallout variant="warning" data-devmcp-warning>
+            {t('devmcp.enable.warning')}
+          </SettingsCallout>
           <Show when={!supported()}>
-            <div data-devmcp-unsupported style={{ ...HINT, color: 'var(--text-secondary)' }}>{t('devmcp.unsupported')}</div>
+            <SettingsCallout variant="info" data-devmcp-unsupported>
+              {t('devmcp.unsupported')}
+            </SettingsCallout>
           </Show>
           <Show when={saveError()}>
-            <div role="alert" data-devmcp-error style={{ ...HINT, color: RISK }}>{saveError()}</div>
+            <SettingsCallout variant="danger" data-devmcp-error>
+              {saveError()}
+            </SettingsCallout>
           </Show>
-        </div>
+        </SettingsGroup>
 
-        {/* Connect your AI tool — directly under the master switch, and usable
+        {/* Connect your AI tool: directly under the master switch, and usable
             whatever the switch says: it only edits the tool's config file, so
             "turn on, then Connect" is two clicks with nothing to scroll to. */}
         <McpClientsCard bridgeWarning={status()?.bridgeWarning} enabled={enabled()} />
@@ -440,357 +404,256 @@ const DeveloperSettings: Component = () => {
             'min-width': '0',
             display: 'flex',
             'flex-direction': 'column',
-            gap: '14px',
-            opacity: enabled() ? '1' : '0.55',
-            transition: 'opacity 200ms ease',
+            gap: 'var(--space-5)',
           }}
         >
-          <Show when={!enabled()}>
-            <div style={HINT}>{t('devmcp.disabled_note')}</div>
-          </Show>
-
-          {/* Scope */}
-          <div style={CARD}>
-            <div style={{ ...TITLE, 'margin-bottom': '8px' }} id="devmcp-scope-title">{t('devmcp.scope.title')}</div>
-            <div role="radiogroup" aria-labelledby="devmcp-scope-title" style={{ display: 'flex', 'flex-direction': 'column', gap: '6px' }}>
-              <For each={SCOPES}>
-                {(scope) => {
-                  const active = () => settings()?.scope === scope;
-                  return (
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={active()}
-                      data-devmcp-scope={scope}
-                      disabled={!enabled()}
-                      onClick={() => void setScope(scope)}
-                      style={{
-                        display: 'flex',
-                        gap: '10px',
-                        'align-items': 'flex-start',
-                        'text-align': 'left',
-                        padding: '8px 10px',
-                        'border-radius': '8px',
-                        border: `1px solid ${active() ? 'var(--accent)' : 'var(--border-subtle)'}`,
-                        background: active() ? 'rgba(255,122,61,0.06)' : 'transparent',
-                        cursor: enabled() ? 'pointer' : 'not-allowed',
-                        'font-family': 'inherit',
-                        color: 'inherit',
-                      }}
-                    >
-                      <span
-                        aria-hidden="true"
-                        style={{
-                          'flex-shrink': '0',
-                          'margin-top': '2px',
-                          width: '12px',
-                          height: '12px',
-                          'border-radius': '50%',
-                          border: `2px solid ${active() ? 'var(--accent)' : 'var(--text-ghost)'}`,
-                          background: active() ? 'var(--accent)' : 'transparent',
-                          'box-shadow': active() ? 'inset 0 0 0 2px var(--surface-1)' : 'none',
-                        }}
-                      />
-                      <span style={{ display: 'flex', 'flex-direction': 'column', gap: '2px', 'min-width': '0' }}>
-                        <span style={{ 'font-size': 'var(--font-small)', 'font-weight': 'var(--font-weight-medium)', color: 'var(--text-primary)' }}>
-                          {t(`devmcp.scope.${scope}`)}
-                        </span>
-                        <span style={HINT}>{t(`devmcp.scope.${scope}_note`)}</span>
-                      </span>
-                    </button>
-                  );
-                }}
-              </For>
-            </div>
-          </div>
-
-          {/* Tool groups */}
-          <div style={CARD}>
-            <div style={{ ...TITLE, 'margin-bottom': '8px' }}>{t('devmcp.groups.title')}</div>
-            <div style={{ display: 'flex', 'flex-direction': 'column' }}>
-              <For each={GROUPS}>
-                {(group) => {
-                  const on = () => !!settings()?.groups[group.key];
-                  return (
-                    <div
-                      data-devmcp-group={group.key}
-                      data-risky={group.risky ? 'true' : undefined}
-                      style={{
-                        display: 'flex',
-                        'align-items': 'center',
-                        gap: '12px',
-                        padding: '8px 0',
-                        'border-top': '1px solid var(--border-subtle)',
-                      }}
-                    >
-                      <div style={{ flex: '1', 'min-width': '0' }}>
-                        <div style={{ display: 'flex', 'align-items': 'center', gap: '6px' }}>
-                          <span style={{ 'font-size': 'var(--font-small)', 'font-weight': 'var(--font-weight-medium)', color: 'var(--text-primary)' }}>
-                            {t(`devmcp.group.${group.key}`)}
-                          </span>
-                          <Show when={group.risky}>
-                            <span
-                              data-devmcp-risky
-                              style={{
-                                'font-size': '9px',
-                                'font-weight': '700',
-                                'text-transform': 'uppercase',
-                                'letter-spacing': '0.04em',
-                                color: RISK,
-                                border: `1px solid ${RISK}66`,
-                                background: `${RISK}14`,
-                                padding: '1px 6px',
-                                'border-radius': '999px',
-                              }}
-                            >
-                              {t('devmcp.risky')}
-                            </span>
-                          </Show>
-                        </div>
-                        <div style={HINT}>{t(`devmcp.group.${group.key}_desc`)}</div>
-                      </div>
-                      <ToggleSwitch
-                        testId={group.key}
-                        checked={on()}
-                        risky={group.risky}
-                        label={t(`devmcp.group.${group.key}`)}
-                        disabled={!enabled()}
-                        onToggle={() => void setGroup(group.key, !on())}
-                      />
-                    </div>
-                  );
-                }}
-              </For>
-
-              {/* Code mode: not marked risky — a script can only call the
-                  tools the groups above allow, on the tabs the scope allows,
-                  and every inner call is audited like a direct one. */}
-              <div
-                data-devmcp-group="script"
-                style={{ display: 'flex', 'flex-direction': 'column', gap: '8px', padding: '8px 0', 'border-top': '1px solid var(--border-subtle)' }}
-              >
-                <div style={{ display: 'flex', 'align-items': 'center', gap: '12px' }}>
-                  <div style={{ flex: '1', 'min-width': '0' }}>
-                    <div style={{ display: 'flex', 'align-items': 'center', gap: '6px', 'flex-wrap': 'wrap' }}>
-                      <span id="devmcp-script-title" style={{ 'font-size': 'var(--font-small)', 'font-weight': 'var(--font-weight-medium)', color: 'var(--text-primary)' }}>
-                        {t('devmcp.group.script')}
-                      </span>
-                      <span
-                        data-devmcp-script-hint
-                        style={{
-                          'font-size': '9px',
-                          'font-weight': '700',
-                          'text-transform': 'uppercase',
-                          'letter-spacing': '0.04em',
-                          // The themed green: OK (#10b981) is too light to read as text on the light theme.
-                          color: 'var(--green)',
-                          border: '1px solid color-mix(in srgb, var(--green) 40%, transparent)',
-                          background: 'color-mix(in srgb, var(--green) 8%, transparent)',
-                          padding: '1px 6px',
-                          'border-radius': '999px',
-                        }}
-                      >
-                        {t('devmcp.group.script_hint')}
-                      </span>
-                    </div>
-                    <div id="devmcp-script-desc" style={HINT}>{t('devmcp.group.script_desc')}</div>
-                  </div>
-                  <ToggleSwitch
-                    testId="script"
-                    checked={scriptOn()}
-                    label={t('devmcp.group.script')}
-                    describedBy="devmcp-script-desc"
+          {/* AI access: the scope. The reason the group is locked is written once, here. */}
+          <SettingsGroup label={t('devmcp.section.access')} role="radiogroup">
+            {lockedNote()}
+            <For each={SCOPES}>
+              {(scope) => {
+                const active = () => settings()?.scope === scope;
+                return (
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={active()}
+                    data-settings-row
+                    data-devmcp-scope={scope}
                     disabled={!enabled()}
-                    onToggle={() => void setScript(!scriptOn())}
-                  />
-                </div>
-
-                <div
-                  data-devmcp-compact
-                  data-available={scriptOn() ? 'true' : 'false'}
-                  style={{
-                    display: 'flex',
-                    'align-items': 'center',
-                    gap: '12px',
-                    'margin-left': '14px',
-                    'padding-left': '12px',
-                    'border-left': '2px solid var(--border-subtle)',
-                    opacity: scriptOn() ? '1' : '0.55',
-                    transition: 'opacity 200ms ease',
-                  }}
-                >
-                  <div style={{ flex: '1', 'min-width': '0' }}>
-                    <div style={{ 'font-size': 'var(--font-small)', 'font-weight': 'var(--font-weight-medium)', color: 'var(--text-primary)' }}>
-                      {t('devmcp.compact.title')}
-                    </div>
-                    <div id="devmcp-compact-desc" style={HINT}>{t('devmcp.compact.desc')}</div>
-                    <Show when={!scriptOn()}>
-                      <div id="devmcp-compact-needs" data-devmcp-compact-needs-script style={{ ...HINT, color: 'var(--text-secondary)' }}>
-                        {t('devmcp.compact.needs_script')}
-                      </div>
-                    </Show>
-                  </div>
-                  <ToggleSwitch
-                    testId="compactTools"
-                    checked={compactOn()}
-                    label={t('devmcp.compact.title')}
-                    describedBy={scriptOn() ? 'devmcp-compact-desc' : 'devmcp-compact-desc devmcp-compact-needs'}
-                    disabled={!enabled() || !scriptOn()}
-                    onToggle={() => void setCompact(!compactOn())}
-                  />
-                </div>
-
-                {/* Test runs: nested under Scripts like compact mode — they
-                    are `astral.test` inside run_script. */}
-                <div
-                  data-devmcp-tests
-                  data-available={scriptOn() ? 'true' : 'false'}
-                  style={{
-                    display: 'flex',
-                    'flex-direction': 'column',
-                    gap: '8px',
-                    'margin-left': '14px',
-                    'padding-left': '12px',
-                    'border-left': '2px solid var(--border-subtle)',
-                    opacity: scriptOn() ? '1' : '0.55',
-                    transition: 'opacity 200ms ease',
-                  }}
-                >
-                  <div style={{ display: 'flex', 'align-items': 'center', gap: '12px' }}>
-                    <div style={{ flex: '1', 'min-width': '0' }}>
-                      <div style={{ 'font-size': 'var(--font-small)', 'font-weight': 'var(--font-weight-medium)', color: 'var(--text-primary)' }}>
-                        {t('devmcp.tests.title')}
-                      </div>
-                      <div id="devmcp-tests-desc" style={HINT}>{t('devmcp.tests.desc')}</div>
-                      <Show when={!scriptOn()}>
-                        <div id="devmcp-tests-needs" data-devmcp-tests-needs-script style={{ ...HINT, color: 'var(--text-secondary)' }}>
-                          {t('devmcp.tests.needs_script')}
-                        </div>
-                      </Show>
-                    </div>
-                    <ToggleSwitch
-                      testId="tests"
-                      checked={testsOn()}
-                      label={t('devmcp.tests.title')}
-                      describedBy={scriptOn() ? 'devmcp-tests-desc' : 'devmcp-tests-desc devmcp-tests-needs'}
-                      disabled={!enabled() || !scriptOn()}
-                      onToggle={() => void setTests(!testsOn())}
-                    />
-                  </div>
-
-                  <div style={{ display: 'flex', 'align-items': 'center', gap: '12px', 'flex-wrap': 'wrap' }}>
-                    <div style={{ flex: '1', 'min-width': '180px' }}>
-                      <label
-                        for="devmcp-test-runs-keep"
-                        style={{ display: 'block', 'font-size': 'var(--font-small)', 'font-weight': 'var(--font-weight-medium)', color: 'var(--text-primary)' }}
-                      >
-                        {t('devmcp.tests.keep_title')}
-                      </label>
-                      <div id="devmcp-test-runs-keep-desc" style={HINT}>{t('devmcp.tests.keep_desc')}</div>
-                      <Show when={keepInvalid()}>
-                        <div role="alert" data-devmcp-test-runs-keep-invalid style={{ ...HINT, color: RISK }}>
-                          {t('devmcp.tests.keep_invalid', { min: String(TEST_RUNS_KEEP_MIN), max: String(TEST_RUNS_KEEP_MAX) })}
-                        </div>
-                      </Show>
-                    </div>
-                    <input
-                      id="devmcp-test-runs-keep"
-                      data-devmcp-test-runs-keep
-                      type="number"
-                      inputmode="numeric"
-                      min={TEST_RUNS_KEEP_MIN}
-                      max={TEST_RUNS_KEEP_MAX}
-                      step={1}
-                      disabled={!enabled() || !testsOn()}
-                      aria-describedby="devmcp-test-runs-keep-desc"
-                      aria-invalid={keepInvalid() ? 'true' : undefined}
-                      value={keepDraft() ?? String(testRunsKeep())}
-                      onInput={(e) => setKeepDraft(e.currentTarget.value)}
-                      onBlur={commitKeep}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          commitKeep();
-                        } else if (e.key === 'Escape' && keepDraft() !== null) {
-                          e.preventDefault();
-                          setKeepDraft(null);
-                        }
-                      }}
+                    onClick={() => void setScope(scope)}
+                    style={{
+                      gap: '12px',
+                      'align-items': 'flex-start',
+                      padding: '12px 16px',
+                      'box-sizing': 'border-box',
+                    }}
+                  >
+                    <span
+                      aria-hidden="true"
                       style={{
-                        width: '90px',
-                        padding: '6px 10px',
-                        'border-radius': '8px',
-                        border: `1px solid ${keepInvalid() ? RISK : 'var(--border-default)'}`,
-                        background: 'var(--surface-2)',
-                        color: 'var(--text-primary)',
-                        'font-size': 'var(--font-small)',
-                        'font-family': 'inherit',
-                        'text-align': 'right',
+                        'flex-shrink': '0',
+                        'margin-top': '3px',
+                        width: '14px',
+                        height: '14px',
+                        'border-radius': '50%',
+                        'box-sizing': 'border-box',
+                        border: `2px solid ${active() ? 'var(--accent)' : 'var(--control-off)'}`,
+                        background: active() ? 'var(--accent)' : 'transparent',
+                        'box-shadow': active() ? 'inset 0 0 0 2px var(--surface-1)' : 'none',
                       }}
                     />
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Error Inbox */}
-          <div data-devmcp-errors-card style={{ ...CARD, display: 'flex', 'align-items': 'center', gap: '12px', 'flex-wrap': 'wrap' }}>
-            <div style={{ flex: '1', 'min-width': '220px' }}>
-              <label for="devmcp-slow-api" style={{ ...TITLE, display: 'block', 'margin-bottom': '2px' }}>
-                {t('devmcp.slow_api.title')}
-              </label>
-              <div id="devmcp-slow-api-desc" style={HINT}>{t('devmcp.slow_api.desc')}</div>
-              <Show when={slowInvalid()}>
-                <div role="alert" data-devmcp-slow-api-invalid style={{ ...HINT, color: RISK }}>
-                  {t('devmcp.slow_api.invalid', { min: String(SLOW_API_MIN_MS), max: String(SLOW_API_MAX_MS) })}
-                </div>
-              </Show>
-            </div>
-            <input
-              id="devmcp-slow-api"
-              data-devmcp-slow-api
-              type="number"
-              inputmode="numeric"
-              min={SLOW_API_MIN_MS}
-              max={SLOW_API_MAX_MS}
-              step={100}
-              disabled={!enabled()}
-              aria-describedby="devmcp-slow-api-desc"
-              aria-invalid={slowInvalid() ? 'true' : undefined}
-              value={slowDraft() ?? String(slowApiMs())}
-              onInput={(e) => setSlowDraft(e.currentTarget.value)}
-              onBlur={commitSlowApi}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  commitSlowApi();
-                } else if (e.key === 'Escape' && slowDraft() !== null) {
-                  e.preventDefault();
-                  setSlowDraft(null);
-                }
+                    <span style={{ display: 'flex', 'flex-direction': 'column', gap: '2px', 'min-width': '0' }}>
+                      <span style={{ 'font-size': 'var(--font-ui)', 'font-weight': '500', color: 'var(--text-primary)' }}>
+                        {t(`devmcp.scope.${scope}`)}
+                      </span>
+                      <span style={{ ...HINT, 'font-size': 'var(--font-small)' }}>{t(`devmcp.scope.${scope}_note`)}</span>
+                    </span>
+                  </button>
+                );
               }}
-              style={{
-                width: '110px',
-                padding: '6px 10px',
-                'border-radius': '8px',
-                border: `1px solid ${slowInvalid() ? RISK : 'var(--border-default)'}`,
-                background: 'var(--surface-2)',
-                color: 'var(--text-primary)',
-                'font-size': 'var(--font-small)',
-                'font-family': 'inherit',
-                'text-align': 'right',
-              }}
-            />
-          </div>
+            </For>
+          </SettingsGroup>
 
-          {/* Action cues */}
-          <div data-devmcp-cues-card style={{ ...CARD, display: 'flex', 'flex-direction': 'column', gap: '12px' }}>
-            <div style={{ display: 'flex', 'align-items': 'center', gap: '12px' }}>
-              <div style={{ flex: '1', 'min-width': '0' }}>
-                <div style={TITLE}>{t('devmcp.cues.title')}</div>
-                <div id="devmcp-cues-desc" style={HINT}>{t('devmcp.cues.desc')}</div>
-              </div>
+          {/* Permissions: what the AI can do. */}
+          <SettingsGroup label={t('devmcp.section.permissions')}>
+            <For each={GROUPS}>
+              {(group) => {
+                const on = () => !!settings()?.groups[group.key];
+                return (
+                  <SettingsRow
+                    data-devmcp-group={group.key}
+                    data-risky={group.risky ? 'true' : undefined}
+                    label={
+                      <span style={{ display: 'inline-flex', 'align-items': 'center', gap: '8px', 'flex-wrap': 'wrap' }}>
+                        {t(`devmcp.group.${group.key}`)}
+                        <Show when={group.risky}>
+                          <span data-devmcp-risky style={pill(RISK)}>{t('devmcp.risky')}</span>
+                        </Show>
+                      </span>
+                    }
+                    description={t(`devmcp.group.${group.key}_desc`)}
+                  >
+                    <ToggleSwitch
+                      testId={group.key}
+                      checked={on()}
+                      risky={group.risky}
+                      label={t(`devmcp.group.${group.key}`)}
+                      disabled={!enabled()}
+                      onToggle={() => void setGroup(group.key, !on())}
+                    />
+                  </SettingsRow>
+                );
+              }}
+            </For>
+
+            {/* Code mode: not marked risky — a script can only call the
+                tools the groups above allow, on the tabs the scope allows,
+                and every inner call is audited like a direct one. */}
+            <SettingsRow
+              data-devmcp-group="script"
+              label={
+                <span style={{ display: 'inline-flex', 'align-items': 'center', gap: '8px', 'flex-wrap': 'wrap' }}>
+                  <span id="devmcp-script-title">{t('devmcp.group.script')}</span>
+                  <span data-devmcp-script-hint style={pill('var(--success)')}>{t('devmcp.group.script_hint')}</span>
+                </span>
+              }
+              description={<span id="devmcp-script-desc">{t('devmcp.group.script_desc')}</span>}
+            >
+              <ToggleSwitch
+                testId="script"
+                checked={scriptOn()}
+                label={t('devmcp.group.script')}
+                describedBy="devmcp-script-desc"
+                disabled={!enabled()}
+                onToggle={() => void setScript(!scriptOn())}
+              />
+            </SettingsRow>
+
+            <SettingsRow
+              nested
+              data-devmcp-compact
+              data-available={scriptOn() ? 'true' : 'false'}
+              label={t('devmcp.compact.title')}
+              description={
+                <>
+                  <span id="devmcp-compact-desc">{t('devmcp.compact.desc')}</span>
+                  <Show when={!scriptOn()}>
+                    <span id="devmcp-compact-needs" data-devmcp-compact-needs-script style={{ display: 'block', color: 'var(--text-secondary)' }}>
+                      {t('devmcp.compact.needs_script')}
+                    </span>
+                  </Show>
+                </>
+              }
+            >
+              <ToggleSwitch
+                testId="compactTools"
+                checked={compactOn()}
+                label={t('devmcp.compact.title')}
+                describedBy={scriptOn() ? 'devmcp-compact-desc' : 'devmcp-compact-desc devmcp-compact-needs'}
+                disabled={!enabled() || !scriptOn()}
+                onToggle={() => void setCompact(!compactOn())}
+              />
+            </SettingsRow>
+
+            {/* Test runs: nested under Scripts like compact mode — they are
+                `astral.test` inside run_script. */}
+            <SettingsRow
+              nested
+              data-devmcp-tests
+              data-available={scriptOn() ? 'true' : 'false'}
+              label={t('devmcp.tests.title')}
+              description={
+                <>
+                  <span id="devmcp-tests-desc">{t('devmcp.tests.desc')}</span>
+                  <Show when={!scriptOn()}>
+                    <span id="devmcp-tests-needs" data-devmcp-tests-needs-script style={{ display: 'block', color: 'var(--text-secondary)' }}>
+                      {t('devmcp.tests.needs_script')}
+                    </span>
+                  </Show>
+                </>
+              }
+            >
+              <ToggleSwitch
+                testId="tests"
+                checked={testsOn()}
+                label={t('devmcp.tests.title')}
+                describedBy={scriptOn() ? 'devmcp-tests-desc' : 'devmcp-tests-desc devmcp-tests-needs'}
+                disabled={!enabled() || !scriptOn()}
+                onToggle={() => void setTests(!testsOn())}
+              />
+            </SettingsRow>
+
+            <SettingsRow
+              nested
+              label={<label for="devmcp-test-runs-keep">{t('devmcp.tests.keep_title')}</label>}
+              description={
+                <>
+                  <span id="devmcp-test-runs-keep-desc">{t('devmcp.tests.keep_desc')}</span>
+                  <Show when={keepInvalid()}>
+                    <span role="alert" data-devmcp-test-runs-keep-invalid style={{ display: 'block', color: RISK }}>
+                      {t('devmcp.tests.keep_invalid', { min: String(TEST_RUNS_KEEP_MIN), max: String(TEST_RUNS_KEEP_MAX) })}
+                    </span>
+                  </Show>
+                </>
+              }
+            >
+              <input
+                id="devmcp-test-runs-keep"
+                data-devmcp-test-runs-keep
+                type="number"
+                inputmode="numeric"
+                min={TEST_RUNS_KEEP_MIN}
+                max={TEST_RUNS_KEEP_MAX}
+                step={1}
+                disabled={!enabled() || !testsOn()}
+                aria-describedby="devmcp-test-runs-keep-desc"
+                aria-invalid={keepInvalid() ? 'true' : undefined}
+                value={keepDraft() ?? String(testRunsKeep())}
+                onInput={(e) => setKeepDraft(e.currentTarget.value)}
+                onBlur={commitKeep}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    commitKeep();
+                  } else if (e.key === 'Escape' && keepDraft() !== null) {
+                    e.preventDefault();
+                    setKeepDraft(null);
+                  }
+                }}
+                style={NUMBER_INPUT(keepInvalid(), '90px')}
+              />
+            </SettingsRow>
+          </SettingsGroup>
+
+          {/* Advanced: Error Inbox threshold and action cues. */}
+          <SettingsGroup label={t('devmcp.section.advanced')}>
+            <SettingsRow
+              data-devmcp-errors-card
+              label={<label for="devmcp-slow-api">{t('devmcp.slow_api.title')}</label>}
+              description={
+                <>
+                  <span id="devmcp-slow-api-desc">{t('devmcp.slow_api.desc')}</span>
+                  <Show when={slowInvalid()}>
+                    <span role="alert" data-devmcp-slow-api-invalid style={{ display: 'block', color: RISK }}>
+                      {t('devmcp.slow_api.invalid', { min: String(SLOW_API_MIN_MS), max: String(SLOW_API_MAX_MS) })}
+                    </span>
+                  </Show>
+                </>
+              }
+            >
+              <input
+                id="devmcp-slow-api"
+                data-devmcp-slow-api
+                type="number"
+                inputmode="numeric"
+                min={SLOW_API_MIN_MS}
+                max={SLOW_API_MAX_MS}
+                step={100}
+                disabled={!enabled()}
+                aria-describedby="devmcp-slow-api-desc"
+                aria-invalid={slowInvalid() ? 'true' : undefined}
+                value={slowDraft() ?? String(slowApiMs())}
+                onInput={(e) => setSlowDraft(e.currentTarget.value)}
+                onBlur={commitSlowApi}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    commitSlowApi();
+                  } else if (e.key === 'Escape' && slowDraft() !== null) {
+                    e.preventDefault();
+                    setSlowDraft(null);
+                  }
+                }}
+                style={NUMBER_INPUT(slowInvalid(), '110px')}
+              />
+            </SettingsRow>
+
+            <SettingsRow
+              data-devmcp-cues-card
+              label={t('devmcp.cues.title')}
+              description={<span id="devmcp-cues-desc">{t('devmcp.cues.desc')}</span>}
+            >
               <ToggleSwitch
                 testId="actionCues"
                 checked={cues().enabled}
@@ -799,23 +662,22 @@ const DeveloperSettings: Component = () => {
                 disabled={!enabled()}
                 onToggle={() => void setCuesEnabled(!cues().enabled)}
               />
-            </div>
+            </SettingsRow>
             <Show when={cues().enabled}>
-              <div style={{ display: 'flex', 'align-items': 'center', gap: '12px', 'flex-wrap': 'wrap' }}>
-                <div style={{ flex: '1', 'min-width': '180px' }}>
-                  <label
-                    for="devmcp-cue-move"
-                    style={{ display: 'block', 'font-size': 'var(--font-small)', 'font-weight': 'var(--font-weight-medium)', color: 'var(--text-primary)' }}
-                  >
-                    {t('devmcp.cues.move_title')}
-                  </label>
-                  <div id="devmcp-cue-move-desc" style={HINT}>{t('devmcp.cues.move_desc')}</div>
-                  <Show when={cueInvalid()}>
-                    <div role="alert" data-devmcp-cue-move-invalid style={{ ...HINT, color: RISK }}>
-                      {t('devmcp.cues.move_invalid', { min: String(CUE_MOVE_MIN_MS), max: String(CUE_MOVE_MAX_MS) })}
-                    </div>
-                  </Show>
-                </div>
+              <SettingsRow
+                nested
+                label={<label for="devmcp-cue-move">{t('devmcp.cues.move_title')}</label>}
+                description={
+                  <>
+                    <span id="devmcp-cue-move-desc">{t('devmcp.cues.move_desc')}</span>
+                    <Show when={cueInvalid()}>
+                      <span role="alert" data-devmcp-cue-move-invalid style={{ display: 'block', color: RISK }}>
+                        {t('devmcp.cues.move_invalid', { min: String(CUE_MOVE_MIN_MS), max: String(CUE_MOVE_MAX_MS) })}
+                      </span>
+                    </Show>
+                  </>
+                }
+              >
                 <input
                   id="devmcp-cue-move"
                   data-devmcp-cue-move
@@ -839,63 +701,54 @@ const DeveloperSettings: Component = () => {
                       setCueDraft(null);
                     }
                   }}
-                  style={{
-                    width: '90px',
-                    padding: '6px 10px',
-                    'border-radius': '8px',
-                    border: `1px solid ${cueInvalid() ? RISK : 'var(--border-default)'}`,
-                    background: 'var(--surface-2)',
-                    color: 'var(--text-primary)',
-                    'font-size': 'var(--font-small)',
-                    'font-family': 'inherit',
-                    'text-align': 'right',
-                  }}
+                  style={NUMBER_INPUT(cueInvalid(), '90px')}
                 />
-              </div>
+              </SettingsRow>
             </Show>
-          </div>
+          </SettingsGroup>
 
           {/* Connection */}
-          <div data-devmcp-connection-card style={{ ...CARD, display: 'flex', 'flex-direction': 'column', gap: '12px' }}>
-            <div style={{ display: 'flex', 'align-items': 'center', gap: '8px', 'flex-wrap': 'wrap' }}>
-              <span style={{ ...TITLE, flex: '1' }}>{t('devmcp.connection.title')}</span>
-              <span
-                data-devmcp-connection={connectionLine().tone}
-                style={{
-                  display: 'inline-flex',
-                  'align-items': 'center',
-                  gap: '6px',
-                  'font-size': 'var(--font-caption)',
-                  color: connectionLine().tone === 'error' ? RISK : connectionLine().tone === 'ok' ? OK : 'var(--text-muted)',
-                }}
-              >
+          <SettingsGroup label={t('devmcp.connection.title')}>
+            <SettingsRow
+              label={
                 <span
-                  aria-hidden="true"
-                  style={{
-                    width: '7px',
-                    height: '7px',
-                    'border-radius': '50%',
-                    background: connectionLine().tone === 'error' ? RISK : connectionLine().tone === 'ok' ? OK : 'var(--text-ghost)',
-                  }}
-                />
-                {connectionLine().text}
-              </span>
-            </div>
+                  data-devmcp-connection={connectionLine().tone}
+                  style={{ display: 'inline-flex', 'align-items': 'center', gap: '8px' }}
+                >
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      width: '8px',
+                      height: '8px',
+                      'border-radius': '50%',
+                      'flex-shrink': '0',
+                      background: connectionLine().tone === 'error' ? RISK : connectionLine().tone === 'ok' ? OK : 'var(--text-ghost)',
+                    }}
+                  />
+                  {connectionLine().text}
+                </span>
+              }
+            />
 
             {/* The manual alternative to the one-click Connect buttons in
                 McpClientsCard above. The block wraps instead of scrolling: a
                 bundle or `target/debug` path is longer than the card is wide,
                 and a single clipped line with a scrollbar over it cannot be read. */}
-            <section aria-labelledby="devmcp-manual-title" style={{ display: 'flex', 'flex-direction': 'column', gap: '6px' }}>
-              <div id="devmcp-manual-title" style={SUBTITLE}>{t('devmcp.connection.manual_title')}</div>
-              <div style={HINT}>{t('devmcp.connection.command_label')}</div>
+            <SettingsRow
+              stacked
+              data-devmcp-connection-card
+              label={t('devmcp.connection.manual_title')}
+              description={t('devmcp.connection.command_label')}
+            >
               <div
                 data-devmcp-command-block
                 style={{
-                  'border-radius': '8px',
+                  width: '100%',
+                  'border-radius': 'var(--radius-md)',
                   border: '1px solid var(--border-default)',
                   background: 'var(--surface-2)',
                   'min-width': '0',
+                  'box-sizing': 'border-box',
                 }}
               >
                 <div
@@ -925,71 +778,65 @@ const DeveloperSettings: Component = () => {
                   </code>
                 </div>
               </div>
-            </section>
+            </SettingsRow>
 
-            <section
-              aria-labelledby="devmcp-clients-title"
-              style={{ display: 'flex', 'flex-direction': 'column', gap: '6px', 'border-top': '1px solid var(--border-subtle)', 'padding-top': '12px' }}
-            >
-              <div style={{ display: 'flex', 'align-items': 'center', gap: '8px' }}>
-                <div id="devmcp-clients-title" style={{ ...SUBTITLE, flex: '1' }}>{t('devmcp.connection.clients_title')}</div>
-                <button
-                  type="button"
-                  data-devmcp-disconnect
-                  title={t('devmcp.connection.disconnect_tip')}
-                  disabled={!canDisconnect()}
-                  onClick={() => void disconnectDevMcpClients().catch(() => {})}
-                  style={{
-                    padding: '4px 10px',
-                    'border-radius': '7px',
-                    // Red only when there is something to cut off. With nobody
-                    // connected it is an unavailable action, not a warning.
-                    border: `1px solid ${canDisconnect() ? `${RISK}66` : 'var(--border-subtle)'}`,
-                    background: canDisconnect() ? `${RISK}14` : 'transparent',
-                    color: canDisconnect() ? RISK : 'var(--text-muted)',
-                    cursor: canDisconnect() ? 'pointer' : 'not-allowed',
-                    'font-size': 'var(--font-caption)',
-                    'font-weight': 'var(--font-weight-bold)',
-                    'font-family': 'inherit',
-                    'flex-shrink': '0',
-                  }}
-                >
-                  {t('devmcp.connection.disconnect_all')}
-                </button>
-              </div>
-              <Show
-                when={devmcpClients().length > 0}
-                fallback={<div data-devmcp-no-clients style={HINT}>{t('devmcp.connection.no_clients')}</div>}
+            <SettingsRow label={<span id="devmcp-clients-title">{t('devmcp.connection.clients_title')}</span>}>
+              <button
+                type="button"
+                data-devmcp-disconnect
+                title={t('devmcp.connection.disconnect_tip')}
+                disabled={!canDisconnect()}
+                onClick={() => void disconnectDevMcpClients().catch(() => {})}
+                style={{
+                  height: '32px',
+                  padding: '0 12px',
+                  'border-radius': 'var(--radius-md)',
+                  // Red only when there is something to cut off. With nobody
+                  // connected it is an unavailable action, not a warning.
+                  border: `1px solid ${canDisconnect() ? 'color-mix(in srgb, var(--danger) 45%, transparent)' : 'var(--border-subtle)'}`,
+                  background: canDisconnect() ? 'color-mix(in srgb, var(--danger) 8%, transparent)' : 'transparent',
+                  color: canDisconnect() ? RISK : 'var(--text-muted)',
+                  cursor: canDisconnect() ? 'pointer' : 'not-allowed',
+                  'font-size': 'var(--font-small)',
+                  'font-weight': '500',
+                  'font-family': 'inherit',
+                  'flex-shrink': '0',
+                }}
               >
-                <ul data-devmcp-clients style={{ margin: '0', padding: '0', 'list-style': 'none', display: 'flex', 'flex-direction': 'column', gap: '4px' }}>
-                  <For each={devmcpClients()}>
-                    {(client) => (
-                      <li
-                        data-devmcp-client={client.sessionId}
-                        style={{ display: 'flex', gap: '4px 8px', 'flex-wrap': 'wrap', 'align-items': 'baseline', 'font-size': 'var(--font-small)' }}
-                      >
-                        <span aria-hidden="true" style={{ width: '6px', height: '6px', 'border-radius': '50%', background: OK, 'flex-shrink': '0', 'align-self': 'center' }} />
-                        <span style={{ color: 'var(--text-primary)', 'font-weight': 'var(--font-weight-medium)' }}>
-                          {clientDisplayName(client.name) ?? t('devmcp.connection.unknown_client')}
-                        </span>
+                {t('devmcp.connection.disconnect_all')}
+              </button>
+            </SettingsRow>
+            <Show
+              when={devmcpClients().length > 0}
+              fallback={
+                <div data-settings-row data-devmcp-no-clients style={{ padding: '10px 16px', 'font-size': 'var(--font-small)', color: 'var(--text-muted)' }}>
+                  {t('devmcp.connection.no_clients')}
+                </div>
+              }
+            >
+              <For each={devmcpClients()}>
+                {(client) => (
+                  <SettingsRow
+                    data-devmcp-client={client.sessionId}
+                    label={
+                      <span style={{ display: 'inline-flex', 'align-items': 'center', gap: '8px' }}>
+                        <span aria-hidden="true" style={{ width: '8px', height: '8px', 'border-radius': '50%', background: OK, 'flex-shrink': '0' }} />
+                        {clientDisplayName(client.name) ?? t('devmcp.connection.unknown_client')}
                         <Show when={client.version}>
-                          <span class="mono" style={{ 'font-size': '10px', color: 'var(--text-muted)' }}>{client.version}</span>
+                          <span class="mono" style={{ 'font-size': '11px', 'font-weight': '400', color: 'var(--text-muted)' }}>{client.version}</span>
                         </Show>
-                        <span style={{ ...HINT, 'margin-left': 'auto' }}>
-                          {t('devmcp.connection.client_since', { time: formatDateTime(client.connectedAt) })}
-                        </span>
-                      </li>
-                    )}
-                  </For>
-                </ul>
-              </Show>
-            </section>
+                      </span>
+                    }
+                    description={t('devmcp.connection.client_since', { time: formatDateTime(client.connectedAt) })}
+                  />
+                )}
+              </For>
+            </Show>
 
             <Show when={status()?.auditLogPath}>
               {(path) => (
-                <section style={{ display: 'flex', 'flex-direction': 'column', gap: '4px', 'border-top': '1px solid var(--border-subtle)', 'padding-top': '12px' }}>
-                  <div style={HINT}>{t('devmcp.connection.audit_log')}</div>
-                  <div style={{ display: 'flex', gap: '8px', 'align-items': 'flex-start' }}>
+                <SettingsRow stacked label={t('devmcp.connection.audit_log')}>
+                  <div style={{ display: 'flex', gap: '8px', 'align-items': 'flex-start', width: '100%' }}>
                     <code
                       data-devmcp-audit
                       title={path()}
@@ -999,10 +846,10 @@ const DeveloperSettings: Component = () => {
                     </code>
                     <CopyButton attr="data-devmcp-audit-copy" text={path} label={t('devmcp.connection.copy_path_tip')} />
                   </div>
-                </section>
+                </SettingsRow>
               )}
             </Show>
-          </div>
+          </SettingsGroup>
         </fieldset>
 
         {/* Project profiles work with or without Developer mode. */}
@@ -1011,7 +858,7 @@ const DeveloperSettings: Component = () => {
         {/* Saved-test projects (.astral/config.json), issue #32. */}
         <ProjectsCard />
       </Show>
-    </div>
+    </SettingsPage>
   );
 };
 

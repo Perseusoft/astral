@@ -318,6 +318,39 @@ return await astral.test('Create an account', async () => {{
     let content = g["content"].as_array().cloned().unwrap_or_default();
     check("test_run_get returns the failed step's screenshot as an image", content.len() == 2 && content[1]["type"] == "image", &g.to_string());
 
+    // ── #137: export a run's evidence ──
+    let rid = run["id"].as_str().unwrap_or_default().to_owned();
+    let data = std::fs::canonicalize(dirs::data_dir().expect("data dir").join("astral")).expect("data dir exists");
+    let x = body(&mcp.call("test_run_export", json!({"id": rid})).await);
+    let xdir = PathBuf::from(x["dir"].as_str().unwrap_or_default());
+    check("test_run_export (no project) writes under Astral's exports folder", xdir == data.join("exports").join(&rid) && xdir.join("report.html").is_file(), &x.to_string());
+    check("the export holds the screenshots next to report.html", std::fs::read_dir(&xdir).map(|d| d.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "png")).count()).unwrap_or(0) >= 1, &x.to_string());
+    let xbytes = all_bytes(&xdir);
+    for sec in SECRETS {
+        check(&format!("export: «{sec}» appears nowhere in the exported folder"), !xbytes.windows(sec.len()).any(|w| w == sec.as_bytes()), "");
+    }
+    let proj = std::fs::canonicalize(std::env::temp_dir()).unwrap_or_default().join(format!("ae2e-proj-{}", std::process::id()));
+    std::fs::create_dir_all(proj.join(".astral")).unwrap();
+    std::fs::write(data.join("projects.json"), json!([{ "root": proj.display().to_string(), "addedAt": 1 }]).to_string()).unwrap();
+    let x = body(&mcp.call("test_run_export", json!({"id": rid})).await);
+    check("test_run_export in a project writes <project>/.astral/exports/<run-id>", PathBuf::from(x["dir"].as_str().unwrap_or_default()) == proj.join(".astral/exports").join(&rid) && proj.join(".astral/exports").join(&rid).join("report.html").is_file(), &x.to_string());
+    for bad in ["../../etc", "/etc", ".."] {
+        let r = mcp.call("test_run_export", json!({"id": bad})).await;
+        check(&format!("test_run_export refuses the id {bad:?}"), r["isError"] == true, &r.to_string());
+    }
+    let outside = proj.with_file_name(format!("ae2e-outside-{}", std::process::id()));
+    std::fs::create_dir_all(&outside).unwrap();
+    let _ = std::fs::remove_dir_all(proj.join(".astral/exports"));
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&outside, proj.join(".astral/exports")).unwrap();
+        let r = mcp.call("test_run_export", json!({"id": rid})).await;
+        check("test_run_export refuses an exports folder that is a symlink out of the project", r["isError"] == true, &r.to_string());
+        check("…and nothing was written outside", std::fs::read_dir(&outside).map(|mut d| d.next().is_none()).unwrap_or(false), &outside.display().to_string());
+    }
+    let _ = std::fs::remove_dir_all(&outside);
+    let _ = std::fs::remove_dir_all(&proj);
+
     let _ = child.kill().await;
     std::process::exit(0);
 }

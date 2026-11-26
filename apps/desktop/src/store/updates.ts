@@ -92,7 +92,7 @@ const [progress, setProgress] = createSignal<{ downloaded: number; total: number
   null,
 );
 const [lastError, setLastError] = createSignal<string | null>(null);
-/** The reason the last install attempt failed. Set only by `installUpdate`, never by a check. */
+/** The reason the last install attempt failed. Set by `installUpdate`; a new check clears it. */
 const [installErr, setInstallErr] = createSignal<string | null>(null);
 
 /**
@@ -205,6 +205,9 @@ export function checkForUpdate(options?: { force?: boolean }): Promise<UpdateSta
   // Never overwrite a download or install in progress with `checking`.
   if (phase() === 'idle') setPhase('checking');
   setLastError(null);
+  // A new check supersedes an earlier install failure: from here on the error
+  // shown (if any) belongs to the check, and Retry must re-check.
+  setInstallErr(null);
 
   inFlight = bridge
     .check()

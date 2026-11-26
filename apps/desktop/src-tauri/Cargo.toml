@@ -226,6 +226,9 @@ libc = "0.2"
 tauri = { version = "2", features = ["test"] }
 # Scratch project folders in the saved-tests unit tests.
 tempfile = "3"
+# `examples/engine_e2e.rs` decodes the screenshots it takes to check their size
+# and that the masked boxes are solid. Already in the lockfile through Tauri.
+png = "0.18"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

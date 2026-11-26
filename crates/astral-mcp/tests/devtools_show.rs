@@ -137,6 +137,15 @@ async fn devtools_show_opens_the_drawer_of_a_reachable_browser_tab() {
         let last = shown.last().unwrap();
         assert_eq!((last.view, last.request_id.as_deref(), last.detail_tab), (Some(DevtoolsView::Network), Some("a-3"), Some("timing")));
     }
+    // The Response tab (Preview is the same tab); Headers cannot be asked for.
+    for d in ["response", "preview"] {
+        let r = c.call("devtools_show", json!({"tabId": "p1", "requestId": "a-3", "detail": d})).await;
+        assert_ne!(r["isError"], true, "{r}");
+        assert!(text(&r).contains("\"detailTab\":\"response\""), "{r}");
+        assert_eq!(host.shown.lock().unwrap().last().unwrap().detail_tab, Some("response"));
+    }
+    let r = c.call("devtools_show", json!({"tabId": "p1", "requestId": "a-3", "detail": "headers"})).await;
+    assert_eq!(r["isError"], true, "{r}");
     let r = c.call("devtools_show", json!({"tabId": "p1", "requestId": "nope"})).await;
     assert!(r["isError"] == true && text(&r).contains("no such request"), "{r}");
 

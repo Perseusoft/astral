@@ -58,6 +58,10 @@ struct Fake {
     cue_fails: Mutex<bool>,
     /// The page navigates while the pointer glides (right after answering `cue`).
     nav_on_cue: Mutex<bool>,
+    /// A different tab list than the single shared `p1` (the #135 hint tests).
+    tabs_override: Mutex<Option<Vec<TabInfo>>>,
+    /// `Settings.scope` is `browser` (every browser tab reachable, shared or not).
+    scope_browser: Mutex<bool>,
 }
 
 const TREE: &str = "- document \"Fake\" [url=https://fake.test/]\n  - button \"Go\" [ref=e1]\n  - link \"Next\" [ref=e2] [url=/next]\n  - text: 3 items";
@@ -84,6 +88,8 @@ impl Fake {
             cue_draws: Mutex::new(true),
             cue_fails: Mutex::new(false),
             nav_on_cue: Mutex::new(false),
+            tabs_override: Mutex::new(None),
+            scope_browser: Mutex::new(false),
         }
     }
     /// Advance the simulated navigation; returns `loading`.
@@ -102,12 +108,16 @@ impl Fake {
 
 impl Host for Fake {
     fn settings(&self) -> Settings {
-        Settings { enabled: true, groups: Groups { evaluate: true, ..Groups::default() }, ..Settings::default() }
+        let scope = if *self.scope_browser.lock().unwrap() { astral_mcp::policy::Scope::Browser } else { astral_mcp::policy::Scope::Shared };
+        Settings { enabled: true, scope, groups: Groups { evaluate: true, ..Groups::default() }, ..Settings::default() }
     }
     fn hub(&self) -> &DevHub {
         &self.hub
     }
     async fn list_tabs(&self) -> Vec<TabInfo> {
+        if let Some(t) = self.tabs_override.lock().unwrap().clone() {
+            return t;
+        }
         let url = self.page.lock().unwrap().url.clone();
         vec![TabInfo { id: "p1".into(), title: "Fake".into(), url, kind: TabKind::Browser, shared: true, active: true, profile: TabProfile::Default }]
     }
@@ -127,6 +137,9 @@ impl Host for Fake {
         }
         let target_ref = args["ref"].as_str().map(str::to_owned).or_else(|| (args["locator"]["name"] == "Next").then(|| "e2".to_owned()));
         match op {
+            // The screenshot's masking step (shots.rs): nothing to cover, no region.
+            "shotBegin" => ok(json!({"region": null, "masked": 0, "drawn": false, "scroll": {"x": 0, "y": 0}, "changed": false})),
+            "shotEnd" => ok(json!({"cleared": true, "intact": true})),
             "info" => ok(json!({"doc": doc, "url": url, "readyState": if loading { "loading" } else { "complete" }, "lastResourceMsAgo": 10_000})),
             "point" => {
                 let r = target_ref.ok_or("pass ref")?;
@@ -363,6 +376,9 @@ async fn a_batch_stops_at_the_first_failure_and_checks_every_step() {
     let v = body(&c.call("batch", json!({"tabId": "p1", "steps": [{"tool": "evaluate", "args": {"expression": "1"}}]})).await);
     assert_eq!(v["ok"], false);
     assert!(v["results"][0]["error"].as_str().unwrap().contains("cannot run in a batch"));
+    let v = body(&c.call("batch", json!({"tabId": "p1", "steps": [{"tool": "type", "args": {"ref": "e1", "fromEval": "document.title"}}]})).await);
+    assert_eq!(v["ok"], false);
+    assert!(v["results"][0]["error"].as_str().unwrap().contains("fromEval cannot run in a batch"), "{v}");
     let r = c.call("batch", json!({"tabId": "p1", "steps": []})).await;
     assert_eq!(r["isError"], true);
     server.stop();
@@ -497,5 +513,81 @@ async fn a_page_that_navigates_during_the_cue_gets_no_action() {
         assert!(!log.iter().any(|o| o == "native"), "{tool}: no input reached the new page: {log:?}");
         assert!(host.page.lock().unwrap().native.is_empty() && host.page.lock().unwrap().synthetic_clicks.is_empty(), "{tool}");
     }
+    server.stop();
+}
+
+fn entry(url: &str, status: u16) -> astral_mcp::capture::NetworkEntry {
+    astral_mcp::capture::NetworkEntry {
+        seq: 0,
+        kind: astral_mcp::capture::NetKind::Fetch,
+        method: Some("GET".into()),
+        url: url.into(),
+        status,
+        ts: 0,
+        duration_ms: 1.0,
+        request_headers: vec![],
+        response_headers: vec![],
+        request_body: None,
+        response_body: None,
+        body_note: None,
+        body_truncated: false,
+        error: None,
+        timing: None,
+        extra: Default::default(),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn list_tabs_filters_shared_tabs_by_origin_or_prefix() {
+    let (_host, server, mut c, _d) = connect().await;
+    let ids = |r: &Value| body(r)["tabs"].as_array().unwrap().iter().map(|t| t["id"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+    assert_eq!(ids(&c.call("list_tabs", json!({"url": "https://fake.test"})).await), ["p1"], "bare origin");
+    assert_eq!(ids(&c.call("list_tabs", json!({"url": "https://fake.test/"})).await), ["p1"]);
+    assert_eq!(ids(&c.call("list_tabs", json!({})).await), ["p1"]);
+    let none = c.call("list_tabs", json!({"url": "https://other.test"})).await;
+    assert!(ids(&none).is_empty(), "{none}");
+    let t = text(&none);
+    assert!(t.contains("No shared tab matches") && t.contains("share a tab"), "{t}");
+    assert!(!t.contains("fake.test"), "an unmatched filter reveals nothing about other tabs: {t}");
+    server.stop();
+}
+
+/// #135: a new tab never inherits the share of a closed one, and the "ask the user to share"
+/// line is said only when sharing is what is missing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_tab_is_not_shared_and_the_share_hint_is_said_only_when_it_helps() {
+    let (host, server, mut c, _d) = connect().await;
+    let tab = |id: &str| TabInfo { id: id.into(), title: "New".into(), url: "https://fake.test/new".into(), kind: TabKind::Browser, shared: false, active: true, profile: TabProfile::Default };
+    // p1 (shared) was closed and a new tab p2 took its place: p2 is not shared, so it is not listed.
+    host.hub.note_shared_closed("p1");
+    *host.tabs_override.lock().unwrap() = Some(vec![tab("p2")]);
+    let r = c.call("list_tabs", json!({})).await;
+    assert!(body(&r)["tabs"].as_array().unwrap().is_empty(), "the new tab is not shared: {r}");
+    let t = text(&r);
+    assert!(t.contains("has been closed") && t.contains("never shared automatically") && t.contains("Ask the user to share"), "{t}");
+    host.hub.clear_closed_shared();
+    // Nothing shared at all: the user is asked.
+    assert!(text(&c.call("list_tabs", json!({})).await).contains("No tabs are shared with you. Ask the user to share"));
+    // Scope `browser` lists the unshared tab: nothing is missing, so nobody is asked.
+    *host.scope_browser.lock().unwrap() = true;
+    let r = c.call("list_tabs", json!({})).await;
+    assert_eq!(body(&r)["tabs"][0]["shared"], false, "{r}");
+    assert!(!text(&r).contains("Ask the user to share"), "{}", text(&r));
+    // A url filter that matches nothing still asks.
+    assert!(text(&c.call("list_tabs", json!({"url": "https://nowhere.test"})).await).contains("Ask the user to share"));
+    server.stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_shared_tabs_own_401_after_a_2xx_adds_a_session_hint() {
+    let (host, server, mut c, _d) = connect().await;
+    host.hub.ingest_page("p1", astral_mcp::capture::PageDrain { network: vec![entry("https://fake.test/api/me", 200), entry("https://fake.test/api/me", 401)], ..Default::default() }, 0);
+    let t = text(&c.call("network_requests", json!({"tabId": "p1"})).await);
+    assert!(t.contains("session looks expired"), "{t}");
+    let t = text(&c.call("list_tabs", json!({})).await);
+    assert!(t.contains("session looks expired") && t.contains("[p1]"), "{t}");
+    host.hub.ingest_page("p1", astral_mcp::capture::PageDrain { network: vec![entry("https://fake.test/api/me", 200)], ..Default::default() }, 0);
+    let t = text(&c.call("network_requests", json!({"tabId": "p1"})).await);
+    assert!(!t.contains("session looks expired"), "signing in again clears it: {t}");
     server.stop();
 }

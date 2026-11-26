@@ -34,6 +34,9 @@ pub struct Groups {
     pub console: bool,
     pub screenshot: bool,
     pub evaluate: bool,
+    /// `page_fetch` and `astral.fetch`: the agent sends requests, any method,
+    /// with the shared tab's session to that tab's own site. Off by default.
+    pub fetch: bool,
     /// Not a tool group: lets `type` write into `input[type=password]`.
     pub password_fields: bool,
     /// `run_script`: agent-written JavaScript in Astral's sandbox, calling
@@ -57,6 +60,7 @@ impl Default for Groups {
             console: true,
             screenshot: true,
             evaluate: false,
+            fetch: false,
             password_fields: false,
             script: false,
             tests: true,
@@ -167,6 +171,8 @@ pub enum ToolGroup {
     Console,
     Screenshot,
     Evaluate,
+    /// `page_fetch` (and `astral.fetch` in a script).
+    Fetch,
     /// The Error Inbox tools: visible when `console` or `network` is on; each
     /// error kind is then filtered by its own group (`errors::ErrorKind::group`).
     Errors,
@@ -188,6 +194,7 @@ impl Groups {
             ToolGroup::Console => self.console,
             ToolGroup::Screenshot => self.screenshot,
             ToolGroup::Evaluate => self.evaluate,
+            ToolGroup::Fetch => self.fetch,
             ToolGroup::Errors => self.console || self.network,
             ToolGroup::Script => self.script,
             ToolGroup::Tests => self.tests && self.script,
@@ -308,8 +315,8 @@ pub const CATALOG: &[ToolSpec] = &[
         name: "list_tabs",
         group: ToolGroup::Read,
         needs_tab: false,
-        description: "List the Astral tabs you may use: id, title, url, kind (browser|streaming), shared, active, profile (the tab's cookie/storage jar: default, ephemeral, or project with an id). Only tabs the user shared with AI (or that you opened) appear unless the user widened the scope.",
-        args: &[],
+        description: "List the Astral tabs you may use: id, title, url, kind (browser|streaming), shared, active, profile (the tab's cookie/storage jar: default, ephemeral, or project with an id). Only tabs the user shared with AI (or that you opened) appear unless the user widened the scope. Ids stay the same while a tab exists (reloads, navigations); a NEW tab is never shared automatically, so ask the user to share it. url: only shared tabs whose URL starts with it, or whose origin equals it when it is a bare origin.",
+        args: &[("url", r#"{"type":"string","description":"Optional: find a shared tab by origin (https://app.example) or URL prefix"}"#, false)],
     },
     ToolSpec {
         name: "snapshot",
@@ -372,11 +379,12 @@ pub const CATALOG: &[ToolSpec] = &[
         name: "devtools_show",
         group: ToolGroup::Read,
         needs_tab: true,
-        description: "Show the user a tab's DevTools drawer. For demos, recordings and live reviews: opens the browser tab's drawer in Astral at view issues (the Error Inbox), network, console or performance, or switches the open drawer to that view; close: true closes it. requestId (a request id or the seq that network_requests prints) selects that request in Network and opens its Timing details. It changes only what the user sees; read the data with network_requests, console_messages, errors and page_performance. Returns what is shown: {tabId, drawer, view, request?}.",
+        description: "Show the user a tab's DevTools drawer. For demos, recordings and live reviews: opens the browser tab's drawer in Astral at view issues (the Error Inbox), network, console or performance, or switches the open drawer to that view; close: true closes it. requestId (a request id or the seq that network_requests prints) selects that request in Network and opens its Timing details, or the Response tab with detail: response (preview is the same tab: the drawer pretty-prints JSON; there is no way to open Headers). It changes only what the user sees; read the data with network_requests, console_messages, errors and page_performance. Returns what is shown: {tabId, drawer, view, request?}.",
         args: &[
             TAB,
             ("view", r#"{"type":"string","enum":["issues","network","console","performance"],"description":"The drawer view to show (network when requestId is given)"}"#, false),
             ("requestId", r#"{"type":["string","integer"],"description":"Network: the request to select, by id or seq"}"#, false),
+            ("detail", r#"{"type":"string","enum":["timing","response","preview"],"description":"With requestId: the detail tab to open (default timing)"}"#, false),
             ("close", r#"{"type":"boolean","description":"Close the drawer instead"}"#, false),
         ],
     },
@@ -427,7 +435,8 @@ pub const CATALOG: &[ToolSpec] = &[
             TAB,
             REF,
             LOCATOR,
-            ("text", r#"{"type":"string"}"#, true),
+            ("text", r#"{"type":"string","description":"What to type. Give this or fromEval"}"#, false),
+            ("fromEval", r#"{"type":"string","description":"Instead of text: a JavaScript expression evaluated in THIS tab, on the field's own page, as it types; its value goes into the field and never back to you (the result and every report say it is masked). Needs the evaluate group. A value read from a password field is refused"}"#, false),
             ("submit", r#"{"type":"boolean"}"#, false),
             ("append", r#"{"type":"boolean"}"#, false),
             INPUT,
@@ -616,8 +625,18 @@ pub const CATALOG: &[ToolSpec] = &[
         name: "screenshot",
         group: ToolGroup::Screenshot,
         needs_tab: true,
-        description: "PNG of a tab (viewport, or fullPage up to 16384 px tall). Prefer snapshot: it is smaller and gives refs.",
-        args: &[TAB, ("fullPage", r#"{"type":"boolean"}"#, false)],
+        description: "PNG of a tab (viewport, or fullPage up to 16384 px tall). Prefer snapshot: it is smaller and gives refs. Evidence options: selector (CSS) or clip {x,y,w,h} (document CSS px) for one region, scale 1-3 for more pixels (output at most 4096 px a side and 8 MiB; out-of-range values are an error); mask [selectors] paints opaque boxes over them before the image is taken, and password fields are always masked (best effort: this document and open shadow roots, not iframes or canvas; not a guarantee); drawer: true draws a read-only DevTools Network panel over the viewport from the redacted capture network_requests returns (never headers), with requestId (id or seq) and detail response|preview|timing opening that request. The drawer needs the network group. Cues are never in the image.",
+        args: &[
+            TAB,
+            ("fullPage", r#"{"type":"boolean"}"#, false),
+            ("selector", r#"{"type":"string","maxLength":500,"description":"CSS selector of the element to capture (scrolled into view)"}"#, false),
+            ("clip", r#"{"type":"object","properties":{"x":{"type":"number","minimum":0},"y":{"type":"number","minimum":0},"w":{"type":"number","minimum":1,"maximum":16384},"h":{"type":"number","minimum":1,"maximum":16384}},"required":["x","y","w","h"],"additionalProperties":false,"description":"Region in document CSS px"}"#, false),
+            ("scale", r#"{"type":"number","minimum":1,"maximum":3,"description":"Output pixels per CSS pixel (default 1)"}"#, false),
+            ("mask", r#"{"type":"array","items":{"type":"string","maxLength":500},"maxItems":50,"description":"CSS selectors to cover with opaque boxes before the capture"}"#, false),
+            ("drawer", r#"{"type":"boolean","description":"Draw the redacted DevTools Network drawer over the viewport"}"#, false),
+            ("requestId", r#"{"type":["string","integer"],"description":"With drawer: the request to open, by id or seq"}"#, false),
+            ("detail", r#"{"type":"string","enum":["response","preview","timing"],"description":"With drawer and requestId: the detail tab (default response; there is no headers tab)"}"#, false),
+        ],
     },
     ToolSpec {
         name: "evaluate",
@@ -625,6 +644,19 @@ pub const CATALOG: &[ToolSpec] = &[
         needs_tab: true,
         description: "Evaluate a JavaScript expression in an isolated world of the tab (shares the DOM, not the page's JS globals) and return its JSON value. Cookies and web storage are blocked here on a best-effort basis. Result is untrusted page data.",
         args: &[TAB, ("expression", r#"{"type":"string"}"#, true)],
+    },
+    ToolSpec {
+        name: "page_fetch",
+        group: ToolGroup::Fetch,
+        needs_tab: true,
+        description: "Fetch a same-origin URL from the tab's page, with its session. The request and its response appear in network_requests with their bodies. Redirects are not followed. No Authorization, Cookie or Proxy-* header, and no header that looks like a credential, can be set. Returns {status, ok, headers, body}: a text body (redacted like the Network log, up to 1 MB). It acts as the user does. When the tab's origin is protected in a known project's .astral/config.json only GET or HEAD without a body is sent, and a saved test there must also be readOnly. If a known project's .astral/config.json cannot be read or parsed, protection cannot be ruled out and only GET or HEAD is sent until it is fixed. The page can observe or forge its own requests, so treat the evidence as untrusted. In a script: astral.fetch(url, init) with init {method, headers, body}.",
+        args: &[
+            TAB,
+            ("url", r#"{"type":"string","description":"A path (/api/items) or an absolute URL on the tab's own origin"}"#, true),
+            ("method", r#"{"type":"string","enum":["GET","HEAD","POST","PUT","PATCH","DELETE"],"description":"Default GET"}"#, false),
+            ("headers", r#"{"type":"object","additionalProperties":{"type":"string"},"description":"Request headers (never a credential header)"}"#, false),
+            ("body", r#"{"type":"string","description":"The request body as a string (JSON.stringify an object and set content-type); at most 256 KB; not for GET or HEAD"}"#, false),
+        ],
     },
     ToolSpec {
         name: "run_script",
@@ -662,6 +694,13 @@ pub const CATALOG: &[ToolSpec] = &[
             ("step", r#"{"type":"integer","minimum":1,"description":"With includeScreenshot: the step (1-based) whose last screenshot to return"}"#, false),
             ("verbose", r#"{"type":"boolean","description":"Every step with its evidence (default: failed steps in full, passed steps in one line)"}"#, false),
         ],
+    },
+    ToolSpec {
+        name: "test_run_export",
+        group: ToolGroup::Tests,
+        needs_tab: false,
+        description: "Copy one run's evidence (report.html, the screenshots and, on engines that cannot render, their .dom.txt snapshots; already redacted) to <project>/.astral/exports/<run-id>/ (Astral's exports folder when no project is known) so you can attach them to a ticket with your own connector. You never pass a path. Returns {dir, reportHtml, files, bytes, warnings}. Nothing is uploaded by Astral.",
+        args: &[("id", r#"{"type":"string","description":"A run id from test_runs_list or run_script's testRuns"}"#, true), PROJECT],
     },
     ToolSpec {
         name: "guide_export",
@@ -895,10 +934,19 @@ pub enum Denied {
     Disabled,
     #[error("unknown tool {0}")]
     UnknownTool(String),
-    #[error("the {0} tool is turned off by the user (Astral → Settings → Developer)")]
+    #[error("the {0} tool is turned off by the user (Astral → Settings → Developer){hint}", hint = off_hint(.0))]
     GroupOff(&'static str),
     #[error("tab {0} does not exist or is not shared with AI")]
     TabUnreachable(String),
+}
+
+/// Extra words for a refusal that needs more than "turned off".
+fn off_hint(tool: &str) -> &'static str {
+    if tool == "page_fetch" {
+        ". It is the opt-in Send requests group: the agent could send requests with the user's session to the shared tab's site"
+    } else {
+        ""
+    }
 }
 
 /// Facts about the tab a call names, as the host knows them right now.
@@ -955,7 +1003,7 @@ mod tests {
         assert_eq!(s.scope, Scope::Shared);
         let g = s.groups;
         assert!(g.read && g.navigate && g.interact && g.network && g.console && g.screenshot);
-        assert!(!g.evaluate && !g.password_fields && !g.script);
+        assert!(!g.evaluate && !g.fetch && !g.password_fields && !g.script);
         assert!(g.tests, "on, but only effective with script");
         assert!(!g.allows(ToolGroup::Tests));
         assert_eq!(s.test_runs_keep(), 50);
@@ -1056,6 +1104,23 @@ mod tests {
     }
 
     #[test]
+    fn page_fetch_is_in_its_own_group_that_is_off_by_default() {
+        assert_eq!(spec("page_fetch").unwrap().group, ToolGroup::Fetch);
+        let mut s = on(Scope::Shared);
+        assert!(!s.groups.fetch && !Groups::default().fetch);
+        assert!(!visible_tools(&s).iter().any(|t| t.name == "page_fetch"));
+        let tab = Some(TabFacts { kind: TabKind::Browser, shared: true });
+        assert!(matches!(authorize(&s, "page_fetch", Some("p1"), tab), Err(Denied::GroupOff("page_fetch"))));
+        // Interact on is not enough.
+        assert!(s.groups.interact);
+        s.groups.fetch = true;
+        assert!(authorize(&s, "page_fetch", Some("p1"), tab).is_ok());
+        // An old settings file without the key keeps it off.
+        let old: Settings = serde_json::from_str(r#"{"enabled":true,"groups":{"interact":true}}"#).unwrap();
+        assert!(!old.groups.fetch);
+    }
+
+    #[test]
     fn scope_matrix() {
         use TabKind::{Browser, Streaming};
         let cases = [
@@ -1096,6 +1161,7 @@ mod tests {
         for t in CATALOG {
             let mut s = on(Scope::Shared);
             s.groups.evaluate = true;
+            s.groups.fetch = true;
             s.groups.script = true;
             assert!(authorize(&s, t.name, Some("p1"), tab).is_ok(), "{} should pass", t.name);
             match t.group {
@@ -1106,6 +1172,7 @@ mod tests {
                 ToolGroup::Console => s.groups.console = false,
                 ToolGroup::Screenshot => s.groups.screenshot = false,
                 ToolGroup::Evaluate => s.groups.evaluate = false,
+                ToolGroup::Fetch => s.groups.fetch = false,
                 ToolGroup::Errors => {
                     s.groups.console = false;
                     s.groups.network = false;

@@ -1811,6 +1811,39 @@ if (!globalThis.__astralDev) {
       return { result: JSON.parse(json) };
     }
 
+    // `type({fromEval})` / `fill({fromEval})` (#139): evaluate an expression in
+    // THIS document and hand the string to Rust, which types it into a field of
+    // the same document. The value goes to Rust only; the agent never gets it
+    // (see tools.rs `type_from_eval`). Errors never carry it either: a thrown
+    // message is withheld, because a page can put the value in it.
+    //
+    // A value equal to, or containing, what a password field of this document
+    // holds is refused. That catches the direct copy and nothing cleverer (a
+    // transformed or partial value gets through): documented, not a guarantee.
+    async function evalValue(args) {
+      if (args.expectOrigin && location.origin !== args.expectOrigin) {
+        throw new Error('refused: the tab left ' + String(args.expectOrigin).slice(0, 200) + ' before the expression ran');
+      }
+      let v;
+      try {
+        v = (0, eval)(String(args.expression));
+        if (v && typeof v.then === 'function') v = await v;
+      } catch (_) {
+        throw new Error('the fromEval expression threw an error (its message is withheld: it could carry the value)');
+      }
+      if (typeof v === 'number' || typeof v === 'boolean') v = String(v);
+      if (typeof v !== 'string') throw new Error('the fromEval expression must give a string, number or boolean (got ' + (v === null ? 'null' : typeof v) + ')');
+      if (v.length > 10000) throw new Error('the fromEval value is longer than 10000 characters');
+      if (v) {
+        let secrets = [];
+        try { secrets = Array.from(document.querySelectorAll('input')).filter((el) => isPassword(el) && el.value).map((el) => el.value); } catch (_) {}
+        if (secrets.some((p) => v === p || (p.length >= 4 && v.includes(p)))) {
+          throw new Error('refused: the value comes from a password field, and a password never moves to another field through fromEval');
+        }
+      }
+      return { value: v, origin: location.origin, doc: DOC_ID };
+    }
+
     // ── Test-run action markers ─────────────────────────────────────────────
     // During an agent's test run (run_script + astral.test) each action is
     // shown on the page: a box around the target, a ripple at the click point
@@ -1965,7 +1998,8 @@ if (!globalThis.__astralDev) {
       '.cp{position:fixed;left:0;top:0;width:20px;height:24px;background:#4f46e5;clip-path:polygon(0 0,0 100%,28% 76%,48% 100%,66% 91%,46% 68%,80% 68%);transition-property:transform;transition-timing-function:cubic-bezier(.22,.8,.3,1)}' +
       '.cr{position:fixed;width:30px;height:30px;margin:-15px 0 0 -15px;border-radius:50%;border:2px solid #4f46e5;opacity:0;animation:astral-cue-ripple .55s ease-out}' +
       '@keyframes astral-cue-ripple{from{transform:scale(.3);opacity:.9}to{transform:scale(1.6);opacity:0}}' +
-      '.cf{position:fixed;border:2px solid #4f46e5;border-radius:5px;box-shadow:0 0 0 3px rgba(79,70,229,.22)}';
+      '.cf{position:fixed;border:2px solid #4f46e5;border-radius:5px;box-shadow:0 0 0 3px rgba(79,70,229,.22)}' +
+      '.cl{position:fixed;right:14px;bottom:14px;max-width:60vw;padding:5px 9px;border-radius:7px;background:rgba(79,70,229,.94);color:#fff;font:600 12px/1.3 ui-monospace,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}';
     let cueBox = null;
     let cuePointer = null;
     let cueRing = null;
@@ -1988,20 +2022,7 @@ if (!globalThis.__astralDev) {
       if (cueBox) cueBox.style.display = 'none';
       return { hidden: !!cueBox };
     }
-    function cue(args) {
-      // A test-run marker already shows this action.
-      if (markHost && markTimer) return { drawn: false };
-      const kind = String(args.kind || '');
-      let el = null;
-      if (args.ref || args.locator) { try { el = target(args); } catch (_) {} }
-      else if (kind === 'key') { el = document.activeElement; if (el === document.body || el === document.documentElement) el = null; }
-      if (!el || el.ownerDocument !== document) return { drawn: false };
-      bringIntoView(el);
-      const r = el.getBoundingClientRect();
-      if (!(r.width > 0 || r.height > 0)) return { drawn: false };
-      const moveMs = Math.min(Math.max(Number(args.moveMs) || 0, 0), 1000);
-      const x = Math.round(r.left + r.width / 2);
-      const y = Math.round(r.top + r.height / 2);
+    function ensureCueBox() {
       const root = markRoot(true);
       if (!cueBox) {
         cueBox = document.createElement('div');
@@ -2026,6 +2047,38 @@ if (!globalThis.__astralDev) {
         root.appendChild(cueBox);
         cuePointer = null; cueRing = null;
       }
+    }
+    // `astral.fetch` (#138): no element to point at, so a small label says what
+    // is being requested. Method and path only, never the query or a body.
+    function cueFetch(args) {
+      ensureCueBox();
+      cueBox.style.display = '';
+      const old = cueBox.querySelector('.cl');
+      if (old) old.remove();
+      const l = document.createElement('div');
+      l.className = 'cl';
+      l.textContent = ('astral.fetch ' + String(args.method || 'GET') + ' ' + String(args.path || '')).slice(0, 120);
+      cueBox.appendChild(l);
+      clearTimeout(cueTimer);
+      cueTimer = setTimeout(cueIdle, CUE_IDLE_MS);
+      return { drawn: true, doc: DOC_ID };
+    }
+    function cue(args) {
+      // A test-run marker already shows this action.
+      if (markHost && markTimer) return { drawn: false };
+      const kind = String(args.kind || '');
+      if (kind === 'fetch') return cueFetch(args);
+      let el = null;
+      if (args.ref || args.locator) { try { el = target(args); } catch (_) {} }
+      else if (kind === 'key') { el = document.activeElement; if (el === document.body || el === document.documentElement) el = null; }
+      if (!el || el.ownerDocument !== document) return { drawn: false };
+      bringIntoView(el);
+      const r = el.getBoundingClientRect();
+      if (!(r.width > 0 || r.height > 0)) return { drawn: false };
+      const moveMs = Math.min(Math.max(Number(args.moveMs) || 0, 0), 1000);
+      const x = Math.round(r.left + r.width / 2);
+      const y = Math.round(r.top + r.height / 2);
+      ensureCueBox();
       cueBox.style.display = '';
       if (!cuePointer) {
         cuePointer = document.createElement('div');
@@ -2058,10 +2111,178 @@ if (!globalThis.__astralDev) {
       return { drawn: true, doc: DOC_ID };
     }
 
+    // ── Screenshot evidence (#134, #136, #139) ─────────────────────────────
+    // `shotBegin` prepares one screenshot and `shotEnd` undoes it: it finds
+    // the region (a selector or a clip in document px), paints opaque boxes
+    // over `mask` selectors and over every password field (best effort: the
+    // light DOM and open shadow roots of this document; not iframes, canvas
+    // or a value the page shows some other way), and can draw a read-only
+    // DevTools drawer from data Astral's host already redacted (never
+    // headers; every string goes in as textContent). The boxes are part of
+    // the page's pixels, so the image leaves the engine already covered.
+    // Same closed shadow root and isolated world as the cues: snapshots and
+    // find never see it. Removed by shotEnd, whatever happened in between.
+    let shotHost = null;
+    let shotRoot = null;
+    let shotExpected = 0;
+    // Which begin owns the cover, and the host's inline style as it read back
+    // after being set (a page that edits it from a script changes it).
+    let shotToken = null;
+    let shotCss = '';
+    let shotSeq = 0;
+    const SHOT_MAX_MASKS = 500;
+    // The inline declarations the cover host needs to be seen; every one is
+    // !important, which beats any page stylesheet rule, !important or not.
+    const SHOT_HOST_CSS = 'position:absolute!important;left:0!important;top:0!important;width:0!important;height:0!important;overflow:visible!important;pointer-events:none!important;z-index:2147483647!important;display:block!important;visibility:visible!important;opacity:1!important;transform:none!important;filter:none!important;clip-path:none!important;mix-blend-mode:normal!important;clip:auto!important;mask:none!important;contain:none!important;content-visibility:visible!important;zoom:1!important;';
+    function shotDeep(sel, onlyInputs) {
+      const out = [];
+      const walk = (root) => {
+        let list;
+        try { list = root.querySelectorAll(sel); } catch (_) { throw new Error('invalid CSS selector: ' + String(sel).slice(0, 80)); }
+        for (const el of list) out.push(el);
+        for (const el of root.querySelectorAll('*')) if (el.shadowRoot) walk(el.shadowRoot);
+      };
+      walk(document);
+      return onlyInputs ? out.filter(isSensitive) : out;
+    }
+    // The state of the cover as the engine took the picture: still in the
+    // document, still showing, still holding every box it was given. The
+    // host discards the image when this says otherwise (a page can remove or
+    // hide the cover from its own scripts).
+    // A property an engine does not report (undefined) is not held against the
+    // cover; one it reports must be what the cover set.
+    function shotSame(v, want) { return v === undefined || v === '' || v === want; }
+    function shotState(token) {
+      const h = shotHost;
+      if (token !== undefined && token !== null && token !== shotToken) return { connected: false, intact: false, boxes: 0, expected: shotExpected, foreign: true };
+      if (!h) return { connected: false, intact: false, boxes: 0, expected: shotExpected };
+      const connected = h.isConnected === true;
+      const boxes = shotRoot ? shotRoot.childElementCount : 0;
+      let shown = false;
+      try {
+        const cs = getComputedStyle(h);
+        shown = cs.display !== 'none' && cs.visibility === 'visible' && Number(cs.opacity) === 1 && cs.transform === 'none' && cs.filter === 'none' && cs.clipPath === 'none'
+          && h.style.cssText === shotCss
+          && shotSame(cs.overflow, 'visible') && shotSame(cs.position, 'absolute') && shotSame(cs.zIndex, '2147483647')
+          && shotSame(cs.clip, 'auto') && shotSame(cs.maskImage === undefined ? cs.webkitMaskImage : cs.maskImage, 'none')
+          && shotSame(cs.contain, 'none') && shotSame(cs.contentVisibility, 'visible');
+      } catch (_) { /* unreadable: not intact */ }
+      return { connected, boxes, expected: shotExpected, intact: connected && shown && boxes >= shotExpected };
+    }
+    function shotEnd(args) {
+      const token = args && args.token;
+      const state = shotState(token);
+      // A token that is not the current cover's: that cover belongs to another
+      // begin. It is left alone and this end reports not intact.
+      if (state.foreign) return Object.assign({ cleared: false }, state);
+      if (shotHost) shotHost.remove();
+      shotHost = null;
+      shotRoot = null;
+      shotToken = null;
+      const s = args && args.scroll;
+      if (s && typeof s.x === 'number' && typeof s.y === 'number' && (s.x !== window.scrollX || s.y !== window.scrollY)) {
+        window.scrollTo({ left: s.x, top: s.y, behavior: 'instant' });
+      }
+      return Object.assign({ cleared: true }, state);
+    }
+    function shotBegin(args) {
+      shotEnd({});
+      const scroll = { x: window.scrollX, y: window.scrollY };
+      let region = null;
+      if (args.selector) {
+        const el = shotDeep(String(args.selector), false).find((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; });
+        if (!el) throw new Error('no visible element matches the selector');
+        el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+        const r = el.getBoundingClientRect();
+        region = { x: Math.floor(r.left), y: Math.floor(r.top), w: Math.ceil(r.width), h: Math.ceil(r.height) };
+      } else if (args.clip) {
+        const c = args.clip;
+        const de = document.documentElement;
+        const docW = Math.max(de.scrollWidth, document.body ? document.body.scrollWidth : 0);
+        const docH = Math.max(de.scrollHeight, document.body ? document.body.scrollHeight : 0);
+        if (c.x >= docW || c.y >= docH) throw new Error('the clip is outside the page (the page is ' + docW + 'x' + docH + ' CSS px)');
+        const inView = c.x >= scroll.x && c.y >= scroll.y && c.x + c.w <= scroll.x + window.innerWidth && c.y + c.h <= scroll.y + window.innerHeight;
+        if (!inView) window.scrollTo({ left: c.x, top: c.y, behavior: 'instant' });
+        region = { x: c.x - window.scrollX, y: c.y - window.scrollY, w: c.w, h: c.h };
+      } else if (args.viewport) {
+        region = { x: 0, y: 0, w: window.innerWidth, h: window.innerHeight };
+      }
+      // Sensitive fields first; then the caller's selectors. Over the cap is an
+      // error, never a slice: a field that fell off the end would be photographed.
+      const wantSet = new Set(shotDeep('input', true));
+      for (const sel of (args.masks || [])) for (const el of shotDeep(String(sel), false)) wantSet.add(el);
+      if (wantSet.size > SHOT_MAX_MASKS) throw new Error('too many elements to mask (' + wantSet.size + ', at most ' + SHOT_MAX_MASKS + '): use a narrower mask selector or a smaller region');
+      const wants = [...wantSet];
+      const host = document.createElement('astral-shot-cover');
+      host.setAttribute('aria-hidden', 'true');
+      host.style.cssText = SHOT_HOST_CSS;
+      const root = host.attachShadow({ mode: 'closed' });
+      document.documentElement.appendChild(host);
+      shotHost = host;
+      shotRoot = root;
+      shotCss = host.style.cssText;
+      const token = 'shot' + (++shotSeq) + '-' + Math.random().toString(36).slice(2);
+      shotToken = token;
+      const o = host.getBoundingClientRect();
+      const box = (css, text) => { const d = document.createElement('div'); d.style.cssText = css; if (text != null) d.textContent = text; root.appendChild(d); return d; };
+      let masked = 0;
+      for (const el of wants) {
+        const r = el.getBoundingClientRect();
+        if (!(r.width > 0 && r.height > 0)) continue;
+        box('position:absolute;background:#000;left:' + (r.left - o.left - 2) + 'px;top:' + (r.top - o.top - 2) + 'px;width:' + (r.width + 4) + 'px;height:' + (r.height + 4) + 'px');
+        masked++;
+      }
+      let drawn = false;
+      const dr = args.drawer;
+      if (dr && typeof dr === 'object') {
+        drawn = true;
+        const mono = 'font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;';
+        const panel = box('position:fixed;left:0;right:0;bottom:0;height:min(48vh,400px);box-sizing:border-box;display:flex;flex-direction:column;background:#1b1c21;color:#e6e6ea;border-top:1px solid #3b3c45;' + mono);
+        const bar = document.createElement('div');
+        bar.style.cssText = 'display:flex;gap:14px;align-items:center;padding:5px 10px;border-bottom:1px solid #3b3c45;background:#24252c;font:600 11px/1.2 -apple-system,BlinkMacSystemFont,sans-serif;';
+        for (const [i, t] of ['Network'].entries()) { const b = document.createElement('div'); b.textContent = t; b.style.cssText = 'padding:3px 0;color:' + (i === 0 ? '#fff;border-bottom:2px solid #7c83ff' : '#9a9aa6'); bar.appendChild(b); }
+        const note = document.createElement('div');
+        note.textContent = 'redacted capture';
+        note.style.cssText = 'margin-left:auto;color:#9a9aa6;font-weight:500';
+        bar.appendChild(note);
+        panel.appendChild(bar);
+        const body = document.createElement('div');
+        body.style.cssText = 'display:flex;flex:1;min-height:0;';
+        panel.appendChild(body);
+        const list = document.createElement('div');
+        list.style.cssText = 'flex:' + (dr.detail ? '0 0 42%' : '1') + ';overflow:hidden;border-right:' + (dr.detail ? '1px solid #3b3c45' : '0') + ';';
+        for (const row of (dr.rows || []).slice(0, 40)) {
+          const d = document.createElement('div');
+          d.textContent = String(row.text).slice(0, 200);
+          d.style.cssText = 'padding:2px 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;' + (row.selected ? 'background:#34365a;' : '') + (row.bad ? 'color:#ff8a8a;' : '');
+          list.appendChild(d);
+        }
+        if (!(dr.rows || []).length) { const d = document.createElement('div'); d.textContent = 'No requests captured yet.'; d.style.cssText = 'padding:8px 10px;color:#9a9aa6'; list.appendChild(d); }
+        body.appendChild(list);
+        if (dr.detail) {
+          const pane = document.createElement('div');
+          pane.style.cssText = 'flex:1;min-width:0;display:flex;flex-direction:column;';
+          const head = document.createElement('div');
+          head.textContent = String(dr.detail.title).slice(0, 200);
+          head.style.cssText = 'padding:4px 10px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+          const tabs = document.createElement('div');
+          tabs.style.cssText = 'padding:0 10px 4px;color:#9a9aa6;border-bottom:1px solid #3b3c45;';
+          tabs.textContent = String(dr.detail.tab);
+          const pre = document.createElement('div');
+          pre.textContent = String(dr.detail.text).slice(0, 6000);
+          pre.style.cssText = 'flex:1;min-height:0;overflow:hidden;white-space:pre-wrap;word-break:break-all;padding:6px 10px;';
+          pane.appendChild(head); pane.appendChild(tabs); pane.appendChild(pre);
+          body.appendChild(pane);
+        }
+      }
+      shotExpected = root.childElementCount;
+      return { token, region, masked, drawn, scroll, changed: masked > 0 || drawn || scroll.x !== window.scrollX || scroll.y !== window.scrollY };
+    }
+
     const OPS = {
       snapshot, find, point, click, type, submitCheck, focusField, checkField, select, pressKey, focusTarget, scroll, waitFor,
-      verifyText, verifyElement, verifyValue, readable, html, drainResources, info, evaluate, probe: probeResult,
-      markAction, clearMarks, cue, cueHide,
+      verifyText, verifyElement, verifyValue, readable, html, drainResources, info, evaluate, evalValue, probe: probeResult,
+      markAction, clearMarks, cue, cueHide, shotBegin, shotEnd,
       // The responsive layout probe (js/layout.js, appended to this library
       // by scripts.rs): looked up at call time, so its load order is free.
       layoutCheck: (a) => layout().check(a),

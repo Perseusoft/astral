@@ -1,4 +1,4 @@
-import { type Component, type JSX, Show, For, createSignal, createMemo } from 'solid-js';
+import { type Component, type JSX, Show, For, createSignal, createMemo, createUniqueId, createEffect, onCleanup } from 'solid-js';
 import { dataStore, type FloatingPanel } from '../../store/data';
 import { notesStore, type NoteItem } from '../../store/notes';
 import { SERVICE_COLORS } from '@astral/uadp-core';
@@ -9,10 +9,14 @@ import { streamingNowPlaying } from '../../store/streaming-media';
 import { BrandMark } from '../shell/BrandMark';
 import { pluginPlayback, pluginsStore } from '../../store/plugins';
 import { profileOf, statusLabelKey } from '../../lib/plugin-types';
-import { devmcpEnabled } from '../../store/devmcp';
+import { devmcpClientConnected, devmcpEnabled } from '../../store/devmcp';
 import { openTestsPanel, savedTests } from '../../store/saved-tests';
 import { lastRunGlyph } from '../../lib/saved-tests';
 import { BookmarksSection } from '../bookmarks/BookmarksSection';
+import { motionReduced } from '../../store/render-prefs';
+import { OPEN_SETTINGS_EVENT } from '../../lib/tour-steps';
+import { openSettingsTab } from '../../lib/connector-intents';
+import { IconTile, LibraryRow, SectionLabel, onSidebarKeyDown, rowIconButton } from './sidebar-parts';
 
 interface Props {
   open: boolean;
@@ -25,7 +29,17 @@ const [toastPos, setToastPos] = createSignal({ x: 0, y: 0 });
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 function showToast(msg: string, e?: MouseEvent) {
   if (toastTimer) clearTimeout(toastTimer);
-  if (e) setToastPos({ x: e.clientX, y: e.clientY - 30 });
+  if (e) {
+    let x = e.clientX;
+    let y = e.clientY;
+    // A keyboard activation (Enter/Space) reports 0,0: place the toast at the row.
+    if (x === 0 && y === 0 && e.currentTarget instanceof HTMLElement) {
+      const rect = e.currentTarget.getBoundingClientRect();
+      x = rect.left + rect.width / 2;
+      y = rect.top + rect.height / 2;
+    }
+    setToastPos({ x, y: y - 30 });
+  }
   setToastMsg(msg);
   toastTimer = setTimeout(() => setToastMsg(''), 1400);
 }
@@ -83,6 +97,8 @@ function panelGroup(p: FloatingPanel): string {
  * sidebar's side. Shared by a row's click and its restore button.
  */
 function popIn(panelId: string): void {
+  // The system setting and the app's own "Reduce motion" both turn it off.
+  if (motionReduced()) return;
   requestAnimationFrame(() => {
     const el = document.querySelector(`[data-panel-id="${panelId}"]`) as HTMLElement | null;
     if (!el) return;
@@ -120,145 +136,124 @@ export function panelNowPlaying(panel: FloatingPanel): StreamingNowPlaying | nul
   return np;
 }
 
-const SectionHeader: Component<{
-  label: string;
-  icon: string;
-  count: number;
-  collapsed: boolean;
-  onToggle: () => void;
-  section?: string;
-}> = (props) => (
-  <button
-    onClick={() => props.onToggle()}
-    data-workspace-section={props.section}
-    title={t(props.collapsed ? 'workspace.group_expand' : 'workspace.group_collapse', { group: props.label })}
-    style={{
-      width: '100%', display: 'flex', "align-items": 'center', gap: '8px',
-      padding: '6px 14px', background: 'none', border: 'none',
-      cursor: 'pointer', color: 'var(--text-secondary)',
-      "font-size": '10px', "font-weight": '600',
-      "text-transform": 'uppercase', "letter-spacing": '0.06em',
-    }}
-  >
-    <svg
-      width="8" height="8" viewBox="0 0 24 24" fill="currentColor"
-      style={{ transition: 'transform 150ms', transform: props.collapsed ? 'rotate(-90deg)' : 'rotate(0deg)' }}
-    >
-      <path d="M6 9l6 6 6-6" />
-    </svg>
-    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-      <path d={props.icon} />
-    </svg>
-    {props.label}
-    <span style={{ "margin-left": 'auto', "font-size": '9px', color: 'var(--text-ghost)', "font-weight": '400' }}>
-      {props.count}
-    </span>
-  </button>
-);
+/** The sidebar's filter text. Module-level so every section reads the same one. */
+const [filter, setFilter] = createSignal('');
+const needle = () => filter().trim().toLowerCase();
+const matches = (...texts: (string | null | undefined)[]): boolean => {
+  const n = needle();
+  return !n || texts.some((x) => (x ?? '').toLowerCase().includes(n));
+};
 
-/** One open panel: focus on click, hide/restore and close on the right. */
+/** An eye with a slash: a panel that is hidden from the canvas. */
+const HIDDEN_ICON = 'M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19M14.12 14.12a3 3 0 11-4.24-4.24M1 1l22 22';
+
+/**
+ * One open panel: a button that focuses it (or restores it), then hide/restore
+ * and close as 24px targets that show on hover and focus. The row is a div
+ * because a button cannot contain buttons; the main control is a real button, so
+ * Enter and Space work without any key handling here.
+ */
 const PanelRow: Component<{
   panel: FloatingPanel;
-  /** Drawn where the service-colour dot goes. Defaults to the dot. */
+  /** Drawn where the service tile goes. Defaults to the content-type tile. */
   leading?: JSX.Element;
-  /** Drawn under the title, like a note's date line. */
+  /** Drawn under the title, like what a streaming service is playing. */
   secondary?: JSX.Element;
-  /** Drawn before the hide/close buttons. */
+  /** Drawn before the hide/close buttons, outside the main button. */
   trailing?: JSX.Element;
 }> = (props) => {
   const panel = props.panel;
-  const color = SERVICE_COLORS[panel.serviceId] || '#FF7A3D';
+  const color = SERVICE_COLORS[panel.serviceId] || 'var(--accent)';
+  const off = () => !!(panel.hidden || panel.minimized);
+  const activate = () => {
+    if (panel.hidden) {
+      dataStore.showPanel(panel.id);
+    } else if (panel.minimized) {
+      dataStore.toggleMinimize(panel.id);
+    }
+    dataStore.bringToFront(panel.id);
+    // Animate pop-in from sidebar
+    popIn(panel.id);
+  };
   return (
     <div
       data-workspace-panel={panel.id}
-      title={t('workspace.focus_panel')}
+      data-ws-row
+      data-ws-off={off() ? 'true' : undefined}
       style={{
-        display: 'flex', "align-items": 'center', gap: '8px',
-        padding: '5px 14px 5px 34px',
-        cursor: 'pointer',
-        transition: 'background 100ms',
-        opacity: (panel.hidden || panel.minimized) ? '0.45' : '1',
-      }}
-      onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--surface-1)'; }}
-      onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
-      onClick={() => {
-        if (panel.hidden) {
-          dataStore.showPanel(panel.id);
-        } else if (panel.minimized) {
-          dataStore.toggleMinimize(panel.id);
-        }
-        dataStore.bringToFront(panel.id);
-        // Animate pop-in from sidebar
-        popIn(panel.id);
+        display: 'flex', 'align-items': 'center', gap: 'var(--space-1)',
+        margin: '0 var(--space-2)', 'min-height': '32px', 'border-radius': 'var(--radius-md)',
       }}
     >
-      {props.leading ?? (
-        <div style={{
-          width: '6px', height: '6px', "border-radius": '50%',
-          background: color, "flex-shrink": '0',
-        }} />
-      )}
-      <div style={{ flex: '1', "min-width": '0' }}>
-        <div style={{
-          "font-size": '11px', color: 'var(--text-primary)',
-          overflow: 'hidden', "text-overflow": 'ellipsis',
-          "white-space": 'nowrap',
-        }}>
-          {panel.title}
-        </div>
-        {props.secondary}
-      </div>
+      <button
+        type="button"
+        data-ws-nav
+        title={t('workspace.focus_panel')}
+        onClick={activate}
+        style={{
+          flex: '1', 'min-width': '0', 'min-height': '32px',
+          display: 'flex', 'align-items': 'center', gap: 'var(--space-2)',
+          padding: '0 0 0 var(--space-2)', background: 'none', border: 'none',
+          'border-radius': 'var(--radius-md)', cursor: 'pointer', 'text-align': 'left',
+          'font-family': 'inherit', color: off() ? 'var(--text-muted)' : 'var(--text-primary)',
+        }}
+      >
+        {panel.hidden
+          ? <IconTile color="var(--text-muted)" path={HIDDEN_ICON} />
+          : (props.leading ?? <IconTile color={color} path={(GROUP_META[panelGroup(panel)] ?? GROUP_META.other).icon} />)}
+        <span style={{ flex: '1', 'min-width': '0' }}>
+          <span style={{
+            display: 'block', 'font-size': 'var(--font-ui)', 'font-weight': '500',
+            overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap',
+          }}>
+            {panel.title}
+          </span>
+          {props.secondary}
+        </span>
+        <Show when={panel.hidden}>
+          <span style={{ 'font-size': 'var(--font-caption)', 'font-weight': '400', color: 'var(--text-muted)' }}>{t('workspace.hidden')}</span>
+        </Show>
+      </button>
       {props.trailing}
-      {/* Minimize / restore toggle */}
-      <button
-        onClick={(e) => {
-          e.stopPropagation();
-          if (panel.hidden) {
-            dataStore.showPanel(panel.id);
-            popIn(panel.id);
-          } else {
-            dataStore.hidePanel(panel.id);
-          }
-        }}
-        title={panel.hidden ? t('workspace.restore') : t('workspace.hide')}
-        aria-label={panel.hidden ? t('workspace.restore') : t('workspace.hide')}
-        style={{
-          width: '18px', height: '18px', "border-radius": '4px',
-          background: 'none', border: 'none', cursor: 'pointer',
-          color: panel.hidden ? 'var(--accent-text)' : 'var(--text-ghost)',
-          display: 'flex',
-          "align-items": 'center', "justify-content": 'center',
-        }}
-      >
-        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          {panel.hidden
-            ? <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
-            : <path d="M5 12h14" />
-          }
-        </svg>
-      </button>
-      {/* Close permanently */}
-      <button
-        onClick={(e) => { e.stopPropagation(); dataStore.closePanel(panel.id); }}
-        title={t('workspace.close')}
-        aria-label={t('workspace.close')}
-        style={{
-          width: '18px', height: '18px', "border-radius": '4px',
-          background: 'none', border: 'none', cursor: 'pointer',
-          color: 'var(--text-ghost)', display: 'flex',
-          "align-items": 'center', "justify-content": 'center',
-        }}
-      >
-        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M18 6 6 18M6 6l12 12" />
-        </svg>
-      </button>
+      <span data-ws-actions style={{ display: 'inline-flex', 'padding-right': 'var(--space-1)' }}>
+        {/* Hide / restore */}
+        <button
+          type="button"
+          onClick={() => {
+            if (panel.hidden) {
+              dataStore.showPanel(panel.id);
+              popIn(panel.id);
+            } else {
+              dataStore.hidePanel(panel.id);
+            }
+          }}
+          title={panel.hidden ? t('workspace.restore') : t('workspace.hide')}
+          aria-label={panel.hidden ? t('workspace.restore') : t('workspace.hide')}
+          style={{ ...rowIconButton, color: panel.hidden ? 'var(--accent-text)' : 'var(--text-muted)' }}
+        >
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            {panel.hidden
+              ? <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
+              : <path d="M5 12h14" />
+            }
+          </svg>
+        </button>
+        {/* Close permanently */}
+        <button
+          type="button"
+          onClick={() => dataStore.closePanel(panel.id)}
+          title={t('workspace.close')}
+          aria-label={t('workspace.close')}
+          style={rowIconButton}
+        >
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M18 6 6 18M6 6l12 12" />
+          </svg>
+        </button>
+      </span>
     </div>
   );
 };
-
-/** A TV screen, for the STREAMING header. */
-const STREAMING_ICON = 'M2 7a2 2 0 012-2h16a2 2 0 012 2v10a2 2 0 01-2 2H4a2 2 0 01-2-2zM8 22h8M12 19v3';
 
 /** A row of a streaming panel: the service's brand tile, and what it is playing. */
 const StreamingRow: Component<{ panel: FloatingPanel }> = (props) => {
@@ -267,19 +262,19 @@ const StreamingRow: Component<{ panel: FloatingPanel }> = (props) => {
   return (
     <PanelRow
       panel={props.panel}
-      leading={<BrandMark seed={serviceId} size={14} />}
+      leading={<BrandMark seed={serviceId} size={20} />}
       secondary={
         <Show when={np()}>
           {(item) => (
-            <div
+            <span
               data-workspace-now-playing={serviceId}
               style={{
-                "font-size": '9px', color: 'var(--text-ghost)', "margin-top": '1px',
-                overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap',
+                display: 'block', 'font-size': 'var(--font-caption)', 'font-weight': '400', color: 'var(--text-muted)',
+                overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap',
               }}
             >
               {item().artist ? `${item().title} · ${item().artist}` : item().title}
-            </div>
+            </span>
           )}
         </Show>
       }
@@ -289,33 +284,27 @@ const StreamingRow: Component<{ panel: FloatingPanel }> = (props) => {
             const label = () => t(item().playing ? 'workspace.streaming_pause' : 'workspace.streaming_play', { service: item().serviceName });
             return (
               <button
+                type="button"
                 data-workspace-playing={item().playing ? 'true' : 'false'}
-                onClick={(e) => {
-                  e.stopPropagation();
+                onClick={() => {
                   streamingMediaControl(item().serviceId, 'toggle').catch((error) => {
                     console.warn(`[media] toggle on ${item().serviceId} failed:`, error);
                   });
                 }}
                 title={label()}
                 aria-label={label()}
-                style={{
-                  width: '18px', height: '18px', "border-radius": '4px',
-                  background: 'none', border: 'none', cursor: 'pointer',
-                  color: item().playing ? 'var(--accent-text)' : 'var(--text-ghost)',
-                  display: 'flex', "align-items": 'center', "justify-content": 'center',
-                  "flex-shrink": '0',
-                }}
+                style={{ ...rowIconButton, color: item().playing ? 'var(--accent-text)' : 'var(--text-muted)' }}
               >
                 <Show
                   when={item().playing}
                   fallback={
-                    <svg width="9" height="9" viewBox="0 0 24 24" fill="currentColor">
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                       <polygon points="6 4 20 12 6 20 6 4" />
                     </svg>
                   }
                 >
                   {/* Equalizer bars: playing. */}
-                  <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                     <rect x="3" y="9" width="4" height="12" rx="1" />
                     <rect x="10" y="4" width="4" height="17" rx="1" />
                     <rect x="17" y="12" width="4" height="9" rx="1" />
@@ -332,95 +321,110 @@ const StreamingRow: Component<{ panel: FloatingPanel }> = (props) => {
 
 /**
  * STREAMING: the mounted services, and nothing else. Absent when no service is
- * mounted — unlike NOTES/TODOS/CLIPBOARD, there is nothing to teach with a
- * placeholder, and an empty section is noise above the panels that do exist.
+ * mounted: there is nothing to teach with a placeholder, and an empty section is
+ * noise above the panels that do exist.
  */
 const StreamingSection: Component<{ collapsed: boolean; onToggle: () => void }> = (props) => {
-  const panels = createMemo(() => dataStore.panels.filter(isStreamingPanel));
+  const panels = createMemo(() => dataStore.panels.filter((p) => isStreamingPanel(p) && matches(p.title, p.streamingServiceId)));
+  const regionId = createUniqueId();
   return (
     <Show when={panels().length > 0}>
-      <div data-workspace-group="streaming" style={{ "margin-bottom": '2px' }}>
-        <SectionHeader
+      <div data-workspace-group="streaming" style={{ 'margin-top': 'var(--space-2)' }}>
+        <SectionLabel
           section="streaming"
           label={t('workspace.streaming')}
-          icon={STREAMING_ICON}
           count={panels().length}
-          collapsed={props.collapsed}
+          open={!props.collapsed}
           onToggle={props.onToggle}
+          controls={regionId}
         />
-        <Show when={!props.collapsed}>
-          <For each={panels()}>{(panel) => <StreamingRow panel={panel} />}</For>
-        </Show>
+        <div id={regionId}>
+          <Show when={!props.collapsed}>
+            <For each={panels()}>{(panel) => <StreamingRow panel={panel} />}</For>
+          </Show>
+        </div>
       </div>
     </Show>
   );
 };
 
-/** A plug, for the PLUGINS header. */
+/** A plug, for the PLUGINS rows. */
 const PLUGINS_ICON = 'M9 2v6M15 2v6M6 8h12v4a6 6 0 01-12 0zM12 18v4';
 
 const STATUS_DOT: Record<string, string> = {
-  connected: '#22c55e',
-  discovered: '#60a5fa',
-  pairing: '#60a5fa',
-  unauthorized: '#FF8A8A',
-  unreachable: '#FF8A8A',
-  absent: 'var(--text-ghost)',
+  connected: 'var(--success)',
+  discovered: 'var(--info)',
+  pairing: 'var(--info)',
+  unauthorized: 'var(--danger)',
+  unreachable: 'var(--danger)',
+  absent: 'var(--text-muted)',
 };
 
 /**
  * PLUGINS: local apps Astral knows (docs/Astral_Plugins.md §7). One row per
  * plugin, not per panel: a click opens (or brings forward) its panel, which
- * says "not open · Open" itself when the app is closed — the normal case half
+ * says "not open · Open" itself when the app is closed, the normal case half
  * the time, so the row stays calm. Absent when Rust knows no plugin at all.
  */
 const PluginsSection: Component<{ collapsed: boolean; onToggle: () => void }> = (props) => {
-  const plugins = () => pluginsStore.list();
+  const plugins = () => pluginsStore.list().filter((p) => matches(p.name));
+  const regionId = createUniqueId();
   return (
     <Show when={plugins().length > 0}>
-      <div data-workspace-group="plugins" style={{ "margin-bottom": '2px' }}>
-        <SectionHeader
+      <div data-workspace-group="plugins" style={{ 'margin-top': 'var(--space-2)' }}>
+        <SectionLabel
           section="plugins"
           label={t('workspace.plugins')}
-          icon={PLUGINS_ICON}
           count={plugins().length}
-          collapsed={props.collapsed}
+          open={!props.collapsed}
           onToggle={props.onToggle}
+          controls={regionId}
         />
-        <Show when={!props.collapsed}>
-          <For each={plugins()}>
-            {(p) => {
-              const np = () => pluginPlayback(p.id);
-              return (
-                <button
-                  data-workspace-plugin={p.id}
-                  onClick={() => dataStore.openPluginPanel(p.id, p.name)}
-                  title={t(statusLabelKey(p.status))}
-                  style={{
-                    width: '100%', display: 'flex', "align-items": 'center', gap: '8px',
-                    padding: '5px 14px 5px 28px', background: 'none', border: 'none', cursor: 'pointer',
-                    color: 'var(--text-secondary)', "text-align": 'left', "font-family": 'inherit',
-                  }}
-                >
-                  <span style={{ width: '6px', height: '6px', "border-radius": '50%', background: STATUS_DOT[p.status] ?? 'var(--text-ghost)', "flex-shrink": '0' }} />
-                  <span style={{ flex: '1', "min-width": '0' }}>
-                    <span style={{ display: 'block', "font-size": '11px', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>
-                      {p.name}
-                    </span>
-                    <Show when={np()?.item}>
-                      {(item) => (
-                        <span style={{ display: 'block', "font-size": '9px', color: 'var(--text-ghost)', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>
-                          {item().artist ? `${item().title} · ${item().artist}` : item().title}
+        <div id={regionId}>
+          <Show when={!props.collapsed}>
+            <For each={plugins()}>
+              {(p) => {
+                const np = () => pluginPlayback(p.id);
+                return (
+                  <div data-ws-row style={{ display: 'flex', margin: '0 var(--space-2)', 'border-radius': 'var(--radius-md)' }}>
+                    <button
+                      type="button"
+                      data-ws-nav
+                      data-workspace-plugin={p.id}
+                      onClick={() => dataStore.openPluginPanel(p.id, p.name)}
+                      title={t(statusLabelKey(p.status))}
+                      style={{
+                        flex: '1', 'min-width': '0', 'min-height': '32px', display: 'flex', 'align-items': 'center', gap: 'var(--space-2)',
+                        padding: '0 var(--space-2)', background: 'none', border: 'none', 'border-radius': 'var(--radius-md)',
+                        cursor: 'pointer', color: 'var(--text-primary)', 'text-align': 'left', 'font-family': 'inherit',
+                      }}
+                    >
+                      <IconTile color="var(--accent)" path={PLUGINS_ICON} />
+                      <span style={{ flex: '1', 'min-width': '0' }}>
+                        <span style={{ display: 'block', 'font-size': 'var(--font-ui)', 'font-weight': '500', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>
+                          {p.name}
                         </span>
-                      )}
-                    </Show>
-                  </span>
-                  <span style={{ "font-size": '9px', color: 'var(--text-ghost)' }}>{t(profileOf(p.type).labelKey)}</span>
-                </button>
-              );
-            }}
-          </For>
-        </Show>
+                        <Show when={np()?.item}>
+                          {(item) => (
+                            <span style={{ display: 'block', 'font-size': 'var(--font-caption)', color: 'var(--text-muted)', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>
+                              {item().artist ? `${item().title} · ${item().artist}` : item().title}
+                            </span>
+                          )}
+                        </Show>
+                      </span>
+                      <span style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-muted)' }}>{t(profileOf(p.type).labelKey)}</span>
+                      <span
+                        role="img"
+                        aria-label={t(statusLabelKey(p.status))}
+                        style={{ width: '6px', height: '6px', 'border-radius': '50%', background: STATUS_DOT[p.status] ?? 'var(--text-muted)', 'flex-shrink': '0' }}
+                      />
+                    </button>
+                  </div>
+                );
+              }}
+            </For>
+          </Show>
+        </div>
       </div>
     </Show>
   );
@@ -432,46 +436,59 @@ const TESTS_ICON = 'M9 3h6M10 3v6L4.5 18.5A2 2 0 006.2 21.5h11.6a2 2 0 001.7-3L1
 /**
  * TESTS: one row that opens (or brings forward) the saved-tests panel
  * (issue #32). Shown in Developer mode, while the panel exists, or once the
- * list has tests — never as noise for someone who has none.
+ * list has tests, never as noise for someone who has none.
  */
+const testsPanel = () => dataStore.panels.find((p) => p.kind === 'tests') ?? null;
+/** Whether the Tests row is drawn (and so counts as a filter result). */
+const testsRowVisible = () =>
+  (devmcpEnabled() || testsPanel() !== null || savedTests.list().length > 0) && matches(t('tests.title'));
 const TestsSection: Component = () => {
-  const panel = () => dataStore.panels.find((p) => p.kind === 'tests') ?? null;
-  const visible = () => devmcpEnabled() || panel() !== null || savedTests.list().length > 0;
+  const panel = testsPanel;
+  const visible = testsRowVisible;
   const failing = () => savedTests.list().filter((x) => x.lastRun?.status === 'failed').length;
   return (
     <Show when={visible()}>
-      <div data-workspace-group="tests" style={{ "margin-bottom": '2px' }}>
-        <button
-          type="button"
-          data-workspace-tests
-          onClick={() => openTestsPanel()}
-          title={t('tests.open_panel')}
-          style={{
-            width: '100%', display: 'flex', "align-items": 'center', gap: '8px',
-            padding: '6px 14px', background: 'none', border: 'none', cursor: 'pointer',
-            color: 'var(--text-secondary)', "font-size": '10px', "font-weight": '600',
-            "text-transform": 'uppercase', "letter-spacing": '0.06em', "font-family": 'inherit',
-            opacity: panel()?.hidden || panel()?.minimized ? '0.7' : '1',
-          }}
-        >
-          <span style={{ width: '8px' }} />
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-            <path d={TESTS_ICON} />
-          </svg>
-          {t('tests.title')}
-          <span style={{ "margin-left": 'auto', "font-size": '9px', color: 'var(--text-ghost)', "font-weight": '400', "text-transform": 'none' }}>
-            <Show when={failing() > 0} fallback={savedTests.list().length || ''}>
-              <span title={t('tests.failing', { n: String(failing()) })}>{lastRunGlyph('failed')} {failing()}</span>
-            </Show>
-          </span>
-        </button>
+      <div data-workspace-group="tests" style={{ 'margin-top': 'var(--space-2)' }}>
+        <div data-ws-row style={{ display: 'flex', margin: '0 var(--space-2)', 'border-radius': 'var(--radius-md)' }}>
+          <button
+            type="button"
+            data-ws-nav
+            data-workspace-tests
+            onClick={() => openTestsPanel()}
+            title={t('tests.open_panel')}
+            style={{
+              flex: '1', 'min-width': '0', 'min-height': '32px', display: 'flex', 'align-items': 'center', gap: 'var(--space-2)',
+              padding: '0 var(--space-2)', background: 'none', border: 'none', 'border-radius': 'var(--radius-md)', cursor: 'pointer',
+              color: panel()?.hidden || panel()?.minimized ? 'var(--text-muted)' : 'var(--text-primary)',
+              'font-family': 'inherit', 'font-size': 'var(--font-ui)', 'font-weight': '500', 'text-align': 'left',
+            }}
+          >
+            <IconTile color="var(--success)" path={TESTS_ICON} />
+            <span style={{ flex: '1', 'min-width': '0' }}>{t('tests.title')}</span>
+            <span style={{ 'font-size': 'var(--font-caption)', 'font-weight': '400', color: 'var(--text-muted)' }}>
+              <Show when={failing() > 0} fallback={savedTests.list().length || ''}>
+                <span title={t('tests.failing', { n: String(failing()) })} style={{ color: 'var(--danger)' }}>{lastRunGlyph('failed')} {failing()}</span>
+              </Show>
+            </span>
+          </button>
+        </div>
       </div>
     </Show>
   );
 };
 
+const SETTINGS_ICON = 'M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6';
+
 const WorkspaceSidebar: Component<Props> = (props) => {
   const [collapsedGroups, setCollapsedGroups] = createSignal<Set<string>>(new Set());
+  const openRegion = createUniqueId();
+  const libraryRegion = createUniqueId();
+  onCleanup(() => setFilter(''));
+  // The component stays mounted while the sidebar is closed, so onCleanup alone
+  // would keep a stale filter: clear it when the sidebar closes.
+  createEffect(() => {
+    if (!props.open) setFilter('');
+  });
 
   const grouped = createMemo(() => {
     const groups: Record<string, FloatingPanel[]> = {};
@@ -481,6 +498,7 @@ const WorkspaceSidebar: Component<Props> = (props) => {
       if (panel.kind === 'plugin') continue;
       // So is the Tests panel, from the TESTS row.
       if (panel.kind === 'tests') continue;
+      if (!matches(panel.title)) continue;
       const g = panelGroup(panel);
       if (!groups[g]) groups[g] = [];
       groups[g].push(panel);
@@ -492,9 +510,9 @@ const WorkspaceSidebar: Component<Props> = (props) => {
       return (GROUP_META[a]?.label ?? a).localeCompare(GROUP_META[b]?.label ?? b);
     });
   });
-
-  /** STREAMING sits right after OTHER, or after the last group when there is no OTHER. */
-  const hasOther = createMemo(() => grouped().some(([g]) => g === 'other'));
+  const openCount = () => grouped().reduce((n, [, panels]) => n + panels.length, 0);
+  /** Sub-headings by type only when there is more than one type to tell apart. */
+  const showSubgroups = () => grouped().length > 1;
 
   const toggleGroup = (g: string) => {
     const s = new Set(collapsedGroups());
@@ -502,111 +520,205 @@ const WorkspaceSidebar: Component<Props> = (props) => {
     setCollapsedGroups(s);
   };
 
-  const streamingSection = () => (
-    <StreamingSection
-      collapsed={collapsedGroups().has('streaming')}
-      onToggle={() => toggleGroup('streaming')}
-    />
-  );
+  const noResults = () =>
+    needle() !== '' &&
+    grouped().length === 0 &&
+    !dataStore.panels.some((p) => isStreamingPanel(p) && matches(p.title, p.streamingServiceId)) &&
+    !pluginsStore.list().some((p) => matches(p.name)) &&
+    !notesStore.items.some((i) => matches(i.title, i.content, i.sourceTitle)) &&
+    !testsRowVisible();
 
   return (
     <Show when={props.open}>
       <div
         class="animate-slide-right"
+        data-workspace-sidebar
+        onKeyDown={onSidebarKeyDown}
         style={{
           width: '260px',
-          "flex-shrink": '0',
+          'flex-shrink': '0',
           display: 'flex',
-          "flex-direction": 'column',
+          'flex-direction': 'column',
           background: 'var(--bg)',
-          "border-right": '1px solid var(--border-subtle)',
+          'border-right': '1px solid var(--border-subtle)',
           overflow: 'hidden',
           // Match ChatPanel — stack above any FloatingPanel HTML
-          "z-index": '1000',
+          'z-index': '1000',
           position: 'relative',
         }}
       >
         {/* Header */}
         <div style={{
-          padding: '12px 14px',
-          display: 'flex', "align-items": 'center',
-          "border-bottom": '1px solid var(--border-subtle)',
+          padding: 'var(--space-3) var(--space-3) var(--space-2) var(--space-4)',
+          display: 'flex', 'align-items': 'center', gap: 'var(--space-2)',
         }}>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--text-secondary)" stroke-width="1.5" style={{ "margin-right": '8px' }}>
-            <path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z" />
-          </svg>
-          <span style={{ "font-size": '12px', "font-weight": '700', color: 'var(--text-primary)', flex: '1', "letter-spacing": '0.03em' }}>
+          <h2 style={{ margin: '0', 'font-size': '13px', 'font-weight': '600', color: 'var(--text-primary)', 'line-height': '1.3' }}>
             {t('topbar.workspace')}
-          </span>
-          <span style={{ "font-size": '10px', color: 'var(--text-ghost)', "margin-right": '8px' }}>
+          </h2>
+          <span style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-muted)', flex: '1', 'font-variant-numeric': 'tabular-nums' }}>
             {dataStore.panels.length}
           </span>
           <button
+            type="button"
             onClick={props.onClose}
             title={t('workspace.close_sidebar')}
             aria-label={t('workspace.close_sidebar')}
-            style={{
-              background: 'none', border: 'none', cursor: 'pointer',
-              color: 'var(--text-muted)', display: 'flex',
-            }}
+            style={{ ...rowIconButton, width: '28px', height: '28px' }}
           >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
               <path d="M18 6 6 18M6 6l12 12" />
             </svg>
           </button>
         </div>
 
+        {/* Filter */}
+        <div style={{ padding: '0 var(--space-3) var(--space-2)', position: 'relative' }}>
+          <svg
+            width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--text-muted)" stroke-width="2" aria-hidden="true"
+            style={{ position: 'absolute', left: '22px', top: '9px', 'pointer-events': 'none' }}
+          >
+            <circle cx="11" cy="11" r="7" /><path d="M21 21l-4.3-4.3" />
+          </svg>
+          <input
+            type="search"
+            data-workspace-filter
+            aria-label={t('workspace.filter_label')}
+            placeholder={t('workspace.filter')}
+            value={filter()}
+            spellcheck={false}
+            onInput={(e) => setFilter(e.currentTarget.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' && filter()) {
+                e.preventDefault();
+                setFilter('');
+              }
+            }}
+            style={{
+              width: '100%', 'box-sizing': 'border-box', height: '30px', padding: '0 var(--space-2) 0 28px',
+              'font-family': 'inherit', 'font-size': 'var(--font-small)', color: 'var(--text-primary)',
+              background: 'var(--surface-1)', border: '1px solid var(--border-subtle)', 'border-radius': 'var(--radius-md)',
+            }}
+          />
+        </div>
+
         {/* Panel groups */}
-        <div style={{ flex: '1', overflow: 'auto', padding: '6px 0' }}>
-          <Show when={dataStore.panels.length === 0}>
+        <div style={{ flex: '1', overflow: 'auto', padding: 'var(--space-1) 0 var(--space-2)' }}>
+          <Show when={dataStore.panels.length === 0 && needle() === ''}>
             <div style={{
-              padding: '24px 16px', "text-align": 'center',
-              color: 'var(--text-ghost)', "font-size": '11px',
+              padding: 'var(--space-5) var(--space-4)', 'text-align': 'center',
+              color: 'var(--text-muted)', 'font-size': 'var(--font-small)', 'line-height': '1.5',
             }}>
               {t('workspace.empty')}
             </div>
           </Show>
+          <Show when={noResults()}>
+            <div role="status" style={{ padding: 'var(--space-4)', 'text-align': 'center', color: 'var(--text-muted)', 'font-size': 'var(--font-small)' }}>
+              {t('workspace.no_results', { query: filter().trim() })}
+            </div>
+          </Show>
 
-          <For each={grouped()}>
-            {([groupKey, panels]) => {
-              const meta = GROUP_META[groupKey] ?? GROUP_META.other;
-              const collapsed = () => collapsedGroups().has(groupKey);
-              return (
-                <>
-                  <div data-workspace-group={groupKey} style={{ "margin-bottom": '2px' }}>
-                    <SectionHeader
-                      section={groupKey}
-                      label={t(meta.label)}
-                      icon={meta.icon}
-                      count={panels.length}
-                      collapsed={collapsed()}
-                      onToggle={() => toggleGroup(groupKey)}
-                    />
-                    <Show when={!collapsed()}>
-                      <For each={panels}>{(panel) => <PanelRow panel={panel} />}</For>
-                    </Show>
-                  </div>
-                  <Show when={groupKey === 'other'}>{streamingSection()}</Show>
-                </>
-              );
-            }}
-          </For>
-          <Show when={!hasOther()}>{streamingSection()}</Show>
+          {/* Open panels */}
+          <Show when={grouped().length > 0}>
+            <div data-workspace-open>
+              <SectionLabel
+                section="open"
+                label={t('workspace.open')}
+                count={openCount()}
+                open={!collapsedGroups().has('open')}
+                onToggle={() => toggleGroup('open')}
+                controls={openRegion}
+              />
+              <div id={openRegion}>
+                <Show when={!collapsedGroups().has('open')}>
+                  <For each={grouped()}>
+                    {([groupKey, panels]) => {
+                      const meta = GROUP_META[groupKey] ?? GROUP_META.other;
+                      const regionId = createUniqueId();
+                      const collapsed = () => collapsedGroups().has(groupKey);
+                      return (
+                        <div data-workspace-group={groupKey}>
+                          <Show when={showSubgroups()}>
+                            <SectionLabel
+                              nested
+                              section={groupKey}
+                              label={t(meta.label)}
+                              count={panels.length}
+                              open={!collapsed()}
+                              onToggle={() => toggleGroup(groupKey)}
+                              controls={regionId}
+                            />
+                          </Show>
+                          <div id={regionId}>
+                            <Show when={!showSubgroups() || !collapsed()}>
+                              <For each={panels}>{(panel) => <PanelRow panel={panel} />}</For>
+                            </Show>
+                          </div>
+                        </div>
+                      );
+                    }}
+                  </For>
+                </Show>
+              </div>
+            </div>
+          </Show>
+
+          <StreamingSection
+            collapsed={collapsedGroups().has('streaming')}
+            onToggle={() => toggleGroup('streaming')}
+          />
           <PluginsSection
             collapsed={collapsedGroups().has('plugins')}
             onToggle={() => toggleGroup('plugins')}
           />
           <TestsSection />
 
-          {/* Bookmarks (#35) / Notes / Todos / Clipboard — local data */}
-          <div style={{
-            "margin-top": '8px', "padding-top": '8px',
-            "border-top": '1px solid var(--border-subtle)',
-          }}>
-            <BookmarksSection />
-            <NoteSection type="note" label={t('workspace.notes')} icon="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8zM14 2v6h6M16 13H8M16 17H8M10 9H8" color="#a78bfa" />
-            <NoteSection type="todo" label={t('workspace.todos')} icon="M9 11l3 3L22 4M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11" color="#22c55e" />
-            <NoteSection type="clipboard" label={t('workspace.clipboard')} icon="M9 2H5a2 2 0 00-2 2v16a2 2 0 002 2h14a2 2 0 002-2V8l-6-6zM9 2v4h4" color="#60a5fa" />
+          {/* Library (#35): bookmarks, notes, todos, clipboard. Local data. */}
+          <div data-workspace-library style={{ 'margin-top': 'var(--space-3)', 'padding-top': 'var(--space-2)', 'border-top': '1px solid var(--border-subtle)' }}>
+            <SectionLabel
+              section="library"
+              label={t('workspace.library')}
+              open={!collapsedGroups().has('library')}
+              onToggle={() => toggleGroup('library')}
+              controls={libraryRegion}
+            />
+            <div id={libraryRegion}>
+              <Show when={!collapsedGroups().has('library')}>
+                <BookmarksSection defaultCollapsed />
+                <NoteSection type="note" label={t('workspace.notes')} icon="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8zM14 2v6h6M16 13H8M16 17H8M10 9H8" color="var(--info)" />
+                <NoteSection type="todo" label={t('workspace.todos')} icon="M9 11l3 3L22 4M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11" color="var(--success)" />
+                <NoteSection type="clipboard" label={t('workspace.clipboard')} icon="M9 2H5a2 2 0 00-2 2v16a2 2 0 002 2h14a2 2 0 002-2V8l-6-6zM9 2v4h4" color="var(--accent)" />
+              </Show>
+            </div>
+          </div>
+        </div>
+
+        {/* Pinned footer: the same Settings sheet the topbar gear opens. */}
+        <div style={{ padding: 'var(--space-2) 0', 'border-top': '1px solid var(--border-subtle)' }}>
+          <div data-ws-row style={{ display: 'flex', margin: '0 var(--space-2)', 'border-radius': 'var(--radius-md)' }}>
+            <button
+              type="button"
+              data-ws-nav
+              data-workspace-settings
+              title={t('workspace.settings_hint')}
+              onClick={() => openSettingsTab(OPEN_SETTINGS_EVENT, undefined)}
+              style={{
+                flex: '1', 'min-width': '0', 'min-height': '32px', display: 'flex', 'align-items': 'center', gap: 'var(--space-2)',
+                padding: '0 var(--space-2)', background: 'none', border: 'none', 'border-radius': 'var(--radius-md)', cursor: 'pointer',
+                color: 'var(--text-primary)', 'font-family': 'inherit', 'font-size': 'var(--font-ui)', 'font-weight': '500', 'text-align': 'left',
+              }}
+            >
+              <IconTile color="var(--text-secondary)" path={SETTINGS_ICON} />
+              <span style={{ flex: '1' }}>{t('workspace.settings')}</span>
+              <Show when={devmcpClientConnected()}>
+                <span
+                  data-workspace-agent-dot
+                  role="img"
+                  aria-label={t('workspace.agent_connected')}
+                  title={t('workspace.agent_connected')}
+                  style={{ width: '6px', height: '6px', 'border-radius': '50%', background: 'var(--success)', 'flex-shrink': '0' }}
+                />
+              </Show>
+            </button>
           </div>
         </div>
       </div>
@@ -615,149 +727,131 @@ const WorkspaceSidebar: Component<Props> = (props) => {
 };
 
 const NoteSection: Component<{ type: NoteItem['type']; label: string; icon: string; color: string }> = (props) => {
-  const [expanded, setExpanded] = createSignal(true);
-  const items = () => notesStore.items.filter(i => i.type === props.type);
+  const [expanded, setExpanded] = createSignal(false);
+  const regionId = createUniqueId();
+  const allItems = () => notesStore.items.filter((i) => i.type === props.type);
+  const items = () => allItems().filter((i) => matches(i.title, i.content, i.sourceTitle));
+  /** A filter that finds something opens the section; one that finds nothing hides it. */
+  const filtering = () => needle() !== '';
+  const isOpen = () => (filtering() ? items().length > 0 : expanded());
 
   return (
-    <div style={{ "margin-bottom": '2px' }}>
-      <button
-        onClick={() => setExpanded(e => !e)}
-        title={t(expanded() ? 'workspace.group_collapse' : 'workspace.group_expand', { group: props.label })}
-        style={{
-          width: '100%', display: 'flex', "align-items": 'center', gap: '8px',
-          padding: '6px 14px', background: 'none', border: 'none',
-          cursor: 'pointer', color: 'var(--text-secondary)',
-          "font-size": '10px', "font-weight": '600',
-          "text-transform": 'uppercase', "letter-spacing": '0.06em',
-        }}
-      >
-        <svg width="8" height="8" viewBox="0 0 24 24" fill="currentColor"
-          style={{ transition: 'transform 150ms', transform: expanded() ? 'rotate(0deg)' : 'rotate(-90deg)' }}>
-          <path d="M6 9l6 6 6-6" />
-        </svg>
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke={props.color} stroke-width="1.5">
-          <path d={props.icon} />
-        </svg>
-        <span style={{ color: items().length > 0 ? 'var(--text-primary)' : 'var(--text-ghost)' }}>
-          {props.label}
-        </span>
-        <Show when={items().length > 0}>
-          <span style={{ "margin-left": 'auto', "font-size": '9px', color: 'var(--text-ghost)', "font-weight": '400' }}>
-            {items().length}
-          </span>
-        </Show>
-      </button>
-
-      <Show when={expanded() && items().length > 0}>
-        <For each={items()}>
-          {(item) => (
-            <div
-              style={{
-                display: 'flex', "align-items": 'flex-start', gap: '6px',
-                padding: '4px 14px 4px 34px',
-                transition: 'background 100ms',
-              }}
-              onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--surface-1)'; }}
-              onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
-            >
-              {/* Todo checkbox */}
-              <Show when={props.type === 'todo'}>
-                <button
-                  onClick={() => notesStore.toggleDone(item.id)}
-                  title={t(item.done ? 'workspace.todo_reopen' : 'workspace.todo_complete')}
-                  aria-label={t(item.done ? 'workspace.todo_reopen' : 'workspace.todo_complete')}
+    <Show when={!filtering() || items().length > 0}>
+      <div data-workspace-notes={props.type}>
+        <LibraryRow
+          label={props.label}
+          color={props.color}
+          icon={props.icon}
+          count={allItems().length}
+          open={isOpen()}
+          onToggle={() => setExpanded((e) => !e)}
+          controls={regionId}
+        />
+        <div id={regionId}>
+          <Show when={isOpen() && items().length > 0}>
+            <For each={items()}>
+              {(item) => (
+                <div
+                  data-ws-row
                   style={{
-                    width: '14px', height: '14px', "border-radius": '3px', "flex-shrink": '0',
-                    "margin-top": '1px',
-                    background: item.done ? props.color : 'transparent',
-                    border: `1.5px solid ${item.done ? props.color : 'var(--border-default)'}`,
-                    cursor: 'pointer', display: 'flex', "align-items": 'center', "justify-content": 'center',
-                    color: '#fff',
+                    display: 'flex', 'align-items': 'center', gap: 'var(--space-1)',
+                    margin: '0 var(--space-2)', 'min-height': '32px', 'border-radius': 'var(--radius-md)',
+                    'padding-left': '28px',
                   }}
                 >
-                  <Show when={item.done}>
-                    <svg width="8" height="8" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
-                      <path d="M20 6L9 17l-5-5" />
-                    </svg>
+                  {/* Todo checkbox: a 24px target around a 14px box */}
+                  <Show when={props.type === 'todo'}>
+                    <button
+                      type="button"
+                      role="checkbox"
+                      aria-checked={item.done ? 'true' : 'false'}
+                      onClick={() => notesStore.toggleDone(item.id)}
+                      title={t(item.done ? 'workspace.todo_reopen' : 'workspace.todo_complete')}
+                      aria-label={t(item.done ? 'workspace.todo_reopen' : 'workspace.todo_complete')}
+                      style={{ ...rowIconButton, 'flex-shrink': '0' }}
+                    >
+                      <span
+                        aria-hidden="true"
+                        style={{
+                          width: '14px', height: '14px', 'border-radius': '4px', display: 'flex', 'align-items': 'center', 'justify-content': 'center',
+                          background: item.done ? props.color : 'transparent',
+                          border: `1.5px solid ${item.done ? props.color : 'var(--text-muted)'}`,
+                          color: 'var(--on-accent)',
+                        }}
+                      >
+                        <Show when={item.done}>
+                          <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5">
+                            <path d="M20 6L9 17l-5-5" />
+                          </svg>
+                        </Show>
+                      </span>
+                    </button>
                   </Show>
-                </button>
-              </Show>
 
-              {/* Clipboard dot */}
-              <Show when={props.type === 'clipboard'}>
-                <div style={{ width: '5px', height: '5px', "border-radius": '50%', background: props.color, "flex-shrink": '0', "margin-top": '5px' }} />
-              </Show>
-
-              {/* Note dot */}
-              <Show when={props.type === 'note'}>
-                <div style={{ width: '5px', height: '5px', "border-radius": '50%', background: props.color, "flex-shrink": '0', "margin-top": '5px' }} />
-              </Show>
-
-              <div
-                style={{ flex: '1', "min-width": '0', cursor: 'pointer' }}
-                onClick={(e: MouseEvent) => {
-                  if (props.type === 'clipboard') {
-                    navigator.clipboard.writeText(item.content).catch(() => {});
-                    showToast(t('selection.copied'), e);
-                  } else {
-                    // Open note/todo in editable panel
-                    dataStore.spawnNotePanel(item.id, item.title ?? item.content.slice(0, 60), item.content);
-                  }
-                }}
-                title={props.type === 'clipboard' ? t('workspace.click_to_copy') : t('workspace.open_note')}
-              >
-                <div data-note-id={item.id} style={{
-                  "font-size": '11px',
-                  color: item.done ? 'var(--text-ghost)' : 'var(--text-primary)',
-                  "text-decoration": item.done ? 'line-through' : 'none',
-                  overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap',
-                  transition: 'color 200ms ease',
-                }}>
-                  {item.title ?? item.content.slice(0, 60)}
-                </div>
-                <div style={{ display: 'flex', "align-items": 'center', gap: '6px', "margin-top": '1px' }}>
-                  <span style={{ "font-size": '8px', color: 'var(--text-ghost)' }}>
-                    {formatTimeAgo(item.createdAt)}
-                  </span>
-                  <Show when={item.sourceTitle}>
-                    <span style={{ "font-size": '8px', color: 'var(--text-ghost)' }}>
-                      · {item.sourceTitle}
+                  <button
+                    type="button"
+                    data-ws-nav
+                    onClick={(e: MouseEvent) => {
+                      if (props.type === 'clipboard') {
+                        navigator.clipboard.writeText(item.content).catch(() => {});
+                        showToast(t('selection.copied'), e);
+                      } else {
+                        // Open note/todo in editable panel
+                        dataStore.spawnNotePanel(item.id, item.title ?? item.content.slice(0, 60), item.content);
+                      }
+                    }}
+                    title={props.type === 'clipboard' ? t('workspace.click_to_copy') : t('workspace.open_note')}
+                    style={{
+                      flex: '1', 'min-width': '0', 'min-height': '32px', padding: '0 0 0 var(--space-2)', background: 'none', border: 'none',
+                      'border-radius': 'var(--radius-md)', cursor: 'pointer', 'text-align': 'left', 'font-family': 'inherit',
+                    }}
+                  >
+                    <span data-note-id={item.id} style={{
+                      display: 'block', 'font-size': 'var(--font-small)', 'font-weight': '500',
+                      color: item.done ? 'var(--text-muted)' : 'var(--text-primary)',
+                      'text-decoration': item.done ? 'line-through' : 'none',
+                      overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap',
+                      transition: 'color 200ms ease',
+                    }}>
+                      {item.title ?? item.content.slice(0, 60)}
                     </span>
-                  </Show>
+                    <span style={{ display: 'block', 'font-size': 'var(--font-caption)', color: 'var(--text-muted)', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>
+                      {formatTimeAgo(item.createdAt)}
+                      <Show when={item.sourceTitle}> · {item.sourceTitle}</Show>
+                    </span>
+                  </button>
+
+                  <span data-ws-actions style={{ display: 'inline-flex', 'padding-right': 'var(--space-1)' }}>
+                    <button
+                      type="button"
+                      onClick={() => notesStore.removeItem(item.id)}
+                      title={t('workspace.remove_item')}
+                      aria-label={t('workspace.remove_item')}
+                      style={rowIconButton}
+                    >
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                        <path d="M18 6 6 18M6 6l12 12" />
+                      </svg>
+                    </button>
+                  </span>
                 </div>
-              </div>
+              )}
+            </For>
+          </Show>
 
-              <button
-                onClick={() => notesStore.removeItem(item.id)}
-                title={t('workspace.remove_item')}
-                aria-label={t('workspace.remove_item')}
-                style={{
-                  width: '16px', height: '16px', "border-radius": '4px',
-                  background: 'none', border: 'none', cursor: 'pointer',
-                  color: 'var(--text-ghost)', display: 'flex',
-                  "align-items": 'center', "justify-content": 'center',
-                  "flex-shrink": '0', opacity: '0.5',
-                }}
-              >
-                <svg width="8" height="8" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <path d="M18 6 6 18M6 6l12 12" />
-                </svg>
-              </button>
+          {/* The how-to hint appears only inside an expanded, empty section. */}
+          <Show when={isOpen() && !filtering() && allItems().length === 0}>
+            <div style={{ padding: 'var(--space-1) var(--space-4) var(--space-2) 44px', 'font-size': 'var(--font-caption)', color: 'var(--text-muted)', 'line-height': '1.5' }}>
+              {props.type === 'clipboard'
+                ? t('workspace.hint.clipboard')
+                : props.type === 'todo'
+                ? t('workspace.hint.todo')
+                : t('workspace.hint.note')}
             </div>
-          )}
-        </For>
-      </Show>
-
-      <Show when={expanded() && items().length === 0}>
-        <div style={{ padding: '4px 14px 4px 34px', "font-size": '10px', color: 'var(--text-ghost)' }}>
-          {props.type === 'clipboard'
-            ? t('workspace.hint.clipboard')
-            : props.type === 'todo'
-            ? t('workspace.hint.todo')
-            : t('workspace.hint.note')}
+          </Show>
         </div>
-      </Show>
-    </div>
+      </div>
+    </Show>
   );
 };
 
@@ -770,15 +864,15 @@ const CopyToast: Component = () => (
       top: `${toastPos().y}px`,
       transform: 'translate(-50%, -100%)',
       padding: '5px 12px',
-      background: 'rgba(34, 197, 94, 0.18)',
-      border: '1px solid rgba(34, 197, 94, 0.45)',
-      "border-radius": '999px',
-      color: '#22c55e',
-      "font-size": '11px', "font-weight": '600',
-      "box-shadow": '0 4px 16px rgba(0,0,0,0.35)',
-      "z-index": '99999',
+      background: 'color-mix(in srgb, var(--success) 18%, var(--surface-1))',
+      border: '1px solid color-mix(in srgb, var(--success) 45%, transparent)',
+      'border-radius': '999px',
+      color: 'var(--text-primary)',
+      'font-size': 'var(--font-caption)', 'font-weight': '600',
+      'box-shadow': '0 4px 16px rgba(0,0,0,0.35)',
+      'z-index': '99999',
       animation: 'popover-up 150ms cubic-bezier(0.22, 1, 0.36, 1)',
-      "pointer-events": 'none',
+      'pointer-events': 'none',
     }}>
       {toastMsg()}
     </div>

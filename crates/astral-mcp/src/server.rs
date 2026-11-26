@@ -227,11 +227,28 @@ pub trait Host: Send + Sync + 'static {
     /// Drain the page-world capture of a tab. `Ok(None)` when it is not
     /// installed in the current document.
     fn drain_page(&self, tab_id: &str) -> impl Future<Output = Result<Option<String>, String>> + Send;
+    /// Make a same-origin request in the tab's PAGE world, through the capture's
+    /// `fetch` wrapper, so it is logged like the page's own (`astral.fetch`,
+    /// #138). `req` is [`crate::pagefetch::FetchReq::page_json`]; the answer is
+    /// the page's result JSON. The page re-checks the origin in the same task as
+    /// the request. Hosts that cannot (the default) say so, and the tool fails.
+    fn page_fetch(&self, tab_id: &str, req: String, timeout: Duration) -> impl Future<Output = Result<String, String>> + Send {
+        let _ = (tab_id, req, timeout);
+        async { Err("astral.fetch is not available on this engine".to_owned()) }
+    }
     fn navigate(&self, tab_id: &str, action: NavAction) -> impl Future<Output = Result<(), String>> + Send;
     /// Ask the UI to open a browser tab, wait for it, mark it shared. Returns
     /// the new tab id.
     fn open_tab(&self, url: Url) -> impl Future<Output = Result<String, String>> + Send;
     fn screenshot(&self, tab_id: &str, full_page: bool) -> impl Future<Output = Result<Vec<u8>, String>> + Send;
+    /// PNG of `region` (the tab's viewport CSS px, already scrolled into
+    /// place; it may extend past the viewport like `fullPage` does), with
+    /// `scale` output pixels per CSS pixel (1 to 3, already range-checked).
+    /// Callers check the output size and byte caps (`shots.rs`). A host
+    /// without regions keeps the default error.
+    fn screenshot_region(&self, _tab_id: &str, _region: crate::shots::Region, _scale: f64) -> impl Future<Output = Result<Vec<u8>, String>> + Send {
+        async { Err("screenshot clip, selector and scale are not supported by this host".to_owned()) }
+    }
     /// Whether the engine renders pixels. A host whose engine does not
     /// (Lightpanda in `astral-test`) keeps the default `screenshot` error and
     /// says `false` here: test runs then save the page's accessibility tree
@@ -613,14 +630,12 @@ tokio::task_local! {
     pub(crate) static CUE_WAITED: std::cell::Cell<u64>;
 }
 
-/// `Host::screenshot` with the live cue pointer hidden first (only when the
-/// host shows cues), so no screenshot or recorded frame ever carries it.
-pub(crate) async fn screenshot_clean<H: Host>(host: &H, tab_id: &str, full_page: bool) -> Result<Vec<u8>, String> {
+/// Hide the live cue pointer (only when the host shows cues).
+pub(crate) async fn hide_cue<H: Host>(host: &H, tab_id: &str) {
     if host.action_cues().is_some() {
         let t = Duration::from_millis(800);
         let _ = tokio::time::timeout(t, host.call_isolated(tab_id, "cueHide", "{}".to_owned(), t)).await;
     }
-    host.screenshot(tab_id, full_page).await
 }
 
 impl<H: Host> Shared<H> {

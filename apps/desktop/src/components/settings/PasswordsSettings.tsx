@@ -31,36 +31,38 @@ import {
   passwordsUpdate,
   type PasswordEntry,
 } from '../../lib/passwords';
+import { Switch } from '@astral/astral-ui';
+import { SettingsCallout, SettingsGroup, SettingsPage, SettingsRow } from './SettingsLayout';
 
-const CARD = {
-  background: 'var(--surface-1)',
-  border: '1px solid var(--border-subtle)',
-  'border-radius': '12px',
-  padding: '14px 16px',
-} as const;
-const TITLE = { 'font-size': 'var(--font-small)', 'font-weight': 'var(--font-weight-bold)', color: 'var(--text-primary)', margin: '0' } as const;
-const HINT = { 'font-size': 'var(--font-caption)', color: 'var(--text-muted)', 'line-height': '1.5' } as const;
+const TITLE = { 'font-size': 'var(--font-ui)', 'font-weight': '500', color: 'var(--text-primary)', margin: '0' } as const;
+const HINT = { 'font-size': 'var(--font-small)', color: 'var(--text-muted)', 'line-height': '1.5' } as const;
+/** Secondary by default: the view's one primary action is "Add". */
 const BTN = {
-  padding: '5px 10px',
-  'border-radius': '8px',
-  border: '1px solid var(--border-subtle)',
-  background: 'transparent',
-  color: 'var(--text-secondary)',
+  height: '28px',
+  padding: '0 10px',
+  'border-radius': 'var(--radius-md)',
+  border: '1px solid var(--border-default)',
+  background: 'var(--surface-2)',
+  color: 'var(--text-primary)',
   'font-family': 'inherit',
-  'font-size': 'var(--font-caption)',
+  'font-size': 'var(--font-small)',
+  'font-weight': '500',
   cursor: 'pointer',
 } as const;
-const BTN_PRIMARY = { ...BTN, background: 'var(--accent)', color: '#0a0a14', border: 'none', 'font-weight': '700' } as const;
-const BTN_DANGER = { ...BTN, color: '#ef4444', border: '1px solid rgba(239,68,68,0.4)' } as const;
+const BTN_PRIMARY = { ...BTN, background: 'var(--accent)', color: 'var(--on-accent)', border: 'none' } as const;
+const BTN_DANGER = { ...BTN, color: 'var(--danger)' } as const;
+/** A padded block that is one row of a card, for forms and other free-form content. */
+const BLOCK = { padding: '12px 16px', 'box-sizing': 'border-box' } as const;
 const INPUT = {
   width: '100%',
   'box-sizing': 'border-box',
-  padding: '6px 9px',
-  'font-size': 'var(--font-small)',
+  height: '32px',
+  padding: '0 10px',
+  'font-size': 'var(--font-ui)',
   color: 'var(--text-primary)',
   background: 'var(--surface-2)',
-  border: '1px solid var(--border-subtle)',
-  'border-radius': '6px',
+  border: '1px solid var(--border-default)',
+  'border-radius': 'var(--radius-md)',
   'font-family': 'inherit',
 } as const;
 const LABEL = { 'font-size': 'var(--font-caption)', color: 'var(--text-muted)', display: 'block', 'margin-bottom': '3px' } as const;
@@ -202,34 +204,38 @@ const PasswordsSettings: Component = () => {
         });
 
   return (
-    <div data-passwords-settings style={{ padding: '20px 24px', display: 'flex', 'flex-direction': 'column', gap: '14px', 'max-width': '720px' }}>
-      <div>
-        <h2 style={{ ...TITLE, 'font-size': 'var(--font-body)' }}>{t('passwords.title')}</h2>
-        <p style={{ ...HINT, margin: '4px 0 0' }}>{t(supported() ? 'passwords.intro' : 'passwords.intro_unsupported')}</p>
-      </div>
+    <SettingsPage
+      data-passwords-settings
+      title={t('passwords.title')}
+      subtitle={t(supported() ? 'passwords.intro' : 'passwords.intro_unsupported')}
+    >
 
       <Show when={error()}>
-        <div role="alert" data-passwords-error style={{ ...HINT, color: '#ef4444' }}>
-          {t('passwords.error', { error: error()! })}
-        </div>
+        <SettingsGroup>
+          <SettingsCallout variant="danger" data-passwords-error onRetry={() => void reload()}>
+            {t('passwords.error', { error: error()! })}
+          </SettingsCallout>
+        </SettingsGroup>
       </Show>
 
       <Show when={supported()}>
-        <label data-passwords-suggest-setting style={{ ...CARD, display: 'flex', gap: '10px', 'align-items': 'flex-start', cursor: 'pointer' }}>
-          <input
-            type="checkbox"
-            data-passwords-suggest-toggle
-            checked={suggest()}
-            onChange={(e) => void toggleSuggest(e.currentTarget.checked)}
-            style={{ 'margin-top': '2px' }}
-          />
-          <span style={{ display: 'flex', 'flex-direction': 'column', gap: '2px' }}>
-            <span style={{ ...TITLE, 'font-weight': 'var(--font-weight-medium)' }}>{t('passwords.suggest_setting')}</span>
-            <span style={HINT}>{t('passwords.suggest_setting_hint')}</span>
-          </span>
-        </label>
+        <SettingsGroup data-passwords-suggest-setting>
+          <SettingsRow
+            labelId="passwords-suggest-label"
+            label={t('passwords.suggest_setting')}
+            description={t('passwords.suggest_setting_hint')}
+          >
+            <Switch
+              data-passwords-suggest-toggle
+              aria-labelledby="passwords-suggest-label"
+              checked={suggest()}
+              onChange={(next) => void toggleSuggest(next)}
+            />
+          </SettingsRow>
+        </SettingsGroup>
       </Show>
 
+      {/* Toolbar: search and the one primary action. */}
       <div style={{ display: 'flex', gap: '8px', 'align-items': 'center' }}>
         <input
           type="search"
@@ -240,59 +246,68 @@ const PasswordsSettings: Component = () => {
           onInput={(e) => setQuery(e.currentTarget.value)}
           style={INPUT}
         />
-        <button type="button" data-passwords-add-open style={{ ...BTN_PRIMARY, 'white-space': 'nowrap' }} onClick={() => setAdding(true)} disabled={adding()}>
+        <button type="button" data-passwords-add-open style={{ ...BTN_PRIMARY, height: '32px', 'white-space': 'nowrap' }} onClick={() => setAdding(true)} disabled={adding()}>
           {t('passwords.add')}
         </button>
       </div>
 
       <Show when={adding()}>
-        <form data-passwords-add-form style={{ ...CARD, display: 'flex', 'flex-direction': 'column', gap: '10px' }} onSubmit={(e) => void submitAdd(e)}>
-          <h3 style={TITLE}>{t('passwords.add_title')}</h3>
-          <div>
-            <label for="pw-add-site" style={LABEL}>{t('passwords.field.site')}</label>
-            <input id="pw-add-site" data-passwords-site type="text" required autocomplete="off" spellcheck={false}
-              placeholder={t('passwords.field.site_placeholder')} value={site()} onInput={(e) => setSite(e.currentTarget.value)} style={INPUT} />
-          </div>
-          <div>
-            <label for="pw-add-user" style={LABEL}>{t('passwords.field.username')}</label>
-            <input id="pw-add-user" data-passwords-username type="text" required autocomplete="off" spellcheck={false}
-              value={newUser()} onInput={(e) => setNewUser(e.currentTarget.value)} style={INPUT} />
-          </div>
-          <div>
-            <label for="pw-add-pass" style={LABEL}>{t('passwords.field.password')}</label>
-            <input id="pw-add-pass" data-passwords-password type="password" required autocomplete="off"
-              value={newPassword()} onInput={(e) => setNewPassword(e.currentTarget.value)} style={INPUT} />
-          </div>
-          <div style={{ display: 'flex', gap: '8px', 'justify-content': 'flex-end' }}>
-            <button type="button" data-passwords-add-cancel style={BTN} onClick={cancelAdd}>{t('common.cancel')}</button>
-            <button type="submit" data-passwords-add-submit style={BTN_PRIMARY} disabled={busy()}>{t('common.save')}</button>
-          </div>
-        </form>
+        <SettingsGroup label={t('passwords.add_title')}>
+          <form data-passwords-add-form data-settings-row style={{ ...BLOCK, display: 'flex', 'flex-direction': 'column', gap: '10px' }} onSubmit={(e) => void submitAdd(e)}>
+            <div>
+              <label for="pw-add-site" style={LABEL}>{t('passwords.field.site')}</label>
+              <input id="pw-add-site" data-passwords-site type="text" required autocomplete="off" spellcheck={false}
+                placeholder={t('passwords.field.site_placeholder')} value={site()} onInput={(e) => setSite(e.currentTarget.value)} style={INPUT} />
+            </div>
+            <div>
+              <label for="pw-add-user" style={LABEL}>{t('passwords.field.username')}</label>
+              <input id="pw-add-user" data-passwords-username type="text" required autocomplete="off" spellcheck={false}
+                value={newUser()} onInput={(e) => setNewUser(e.currentTarget.value)} style={INPUT} />
+            </div>
+            <div>
+              <label for="pw-add-pass" style={LABEL}>{t('passwords.field.password')}</label>
+              <input id="pw-add-pass" data-passwords-password type="password" required autocomplete="off"
+                value={newPassword()} onInput={(e) => setNewPassword(e.currentTarget.value)} style={INPUT} />
+            </div>
+            <div style={{ display: 'flex', gap: '8px', 'justify-content': 'flex-end' }}>
+              <button type="button" data-passwords-add-cancel style={BTN} onClick={cancelAdd}>{t('common.cancel')}</button>
+              <button type="submit" data-passwords-add-submit style={BTN_PRIMARY} disabled={busy()}>{t('common.save')}</button>
+            </div>
+          </form>
+        </SettingsGroup>
       </Show>
 
       <Show when={loaded()} fallback={<p style={HINT} role="status">{t('passwords.loading')}</p>}>
         <Show
           when={entries().length > 0}
           fallback={
-            <div data-passwords-empty style={{ ...CARD, display: 'flex', 'flex-direction': 'column', gap: '4px' }}>
-              <span style={TITLE}>{t('passwords.empty_title')}</span>
-              <span style={HINT}>{t(supported() ? 'passwords.empty_body' : 'passwords.empty_body_unsupported')}</span>
-            </div>
+            <SettingsGroup>
+              <div data-settings-row data-passwords-empty style={{ ...BLOCK, display: 'flex', 'flex-direction': 'column', gap: '4px' }}>
+                <span style={{ ...HINT, color: 'var(--text-secondary)' }}>{t('passwords.empty_title')}</span>
+                <span style={HINT}>{t(supported() ? 'passwords.empty_body' : 'passwords.empty_body_unsupported')}</span>
+              </div>
+            </SettingsGroup>
           }
         >
-          <Show when={groups().length > 0} fallback={<p style={HINT}>{t('passwords.search_none')}</p>}>
+          <Show
+            when={groups().length > 0}
+            fallback={
+              <SettingsGroup>
+                <div data-settings-row style={{ ...BLOCK, ...HINT }}>{t('passwords.search_none')}</div>
+              </SettingsGroup>
+            }
+          >
             <For each={groups()}>
               {(group) => (
-                <section data-passwords-group={group.origin} style={{ ...CARD, display: 'flex', 'flex-direction': 'column', gap: '8px' }}>
-                  <h3 style={TITLE}>{displayOrigin(group.origin)}</h3>
+                <SettingsGroup data-passwords-group={group.origin} label={displayOrigin(group.origin)}>
                   <For each={group.entries}>
                     {(entry) => {
                       const site = displayOrigin(entry.origin);
                       return (
-                        <div data-passwords-entry={entry.id} style={{ display: 'flex', 'flex-direction': 'column', gap: '6px', 'border-top': '1px solid var(--border-subtle)', 'padding-top': '8px' }}>
+                        <div data-settings-row data-passwords-entry={entry.id} style={{ ...BLOCK, display: 'flex', 'flex-direction': 'column', gap: '8px' }}>
                           <div style={{ display: 'flex', 'align-items': 'center', gap: '8px', 'flex-wrap': 'wrap' }}>
                             <div style={{ flex: '1', 'min-width': '0' }}>
-                              <div style={{ 'font-size': 'var(--font-small)', color: 'var(--text-primary)', 'overflow-wrap': 'anywhere' }}>{entry.username}</div>
+                              <div style={{ 'font-size': 'var(--font-ui)', 'font-weight': '500', color: 'var(--text-primary)', 'overflow-wrap': 'anywhere' }}>{entry.username}</div>
                               <div style={HINT}>{lastUsed(entry)}</div>
                             </div>
                             <button type="button" data-passwords-edit-username style={BTN}
@@ -341,19 +356,21 @@ const PasswordsSettings: Component = () => {
                       );
                     }}
                   </For>
-                </section>
+                </SettingsGroup>
               )}
             </For>
           </Show>
         </Show>
 
-        <section data-passwords-never style={{ ...CARD, display: 'flex', 'flex-direction': 'column', gap: '8px' }}>
-          <h3 style={TITLE}>{t('passwords.never_title')}</h3>
-          <Show when={never().length > 0} fallback={<span style={HINT}>{t('passwords.never_empty')}</span>}>
+        <SettingsGroup data-passwords-never label={t('passwords.never_title')}>
+          <Show
+            when={never().length > 0}
+            fallback={<div data-settings-row style={{ ...BLOCK, ...HINT }}>{t('passwords.never_empty')}</div>}
+          >
             <For each={never()}>
               {(origin) => (
-                <div data-passwords-never-row={origin} style={{ display: 'flex', 'align-items': 'center', gap: '8px' }}>
-                  <span style={{ flex: '1', 'font-size': 'var(--font-small)', color: 'var(--text-primary)', 'overflow-wrap': 'anywhere' }}>{displayOrigin(origin)}</span>
+                <div data-settings-row data-passwords-never-row={origin} style={{ ...BLOCK, display: 'flex', 'align-items': 'center', gap: '8px' }}>
+                  <span style={{ flex: '1', 'font-size': 'var(--font-ui)', color: 'var(--text-primary)', 'overflow-wrap': 'anywhere' }}>{displayOrigin(origin)}</span>
                   <button type="button" data-passwords-never-remove style={BTN} disabled={busy()}
                     aria-label={t('passwords.never_remove_for', { site: displayOrigin(origin) })}
                     onClick={() => void run(() => passwordsNeverRemove(origin))}>{t('passwords.never_remove')}</button>
@@ -361,9 +378,9 @@ const PasswordsSettings: Component = () => {
               )}
             </For>
           </Show>
-        </section>
+        </SettingsGroup>
       </Show>
-    </div>
+    </SettingsPage>
   );
 };
 

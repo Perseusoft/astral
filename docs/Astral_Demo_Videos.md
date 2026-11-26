@@ -1275,7 +1275,7 @@ ni la barra lateral: todo eso es ratón.
 
 ## 8. Capturas reales para el carrusel (automáticas)
 
-Las cuatro capturas de pantalla de la app que necesita un carrusel (guardar contraseña, Ajustes → Contraseñas, Ajustes → Developer con la skill instalada, una página con zoom 125 %) se generan sin intervención, en español y en inglés, con un solo comando (solo macOS):
+Las cuatro capturas de pantalla de la app que necesita un carrusel (guardar contraseña, Ajustes → Contraseñas, Ajustes → Desarrollador con la skill instalada, una página con zoom 125 %) se generan sin intervención, en español y en inglés, con un solo comando (solo macOS):
 
 ```bash
 scripts/media/capture-astral.sh [CARPETA_FOOTAGE]
@@ -1287,12 +1287,20 @@ scripts/media/capture-astral.sh [CARPETA_FOOTAGE]
 |---|---|
 | `01-guardar.png` | Tras entrar en DevLab, el aviso «¿Guardar la contraseña…?» con Guardar / Nunca para este sitio / Ahora no |
 | `02-contrasenas.png` | Ajustes → Contraseñas con la entrada de DevLab ya guardada (Astral nunca muestra la contraseña, ni siquiera oculta) |
-| `03-developer.png` | Ajustes → Developer → «Conecta tu herramienta de IA», fila de Claude Code con la línea verde de skill y subagente instalados |
+| `03-developer.png` | Ajustes → Desarrollador → «Conecta tu herramienta de IA», fila de Claude Code con la línea verde de skill y subagente instalados |
 | `04-zoom.png` | `https://astrallab.dev` al 125 % con el indicador de zoom en la barra de direcciones |
 
 Los ficheros salen en `CARPETA/es/` y `CARPETA/en/` (la ruta que lee `build.mjs`): `01-guardar.png`… son los recortes (≈4:3, para los slides) y `full-01-guardar.png`… la ventana entera.
 
 Densidad: en una pantalla 1× se emula Retina con zoom 2× del shell y de las páginas (3× en Ajustes, para que el texto llene el slide). Se puede cambiar con `STUDIO_CAPTURE_ZOOM`, `STUDIO_CAPTURE_SETTINGS_ZOOM` y `STUDIO_CAPTURE_WINDOW`.
+
+Auditoría de interfaz (`--audit`): el mismo ejemplo y las mismas garantías (`HOME` temporal, almacenes en memoria, puertos libres, solo interfaz en español) con otro guion, `STUDIO_CAPTURE_MODE=ui-audit`. Genera capturas de la ventana entera de cada pantalla principal en tema claro y oscuro, para criticar el diseño antes de cambiarlo:
+
+```bash
+scripts/media/capture-astral.sh --audit [SALIDA]     # por defecto <repo>/target/ui-audit
+```
+
+Salen en `SALIDA/light/NN-<nombre>.png` y `SALIDA/dark/NN-<nombre>.png`: página de inicio, shell con DevLab abierto con y sin el chat, el espacio de trabajo expandido y con sus grupos contraídos, y cada sección de Ajustes desde arriba más una captura por cada página que haya que desplazar. El tema se cambia con el propio botón de la barra superior, así que no importa la apariencia del sistema (en este modo el script no la exige clara) y la ventana se captura a 1600×1000 lógicos con zoom 1 (`STUDIO_CAPTURE_ZOOM=1.0` por defecto aquí; en una pantalla más pequeña macOS recorta la ventana).
 
 Cómo funciona y qué garantiza:
 
@@ -1302,3 +1310,16 @@ Cómo funciona y qué garantiza:
 - La ventana de la app (1600×1000 lógicos, tema claro) pasa a primer plano unos 60 s por idioma: WebKit deja de pintar una ventana tapada y la captura saldría con píxeles viejos. Mientras corre, no uses el ratón sobre ella.
 - Requisitos: Grabación de pantalla concedida al terminal, apariencia del sistema en claro, red para `astrallab.dev`, `pnpm` y `node`. Con zoom 2× en una pantalla 1× la ventana completa sale de 1600×~1000 píxeles; el texto es el de una Retina, el recorte final del slide se sirve a 2×.
 - El contenido es solo de demostración: la cuenta `demo@devlab.test` de DevLab (su contraseña pública de fixture) y la web de Astral.
+
+### Toma de vídeo del día 2 (contraseñas)
+
+```bash
+scripts/media/capture-astral.sh --video dia2 [SALIDA.mov]
+```
+
+Graba, sin nadie al teclado, una sola toma de unos 40 s (ventana 1600×900, tema claro, español, panel del navegador ampliado con su propio control y UI a 1,5× para que se lea en el móvil; `STUDIO_VIDEO_ZOOM` lo cambia) del flujo del gestor de contraseñas: iniciar sesión en DevLab con el usuario demo, «Guardar», cerrar sesión, rellenar desde la llave de la barra de direcciones y Ajustes → Contraseñas. Por defecto escribe `~/Desktop/ASTRAL_SERIE_0.2.8/dia-2/studio/contrasenas-llavero.mov`. La versión inglesa de la película reutiliza este mismo fichero (solo cambian los rótulos).
+
+- Graba la región de la ventana con `screencapture -v -R`; la ventana debe caber en la pantalla (1920×1080 sirve) y el terminal necesita Grabación de pantalla. Si el sistema está en oscuro, el ejemplo pulsa el propio botón «Modo claro» de la app, y DevLab usa su preferencia `devlab:theme`.
+- Con **Accesibilidad** concedida al terminal, el puntero y las teclas son eventos HID reales (`CGEventPost`): se ve el cursor y los clics. Sin ella, el ejemplo lo avisa y usa la entrada nativa del motor (clics y teclas de confianza dentro de la webview, sin cursor visible, y sin `-C`, para que no salga el puntero del dueño). `STUDIO_CAPTURE_INPUT=native` fuerza ese modo.
+- El aviso rojo «3» de la campana se apaga con el propio ajuste Demo Mode de la app (preferencia `astral:session:demoMode`), no con datos sembrados. Al final se cierra Ajustes para que la toma acabe en una página clara (la tarjeta final entra con una cortina clara). Hay unos 6 s de login quieto, la escritura a unos 10 caracteres por segundo y 4 s de colchón al final; los tiempos reales salen como líneas `mark` en la salida. Mientras graba, no uses el ratón sobre la ventana.
+- Igual que las capturas: `HOME` temporal, llavero en memoria, puertos libres y comprobación de que tu carpeta real no cambió. No se probó en Windows ni Linux (el ejemplo solo corre en macOS).

@@ -173,7 +173,7 @@ const CSS = `
   transition: background 150ms ease, border-color 150ms ease;
 }
 .uadp-astral.uadp-astral-dl:hover,
-.uadp-astral .uadp-astral-dl:hover { background: var(--surface-1); }
+.uadp-astral .uadp-astral-dl:hover { background: var(--surface-hover, var(--surface-2)); }
 .uadp-astral.uadp-astral-dl[data-yours='true'],
 .uadp-astral .uadp-astral-dl[data-yours='true'] {
   border-color: var(--uadp-a-edge);

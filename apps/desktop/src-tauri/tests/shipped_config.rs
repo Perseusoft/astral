@@ -1219,6 +1219,39 @@ fn the_saved_test_commands_are_main_window_only_and_never_return_a_secret() {
     assert!(!code.contains("-> Result<String, String>"), "no saved-test command returns a bare string (a secret could hide there)");
 }
 
+/// Local browsing history (#132): the six commands are main-window only, are
+/// not granted to any other capability, and each re-checks the caller's label.
+#[test]
+fn the_history_commands_are_main_window_only() {
+    let default = granted_by("capabilities/default.json");
+    let commands = [
+        "history-query",
+        "history-note-typed",
+        "history-remove",
+        "history-clear",
+        "history-enabled-get",
+        "history-enabled-set",
+    ];
+    let others: Vec<_> = std::fs::read_dir(src_tauri().join("capabilities"))
+        .expect("capabilities dir")
+        .filter_map(std::result::Result::ok)
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.ends_with(".json") && n != "default.json")
+        .collect();
+    assert!(!others.is_empty(), "other capability files exist");
+    for cmd in commands {
+        assert!(default.contains(cmd), "default.json must grant {cmd}");
+        for f in &others {
+            assert!(!granted_by(&format!("capabilities/{f}")).contains(cmd), "{cmd} granted by {f}");
+        }
+    }
+    let source = std::fs::read_to_string(src_tauri().join("src/commands/history.rs")).expect("commands/history.rs");
+    let code = strip_comments(&source);
+    let before_tests = code.split("#[cfg(test)]").next().unwrap_or(&code);
+    assert_eq!(before_tests.matches("#[tauri::command]").count(), commands.len(), "one command per grant");
+    assert_eq!(before_tests.matches("main_only(&webview)?;").count(), commands.len(), "every history command re-checks the caller's label");
+}
+
 /// The chat's confirmation prompt (#22): only the main window may answer it, so
 /// a page (a browser panel, PiP, a streaming page) cannot approve a submit, and
 /// the command re-checks the caller's label.
@@ -1385,6 +1418,37 @@ fn the_release_build_neither_caches_nor_keeps_the_generated_app_key() {
     assert_eq!(release.matches("ASTRAL_GATEWAY_APP_KEY: ${{ secrets.").count(), 1, "one step receives the secret");
 }
 
+/// Examples open their tabs on a non-persistent store: `keep_examples_offline` turns that
+/// on, and only the examples that test the default store itself (the password manager's
+/// eligibility, the default jar as a baseline) turn it off again, by name.
+#[test]
+fn every_example_opens_ephemeral_tabs_except_the_ones_that_test_the_default_store() {
+    const DEFAULT_STORE_EXAMPLES: &[&str] = &["passwords_e2e.rs", "profiles_e2e.rs", "studio_capture.rs"];
+    let auth = std::fs::read_to_string(src_tauri().join("src/gateway_auth/mod.rs")).expect("gateway_auth");
+    let guard = &auth[auth.find("pub fn keep_examples_offline()").expect("keep_examples_offline")..];
+    let guard = &guard[..guard.find("
+}
+").expect("end of the function")];
+    assert!(guard.contains("examples_open_ephemeral_tabs();"), "keep_examples_offline must turn ephemeral tabs on");
+    let profile = std::fs::read_to_string(src_tauri().join("src/commands/browser.rs")).expect("browser.rs");
+    assert!(profile.contains("browser_profile::example_profile(profile)"), "browser_tab_open must map the profile through example_profile");
+    let mut seen = Vec::new();
+    for entry in std::fs::read_dir(src_tauri().join("examples")).expect("examples") {
+        let path = entry.expect("entry").path();
+        if path.extension().is_none_or(|e| e != "rs") {
+            continue;
+        }
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_owned();
+        let code = std::fs::read_to_string(&path).expect("example");
+        let opts_out = code.contains("browser_profile::examples_use_default_store()");
+        assert_eq!(opts_out, DEFAULT_STORE_EXAMPLES.contains(&name.as_str()), "{name}: only {DEFAULT_STORE_EXAMPLES:?} may use the default store");
+        seen.push(name);
+    }
+    for n in DEFAULT_STORE_EXAMPLES {
+        assert!(seen.iter().any(|s| s == n), "{n} no longer exists: update the list");
+    }
+}
+
 /// An e2e run must never enrol at the production gateway (#46): the script points
 /// the gateway and Sentinel at a closed loopback port, and every example that can
 /// be run bare does the same for itself.
@@ -1510,6 +1574,30 @@ fn the_bundle_copyright_makes_no_license_claim() {
     let config = read_json("tauri.conf.json");
     let copyright = config["bundle"]["copyright"].as_str().expect("bundle.copyright");
     assert!(!copyright.to_lowercase().contains("mit") && !copyright.to_lowercase().contains("licens"), "{copyright}");
+}
+
+/// S6: the switch that opens tabs on a throwaway store exists only in debug
+/// builds, and nothing but `keep_examples_offline` (inside its debug block)
+/// calls it.
+#[test]
+fn ephemeral_tabs_switch_is_debug_only() {
+    let profile = std::fs::read_to_string(src_tauri().join("src/commands/browser_profile.rs")).expect("browser_profile.rs");
+    assert!(profile.contains("#[cfg(debug_assertions)]\npub fn examples_open_ephemeral_tabs"), "the switch is debug-only");
+    let auth = std::fs::read_to_string(src_tauri().join("src/gateway_auth/mod.rs")).expect("gateway_auth/mod.rs");
+    let at = auth.find("examples_open_ephemeral_tabs()").expect("keep_examples_offline turns it on");
+    let block_start = auth[..at].rfind("#[cfg(debug_assertions)]").expect("a cfg(debug_assertions) block");
+    assert!(at - block_start < 900, "the call is inside the cfg(debug_assertions) block");
+    for entry in walk(&src_tauri().join("src")) {
+        let text = std::fs::read_to_string(&entry).unwrap_or_default();
+        if !entry.ends_with("gateway_auth/mod.rs") && !entry.ends_with("commands/browser_profile.rs") {
+            assert!(!text.contains("examples_open_ephemeral_tabs"), "{} turns ephemeral tabs on", entry.display());
+        }
+    }
+    // Examples may only opt out (`examples_use_default_store`), never in.
+    for entry in walk(&src_tauri().join("examples")) {
+        let text = std::fs::read_to_string(&entry).unwrap_or_default();
+        assert!(!text.contains("examples_open_ephemeral_tabs"), "{} turns ephemeral tabs on itself", entry.display());
+    }
 }
 
 /// #114: the in-memory secret store is reachable only from `keep_examples_offline`

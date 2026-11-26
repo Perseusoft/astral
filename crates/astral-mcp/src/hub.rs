@@ -158,6 +158,9 @@ pub struct DevHub {
     /// (`page_performance`): copies of what the feed numbered, taken only
     /// while an agent may reach the tab.
     perf: Mutex<crate::perf::PerfBook>,
+    /// Ids of tabs that were shared when they closed (newest last, bounded).
+    /// Only ids the agent already saw, so a hint can say "that tab is gone".
+    closed_shared: Mutex<VecDeque<String>>,
 }
 
 fn push_bounded<T>(q: &mut VecDeque<T>, item: T, dropped: &mut u64) {
@@ -186,6 +189,7 @@ impl Default for DevHub {
             errors: ErrorStore::default(),
             sourcemaps: SourceMapCache::default(),
             perf: Mutex::new(crate::perf::PerfBook::default()),
+            closed_shared: Mutex::new(VecDeque::new()),
         }
     }
 }
@@ -421,6 +425,51 @@ impl DevHub {
         self.perf_book(|b| b.history.get(url, limit))
     }
 
+    /// A shared tab was closed: remember its id (bounded) for the `list_tabs` hint.
+    pub fn note_shared_closed(&self, tab: &str) {
+        let mut q = self.closed_shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if q.len() >= 4 {
+            q.pop_front();
+        }
+        q.push_back(tab.to_owned());
+    }
+
+    /// Ids of shared tabs that closed since the agent last saw a shared tab.
+    #[must_use]
+    pub fn closed_shared(&self) -> Vec<String> {
+        self.closed_shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().cloned().collect()
+    }
+
+    /// The agent saw a shared tab again: the "closed" notes are stale.
+    pub fn clear_closed_shared(&self) {
+        self.closed_shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
+    }
+
+    /// A short hint when the tab's own origin started answering 401/403 after
+    /// answering 2xx: the user's session probably expired. Reads only the
+    /// captured log of a tab the caller already reaches; adds no data.
+    #[must_use]
+    pub fn session_hint(&self, tab: &str, page_origin: &str) -> Option<String> {
+        self.with(|tabs| {
+            let log = tabs.get(tab)?;
+            let mut seen_ok = false;
+            let mut last_denied: Option<u16> = None;
+            for e in log.network.iter().filter(|e| e.status != 0 && crate::listing::origin_of(&e.url).as_deref() == Some(page_origin)) {
+                match e.status {
+                    200..=299 => {
+                        seen_ok = true;
+                        last_denied = None;
+                    }
+                    401 | 403 if seen_ok => last_denied = Some(e.status),
+                    _ => {}
+                }
+            }
+            last_denied.map(|code| {
+                format!("Hint: this tab's own requests to {page_origin} now answer {code} after earlier successes: the session looks expired. Ask the user to sign in again in this tab (the tab keeps its id).")
+            })
+        })
+    }
+
     /// Forget a tab entirely (closed).
     pub fn forget(&self, tab: &str) {
         self.forget_log(tab);
@@ -599,6 +648,31 @@ mod tests {
         assert!(hub.network("b", &NetworkQuery::default()).0.is_empty());
         hub.forget("a");
         assert!(hub.network("a", &NetworkQuery::default()).0.is_empty());
+    }
+
+    #[test]
+    fn session_hint_needs_a_2xx_then_a_denial_on_the_own_origin() {
+        let hub = DevHub::new();
+        hub.ingest_page("t", page(vec![net(NetKind::Fetch, "https://a/ok", 1.0, 200), net(NetKind::Fetch, "https://other/me", 1.0, 401)]), 0);
+        assert!(hub.session_hint("t", "https://a").is_none(), "another origin's 401 is not this app's session");
+        hub.ingest_page("t", page(vec![net(NetKind::Fetch, "https://a/me", 1.0, 401)]), 0);
+        assert!(hub.session_hint("t", "https://a").unwrap().contains("looks expired"));
+        hub.ingest_page("t", page(vec![net(NetKind::Fetch, "https://a/me", 1.0, 200)]), 0);
+        assert!(hub.session_hint("t", "https://a").is_none(), "signing in again clears it");
+        let only_denied = DevHub::new();
+        only_denied.ingest_page("u", page(vec![net(NetKind::Fetch, "https://a/me", 1.0, 403)]), 0);
+        assert!(only_denied.session_hint("u", "https://a").is_none(), "never signed in: not an expiry");
+    }
+
+    #[test]
+    fn closed_shared_ids_are_bounded_and_clearable() {
+        let hub = DevHub::new();
+        for i in 0..6 {
+            hub.note_shared_closed(&format!("t{i}"));
+        }
+        assert_eq!(hub.closed_shared(), ["t2", "t3", "t4", "t5"]);
+        hub.clear_closed_shared();
+        assert!(hub.closed_shared().is_empty());
     }
 
     #[test]

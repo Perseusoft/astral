@@ -47,9 +47,12 @@
   color-scheme: dark;
 
   /* Exact tokens from design.pen — using rgba() for WebKitGTK compatibility */
-  --bg: #0a0a14;
-  --surface-1: rgba(255,255,255,0.04);
-  --surface-2: rgba(255,255,255,0.07);
+  --bg: #0A0A12;
+  --surface-1: #14141C;
+  --surface-2: #1C1C26;
+  --surface-hover: #23232E;
+  /* Off-state track of switches and segmented tracks; >= 3:1 vs --surface-1. */
+  --control-off: #6A6A78;
   /* Floating panels need to occlude content behind them; surface-1 (4% white)
      is too transparent and bleeds when panels overlap. --panel-bg keeps the
      dark-glass aesthetic but stays effectively opaque (paired with blur). */
@@ -57,22 +60,45 @@
   --panel-blur: blur(24px) saturate(140%);
   --border-subtle: rgba(255,255,255,0.06);
   --border-default: rgba(255,255,255,0.10);
-  --text-primary: rgba(255,255,255,1);
-  --text-secondary: rgba(255,255,255,0.75);
-  --text-muted: rgba(255,255,255,0.45);
-  --text-ghost: rgba(255,255,255,0.30);
+  --text-primary: #F2F2F5;
+  --text-secondary: #B4B4BE;
+  --text-muted: #8C8C98;
+  /* Disabled text and placeholders only; below the text floor on purpose. */
+  --text-ghost: #5C5C68;
 
   /* Brand accent colors */
   --accent: #FF7A3D;
   --accent-bg: rgba(255,122,61,0.12);
+  /* Ink for text painted on an --accent fill, both themes. */
+  --on-accent: #0A0A14;
   --accent-text: #FFB84D;
   --amber: #FFB84D;
   --tangerine: #FF7A3D;
   --horizon: #00C9DB;
 
   /* Status */
-  --green: #1D9E75;
-  --red: #E24B4A;
+  --success: #2BB07F;
+  --warning: #E5A50A;
+  --danger: #F0605F;
+  --info: #5AA2FF;
+  --green: var(--success);
+  --red: var(--danger);
+
+  /* Spacing scale (px) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+
+  /* Radii */
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-full: 9999px;
 
   /* Theme-aware shadow tokens */
   --shadow-panel: 0 8px 32px rgba(0,0,0,0.5);
@@ -91,6 +117,7 @@
   --font-body: 14px;
   --font-small: 12px;
   --font-caption: 11px;
+  --font-ui: 13px;
   --line-height-tight: 1.2;
   --line-height-base: 1.5;
   --line-height-relaxed: 1.75;
@@ -100,6 +127,9 @@
   --font-weight-medium: 500;
   --font-weight-semibold: 600;
   --font-weight-bold: 700;
+  --font-weight-ui: 500;
+  --font-sans: 'Space Grotesk', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, 'Cascadia Code', 'Fira Code', monospace;
 
   /* Legacy --c-* aliases (deprecated — use canonical tokens above) */
   --c-base: var(--bg);
@@ -117,17 +147,19 @@
 
 [data-theme="light"] {
   color-scheme: light;
-  --bg: #f5f5f7;
-  --surface-1: rgba(0,0,0,0.03);
-  --surface-2: rgba(0,0,0,0.06);
+  --bg: #F4F4F6;
+  --surface-1: #FFFFFF;
+  --surface-2: #EDEDF0;
+  --surface-hover: #E6E6EA;
+  --control-off: #80808A;
   --panel-bg: rgba(245, 245, 247, 0.94);
   --panel-blur: blur(24px) saturate(140%);
   --border-subtle: rgba(0,0,0,0.06);
   --border-default: rgba(0,0,0,0.12);
-  --text-primary: rgba(0,0,0,0.87);
-  --text-secondary: rgba(0,0,0,0.55);
-  --text-muted: rgba(0,0,0,0.35);
-  --text-ghost: rgba(0,0,0,0.18);
+  --text-primary: #1A1A1F;
+  --text-secondary: #4A4A52;
+  --text-muted: #66666F;
+  --text-ghost: #A0A0A8;
   /* Light-mode chroma, measured rather than eyeballed.
      ------------------------------------------------------------------
      Every value below was derived by holding the original hue and
@@ -163,8 +195,10 @@
   --amber: #A46F1E;
   --tangerine: #C45B24;
   --horizon: #00707C;
-  --green: #0B744F;
-  --red: #C32828;
+  --success: #0B744F;
+  --warning: #8A6100;
+  --danger: #C32828;
+  --info: #1F63C7;
   --shadow-panel: 0 8px 32px rgba(0,0,0,0.12);
   --shadow-cart: -8px 0 32px rgba(0,0,0,0.1);
   --input-bg-focused: rgba(0,0,0,0.06);
@@ -200,12 +234,9 @@ body {
   line-height: 1.5;
 }
 
-.mono {
-  font-family: ui-monospace, 'Cascadia Code', 'Fira Code', monospace;
-}
-
+.mono,
 code, pre, kbd, samp {
-  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-family: var(--font-mono);
 }
 
 /* Animations from design spec */
@@ -1121,3 +1152,92 @@ button:not(.icon-btn):hover {
 }
 @container astral-topbar (max-width: 1100px) { .astral-topbar-hint { display: none; } }
 @container astral-topbar (max-width: 900px) { .astral-topbar-kbd { display: none; } }
+
+/* ── Settings pattern (#122) ─────────────────────────────────────────────────
+   Cards carry a 1px --border-subtle hairline in dark and none in light (the
+   border stays, transparent, so nothing shifts between themes). Rows are
+   separated by a divider inset 16px from the left; it is drawn from the row
+   below, so rows that come from child components (inside <Show>) join in. */
+[data-settings-card] {
+  border: 1px solid var(--border-subtle);
+}
+[data-theme="light"] [data-settings-card] {
+  border-color: transparent;
+}
+[data-settings-card] > [data-settings-row] {
+  position: relative;
+}
+[data-settings-card] > [data-settings-row] + [data-settings-row]::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 16px;
+  right: 0;
+  height: 1px;
+  background: var(--border-subtle);
+}
+/* Button's global `button[disabled]` fade must not wash a locked switch out:
+   it keeps its --control-off track and shows a lock glyph instead. */
+button[role="switch"][data-locked][disabled] {
+  opacity: 1 !important;
+}
+/* A whole row that is one button (the Developer scope radios). */
+[data-settings-card] > button[data-settings-row] {
+  display: flex;
+  width: 100%;
+  border: none;
+  background: transparent;
+  text-align: left;
+  font-family: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+[data-settings-card] > button[data-settings-row]:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+[data-settings-card] > button[data-settings-row]:disabled {
+  cursor: not-allowed;
+  /* Button's global disabled fade is 0.5, too faint for a row whose text still has to be read. */
+  opacity: 0.75 !important;
+}
+[data-settings-sheet] [role="tab"]:focus-visible {
+  outline: none;
+}
+[data-settings-sheet][data-kbd] [role="tab"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+[data-settings-more] {
+  text-decoration: none;
+}
+[data-settings-more]:hover,
+[data-settings-more]:focus-visible {
+  text-decoration: underline;
+}
+[data-settings-more]:focus-visible,
+[data-settings-callout-retry]:focus-visible,
+[data-settings-callout-details]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+/* ─── Workspace sidebar rows (#122) ─────────────────────────────────────
+   Hover and focus states for rows built in WorkspaceSidebar / sidebar-parts.
+   A row's hide/close/remove buttons are always in the DOM and the tab order;
+   they are only transparent until the row is hovered or holds focus. */
+[data-ws-row]:hover,
+[data-ws-row]:focus-within {
+  background: var(--surface-hover);
+}
+[data-ws-row] [data-ws-actions] {
+  opacity: 0;
+  transition: opacity 100ms ease;
+}
+[data-ws-row]:hover [data-ws-actions],
+[data-ws-row]:focus-within [data-ws-actions] {
+  opacity: 1;
+}
+@media (hover: none) {
+  [data-ws-row] [data-ws-actions] { opacity: 1; }
+}

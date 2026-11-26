@@ -95,6 +95,14 @@ pub fn capture_source(key: &str, cfg: &CaptureConfig) -> String {
 pub const CAPTURE_DRAIN_BODY: &str =
     "const d = Object.getOwnPropertyDescriptor(window, key); return (d && d.value && typeof d.value.drain === 'function') ? d.value.drain() : null;";
 
+/// Page-world body that makes an `astral.fetch` request through the capture's
+/// own `fetch` wrapper, so it is logged like any request (#138). Arguments:
+/// `key`, `req` (the JSON of [`crate::pagefetch::FetchReq::page_json`]). Returns
+/// the result JSON string, or throws (the page-side check refused, or the
+/// capture is not installed in this document).
+pub const CAPTURE_FETCH_BODY: &str =
+    "const d = Object.getOwnPropertyDescriptor(window, key); if (!(d && d.value && typeof d.value.fetch === 'function')) throw new Error('the capture is not installed in this page'); return await d.value.fetch(req);";
+
 /// Page-world body that reconfigures (or disables) an installed capture.
 /// Arguments: `key`, `cfg` (JSON string `{"enabled":bool,"bodies":bool,"full":bool,"slowApiMs":number}`).
 pub const CAPTURE_CONFIGURE_BODY: &str =

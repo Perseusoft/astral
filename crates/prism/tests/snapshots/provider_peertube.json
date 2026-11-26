@@ -1,7 +1,7 @@
 {
   "derived": {
     "by": "client",
-    "engine": "prism/0.2.10",
+    "engine": "prism/0.2.11",
     "from": "https://framatube.org/w/kkGMgK9ZtnKfYAgnEtQxbv",
     "method": "declared",
     "signals": [

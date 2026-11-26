@@ -82,7 +82,7 @@ export const NetworkView: Component<{
   selectedId: Accessor<string | null>;
   setSelectedId: (id: string | null) => void;
   /** A detail tab an agent asked for (`devtools_show`), for that request. */
-  detailFocus?: Accessor<{ id: string; tab: 'timing'; seq: number } | null>;
+  detailFocus?: Accessor<{ id: string; tab: 'timing' | 'response'; seq: number } | null>;
   onClear: () => void;
   onCopyCurl: (r: NetRequest) => void;
   onAsk: (r: NetRequest, nav: NavMark | null) => void;

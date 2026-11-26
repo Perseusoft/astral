@@ -19,7 +19,7 @@
  * Drag-and-drop reordering is not offered; Move to… appends to the folder.
  */
 
-import { type Component, For, Match, Show, Switch, createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
+import { type Component, For, Match, Show, Switch, createEffect, createMemo, createSignal, createUniqueId, onCleanup } from 'solid-js';
 import { Portal } from 'solid-js/web';
 
 import { t } from '../../i18n';
@@ -43,10 +43,12 @@ import {
   deleteBookmark,
   moveBookmark,
   openBookmarksImportDialog,
+  refreshBookmarksTree,
   searchBookmarks,
   updateBookmark,
 } from '../../store/bookmarks';
 import { dataStore } from '../../store/data';
+import { LibraryRow } from '../panels/sidebar-parts';
 import { nativeOcclusion } from '../../store/native-occlusion';
 import { BookmarkFavicon, FOLDER_ICON, STAR_ICON, folderTitle, textInputStyle } from './shared';
 
@@ -195,13 +197,13 @@ const DotsMenu: Component<{
           }
         }}
         style={{
-          width: '18px',
-          height: '18px',
-          'border-radius': '4px',
+          width: '24px',
+          height: '24px',
+          'border-radius': 'var(--radius-sm)',
           background: open() ? 'var(--surface-2)' : 'none',
           border: 'none',
           cursor: 'pointer',
-          color: 'var(--text-ghost)',
+          color: 'var(--text-muted)',
           display: 'flex',
           'align-items': 'center',
           'justify-content': 'center',
@@ -247,7 +249,7 @@ const DotsMenu: Component<{
           >
             <Show when={props.heading?.()}>
               {(text) => (
-                <div role="presentation" style={{ padding: '5px 8px', 'font-size': '10.5px', color: 'var(--text-muted)', 'line-height': '1.4' }}>
+                <div role="presentation" style={{ padding: '5px 8px', 'font-size': 'var(--font-caption)', color: 'var(--text-muted)', 'line-height': '1.4' }}>
                   {text()}
                 </div>
               )}
@@ -279,8 +281,8 @@ const DotsMenu: Component<{
                     'border-radius': '6px',
                     'text-align': 'left',
                     'font-family': 'inherit',
-                    'font-size': '11.5px',
-                    color: item.disabled ? 'var(--text-ghost)' : item.danger ? '#ef4444' : 'var(--text-primary)',
+                    'font-size': 'var(--font-small)',
+                    color: item.disabled ? 'var(--text-muted)' : item.danger ? 'var(--danger)' : 'var(--text-primary)',
                     cursor: item.disabled ? 'not-allowed' : 'pointer',
                     overflow: 'hidden',
                     'text-overflow': 'ellipsis',
@@ -400,8 +402,8 @@ const rowStyle = (depth: number) => ({
   display: 'flex',
   'align-items': 'center',
   gap: '6px',
-  padding: `3px 10px 3px ${20 + depth * 12}px`,
-  'min-height': '22px',
+  padding: `2px 10px 2px ${36 + depth * 12}px`,
+  'min-height': '28px',
 });
 
 const RenameInput: Component<{ initial: string; onDone: (value: string | null) => void }> = (props) => {
@@ -435,7 +437,7 @@ const RenameInput: Component<{ initial: string; onDone: (value: string | null) =
         }
       }}
       onBlur={(e) => finish(e.currentTarget.value)}
-      style={{ ...textInputStyle, padding: '2px 6px', 'font-size': '11px' }}
+      style={{ ...textInputStyle, padding: '2px 6px', 'font-size': 'var(--font-small)' }}
     />
   );
 };
@@ -477,11 +479,11 @@ const BookmarkRow: Component<{ node: Bookmark; depth: number; onError: (e: Bookm
         >
           <BookmarkFavicon faviconUrl={props.node.faviconUrl} />
           <span style={{ flex: '1', 'min-width': '0' }}>
-            <span style={{ display: 'block', 'font-size': '11px', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>
+            <span style={{ display: 'block', 'font-size': 'var(--font-small)', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>
               {props.node.title || props.node.url}
             </span>
             <Show when={props.showHost}>
-              <span style={{ display: 'block', 'font-size': '9px', color: 'var(--text-ghost)', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>
+              <span style={{ display: 'block', 'font-size': 'var(--font-caption)', color: 'var(--text-muted)', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>
                 {displayHost(props.node.url)}
               </span>
             </Show>
@@ -548,10 +550,10 @@ const FolderRow: Component<{
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" style={{ 'flex-shrink': '0' }}>
               <path d={FOLDER_ICON} />
             </svg>
-            <span style={{ flex: '1', 'min-width': '0', 'font-size': '11px', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>
+            <span style={{ flex: '1', 'min-width': '0', 'font-size': 'var(--font-small)', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>
               {folderTitle(props.node)}
             </span>
-            <span style={{ 'font-size': '9px', color: 'var(--text-ghost)' }}>{countBookmarks(props.node.children ?? [])}</span>
+            <span style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-muted)' }}>{countBookmarks(props.node.children ?? [])}</span>
           </button>
           <Show when={!root()}>
             <RowMenu node={props.node} onRename={() => setRenaming(true)} onError={props.onError} />
@@ -562,7 +564,7 @@ const FolderRow: Component<{
         <Show
           when={children().length > 0}
           fallback={
-            <div style={{ ...rowStyle(props.depth + 1), 'font-size': '10px', color: 'var(--text-ghost)' }}>{t('bookmarks.folder_empty')}</div>
+            <div style={{ ...rowStyle(props.depth + 1), 'font-size': 'var(--font-caption)', color: 'var(--text-muted)' }}>{t('bookmarks.folder_empty')}</div>
           }
         >
           <For each={children()}>
@@ -582,8 +584,10 @@ const FolderRow: Component<{
 
 /* ── The section ───────────────────────────────────────────────────────── */
 
-export const BookmarksSection: Component = () => {
-  const [collapsed, setCollapsed] = createSignal(false);
+/** `defaultCollapsed`: the sidebar's Library lists it closed; on its own it opens. */
+export const BookmarksSection: Component<{ defaultCollapsed?: boolean }> = (props) => {
+  const [collapsed, setCollapsed] = createSignal(props.defaultCollapsed ?? false);
+  const regionId = createUniqueId();
   /** Open folders. The two roots start open; every other folder starts closed. */
   const [openFolders, setOpenFolders] = createSignal<ReadonlySet<string>>(new Set([BOOKMARKS_BAR_ID, OTHER_BOOKMARKS_ID]));
   const [query, setQuery] = createSignal('');
@@ -650,55 +654,23 @@ export const BookmarksSection: Component = () => {
 
   return (
     <div data-bookmarks-section style={{ 'margin-bottom': '2px' }}>
-      <div style={{ display: 'flex', 'align-items': 'center', 'padding-right': '10px' }}>
-        <button
-          type="button"
-          data-workspace-section="bookmarks"
-          aria-expanded={collapsed() ? 'false' : 'true'}
-          onClick={() => setCollapsed((c) => !c)}
-          title={t(collapsed() ? 'workspace.group_expand' : 'workspace.group_collapse', { group: t('bookmarks.title') })}
-          style={{
-            flex: '1',
-            display: 'flex',
-            'align-items': 'center',
-            gap: '8px',
-            padding: '6px 4px 6px 14px',
-            background: 'none',
-            border: 'none',
-            cursor: 'pointer',
-            color: 'var(--text-secondary)',
-            'font-size': '10px',
-            'font-weight': '600',
-            'text-transform': 'uppercase',
-            'letter-spacing': '0.06em',
-            'font-family': 'inherit',
-          }}
-        >
-          <svg
-            width="8"
-            height="8"
-            viewBox="0 0 24 24"
-            fill="currentColor"
-            aria-hidden="true"
-            style={{ transition: 'transform 150ms', transform: collapsed() ? 'rotate(-90deg)' : 'rotate(0deg)' }}
-          >
-            <path d="M6 9l6 6 6-6" />
-          </svg>
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="1.5" aria-hidden="true">
-            <path d={STAR_ICON} />
-          </svg>
-          {t('bookmarks.title')}
-          <span style={{ 'margin-left': 'auto', 'font-size': '9px', color: 'var(--text-ghost)', 'font-weight': '400' }}>
-            {total() || ''}
-          </span>
-        </button>
-        <DotsMenu label={t('bookmarks.section_actions')} dataKey="section" items={headerItems} />
-      </div>
+      <LibraryRow
+        section="bookmarks"
+        label={t('bookmarks.title')}
+        color="var(--warning)"
+        icon={STAR_ICON}
+        count={total()}
+        open={!collapsed()}
+        onToggle={() => setCollapsed((c) => !c)}
+        controls={regionId}
+        actions={<DotsMenu label={t('bookmarks.section_actions')} dataKey="section" items={headerItems} />}
+      />
 
+      <div id={regionId}>
       <Show when={!collapsed()}>
         <Show when={error()}>
           {(err) => (
-            <div role="alert" data-bookmarks-error style={{ padding: '2px 14px 4px 34px', 'font-size': '10px', color: '#ef4444', display: 'flex', gap: '6px' }}>
+            <div role="alert" data-bookmarks-error style={{ padding: '2px 14px 4px 36px', 'font-size': 'var(--font-caption)', color: 'var(--danger)', display: 'flex', gap: '6px' }}>
               <span style={{ flex: '1' }}>{t(bookmarkErrorKey(err().code))}</span>
               <button
                 type="button"
@@ -720,12 +692,29 @@ export const BookmarksSection: Component = () => {
 
         <Switch>
           <Match when={bookmarksTreeError() && tree().length === 0}>
-            <div data-bookmarks-load-error style={{ padding: '4px 14px 4px 34px', 'font-size': '10px', color: 'var(--text-ghost)' }}>
-              {t(bookmarkErrorKey(bookmarksTreeError()!.code))}
+            <div
+              data-bookmarks-load-error
+              style={{ padding: '4px 14px 4px 36px', 'font-size': 'var(--font-caption)', color: 'var(--text-muted)', 'line-height': '1.5' }}
+            >
+              <div role="alert">{t(bookmarkErrorKey(bookmarksTreeError()!.code))}</div>
+              <button
+                type="button"
+                data-bookmarks-retry
+                onClick={() => {
+                  void refreshBookmarksTree();
+                }}
+                style={{
+                  'margin-top': '4px', padding: '2px 0', background: 'none', border: 'none', cursor: 'pointer',
+                  color: 'var(--text-primary)', 'font-size': 'var(--font-caption)', 'font-family': 'inherit',
+                  'text-decoration': 'underline', 'text-underline-offset': '2px',
+                }}
+              >
+                {t('settings.callout.retry')}
+              </button>
             </div>
           </Match>
           <Match when={bookmarksTreeLoaded() && empty()}>
-            <div data-bookmarks-empty style={{ padding: '4px 14px 6px 34px', 'font-size': '10px', color: 'var(--text-ghost)', 'line-height': '1.5' }}>
+            <div data-bookmarks-empty style={{ padding: '4px 14px 6px 36px', 'font-size': 'var(--font-caption)', color: 'var(--text-muted)', 'line-height': '1.5' }}>
               <div>{t('bookmarks.empty.hint')}</div>
               <button
                 type="button"
@@ -738,7 +727,7 @@ export const BookmarksSection: Component = () => {
                   border: 'none',
                   color: 'var(--accent-text)',
                   cursor: 'pointer',
-                  'font-size': '10px',
+                  'font-size': 'var(--font-caption)',
                   'font-family': 'inherit',
                 }}
               >
@@ -747,7 +736,7 @@ export const BookmarksSection: Component = () => {
             </div>
           </Match>
           <Match when={!empty()}>
-            <div style={{ padding: '2px 14px 4px 20px' }}>
+            <div style={{ padding: '2px 14px 4px 36px' }}>
               <input
                 type="search"
                 data-bookmarks-search
@@ -762,7 +751,7 @@ export const BookmarksSection: Component = () => {
                     setQuery('');
                   }
                 }}
-                style={{ ...textInputStyle, padding: '3px 8px', 'font-size': '11px' }}
+                style={{ ...textInputStyle, padding: '3px 8px', 'font-size': 'var(--font-small)' }}
               />
             </div>
             <Show
@@ -778,7 +767,7 @@ export const BookmarksSection: Component = () => {
                   <Show
                     when={hits().length > 0}
                     fallback={
-                      <div style={{ padding: '4px 14px 4px 34px', 'font-size': '10px', color: 'var(--text-ghost)' }}>
+                      <div style={{ padding: '4px 14px 4px 36px', 'font-size': 'var(--font-caption)', color: 'var(--text-muted)' }}>
                         {t('bookmarks.search_none')}
                       </div>
                     }
@@ -791,6 +780,7 @@ export const BookmarksSection: Component = () => {
           </Match>
         </Switch>
       </Show>
+      </div>
     </div>
   );
 };

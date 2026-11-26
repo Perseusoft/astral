@@ -51,6 +51,14 @@ impl Host for Fake {
             "html" => json!({"ok": true, "value": {"html": "<title>Shared page</title><script type=\"application/ld+json\">{\"@type\":\"Article\",\"headline\":\"Hello\"}</script>"}}),
             "readerText" => json!({"ok": true, "value": {"article": {"title": "Hello", "byline": "Ada", "text": "Clean article text.", "length": 19, "truncated": false}}}),
             "drainResources" => json!({"ok": true, "value": {"resources": []}}),
+            // The screenshot's masking step: a region only when it was asked for one.
+            "shotBegin" => {
+                let a: Value = serde_json::from_str(&args_json).unwrap();
+                let region = if a["selector"].is_string() { json!({"x": 5, "y": 6, "w": 200, "h": 100}) } else { a["clip"].clone() };
+                let region = if region.is_null() && a["viewport"] == true { json!({"x": 0, "y": 0, "w": 1000, "h": 700}) } else { region };
+                json!({"ok": true, "value": {"region": region, "masked": 1, "drawn": a["drawer"].is_object(), "scroll": {"x": 0, "y": 0}, "changed": false}})
+            }
+            "shotEnd" => json!({"ok": true, "value": {"cleared": true, "intact": true}}),
             _ => json!({"ok": false, "error": "stale ref e9: take a new snapshot"}),
         }
         .to_string())
@@ -77,6 +85,10 @@ impl Host for Fake {
     }
     async fn screenshot(&self, _tab_id: &str, _full: bool) -> Result<Vec<u8>, String> {
         Ok(vec![0x89, b'P', b'N', b'G'])
+    }
+    async fn screenshot_region(&self, tab_id: &str, region: astral_mcp::shots::Region, scale: f64) -> Result<Vec<u8>, String> {
+        self.calls.lock().unwrap().push((tab_id.into(), "region".into(), format!("{} {} {} {} x{}", region.x, region.y, region.w, region.h, scale)));
+        Ok(vec![0x89, b'P', b'N', b'G', 2])
     }
     fn on_client(&self, event: ClientEvent) {
         self.clients.lock().unwrap().push(event);
@@ -288,6 +300,45 @@ async fn a_scripted_session_end_to_end() {
     let r = c.call("screenshot", json!({"tabId": "panel-1"})).await;
     assert_eq!(r["content"][0]["type"], "image");
     assert_eq!(r["content"][0]["mimeType"], "image/png");
+
+    // ── screenshot evidence: every shot is prepared (passwords masked) and undone ──
+    host.calls.lock().unwrap().clear();
+    let r = c.call("screenshot", json!({"tabId": "panel-1", "mask": ["#email"]})).await;
+    assert_eq!(r["content"][0]["type"], "image");
+    let ops: Vec<String> = host.calls.lock().unwrap().iter().map(|(_, o, _)| o.clone()).collect();
+    assert_eq!(ops, ["shotBegin", "shotEnd"], "a plain shot still goes through the masking step");
+    let begin = host.calls.lock().unwrap()[0].2.clone();
+    assert!(begin.contains("#email"), "{begin}");
+    host.calls.lock().unwrap().clear();
+    let r = c.call("screenshot", json!({"tabId": "panel-1", "selector": "#card", "scale": 2})).await;
+    assert_eq!(r["content"][0]["type"], "image", "{r}");
+    assert!(host.calls.lock().unwrap().iter().any(|(_, o, a)| o == "region" && a == "5 6 200 100 x2"), "{:?}", host.calls.lock().unwrap());
+    host.calls.lock().unwrap().clear();
+    let r = c.call("screenshot", json!({"tabId": "panel-1", "clip": {"x": 1, "y": 2, "w": 300, "h": 40}})).await;
+    assert_eq!(r["content"][0]["type"], "image", "{r}");
+    // Out-of-range and oversized requests are refused before the page is touched.
+    for bad in [json!({"scale": 4}), json!({"clip": {"x": 0, "y": 0, "w": 3000, "h": 10}, "scale": 2}), json!({"selector": "#a", "clip": {"x": 0, "y": 0, "w": 5, "h": 5}}), json!({"fullPage": true, "scale": 2})] {
+        host.calls.lock().unwrap().clear();
+        let mut a = bad.clone();
+        a["tabId"] = json!("panel-1");
+        let r = c.call("screenshot", a).await;
+        assert_eq!(r["isError"], true, "{bad}: {r}");
+        assert!(host.calls.lock().unwrap().is_empty(), "{bad} reached the page");
+    }
+    // The drawer needs the network group, and an unknown request is an error.
+    host.settings.lock().unwrap().groups.network = false;
+    let r = c.call("screenshot", json!({"tabId": "panel-1", "drawer": true})).await;
+    assert!(r["isError"] == true && text(&r).contains("network"), "{r}");
+    host.settings.lock().unwrap().groups.network = true;
+    let r = c.call("screenshot", json!({"tabId": "panel-1", "drawer": true, "requestId": 9999})).await;
+    assert!(r["isError"] == true && text(&r).contains("no such request"), "{r}");
+    let r = c.call("screenshot", json!({"tabId": "panel-1", "drawer": true})).await;
+    assert_eq!(r["content"][0]["type"], "image", "{r}");
+    let drawn = host.calls.lock().unwrap().iter().any(|(_, o, a)| o == "shotBegin" && a.contains("\"drawer\":{"));
+    assert!(drawn, "the drawer payload reached the page");
+    // An unshared tab is refused before anything is drawn.
+    let r = c.call("screenshot", json!({"tabId": "panel-2"})).await;
+    assert_eq!(r["isError"], true);
 
     // ── a live settings change: evaluate on, scope widened, list_changed sent ──
     *host.settings.lock().unwrap() = Settings {

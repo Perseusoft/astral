@@ -169,6 +169,39 @@ pub fn format_uuid(u: &[u8; 16]) -> String {
 
 // ── Which tab uses which profile ─────────────────────────────────────────────
 
+/// Examples (`examples/*.rs`, debug builds) open every tab with no profile or the
+/// default one on a non-persistent store, so a run leaves no cookies or storage
+/// behind in WebKit's per-executable store. Set by
+/// `gateway_auth::keep_examples_offline`; the product never sets it.
+static EXAMPLES_EPHEMERAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Called by `keep_examples_offline` (debug builds only: a release build does
+/// not have this function, so nothing can turn the flag on).
+#[cfg(debug_assertions)]
+pub fn examples_open_ephemeral_tabs() {
+    EXAMPLES_EPHEMERAL.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// An example that tests the default store itself (a password the manager
+/// must offer, the default jar as a baseline) opts out. Listed in
+/// `tests/shipped_config.rs`; those examples run only under a scratch `HOME`.
+pub fn examples_use_default_store() {
+    EXAMPLES_EPHEMERAL.store(false, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The profile a tab opens with: what was asked, except that an example's
+/// default tab is an ephemeral one.
+pub(crate) fn example_profile(resolved: Option<TabProfile>) -> Option<TabProfile> {
+    example_profile_with(resolved, EXAMPLES_EPHEMERAL.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+fn example_profile_with(resolved: Option<TabProfile>, examples: bool) -> Option<TabProfile> {
+    match resolved {
+        None | Some(TabProfile::Default) if examples => Some(TabProfile::Ephemeral),
+        other => other,
+    }
+}
+
 fn tabs() -> &'static Mutex<HashMap<String, TabProfile>> {
     static TABS: OnceLock<Mutex<HashMap<String, TabProfile>>> = OnceLock::new();
     TABS.get_or_init(|| Mutex::new(HashMap::new()))
@@ -946,6 +979,19 @@ async fn remove_store(_app: &tauri::AppHandle, id: &str) -> Result<Removal, Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_examples_default_tab_is_ephemeral_and_nothing_else_changes() {
+        let proj = Some(TabProfile::Project { id: "p".into() });
+        assert_eq!(example_profile_with(None, true), Some(TabProfile::Ephemeral));
+        assert_eq!(example_profile_with(Some(TabProfile::Default), true), Some(TabProfile::Ephemeral));
+        assert_eq!(example_profile_with(proj.clone(), true), proj);
+        // Off (the product, and the examples that test the default store): untouched.
+        assert_eq!(example_profile_with(None, false), None);
+        assert_eq!(example_profile_with(Some(TabProfile::Default), false), Some(TabProfile::Default));
+        // Nothing but a debug build's example guard turns it on.
+        assert_eq!(example_profile(None), None);
+    }
 
     #[test]
     fn project_ids_are_validated_and_canonicalised() {

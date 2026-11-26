@@ -33,7 +33,7 @@ use crate::testrun::{
 };
 
 /// Tools whose calls a run records as actions (and marks on the page).
-const ACTING: &[&str] = &["navigate", "back", "forward", "reload", "hard_reload", "open_tab", "click", "type", "select", "press_key", "scroll", "wait_for", "batch", "evaluate"];
+const ACTING: &[&str] = &["navigate", "back", "forward", "reload", "hard_reload", "open_tab", "click", "type", "select", "press_key", "scroll", "wait_for", "batch", "evaluate", "page_fetch"];
 /// …and of those, the ones marked on the page and photographed in `actions` mode.
 const MARKED: &[&str] = &["navigate", "back", "forward", "reload", "hard_reload", "click", "type", "select", "press_key"];
 /// Runs per `run_script` call.
@@ -215,6 +215,12 @@ fn caption_with(tool: &str, args: &Value, lang: Lang, result: Option<&Value>) ->
             let url = args.get("url").and_then(Value::as_str).map(redact_url).map(|u| clean_text(&u, 100, false)).unwrap_or_default();
             fill(t.go_to, &[("url", &url)])
         }
+        // Not localised: a request is a technical step, and the path is all it shows.
+        "page_fetch" => {
+            let method = args.get("method").and_then(Value::as_str).map_or_else(|| "GET".to_owned(), |m| clean_text(&m.to_ascii_uppercase(), 10, false));
+            let url = args.get("url").and_then(Value::as_str).map(crate::pagefetch::shown_arg).map(|u| clean_text(&u, 100, false)).unwrap_or_default();
+            format!("fetch {method} {url}")
+        }
         "back" => t.back.into(),
         "forward" => t.forward.into(),
         "reload" | "hard_reload" => t.reload.into(),
@@ -360,7 +366,8 @@ impl<H: Host> Handler<H> {
                 let r = s.active.as_mut().ok_or("astral.screenshot({name}) saves to a test run: call it inside astral.test")?;
                 let name = s_of(&args, "name").map_or_else(|| "screenshot".into(), |n| clean_text(&n, 80, false));
                 let label = r.step.as_ref().map_or(0, |o| o.step.index);
-                let shot = self.save_shot(r, label, &name, false, arg_bool(args.as_object().unwrap_or(&Map::new()), "fullPage"), run).await?;
+                let opts = crate::shots::ShotOpts::parse(args.as_object().unwrap_or(&Map::new()))?;
+                let shot = self.save_shot(r, label, &name, false, &opts, run).await?;
                 let out = json!({ "taken": true, "file": shot.file, "bytes": shot.bytes });
                 match r.step.as_mut() {
                     Some(o) => o.step.evidence.screenshots.push(shot),
@@ -795,7 +802,7 @@ impl<H: Host> Handler<H> {
         ev.url = Some(clean_text(&redact_url(&url), 500, false));
         ev.title = Some(clean_text(&info.title, 200, false));
         if shot {
-            match self.save_shot(r, label, shot_name, true, false, run).await {
+            match self.save_shot(r, label, shot_name, true, &crate::shots::ShotOpts::viewport(false), run).await {
                 Ok(s) => ev.screenshots.push(s),
                 Err(e) => r.note_once(&mut ev, format!("screenshot unavailable: {e}")),
             }
@@ -912,7 +919,7 @@ impl<H: Host> Handler<H> {
     }
 
     /// Take a screenshot of the run's tab and save it in the run folder.
-    async fn save_shot(&self, r: &mut ActiveRun, label: usize, name: &str, auto: bool, full_page: bool, run: &str) -> Result<Shot, String> {
+    async fn save_shot(&self, r: &mut ActiveRun, label: usize, name: &str, auto: bool, opts: &crate::shots::ShotOpts, run: &str) -> Result<Shot, String> {
         let tab = r.tab.clone().ok_or("no tab: pass tabId to run_script or to astral.test")?;
         if r.shots >= testrun::MAX_SCREENSHOTS {
             return Err(format!("a test run saves at most {} screenshots", testrun::MAX_SCREENSHOTS));
@@ -921,7 +928,14 @@ impl<H: Host> Handler<H> {
             return self.save_dom(r, &tab, label, name, auto, run).await;
         }
         self.allowed("screenshot", &tab).await?;
-        let png = tokio::time::timeout(SHOT_TIMEOUT, crate::server::screenshot_clean(&*self.shared.host, &tab, full_page)).await.map_err(|_| "the screenshot timed out".to_owned())??;
+        // Password fields are masked in every shot (shots.rs).
+        let settings = self.shared.host.settings();
+        let Ok(taken) = tokio::time::timeout(SHOT_TIMEOUT, self.screenshot_with(&tab, &settings, opts)).await else {
+            // The capture was dropped half way: take the cover off the page.
+            crate::shots::clear_cover(&*self.shared.host, &tab).await;
+            return Err("the screenshot timed out".to_owned());
+        };
+        let png = taken?;
         r.shots += 1;
         // File names never carry page or typed text: the step number and a
         // slug of the shot's name (masked first).
@@ -1019,6 +1033,28 @@ impl<H: Host> Handler<H> {
         if tool != "open_tab" {
             self.nav_guard_tab(sv, tab).await?;
         }
+        if tool == "page_fetch" {
+            self.fetch_protected_check(&|u: &str| g.protects(u), args, tab).await?;
+        }
+        Ok(())
+    }
+
+    /// `astral.fetch` on a protected origin sends only GET or HEAD (#138). The
+    /// readOnly rule itself is the one every acting call gets from
+    /// [`NavGuard::check`]; this is the extra, method rule.
+    async fn fetch_protected_check(&self, protects: &(dyn Fn(&str) -> bool + Sync), args: &Value, tab: Option<&str>) -> Result<(), String> {
+        // Fails closed: without a tab, readable arguments, a readable address and
+        // a valid plan there is no way to tell what would be sent, so nothing is.
+        let (Some(tab), Some(o)) = (tab, args.as_object()) else { return Err("refused: astral.fetch on a protected project needs a tab whose address can be read".into()) };
+        let url = self.tab_url_now(tab).await.map_err(|e| format!("refused: {e}, so a protected origin cannot be ruled out"))?;
+        let req = crate::pagefetch::plan(o, &url)?;
+        // The tool then reads the tab's address again and plans again on its
+        // own; it does not compare that plan with this one. If the tab changed
+        // origin in between, the new origin is judged only by the direct tool's
+        // rule (the projects this session knows), not by this run's envs.
+        if protects(&req.origin) {
+            crate::pagefetch::check_protected(&req)?;
+        }
         Ok(())
     }
 
@@ -1034,6 +1070,17 @@ impl<H: Host> Handler<H> {
         }
         let tool_name = if tool == "fill" { "type" } else { tool };
         let cred = tool_name == "type" && args.get("credential").is_some();
+        // A value computed in the page (#139): treated as a secret from here on.
+        let from_eval = tool_name == "type" && !cred && args.get("fromEval").is_some();
+        if tool_name == "page_fetch" && s.saved.as_ref().and_then(|sv| sv.nav_guard.as_ref()).is_none() {
+            // A protected origin only ever gets a read (#138). A saved run asks the
+            // same of `nav_guard_before`, which also records the refusal as an action.
+            let cfg = s.project.as_ref().map(|p| p.config.clone());
+            let tab = args.get("tabId").and_then(Value::as_str).map(str::to_owned).or_else(|| s.active.as_ref().and_then(|r| r.tab.clone())).or_else(|| default_tab.map(str::to_owned));
+            if let Some(cfg) = cfg {
+                self.fetch_protected_check(&|u: &str| crate::savedexec::url_is_protected(&cfg, u), &args, tab.as_deref()).await?;
+            }
+        }
         if let Some(sv) = s.saved.clone() {
             if ACTING.contains(&tool_name) {
                 let (index, name, rid) = s.active.as_ref().map_or((0, String::new(), None), |r| {
@@ -1046,11 +1093,14 @@ impl<H: Host> Handler<H> {
             if cred {
                 return self.credential_type(s.project.clone(), args, default_tab, run).await.result;
             }
+            if from_eval {
+                return self.type_value_from_eval(args, default_tab, run).await.result;
+            }
             return self.script_call(tool, args, default_tab, run).await;
         };
         // What a credential fill shows: the username or a plain field as is,
         // a secret as a mask (decided from the config, before typing).
-        let cred_shown = cred.then(|| credential_shown(s.project.as_deref(), &args));
+        let cred_shown = (cred || from_eval).then(|| credential_shown(s.project.as_deref(), &args));
         let call_tab = args.get("tabId").and_then(Value::as_str).map(str::to_owned).or_else(|| r.tab.clone()).or_else(|| default_tab.map(str::to_owned));
         let default = r.tab.clone().or_else(|| default_tab.map(str::to_owned));
         if !ACTING.contains(&tool_name) {
@@ -1069,7 +1119,7 @@ impl<H: Host> Handler<H> {
         // A secret known before the page answers (the script said so, the field's
         // name says so, or it is a secret credential): its text never reaches the page.
         let known_secret = tool_name == "type"
-            && (matches!(cred_shown, Some((true, _))) || args.get("secret").and_then(Value::as_bool) == Some(true) || target_desc(&args).is_some_and(|d| testrun::names_a_secret(&d)) || target_desc(&orig).is_some_and(|d| testrun::names_a_secret(&d)));
+            && (from_eval || matches!(cred_shown, Some((true, _))) || args.get("secret").and_then(Value::as_bool) == Some(true) || target_desc(&args).is_some_and(|d| testrun::names_a_secret(&d)) || target_desc(&orig).is_some_and(|d| testrun::names_a_secret(&d)));
         let caption = if guided && known_secret {
             crate::guide::secret_caption(lang, names_password(&field) || names_password(&orig_field), &field)
         } else {
@@ -1107,7 +1157,7 @@ impl<H: Host> Handler<H> {
                         // before it runs, while the marker shows its target.
                         if guided && r.report.record.action_shots() && matches!(tool_name, "click" | "press_key" | "select") && pre_shot_room(r.shots) {
                             let label = r.step.as_ref().map_or(0, |o| o.step.index);
-                            if let Ok(sh) = self.save_shot(r, label, &format!("{tool_name}-before"), true, false, run).await {
+                            if let Ok(sh) = self.save_shot(r, label, &format!("{tool_name}-before"), true, &crate::shots::ShotOpts::viewport(false), run).await {
                                 guide_shot = Some(sh.file);
                             }
                         }
@@ -1131,6 +1181,9 @@ impl<H: Host> Handler<H> {
                     (Err(e), None)
                 } else if cred {
                     let c = self.credential_type(s.project.clone(), args.clone(), default.as_deref(), run).await;
+                    (c.result, c.secret_value)
+                } else if from_eval {
+                    let c = self.type_value_from_eval(args.clone(), default.as_deref(), run).await;
                     (c.result, c.secret_value)
                 } else {
                     (self.script_call_guarded(tool, args.clone(), default.as_deref(), run, batch_guard.as_ref().map(|g| g as &dyn crate::tools::StepGuard)).await, None)
@@ -1173,7 +1226,7 @@ impl<H: Host> Handler<H> {
         let mut shot = None;
         if marked && r.report.record.action_shots() && result.is_ok() {
             let label = r.step.as_ref().map_or(0, |o| o.step.index);
-            if let Ok(sh) = self.save_shot(r, label, tool_name, true, false, run).await {
+            if let Ok(sh) = self.save_shot(r, label, tool_name, true, &crate::shots::ShotOpts::viewport(false), run).await {
                 shot = Some(sh.file);
             }
         }
@@ -1189,6 +1242,10 @@ impl<H: Host> Handler<H> {
         let target = target_desc(&args).or_else(|| match tool_name {
             "navigate" | "open_tab" => args.get("url").and_then(Value::as_str).map(|u| clean_text(&redact_url(u), 200, false)),
             "press_key" => args.get("key").and_then(Value::as_str).map(|k| format!("key {}", clean_text(k, 30, false))),
+            "page_fetch" => args.get("url").and_then(Value::as_str).map(|u| {
+                let m = args.get("method").and_then(Value::as_str).map_or_else(|| "GET".to_owned(), |m| clean_text(&m.to_ascii_uppercase(), 10, false));
+                clean_text(&format!("{m} {}", crate::pagefetch::shown_arg(u)), 200, false)
+            }),
             _ => None,
         });
         let action = Action {
@@ -1367,7 +1424,7 @@ impl<H: Host> Handler<H> {
         if let Some(r) = s.active.as_mut() {
             check.step = r.step.as_ref().map_or(0, |o| o.step.index);
             if !check.findings.is_empty() && self.page(&tab, "layoutMarks", check.marks_args(), LAYOUT_PAGE_TIMEOUT).await.is_ok() {
-                let shot = self.save_shot(r, check.step, &format!("layout {}", check.viewport), false, true, run).await;
+                let shot = self.save_shot(r, check.step, &format!("layout {}", check.viewport), false, &crate::shots::ShotOpts::viewport(true), run).await;
                 let _ = self.page(&tab, "layoutClear", json!({}), LAYOUT_PAGE_TIMEOUT).await;
                 match shot {
                     Ok(shot) => {
@@ -1487,7 +1544,7 @@ impl<H: Host> Handler<H> {
                     v.notes.push("recording stopped: the tab or the screenshot tool group became unavailable".into());
                     break;
                 }
-                if let Ok(Ok(png)) = tokio::time::timeout(Duration::from_secs(3), crate::server::screenshot_clean(&*shared.host, &tab, false)).await {
+                if let Ok(png) = crate::shots::masked_screenshot_within(&*shared.host, &tab, false, Duration::from_secs(3)).await {
                     let file = format!("frames/{:06}.png", v.frames.len() + 1);
                     let path = frames_dir.join(format!("{:06}.png", v.frames.len() + 1));
                     v.bytes += png.len() as u64;
@@ -1659,6 +1716,36 @@ impl<H: Host> Handler<H> {
         }))
     }
 
+    /// `test_run_export`: copy a run's report.html and screenshots into the
+    /// project's `.astral/exports/<run-id>/` (see `evidence_export`).
+    pub(crate) async fn test_run_export_tool(&self, args: &Map<String, Value>) -> ToolOut {
+        let id = crate::server::require(args, "id")?.to_owned();
+        let root = self.shared.host.test_runs_dir().ok_or("this Astral has no test runs folder")?;
+        let data = root.parent().map_or_else(|| root.clone(), std::path::Path::to_path_buf);
+        // The destination is Astral's choice, never the caller's.
+        let (base, allowed) = match self.pick_project(crate::server::arg_str(args, "project")).await? {
+            Some((project, _)) => (project.join(".astral").join("exports"), project),
+            None => (data.join("exports"), data),
+        };
+        let (report, dir) = {
+            let (root, id) = (root.clone(), id.clone());
+            tokio::task::spawn_blocking(move || testrun::read_report(&root, &id)).await.map_err(|e| e.to_string())??
+        };
+        let secret = report.secret_typed || report.steps.iter().any(|s| s.actions.iter().any(|a| a.detail.as_deref() == Some(testrun::MASK)));
+        let exported = tokio::task::spawn_blocking(move || crate::evidence_export::export_evidence(&id, &dir, &base, &allowed)).await.map_err(|e| e.to_string())??;
+        let mut warnings = Vec::new();
+        if report.status == Status::Failed {
+            warnings.push("the run failed: the evidence shows a failure, not a passing flow".to_owned());
+        }
+        if secret {
+            warnings.push("a masked value (a password, a code) was typed during this run: the report hides it, but screenshots show the page as it looked; look at them before sharing".to_owned());
+        }
+        let mut v = serde_json::to_value(&exported).unwrap_or(Value::Null);
+        v["warnings"] = json!(warnings);
+        v["next"] = json!("Astral uploads nothing. Attach the files in dir to the ticket with your own connector (Asana, Jira, GitHub).");
+        Ok(Out::Plain(v))
+    }
+
     pub(crate) async fn test_run_get(&self, args: &Map<String, Value>, settings: &Settings) -> ToolOut {
         let root = self.shared.host.test_runs_dir().ok_or("this Astral has no test runs folder")?;
         let id = crate::server::require(args, "id")?.to_owned();
@@ -1758,7 +1845,7 @@ fn credential_shown(p: Option<&ProjectCtx>, args: &Value) -> (bool, String) {
 }
 
 /// Replace every occurrence of `secret` in the strings of `v`.
-fn mask_value(v: &mut Value, secret: &str) {
+pub(crate) fn mask_value(v: &mut Value, secret: &str) {
     match v {
         Value::String(s) if s.contains(secret) => *s = s.replace(secret, MASK),
         Value::Array(a) => a.iter_mut().for_each(|x| mask_value(x, secret)),
@@ -1802,6 +1889,49 @@ impl<H: Host> Handler<H> {
         };
         self.record_via("run_script:type", tab, result.as_ref().err().map(String::as_str), Some(&format!("run_script:{run}")));
         CredOut { result, secret_value: typed.filter(|(_, secret)| *secret).map(|(v, _)| v) }
+    }
+
+    /// `astral.fill/type({fromEval})` (#139): evaluate the expression in the
+    /// tab, type the value natively and give back only that it was typed. The
+    /// value is registered as a secret (masked everywhere it could show up) and
+    /// never reaches the script, the audit log or a progress message.
+    pub(crate) async fn type_value_from_eval(&self, args: Value, default_tab: Option<&str>, run: &str) -> CredOut {
+        let Value::Object(mut a) = args else { return CredOut { result: Err("arguments must be an object".into()), secret_value: None } };
+        if !a.contains_key("tabId") {
+            if let Some(t) = default_tab {
+                a.insert("tabId".into(), json!(t));
+            }
+        }
+        let tab = a.get("tabId").and_then(Value::as_str).map(str::to_owned);
+        let host = &*self.shared.host;
+        let settings = host.settings();
+        let allowed = async {
+            if !settings.enabled || !settings.groups.script {
+                return Err("run_script was turned off by the user (Astral → Settings → Developer)".to_owned());
+            }
+            let tab = tab.as_deref().ok_or("no tab: pass tabId to run_script or to the call")?;
+            let tabs = host.list_tabs().await;
+            let facts = tabs.iter().find(|t| t.id == tab).map(|t| policy::TabFacts { kind: t.kind, shared: t.shared });
+            policy::authorize(&settings, "type", Some(tab), facts).map_err(|e| e.to_string())?;
+            Ok(tab.to_owned())
+        }
+        .await;
+        let (result, value) = match allowed {
+            Err(e) => (Err(e), None),
+            Ok(tab) => {
+                let (out, value) = self.type_from_eval(&tab, &a, &settings).await;
+                let result = out.map(|o| {
+                    let mut v = o.into_script_value();
+                    if let Some(m) = v.as_object_mut() {
+                        m.insert("masked".into(), json!(true));
+                    }
+                    v
+                });
+                (result, value)
+            }
+        };
+        self.record_via("run_script:type", tab, result.as_ref().err().map(String::as_str), Some(&format!("run_script:{run}")));
+        CredOut { result, secret_value: value.filter(|v| v.chars().count() >= crate::tools::MIN_MASKED_CHARS) }
     }
 
     async fn credential_type_inner(&self, project: Option<Arc<ProjectCtx>>, a: &mut Map<String, Value>, tab: Option<&str>, typed: &mut Option<(String, bool)>) -> Result<Value, String> {
@@ -1871,7 +2001,7 @@ impl<H: Host> Handler<H> {
             // fields) does not apply. The field must be a sensitive one.
             s2.groups.password_fields = true;
         }
-        let opts = crate::tools::TypeOpts { require_sensitive: secret, origin: Some(&want), hide_count: secret };
+        let opts = crate::tools::TypeOpts { require_sensitive: secret, origin: Some(&want), hide_count: secret, doc: None };
         let out = self.type_text_with(tab, a, &s2, opts).await?;
         let mut v = out.into_script_value();
         if let Some(o) = v.as_object_mut() {

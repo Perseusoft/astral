@@ -56,20 +56,22 @@ import {
   type ConnectorRow,
 } from '../../lib/connectors';
 import { CLOSE_SETTINGS_EVENT } from '../../lib/tour-steps';
+import { Button } from '@astral/astral-ui';
+import { SettingsCallout, SettingsGroup, SettingsPage } from './SettingsLayout';
 
-/** Same palette as the menu's, minus the states this pane cannot produce. */
+/** Same states as the menu's, drawn with the status tokens so they follow the theme. */
 function readinessColor(readiness: ConnectorReadiness): string {
   switch (readiness) {
     case 'ready':
-      return '#3DDC84';
+      return 'var(--success)';
     case 'needs-session':
-      return '#FFB020';
+      return 'var(--warning)';
     case 'needs-link':
       return 'var(--accent)';
     case 'demo':
-      return '#9B8AFB';
+      return 'var(--info)';
     case 'unreachable':
-      return '#FF5C5C';
+      return 'var(--danger)';
     case 'unknown':
       return 'var(--text-muted)';
   }
@@ -153,49 +155,35 @@ const ServicesSettings: Component = () => {
     dataStore.spawnBrowserPanel(service.baseUrl);
   }
 
-  const Note: Component<{ text: string }> = (p) => (
-    <div
-      style={{
-        padding: '10px 12px',
-        'border-radius': '10px',
-        border: '1px solid var(--border-subtle)',
-        background: 'var(--surface-1)',
-        'font-size': 'var(--font-caption)',
-        color: 'var(--text-muted)',
-        'line-height': '1.6',
-      }}
-    >
-      {p.text}
-    </div>
-  );
-
   const Row: Component<{ row: ConnectorRow }> = (p) => (
     <div
-      style={{
-        display: 'flex',
-        'flex-direction': 'column',
-        gap: '6px',
-        padding: '12px 14px',
-        'border-radius': '12px',
-        border: '1px solid var(--border-subtle)',
-        background: 'var(--surface-1)',
-      }}
+      data-settings-row
+      style={{ display: 'flex', 'flex-direction': 'column', gap: '8px', padding: '12px 16px', 'box-sizing': 'border-box' }}
     >
-      <div style={{ display: 'flex', 'align-items': 'center', gap: '10px' }}>
+      <div style={{ display: 'flex', 'align-items': 'center', gap: '12px' }}>
+        {/* Icon tile: the initial of the service, since a manifest carries no glyph Astral can trust. */}
         <span
-          title={t(readinessKey(p.row.readiness))}
+          aria-hidden="true"
           style={{
-            width: '7px',
-            height: '7px',
-            'border-radius': '50%',
-            background: readinessColor(p.row.readiness),
+            width: '32px',
+            height: '32px',
             'flex-shrink': '0',
+            display: 'inline-flex',
+            'align-items': 'center',
+            'justify-content': 'center',
+            'border-radius': 'var(--radius-md)',
+            background: 'var(--surface-2)',
+            color: 'var(--text-secondary)',
+            'font-size': 'var(--font-ui)',
+            'font-weight': '600',
           }}
-        />
+        >
+          {p.row.name.trim().charAt(0).toUpperCase()}
+        </span>
         <div style={{ 'min-width': '0', flex: '1' }}>
           <div
             style={{
-              'font-size': 'var(--font-small)',
+              'font-size': 'var(--font-ui)',
               'font-weight': '500',
               color: 'var(--text-primary)',
               overflow: 'hidden',
@@ -205,7 +193,7 @@ const ServicesSettings: Component = () => {
           >
             {p.row.name}
           </div>
-          <div style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-muted)' }}>
+          <div style={{ 'font-size': 'var(--font-small)', color: 'var(--text-muted)' }}>
             {t(p.row.subtitleKey, p.row.subtitleParams)}
           </div>
           {/*
@@ -218,8 +206,8 @@ const ServicesSettings: Component = () => {
           <Show when={p.row.publisher}>
             <div
               style={{
-                'font-size': 'var(--font-caption)',
-                color: 'var(--text-ghost, var(--text-muted))',
+                'font-size': 'var(--font-small)',
+                color: 'var(--text-muted)',
                 overflow: 'hidden',
                 'text-overflow': 'ellipsis',
                 'white-space': 'nowrap',
@@ -238,10 +226,10 @@ const ServicesSettings: Component = () => {
             {(key) => (
               <span
                 style={{
-                  'font-size': '9px',
-                  padding: '1px 5px',
+                  'font-size': '10px',
+                  padding: '1px 6px',
                   'border-radius': '4px',
-                  background: 'var(--border-subtle)',
+                  background: 'var(--surface-2)',
                   color: 'var(--text-muted)',
                   'white-space': 'nowrap',
                 }}
@@ -252,13 +240,21 @@ const ServicesSettings: Component = () => {
           </For>
         </div>
 
+        {/* The state is a dot and a word: the colour never carries it alone. */}
         <span
           style={{
-            'font-size': '9px',
-            color: readinessColor(p.row.readiness),
+            display: 'inline-flex',
+            'align-items': 'center',
+            gap: '6px',
+            'font-size': 'var(--font-small)',
+            color: 'var(--text-secondary)',
             'white-space': 'nowrap',
           }}
         >
+          <span
+            aria-hidden="true"
+            style={{ width: '8px', height: '8px', 'border-radius': '50%', background: readinessColor(p.row.readiness), 'flex-shrink': '0' }}
+          />
           {t(readinessKey(p.row.readiness))}
         </span>
 
@@ -266,55 +262,31 @@ const ServicesSettings: Component = () => {
           when={p.row.actionKey}
           fallback={
             /* No action, so no button. The sentence says why instead. */
-            <span style={{ 'font-size': '9px', color: 'var(--text-ghost, var(--text-muted))' }}>
+            <span style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-muted)' }}>
               {t('connectors.no_action')}
             </span>
           }
         >
-          <button
-            onClick={() => askForService(p.row)}
-            style={{
-              padding: '4px 10px',
-              'border-radius': '7px',
-              border: '1px solid var(--border-subtle)',
-              background: 'var(--surface-2)',
-              color: 'var(--text-primary)',
-              'font-size': 'var(--font-caption)',
-              'font-family': 'inherit',
-              cursor: 'pointer',
-              'flex-shrink': '0',
-            }}
-          >
+          <Button variant="secondary" size="sm" onClick={() => askForService(p.row)} style={{ 'flex-shrink': '0' }}>
             {t(p.row.actionKey!)}
-          </button>
+          </Button>
         </Show>
       </div>
 
       {/* Why there is no button, when there is none. */}
       <Show when={p.row.blockedKey}>
-        <div style={{ 'font-size': 'var(--font-caption)', color: '#FFB020', 'line-height': '1.5' }}>
+        <div style={{ 'font-size': 'var(--font-small)', color: 'var(--warning)', 'line-height': '1.5', 'padding-left': '44px' }}>
           {t(p.row.blockedKey!, p.row.blockedParams)}
         </div>
       </Show>
 
       {/* The one honest secondary: open the publisher's own site. */}
       <Show when={p.row.secondaryKey}>
-        <button
-          onClick={() => openPublisherSite(p.row)}
-          style={{
-            'align-self': 'flex-start',
-            padding: '3px 8px',
-            'border-radius': '6px',
-            border: '1px solid var(--border-subtle)',
-            background: 'transparent',
-            color: 'var(--text-secondary, var(--text-muted))',
-            'font-size': 'var(--font-caption)',
-            'font-family': 'inherit',
-            cursor: 'pointer',
-          }}
-        >
-          {t(p.row.secondaryKey!)}
-        </button>
+        <div style={{ 'padding-left': '44px' }}>
+          <Button variant="ghost" size="sm" onClick={() => openPublisherSite(p.row)}>
+            {t(p.row.secondaryKey!)}
+          </Button>
+        </div>
       </Show>
     </div>
   );
@@ -326,120 +298,66 @@ const ServicesSettings: Component = () => {
   });
 
   return (
-    <div
-      style={{
-        padding: '18px',
-        display: 'flex',
-        'flex-direction': 'column',
-        gap: '10px',
-      }}
+    <SettingsPage
+      title={t('connectors.uadp.title')}
+      subtitle={t('connectors.uadp.body')}
+      actions={<span style={{ 'font-size': 'var(--font-small)', color: 'var(--text-muted)' }}>{rows().length}</span>}
     >
-      <div style={{ display: 'flex', 'flex-direction': 'column', gap: '3px' }}>
-        <div style={{ display: 'flex', 'align-items': 'baseline', gap: '6px' }}>
-          <span
+      <SettingsGroup>
+        {/* The search is the first row. */}
+        <div data-settings-row style={{ display: 'flex', gap: '8px', padding: '12px 16px', 'box-sizing': 'border-box', 'align-items': 'center' }}>
+          <input
+            type="search"
+            value={query()}
+            onInput={(e) => setQuery(e.currentTarget.value)}
+            placeholder={t('settings.services.search_placeholder')}
+            aria-label={t('settings.services.search_placeholder')}
             style={{
-              'font-size': 'var(--font-small)',
-              'font-weight': 'var(--font-weight-bold)',
+              flex: '1',
+              'min-width': '0',
+              height: '32px',
+              padding: '0 10px',
+              background: 'var(--surface-2)',
+              border: '1px solid var(--border-default)',
+              'border-radius': 'var(--radius-md)',
               color: 'var(--text-primary)',
-            }}
-          >
-            {t('connectors.uadp.title')}
-          </span>
-          <span style={{ 'font-size': '9px', color: 'var(--text-muted)' }}>{rows().length}</span>
-        </div>
-        <p
-          style={{
-            'font-size': 'var(--font-caption)',
-            color: 'var(--text-muted)',
-            margin: '0',
-            'line-height': '1.55',
-          }}
-        >
-          {t('connectors.uadp.body')}
-        </p>
-      </div>
-
-      <div style={{ display: 'flex', gap: '6px' }}>
-        <input
-          type="text"
-          value={query()}
-          onInput={(e) => setQuery(e.currentTarget.value)}
-          placeholder={t('settings.services.search_placeholder')}
-          style={{
-            flex: '1',
-            padding: '7px 10px',
-            background: 'var(--input-bg-rest)',
-            border: '1px solid var(--input-border-rest)',
-            'border-radius': '8px',
-            color: 'var(--text-primary)',
-            'font-size': 'var(--font-small)',
-            'font-family': 'inherit',
-            outline: 'none',
-          }}
-        />
-        <button
-          onClick={reload}
-          style={{
-            padding: '5px 12px',
-            'border-radius': '8px',
-            border: '1px solid var(--border-subtle)',
-            background: 'transparent',
-            color: 'var(--text-muted)',
-            'font-size': 'var(--font-caption)',
-            'font-family': 'inherit',
-            cursor: 'pointer',
-          }}
-        >
-          {t('settings.services.refresh')}
-        </button>
-      </div>
-
-      {/* A loud, specific failure from the Rust table. Never a silent empty list. */}
-      <Show when={catalogError()}>
-        <div
-          style={{
-            display: 'flex',
-            'flex-direction': 'column',
-            gap: '6px',
-            padding: '10px 12px',
-            'border-radius': '10px',
-            border: '1px solid rgba(255,92,92,0.3)',
-            background: 'rgba(255,92,92,0.06)',
-          }}
-        >
-          <div style={{ 'font-size': 'var(--font-caption)', color: '#FF8A8A', 'line-height': '1.6' }}>
-            {catalogError()!}
-          </div>
-          <button
-            onClick={reload}
-            style={{
-              'align-self': 'flex-start',
-              padding: '3px 9px',
-              'border-radius': '6px',
-              border: '1px solid rgba(255,92,92,0.4)',
-              background: 'transparent',
-              color: '#FF8A8A',
-              'font-size': 'var(--font-caption)',
+              'font-size': 'var(--font-ui)',
               'font-family': 'inherit',
-              cursor: 'pointer',
+              outline: 'none',
+              'box-sizing': 'border-box',
             }}
-          >
-            {t('connectors.retry')}
-          </button>
+          />
+          <Button variant="secondary" size="sm" onClick={reload}>
+            {t('settings.services.refresh')}
+          </Button>
         </div>
-      </Show>
 
-      <Show when={catalog() && catalogIsLegacy(catalog()!)}>
-        <Note text={t('connectors.uadp.legacy_notice')} />
-      </Show>
+        {/* A specific failure from the Rust table, never a silent empty list. The
+            raw sentence (it names the command and the field) is behind Details. */}
+        <Show when={catalogError()}>
+          <SettingsCallout variant="danger" onRetry={reload} details={catalogError()}>
+            {t('settings.services.load_failed')}
+          </SettingsCallout>
+        </Show>
 
-      {/* The three-way verdict. `empty`, `unreachable` and `unknown` are
-          different facts and get different sentences — see `catalogVerdict`,
-          and `mind.rs:817-830` for what it cost when two of them shared one. */}
-      <Show when={notice()}>{(text) => <Note text={text()} />}</Show>
+        <Show when={catalog() && catalogIsLegacy(catalog()!)}>
+          <SettingsCallout variant="info">{t('connectors.uadp.legacy_notice')}</SettingsCallout>
+        </Show>
 
-      <For each={rows()}>{(row) => <Row row={row} />}</For>
-    </div>
+        {/* The three-way verdict. `empty`, `unreachable` and `unknown` are
+            different facts and get different sentences — see `catalogVerdict`,
+            and `mind.rs:817-830` for what it cost when two of them shared one. */}
+        <Show when={notice()}>{(text) => <SettingsCallout variant="info">{text()}</SettingsCallout>}</Show>
+
+        <For each={rows()}>{(row) => <Row row={row} />}</For>
+
+        <Show when={catalog() && !catalogError() && !notice() && rows().length === 0}>
+          <div data-settings-row data-services-empty style={{ padding: '14px 16px', 'font-size': 'var(--font-small)', color: 'var(--text-muted)' }}>
+            {t('settings.services.empty')}
+          </div>
+        </Show>
+      </SettingsGroup>
+    </SettingsPage>
   );
 };
 

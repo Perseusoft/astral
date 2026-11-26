@@ -489,6 +489,8 @@ pub async fn browser_tab_open(
         }
         None => (chat_profile_for(&tab_id), None),
     };
+    // Examples never share a persistent store (debug builds, see browser_profile).
+    let profile = super::browser_profile::example_profile(profile);
 
     if let Some(webview) = app.get_webview(&label) {
         // Webview already exists — show it at the requested bounds and
@@ -560,6 +562,8 @@ pub async fn browser_tab_open(
                 let url = payload.url().to_string();
                 // Password manager: saved logins exist for this page (no secret in the event).
                 crate::passwords::tabs::on_page_loaded(&app_for_handler, wv.clone(), tab_id_for_handler.clone(), &url);
+                // Local history (#132): only normal user tabs, filtered in Rust.
+                super::history::on_page_finished(wv.clone(), tab_id_for_handler.clone(), url.clone());
                 let tid = tab_id_for_handler.clone();
                 let app = app_for_handler.clone();
                 tauri::async_runtime::spawn(async move {
@@ -909,6 +913,7 @@ pub async fn browser_tab_close(app: AppHandle, tab_id: String) -> Result<(), Str
     super::browser_profile::forget(&tab_id);
     crate::devmcp::tab_closed(&tab_id);
     crate::passwords::tab_closed(&tab_id);
+    super::history::tab_closed(&tab_id);
     Ok(())
 }
 

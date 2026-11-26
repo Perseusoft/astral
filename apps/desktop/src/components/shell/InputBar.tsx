@@ -887,12 +887,12 @@ const InputBar: Component = () => {
           gap: '10px',
           padding: '0 6px 0 18px',
           "border-radius": '22px',
-          background: focused() ? 'rgba(255,255,255,0.07)' : hovered() ? 'rgba(255,255,255,0.05)' : 'rgba(255,255,255,0.03)',
-          border: `1px solid ${focused() ? 'rgba(255,122,61,0.4)' : hovered() ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.08)'}`,
+          background: focused() ? 'var(--surface-2)' : hovered() ? 'var(--surface-hover)' : 'var(--surface-1)',
+          border: `1px solid ${focused() ? 'rgba(255,122,61,0.4)' : 'var(--border-default)'}`,
           "box-shadow": focused()
-            ? '0 0 0 3px rgba(255,122,61,0.1), 0 8px 32px rgba(0,0,0,0.3), inset 0 1px 0 rgba(255,255,255,0.05)'
+            ? '0 0 0 3px rgba(255,122,61,0.1), 0 8px 32px rgba(0,0,0,0.3), inset 0 1px 0 var(--border-subtle)'
             : hovered()
-            ? '0 4px 16px rgba(0,0,0,0.2), inset 0 1px 0 rgba(255,255,255,0.03)'
+            ? '0 4px 16px rgba(0,0,0,0.2), inset 0 1px 0 var(--border-subtle)'
             : '0 2px 8px rgba(0,0,0,0.15)',
           transition: 'all 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
           position: 'relative',
@@ -917,21 +917,21 @@ const InputBar: Component = () => {
               display: 'inline-flex', "align-items": 'center', gap: '4px',
               height: '28px', padding: '0 8px 0 6px',
               "border-radius": '999px',
-              background: examplesOpen() ? 'rgba(255,122,61,0.12)' : 'rgba(255,255,255,0.03)',
-              border: `1px solid ${examplesOpen() ? 'rgba(255,122,61,0.35)' : 'rgba(255,255,255,0.08)'}`,
+              background: examplesOpen() ? 'rgba(255,122,61,0.12)' : 'var(--surface-2)',
+              border: `1px solid ${examplesOpen() ? 'rgba(255,122,61,0.35)' : 'var(--border-default)'}`,
               cursor: 'pointer',
               transition: 'background 180ms ease, border-color 180ms ease',
             }}
             onMouseEnter={(e) => {
               if (!examplesOpen()) {
-                e.currentTarget.style.background = 'rgba(255,255,255,0.06)';
+                e.currentTarget.style.background = 'var(--surface-hover)';
                 e.currentTarget.style.borderColor = 'rgba(255,122,61,0.25)';
               }
             }}
             onMouseLeave={(e) => {
               if (!examplesOpen()) {
-                e.currentTarget.style.background = 'rgba(255,255,255,0.03)';
-                e.currentTarget.style.borderColor = 'rgba(255,255,255,0.08)';
+                e.currentTarget.style.background = 'var(--surface-2)';
+                e.currentTarget.style.borderColor = 'var(--border-default)';
               }
             }}
           >
@@ -1064,8 +1064,8 @@ const InputBar: Component = () => {
             style={{
               display: 'flex', "align-items": 'center', gap: '5px',
               padding: '4px 8px', "border-radius": '999px',
-              background: modelPickerOpen() ? 'rgba(255,122,61,0.12)' : 'rgba(255,255,255,0.04)',
-              border: `1px solid ${modelPickerOpen() ? 'rgba(255,122,61,0.35)' : 'rgba(255,255,255,0.08)'}`,
+              background: modelPickerOpen() ? 'rgba(255,122,61,0.12)' : 'var(--surface-2)',
+              border: `1px solid ${modelPickerOpen() ? 'rgba(255,122,61,0.35)' : 'var(--border-default)'}`,
               color: modelChoice() ? 'var(--accent)' : 'var(--text-secondary)',
               "font-size": 'var(--font-caption)', "font-weight": 'var(--font-weight-semibold)',
               "letter-spacing": '0.01em',
@@ -1074,10 +1074,10 @@ const InputBar: Component = () => {
               "white-space": 'nowrap',
             }}
             onMouseEnter={(e) => {
-              if (!modelPickerOpen()) e.currentTarget.style.background = 'rgba(255,255,255,0.07)';
+              if (!modelPickerOpen()) e.currentTarget.style.background = 'var(--surface-hover)';
             }}
             onMouseLeave={(e) => {
-              if (!modelPickerOpen()) e.currentTarget.style.background = 'rgba(255,255,255,0.04)';
+              if (!modelPickerOpen()) e.currentTarget.style.background = 'var(--surface-2)';
             }}
           >
             <Show
@@ -1242,8 +1242,8 @@ const InputBar: Component = () => {
             style={{
               display: 'inline-flex', "align-items": 'center', gap: '6px',
               padding: '4px 10px', "border-radius": '999px',
-              background: modePickerOpen() ? 'rgba(255,255,255,0.06)' : 'rgba(255,255,255,0.03)',
-              border: `1px solid ${modePickerOpen() ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.08)'}`,
+              background: modePickerOpen() ? 'var(--surface-hover)' : 'var(--surface-2)',
+              border: `1px solid ${'var(--border-default)'}`,
               color: 'var(--text-secondary)',
               "font-size": 'var(--font-caption)', "font-weight": 'var(--font-weight-semibold)',
               "letter-spacing": '0.02em',
@@ -1252,10 +1252,10 @@ const InputBar: Component = () => {
               "white-space": 'nowrap',
             }}
             onMouseEnter={(e) => {
-              if (!modePickerOpen()) e.currentTarget.style.background = 'rgba(255,255,255,0.06)';
+              if (!modePickerOpen()) e.currentTarget.style.background = 'var(--surface-hover)';
             }}
             onMouseLeave={(e) => {
-              if (!modePickerOpen()) e.currentTarget.style.background = 'rgba(255,255,255,0.03)';
+              if (!modePickerOpen()) e.currentTarget.style.background = 'var(--surface-2)';
             }}
           >
             <span style={{
@@ -1299,7 +1299,7 @@ const InputBar: Component = () => {
                   cursor: 'pointer', "text-align": 'left',
                   transition: 'background 160ms ease',
                 }}
-                onMouseEnter={(e) => { if (searchMode() !== 'uadp') e.currentTarget.style.background = 'rgba(255,255,255,0.04)'; }}
+                onMouseEnter={(e) => { if (searchMode() !== 'uadp') e.currentTarget.style.background = 'var(--surface-2)'; }}
                 onMouseLeave={(e) => { if (searchMode() !== 'uadp') e.currentTarget.style.background = 'transparent'; }}
               >
                 <span style={{ "margin-top": '2px', "flex-shrink": '0', color: 'var(--accent)' }}>
@@ -1355,7 +1355,7 @@ const InputBar: Component = () => {
                   cursor: 'pointer', "text-align": 'left',
                   transition: 'background 160ms ease',
                 }}
-                onMouseEnter={(e) => { if (searchMode() !== 'web') e.currentTarget.style.background = 'rgba(255,255,255,0.04)'; }}
+                onMouseEnter={(e) => { if (searchMode() !== 'web') e.currentTarget.style.background = 'var(--surface-2)'; }}
                 onMouseLeave={(e) => { if (searchMode() !== 'web') e.currentTarget.style.background = 'transparent'; }}
               >
                 <span style={{ "margin-top": '2px', "flex-shrink": '0', color: '#00C9DB' }}>
@@ -1414,8 +1414,8 @@ const InputBar: Component = () => {
               style={{
                 display: 'inline-flex', "align-items": 'center', gap: '5px',
                 padding: '4px 10px', "border-radius": '999px',
-                background: browseEnabled() ? `${BROWSE}22` : 'rgba(255,255,255,0.03)',
-                border: `1px solid ${browseEnabled() ? `${BROWSE}66` : 'rgba(255,255,255,0.08)'}`,
+                background: browseEnabled() ? `${BROWSE}22` : 'var(--surface-2)',
+                border: `1px solid ${browseEnabled() ? `${BROWSE}66` : 'var(--border-default)'}`,
                 color: browseEnabled() ? BROWSE : 'var(--text-secondary)',
                 "font-size": 'var(--font-caption)', "font-weight": 'var(--font-weight-semibold)',
                 cursor: 'pointer',
@@ -1536,7 +1536,7 @@ const InputBar: Component = () => {
                             padding: '6px 12px',
                             transition: 'background 100ms',
                           }}
-                            onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.04)'; }}
+                            onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--surface-2)'; }}
                             onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
                           >
                             <div style={{
@@ -1674,7 +1674,7 @@ const InputBar: Component = () => {
                 transition: 'all 0.2s ease',
                 'flex-shrink': '0',
               }}
-              onMouseEnter={(e) => { if (speech.isSupported && !talkMode()) { e.currentTarget.style.color = 'var(--text-primary)'; e.currentTarget.style.background = 'rgba(255,255,255,0.05)'; } }}
+              onMouseEnter={(e) => { if (speech.isSupported && !talkMode()) { e.currentTarget.style.color = 'var(--text-primary)'; e.currentTarget.style.background = 'var(--surface-hover)'; } }}
               onMouseLeave={(e) => { if (!talkMode()) { e.currentTarget.style.color = speech.error() ? '#ef4444' : 'var(--text-secondary)'; e.currentTarget.style.background = 'transparent'; } }}
             >
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"

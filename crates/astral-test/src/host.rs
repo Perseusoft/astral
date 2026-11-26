@@ -85,6 +85,13 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 impl BrowserHost {
+    /// Turn the `fetch` group (`astral.fetch`) on or off; off by default.
+    #[must_use]
+    pub fn with_fetch(mut self, on: bool) -> Self {
+        self.settings.groups.fetch = on;
+        self
+    }
+
     /// `renders`: the engine produces pixels (screenshots) — `false` for
     /// Lightpanda.
     pub fn new(conn: Arc<Conn>, runs_dir: PathBuf, project: PathBuf, renders: bool, progress: ProgressSink) -> Self {
@@ -246,6 +253,13 @@ impl Host for BrowserHost {
         within(Duration::from_secs(3), self.session(&t).call_function(World::Page, scripts::CAPTURE_DRAIN_BODY, &[("key", self.capture_key.clone())])).await
     }
 
+    async fn page_fetch(&self, tab_id: &str, req: String, timeout: Duration) -> Result<String, String> {
+        let t = self.tab(tab_id)?;
+        within(timeout, self.session(&t).call_function(World::Page, scripts::CAPTURE_FETCH_BODY, &[("key", self.capture_key.clone()), ("req", req)]))
+            .await?
+            .ok_or_else(|| "the page returned nothing".to_owned())
+    }
+
     async fn navigate(&self, tab_id: &str, action: NavAction) -> Result<(), String> {
         let t = self.tab(tab_id)?;
         let s = self.session(&t);
@@ -301,6 +315,14 @@ impl Host for BrowserHost {
             None
         };
         within(Duration::from_secs(15), self.session(&t).screenshot(height)).await
+    }
+
+    async fn screenshot_region(&self, tab_id: &str, region: astral_mcp::shots::Region, scale: f64) -> Result<Vec<u8>, String> {
+        if !self.renders {
+            return Err("this engine (Lightpanda) does not render pages: no screenshots".into());
+        }
+        let t = self.tab(tab_id)?;
+        within(Duration::from_secs(15), self.session(&t).screenshot_region(region, scale)).await
     }
 
     fn renders(&self) -> bool {

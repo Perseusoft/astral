@@ -29,7 +29,7 @@ pub const MAX_CODE_CHARS: usize = 100_000;
 pub const MAX_RESULT_CHARS: usize = 20_000;
 
 /// Short names a script may use besides the camelCase tool names.
-const ALIASES: &[(&str, &str)] = &[("network", "network_requests"), ("console", "console_messages"), ("verifyText", "verify_text_visible"), ("fill", "type")];
+const ALIASES: &[(&str, &str)] = &[("network", "network_requests"), ("console", "console_messages"), ("verifyText", "verify_text_visible"), ("fill", "type"), ("fetch", "page_fetch")];
 
 fn camel(snake: &str) -> String {
     let mut out = String::with_capacity(snake.len());
@@ -65,6 +65,7 @@ fn group_name(g: ToolGroup) -> &'static str {
         ToolGroup::Console => "console",
         ToolGroup::Screenshot => "screenshot",
         ToolGroup::Evaluate => "evaluate",
+        ToolGroup::Fetch => "fetch",
         ToolGroup::Errors => "console or network",
         ToolGroup::Script => "script",
         ToolGroup::Tests => "tests",
@@ -83,6 +84,8 @@ fn returns(tool: &str) -> &'static str {
         "list_tabs" => "{tabs:[{id, title, url, kind, shared, active, profile}]}",
         "test_runs_list" => "{runs:[{id, name, status, startedAt, durationMs, totals:{steps,passed,failed,assertions,assertionsFailed,screenshots}, summary (markdown), error?, dir, reportHtml, reportJson}], dir}",
         "test_run_get" => "the run: {id, name, status, totals, summary, reportHtml, reportJson, dir, record, steps:[…], video?}; a screenshot cannot pass through a script (call test_run_get directly with includeScreenshot)",
+        "page_fetch" => "{status, ok, method, url, headers, body?, truncated?, bodyNote?, redirected?, statusText?, durationMs?}: a text body, redacted, at most 1 MB",
+        "test_run_export" => "{dir, reportHtml, files, bytes, warnings}: the exported folder, its report.html and the copied file names",
         _ => "the same object the tool returns",
     }
 }
@@ -102,17 +105,17 @@ pub fn help(topic: Option<&str>, settings: &Settings) -> String {
             "astral.* — every function is async and takes the same argument object as the MCP tool it mirrors (tabId may be left out when run_script got one; a bare string is taken as tabId). Results are parsed objects. A refused or failed call throws an Error.\n",
         );
         for (name, tool) in &fns {
-            if ALIASES.iter().any(|(a, _)| a == name) || SAVED_TOOLS.contains(&tool.as_str()) {
+            if ALIASES.iter().any(|(a, _)| a == name) || SAVED_TOOLS.contains(&tool.as_str()) || tool == "page_fetch" {
                 continue;
             }
             if let Some(spec) = policy::spec(tool) {
                 let _ = writeln!(s, "- {name}() → {tool}: {}{}", first_sentence(spec.description), off(spec.group));
             }
         }
-        s.push_str("Aliases: network = networkRequests, console = consoleMessages, verifyText = verifyTextVisible, fill = type. Also: astral.call(toolName, args), astral.sleep(ms) (max 10000 each), console.log(...) (returned in logs), astral.help('<function>') for arguments and return shape, astral.help('limits').\n");
+        s.push_str("Aliases: network = networkRequests, console = consoleMessages, verifyText = verifyTextVisible, fill = type, fetch(url, init). Also: astral.call(toolName, args), astral.sleep(ms) (max 10000), console.log(...) (in logs), astral.help('<function>') for arguments and results, astral.help('limits').\n");
         let _ = write!(
             s,
-            "Test runs{}: astral.test(name, fn, {{tabId, continueOnFailure, record, guide}}), astral.step(name, fn), astral.expect.visible/hidden/text/url/request/noErrors/layout, astral.screenshot({{name}}) — a report with screenshots and evidence per step. astral.help('test').\nSaved tests and credentials: astral.env(), astral.url(path), astral.credential(name), astral.fill({{locator, credential, field}}); testSave/testList/testGet/testDelete/testOpenInAstral/astralProjectInfo/collectionsList/testHistory mirror their tools (test_run, collection_run and guide_export are tools only). astral.help('tests').",
+            "Test runs{}: astral.test(name, fn, {{tabId, continueOnFailure, record, guide}}), astral.step(name, fn), astral.expect.visible/hidden/text/url/request/noErrors/layout, astral.screenshot({{name}}) — a report with evidence per step. astral.help('test').\nSaved tests and credentials: astral.env(), astral.url(path), astral.credential(name), astral.fill({{locator, credential, field}}); testSave/testList/testGet/testDelete/testOpenInAstral/astralProjectInfo/collectionsList/testHistory/testRunExport mirror their tools (test_run, collection_run, guide_export: tools only). astral.help('tests').",
             off(ToolGroup::Tests)
         );
         return s;
@@ -157,7 +160,7 @@ pub fn help(topic: Option<&str>, settings: &Settings) -> String {
 }
 
 /// Saved-test tools: one line in the overview instead of one each.
-const SAVED_TOOLS: &[&str] = &["test_save", "test_list", "test_get", "test_run", "test_delete", "test_open_in_astral", "astral_project_info", "collections_list", "collection_run", "test_history", "guide_export", "task_create", "task_list", "task_get", "task_update", "task_delete"];
+const SAVED_TOOLS: &[&str] = &["test_save", "test_list", "test_get", "test_run", "test_delete", "test_open_in_astral", "astral_project_info", "collections_list", "collection_run", "test_history", "test_run_export", "guide_export", "task_create", "task_list", "task_get", "task_update", "task_delete"];
 
 /// `astral.help('tests')`: saved tests, projects and credentials (#32).
 pub const SAVED_HELP: &str = r#"Saved tests (tool group "tests"). A flow you tested can be kept as a reproducible test linked to its ticket, replayed by any agent (test_run) and watched by the user: test_open_in_astral({id}) opens Astral's Tests panel with the test loaded and paused, and the user presses ▶ Play (slow motion, pause, step by step); with play: true it also starts it as ▶ Play would, for demos and reviews the user asked you to drive (project tests only). Offer both to the user whenever you test a ticket's flow.
@@ -185,7 +188,7 @@ pub const TEST_HELP: &str = r#"Test runs (tool group "tests": on by default when
 - astral.expect.visible(locator, {timeoutMs: 5000}); expect.hidden(locator); expect.text(locator, 'contains') or expect.text('text anywhere'); expect.url('/dashboard') or expect.url(/regex/); expect.request({urlContains: '/api/login', method: 'POST', status: 200 | '2xx' | 'error'}) — a request made since the step started (waits up to timeoutMs); expect.noErrors({kinds, waitMs: 300, ignoreStatus: [401, 409], ignore: ['substring']}) — no new Error Inbox group since the step started; expect.layout({rules, ignore: ['.chat-widget']}) (alias astral.assertLayout) — the page's responsive layout as rendered now, at the run's viewport: fails on horizontal-overflow, overlap, text-clipped, offscreen, tap-target (under 24 px, touch viewports) or small-text (under 12 px, small screens) errors, adds a screenshot with the findings outlined, and returns {status, findings: [{rule, severity, selector, rect, viewport, message, fix}]}; on an engine that does not lay out pages it returns status 'skipped' (never a pass). Locators: {role, name, text, nth, exact}, a ref "e12", or a text. A failed expect throws AssertionError (message with expected/got) and the report shows it.
 - Language: write test names, step names, screenshot names and any expectation/assertion text in English, whatever language the user, the ticket or the page uses; only locators keep the page's own text (e.g. a Spanish button label). The one exception is guide mode: there the step names and the intro are the guide's text, so write them in the guide's language.
 - Guide mode: {guide: {lang: 'es', title?, intro?}} (also in run_script's test option, which takes name, continueOnFailure, record and guide) turns the run into a user guide: it implies record 'actions' (add record: 'video' for a recording), the markers and captions are written in lang ('en', 'es' and 'pl' are translated; any other code falls back to English captions), and the run folder also gets guide.md and guide.html (title, intro, one numbered section per step with a numbered instruction and screenshot per action, a final Result section, a link to the recording; typed passwords masked). The result carries guide: {md, html, lang}. A failed run still writes the guide, marked with a warning at the top: do not publish it. Name each step as the user would ("Create your account"), not as a test would. More languages without a model: save the texts in <test-id>.guide.json next to the saved test ({version: 1, langs: ['en','pl'], title: {en, pl}, intro?: {en, pl}, steps: {'<step name as written>': {en, pl}}}) and replay with test_run/collection_run {lang: ['en','pl']} (or astral-test --lang en,pl): one run per language; with record 'video' also subtitles.vtt, subtitles.srt and, with ffmpeg on PATH, guide.mp4. A missing text is an error before the run. The MCP prompt write-guide walks through it.
-- astral.screenshot({name, fullPage}) inside a test adds a named PNG to the current step (outside a test it is the plain screenshot tool).
+- astral.screenshot({name, fullPage, selector, clip:{x,y,w,h}, scale:1-3, mask:[selectors], drawer, requestId, detail}) inside a test adds a named PNG to the current step (outside a test it is the screenshot tool). Password fields are always covered; mask covers more, best effort. drawer:true draws the redacted Network panel (requestId + detail response|preview|timing opens a request; never headers).
 - What is typed into a password, one-time-code or card field (or a field whose name says password/PIN/token, or a call with secret: true, or a type call that failed) is never written: actions and captions show •••••• and the value is masked wherever else it appears in the report.
 Example:
 return await astral.test('Login demo', async () => {

@@ -138,7 +138,7 @@ const StepRow: Component<{ step: AgenticStepId; status: AgentStatus; service?: s
         gap: '9px',
         "border-radius": '6px',
         padding: '3px 6px',
-        background: state() === 'active' ? 'var(--surface-1)' : 'transparent',
+        background: state() === 'active' ? 'var(--surface-hover)' : 'transparent',
       }}
     >
       <span style={{ "padding-top": '2px', display: 'inline-flex' }}>

@@ -8,6 +8,7 @@
 
 mod agent_runtime;
 mod bookmarks;
+mod history;
 mod changelog;
 mod commands;
 mod devmcp;
@@ -550,6 +551,13 @@ fn main() {
             commands::passwords::passwords_suggest_set,
             commands::passwords::passwords_suggest_pick,
             commands::passwords::passwords_suggest_close,
+            // Local browsing history for address-bar suggestions (`commands/history.rs`, #132). Main window only.
+            commands::history::history_query,
+            commands::history::history_note_typed,
+            commands::history::history_remove,
+            commands::history::history_clear,
+            commands::history::history_enabled_get,
+            commands::history::history_enabled_set,
         ])
         .build(tauri::generate_context!());
 

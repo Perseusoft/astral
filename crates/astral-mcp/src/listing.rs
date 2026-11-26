@@ -180,6 +180,18 @@ pub fn origin_of(url: &str) -> Option<String> {
     url::Url::parse(url).ok().map(|u| u.origin().ascii_serialization()).filter(|o| o != "null")
 }
 
+/// Does a tab's URL match what `list_tabs({url})` asked for: the same origin
+/// when `wanted` is a bare origin (`https://app.example`), otherwise a URL prefix.
+#[must_use]
+pub fn url_matches(tab_url: &str, wanted: &str) -> bool {
+    if let Ok(w) = url::Url::parse(wanted) {
+        if w.path() == "/" && w.query().is_none() && w.fragment().is_none() {
+            return origin_of(tab_url).is_some() && origin_of(tab_url) == origin_of(wanted);
+        }
+    }
+    tab_url.starts_with(wanted)
+}
+
 /// `seq METHOD path status durationMs size initiator [error]`, e.g.
 /// `42 POST /api/pay 500 2456ms 1.2kB fetch`. A resource has no captured
 /// method (`-`) and status 0 means unknown (`-`).
@@ -367,5 +379,21 @@ mod tests {
         assert_eq!(console_line(&c), "7 error/uncaught TypeError: x… @http://localhost:4555/app.js:220:48");
         assert!(console_object(&c, false).get("stack").is_none());
         assert!(console_object(&c, true).get("stack").is_some());
+    }
+}
+
+#[cfg(test)]
+mod url_filter_tests {
+    use super::url_matches;
+
+    #[test]
+    fn a_bare_origin_matches_the_origin_and_anything_else_is_a_prefix() {
+        assert!(url_matches("https://app.example/dash?x=1", "https://app.example"));
+        assert!(url_matches("https://app.example/dash", "https://app.example/"));
+        assert!(!url_matches("https://app.example.evil.test/", "https://app.example"));
+        assert!(!url_matches("http://app.example/", "https://app.example"));
+        assert!(url_matches("https://app.example/dash/1", "https://app.example/dash"));
+        assert!(!url_matches("https://app.example/other", "https://app.example/dash"));
+        assert!(!url_matches("not a url", "https://app.example"));
     }
 }

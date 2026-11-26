@@ -165,6 +165,8 @@ Reglas:
 | `astral.url(path)` | `baseUrl` + `path` (una URL absoluta se devuelve tal cual) |
 | `astral.credential(nombre)` | `{name, username?, fields}` — nunca un secreto |
 | `astral.fill({tabId?, locator \| ref, credential, field?})` | `{typed: true, masked: true, credential, field, …}` |
+| `astral.fill({tabId?, locator \| ref, fromEval})` | `{typed: true, masked: true, …}`: escribe un valor calculado en la página, que no vuelve al script (#139) |
+| `astral.fetch(url, init?)` | `{status, ok, headers, body, …}`: petición del mismo origen con la sesión de la pestaña, registrada en Network (#138) |
 
 `astral.type` acepta lo mismo. `field` por defecto es `"password"`; también
 `"username"`, `"otp"` (el código TOTP actual, calculado de `otpSecret`) o una
@@ -189,6 +191,14 @@ credenciales configuradas.
 
 `run_script` acepta `project` y `env` para usar todo esto fuera de una prueba
 guardada (por defecto: el primer proyecto y su `defaultEnv`).
+
+`astral.fetch` y `fromEval` (reglas y límites en
+[Astral_Developer.md](Astral_Developer.md#3c-peticiones-desde-la-página-y-valores-sin-pasar-por-el-modelo-138-139))
+cuentan como acciones: en un entorno protegido `astral.fetch` sólo envía `GET` y
+`HEAD` desde pruebas `readOnly` aprobadas, y `fromEval` sigue las mismas reglas que
+`type`. Las credenciales **no** se pueden usar en cabeceras de `astral.fetch`
+(no existe esa vía: se escriben en campos), y un valor de `fromEval` se trata como
+un secreto en el informe (`••••••`).
 
 ## Colecciones y entornos protegidos (#36)
 
@@ -451,6 +461,8 @@ secreto en Astral para permitirlo allí.
 | `collection_run({id, env?, project?, slowMoMs?, record?})` | Ejecuta la colección en orden en una pestaña visible y espera; devuelve el resumen en JSON (`perTest` con `runId` y `reportPath`) y escribe el informe de la colección |
 | `test_history({id, env?, limit?, project?})` | Historial local de la prueba, más reciente primero |
 | `guide_export({runIds, format, outDir?, wikiPath?, title?, overwrite?})` | Exporta ejecuciones en modo guía como carpeta de una wiki de Azure DevOps, un documento Word o una página HTML para pegar en Loop, Notion o Confluence ([ver abajo](#exportar-una-guía-a-azure-devops-wiki)); sólo herramienta |
+
+| `test_run_export({id, project?})` | Copia la evidencia de una ejecución (`report.html` y las capturas, ya redactadas) a `<proyecto>/.astral/exports/<run-id>/` ([ver abajo](#exportar-la-evidencia-de-una-ejecución-137)) |
 
 `test_run`, `collection_run` y `guide_export` no se pueden llamar desde `run_script`.
 
@@ -809,6 +821,45 @@ compila y se prueba en CI); el `.docx` no se abrió en Word (sólo lleva la
 mención); no se comprobó el subtitulado en reproductores concretos más allá de
 `ffprobe`.
 
+## Exportar la evidencia de una ejecución (#137)
+
+Para cerrar el ciclo con el ticket (Asana, Jira, GitHub) sin copiar archivos a
+mano, `test_run_export({id, project?})` (grupo `tests`) copia a una carpeta el
+`report.html` de la ejecución y sus capturas (`NN-*.png`, y los `NN-*.dom.txt`
+que el informe enlaza). Devuelve `{dir, reportHtml, files, bytes, warnings}`.
+
+- **Destino**: `<proyecto>/.astral/exports/<run-id>/`. Sin proyecto conocido,
+  la carpeta de exportaciones de Astral (`<data_dir>/astral/exports/<run-id>/`,
+  la misma de `guide_export`). **El agente no pasa ninguna ruta**: sólo el id.
+- **Qué se valida** antes de escribir nada: el id tiene forma de id de
+  ejecución (sin `/` ni `..`); la carpeta de exportación, con los enlaces
+  simbólicos resueltos, queda dentro del proyecto (o de la carpeta de datos de
+  Astral), así que un `.astral` o un `exports` que apunte fuera se rechaza;
+  el destino no es un enlace simbólico (en macOS y Linux se abre una sola vez con
+  `O_DIRECTORY|O_NOFOLLOW` y cada archivo se crea relativo a ese descriptor, así que
+  cambiar la carpeta por un enlace durante la escritura no redirige nada; en Windows
+  la ruta se vuelve a comprobar antes de cada archivo y queda una ventana mínima,
+  no verificado); sólo se leen archivos regulares (un
+  enlace simbólico dentro de la carpeta de la ejecución se ignora). Repetir la
+  exportación reemplaza los archivos.
+- **Lo exportado ya va redactado**: es lo mismo que hay en la carpeta de la
+  ejecución (los secretos de las pruebas y las cabeceras y tokens ya se
+  enmascararon al escribir el informe). Las capturas son imágenes: si en la
+  ejecución se escribió un valor enmascarado (una contraseña, un código), el
+  resultado lo avisa en `warnings` para que se miren antes de compartirlas.
+  No se exportan `report.json`, vídeos ni guías.
+- **Astral no sube nada**: subir a Asana exigiría guardar el token de un
+  servicio externo. El agente adjunta la carpeta con su propio conector.
+- **No hay (aún) una carpeta elegida en Ajustes**: sólo la ruta del proyecto
+  (o la de exportaciones de Astral). Elegir una carpeta propia una vez en
+  Ajustes queda pendiente.
+- **`astral-test`** ya deja `<out>/<testId>/report.html` y las capturas en la
+  carpeta que se da con `--out`, así que no necesita un indicador nuevo.
+- Verificado: pruebas en `crates/astral-mcp/src/evidence_export.rs` y
+  `tests/test_runs.rs`, y `test_runs_e2e` en macOS (proyecto, carpeta de Astral,
+  ids con `..`, `exports` como enlace simbólico hacia fuera). Windows: no
+  verificado (sólo CI).
+
 ## Exportar una guía a Azure DevOps Wiki
 
 Una ejecución en modo guía (`astral.test(nombre, fn, {guide: {lang, title, intro}})`)
@@ -1106,7 +1157,10 @@ requestId?, close?})` abre el cajón de DevTools de esa pestaña en la ventana
 de Astral (trae el panel al frente) y muestra la vista pedida; `close: true`
 lo cierra. Con `requestId` (el `id` de la petición o su `seq`, como los da
 `network_requests`) selecciona esa petición en Red y abre su pestaña Tiempos.
-Sigue la regla de pestañas alcanzables (compartida con IA o dentro del
+Con `detail: 'timing'|'response'|'preview'` (junto a `requestId`) abre esa
+pestaña del detalle; `preview` es la misma pestaña Response, que ya muestra el
+JSON con sangría (#134). No hay forma de abrir Headers. Sigue la regla de
+pestañas alcanzables (compartida con IA o dentro del
 ámbito), sólo pestañas de navegador. No lee nada nuevo: devuelve lo que se
 muestra (`{tabId, drawer, view, request?}`; método, URL y estado de la
 petición sólo si el grupo `network` está activo). Rust emite

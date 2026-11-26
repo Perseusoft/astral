@@ -59,12 +59,12 @@ afterEach(() => {
 
 describe('PasswordsSettings', () => {
   it('shows the suggestions switch on by default and turns it off (#116)', async () => {
-    const toggle = q<HTMLInputElement>('[data-passwords-suggest-toggle]')!;
-    expect(toggle.checked).toBe(true);
+    const toggle = q<HTMLButtonElement>('[data-passwords-suggest-toggle]')!;
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
     toggle.click();
     await settle();
     expect(calls).toContainEqual(['passwords_suggest_set', { enabled: false }]);
-    expect(toggle.checked).toBe(false);
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
   });
 
 

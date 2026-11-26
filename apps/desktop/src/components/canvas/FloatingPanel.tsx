@@ -2505,7 +2505,7 @@ const FinanceLayout: Component<{ items: DataItem[]; color: string }> = (props) =
                     padding: '8px 4px', "border-bottom": '1px solid var(--border-subtle)',
                     "border-radius": '6px', transition: 'background 150ms ease',
                   }}
-                  onMouseEnter={(e) => e.currentTarget.style.background = 'var(--surface-1)'}
+                  onMouseEnter={(e) => e.currentTarget.style.background = 'var(--surface-hover)'}
                   onMouseLeave={(e) => e.currentTarget.style.background = 'transparent'}
                 >
                   <div style={{
@@ -3740,7 +3740,7 @@ const TrackList: Component<{ items: DataItem[]; color: string; playingIdx: numbe
               "border-left": isActive() ? `3px solid ${props.color}` : '3px solid transparent',
               transition: 'all 150ms ease',
             }} title={t('music.play_track')} onClick={() => props.onPlay(i())}
-              onMouseEnter={(e) => { if (!isActive()) e.currentTarget.style.background = 'var(--surface-1)'; }}
+              onMouseEnter={(e) => { if (!isActive()) e.currentTarget.style.background = 'var(--surface-hover)'; }}
               onMouseLeave={(e) => { if (!isActive()) e.currentTarget.style.background = 'transparent'; }}
             >
               <div style={{ width: '20px', "text-align": 'center', "flex-shrink": '0' }}>

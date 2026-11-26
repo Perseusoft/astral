@@ -45,7 +45,7 @@ const ELEVATION_STYLES: Record<CardElevation, ElevationStyle> = {
 const RADIUS_MAP: Record<CardRadius, string> = {
   none:   '0',
   small:  '6px',
-  medium: '10px',
+  medium: '12px',
   large:  '16px',
 };
 

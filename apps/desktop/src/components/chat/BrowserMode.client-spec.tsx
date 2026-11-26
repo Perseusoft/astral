@@ -190,7 +190,7 @@ describe('panel banner for the chat', () => {
   it('names the chat and its Stop stops the chat turn, not the MCP agents', async () => {
     const CHAT = 2 ** 40 + 1;
     dev.applyDevMcpStatus({
-      settings: { enabled: false, scope: 'shared', groups: { read: true, navigate: true, interact: true, network: true, console: true, screenshot: true, evaluate: false, passwordFields: false } },
+      settings: { enabled: false, scope: 'shared', groups: { read: true, navigate: true, interact: true, network: true, console: true, screenshot: true, evaluate: false, fetch: false, passwordFields: false } },
       listening: false,
       platformSupported: true,
       connectCommand: '',

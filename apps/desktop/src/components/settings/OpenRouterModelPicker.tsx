@@ -125,7 +125,7 @@ const OpenRouterModelPicker: Component = () => {
         </div>
       </Show>
       <Show when={status() === 'error'}>
-        <div style={{ 'font-size': 'var(--font-caption)', color: '#ef4444', padding: '4px 0' }}>
+        <div style={{ 'font-size': 'var(--font-caption)', color: 'var(--danger)', padding: '4px 0' }}>
           {t('orpicker.offline')}
         </div>
       </Show>
@@ -153,7 +153,7 @@ const OpenRouterModelPicker: Component = () => {
                   background: on() ? 'var(--accent-bg)' : 'transparent',
                   transition: 'background 120ms ease',
                 }}
-                onMouseEnter={(e) => { if (!on()) e.currentTarget.style.background = 'rgba(255,255,255,0.04)'; }}
+                onMouseEnter={(e) => { if (!on()) e.currentTarget.style.background = 'var(--surface-2)'; }}
                 onMouseLeave={(e) => { if (!on()) e.currentTarget.style.background = 'transparent'; }}
               >
                 <ModelMark id={m.id} />
@@ -167,7 +167,7 @@ const OpenRouterModelPicker: Component = () => {
                   display: 'inline-flex', 'align-items': 'center', 'justify-content': 'center',
                   background: on() ? 'var(--accent)' : 'transparent',
                   border: on() ? '1px solid var(--accent)' : '1.5px solid var(--border-default)',
-                  color: '#fff', transition: 'all 120ms ease',
+                  color: 'var(--on-accent)', transition: 'all 120ms ease',
                 }}>
                   <Show when={on()}>
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M20 6L9 17l-5-5" /></svg>
@@ -189,7 +189,7 @@ const OpenRouterModelPicker: Component = () => {
           {t('orpicker.save')}
         </Button>
         <Show when={saved()}>
-          <span style={{ display: 'inline-flex', 'align-items': 'center', gap: '4px', 'font-size': 'var(--font-caption)', color: '#22c55e' }}>
+          <span style={{ display: 'inline-flex', 'align-items': 'center', gap: '4px', 'font-size': 'var(--font-caption)', color: 'var(--success)' }}>
             <CheckIcon size={13} /> {t('common.saved')}
           </span>
         </Show>

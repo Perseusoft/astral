@@ -169,3 +169,101 @@ describe('now playing', () => {
     expect(row(cr).querySelector('[data-workspace-now-playing]')).toBeNull();
   });
 });
+
+describe('keyboard and screen readers', () => {
+  const rowButton = (id: string) => host.querySelector<HTMLButtonElement>(`[data-workspace-panel="${id}"] button[data-ws-nav]`)!;
+
+  it('draws a panel row as a real button, so Enter and Space activate it', () => {
+    const id = dataStore.spawnBrowserPanel('https://example.com');
+    mount();
+    const main = rowButton(id);
+    expect(main.tagName).toBe('BUTTON');
+    expect(main.tabIndex).toBeGreaterThanOrEqual(0);
+    // Pressing Enter on a focused <button> fires its click; jsdom does not
+    // synthesise that, so this is the activation the key produces.
+    const hidden = dataStore.spawnBrowserPanel('https://example.org');
+    dataStore.hidePanel(hidden);
+    const z = dataStore.panels.find((p) => p.id === hidden)!.zIndex;
+    rowButton(hidden).focus();
+    expect(document.activeElement).toBe(rowButton(hidden));
+    rowButton(hidden).click();
+    const after = dataStore.panels.find((p) => p.id === hidden)!;
+    expect(after.hidden).toBeFalsy();
+    expect(after.zIndex).toBeGreaterThanOrEqual(z);
+  });
+
+  it('marks a hidden panel with text, not only a dimmer row', () => {
+    const id = dataStore.spawnBrowserPanel('https://example.com');
+    dataStore.hidePanel(id);
+    mount();
+    expect(host.querySelector(`[data-workspace-panel="${id}"]`)!.textContent).toContain('Hidden');
+  });
+
+  it('gives each section header aria-expanded and aria-controls, and toggles them', () => {
+    dataStore.spawnStreamingPanel('netflix', 'Netflix');
+    mount();
+    const header = host.querySelector<HTMLButtonElement>('[data-workspace-section="streaming"]')!;
+    expect(header.tagName).toBe('BUTTON');
+    expect(header.getAttribute('aria-expanded')).toBe('true');
+    const region = header.getAttribute('aria-controls')!;
+    expect(host.querySelector(`[id="${region}"]`)).not.toBeNull();
+    header.click();
+    expect(header.getAttribute('aria-expanded')).toBe('false');
+    expect(host.querySelector('[data-workspace-panel]')).toBeNull();
+  });
+
+  it('keeps the Library collapsed until a row is opened, with no empty hints', () => {
+    mount();
+    const notes = host.querySelector<HTMLButtonElement>('[data-workspace-notes="note"] button[aria-expanded]')!;
+    expect(notes.getAttribute('aria-expanded')).toBe('false');
+    expect(host.textContent).not.toContain('Select text');
+    notes.click();
+    expect(notes.getAttribute('aria-expanded')).toBe('true');
+    expect(host.textContent).toContain('Select text → Note');
+  });
+
+  it('moves focus with the arrow keys', () => {
+    const a = dataStore.spawnBrowserPanel('https://a.example');
+    const b = dataStore.spawnBrowserPanel('https://b.example');
+    mount();
+    rowButton(a).focus();
+    rowButton(a).dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(rowButton(b));
+    rowButton(b).dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(rowButton(a));
+  });
+
+  it('lists panels flat with one type open, and by type once there are two', () => {
+    dataStore.spawnBrowserPanel('https://example.com');
+    mount();
+    expect(host.querySelector('[data-workspace-group="other"] [data-workspace-section]')).toBeNull();
+    dispose?.();
+    dispose = undefined;
+    dataStore.spawnSynthesisPanel('summarize', [], 'A summary');
+    mount();
+    expect(host.querySelector('[data-workspace-group="other"] [data-workspace-section="other"]')).not.toBeNull();
+    expect(host.querySelector('[data-workspace-group="synthesis"] [data-workspace-section="synthesis"]')).not.toBeNull();
+  });
+
+  it('opens the Settings sheet from the footer, with the agent dot only when one is connected', () => {
+    mount();
+    const seen = vi.fn();
+    window.addEventListener('astral:open-settings', seen);
+    host.querySelector<HTMLButtonElement>('[data-workspace-settings]')!.click();
+    window.removeEventListener('astral:open-settings', seen);
+    expect(seen).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('[data-workspace-agent-dot]')).toBeNull();
+  });
+
+  it('filters the list', () => {
+    const a = dataStore.spawnBrowserPanel('https://alpha.example');
+    const b = dataStore.spawnBrowserPanel('https://beta.example');
+    mount();
+    const input = host.querySelector<HTMLInputElement>('[data-workspace-filter]')!;
+    input.value = 'zzzz-no-match';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(host.querySelector(`[data-workspace-panel="${a}"]`)).toBeNull();
+    expect(host.querySelector(`[data-workspace-panel="${b}"]`)).toBeNull();
+    expect(host.querySelector('[role="status"]')!.textContent).toContain('zzzz-no-match');
+  });
+});
