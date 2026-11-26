@@ -74,6 +74,15 @@ struct Fake {
     navigate_moves_and_fails: std::sync::atomic::AtomicBool,
     /// `list_tabs` knows no tab (the URL cannot be read).
     hide_tab: std::sync::atomic::AtomicBool,
+    /// `astral.fetch` requests the page was asked to make (#138), as the page got them.
+    fetches: Mutex<Vec<Value>>,
+    /// What the page answers to one.
+    fetch_reply: Mutex<Value>,
+    /// What the `fromEval` expression yields (#139) and the document it ran in.
+    eval_value: Mutex<String>,
+    eval_doc: Mutex<String>,
+    /// The tab moves here right after the expression ran.
+    eval_moves_to: Mutex<Option<String>>,
 }
 
 /// A tiny but well-formed PNG.
@@ -160,6 +169,17 @@ impl Host for Fake {
                 p.typed.push(args["text"].as_str().unwrap_or_default().to_owned());
                 ok(json!({"typed": true}))
             }
+            "evalValue" => {
+                let origin = Url::parse(&url).unwrap().origin().ascii_serialization();
+                if args["expectOrigin"].as_str().is_some_and(|w| w != origin) {
+                    return Ok(json!({"ok": false, "error": "refused: the tab left before the expression ran"}).to_string());
+                }
+                let value = self.eval_value.lock().unwrap().clone();
+                if let Some(u) = self.eval_moves_to.lock().unwrap().take() {
+                    p.url = u;
+                }
+                ok(json!({"value": value, "origin": origin, "doc": self.eval_doc.lock().unwrap().clone()}))
+            }
             "verifyElement" => {
                 let pass = args["name"] == "Cerrar sesión" && p.logged_in;
                 ok(json!({"pass": pass, "evidence": if pass { "visible" } else { "no element matches" }}))
@@ -176,6 +196,10 @@ impl Host for Fake {
     }
     async fn drain_page(&self, _tab_id: &str) -> Result<Option<String>, String> {
         Ok(None)
+    }
+    async fn page_fetch(&self, _tab_id: &str, req: String, _timeout: Duration) -> Result<String, String> {
+        self.fetches.lock().unwrap().push(serde_json::from_str(&req).unwrap());
+        Ok(self.fetch_reply.lock().unwrap().to_string())
     }
     async fn navigate(&self, _tab_id: &str, action: NavAction) -> Result<(), String> {
         if let NavAction::Url(u) = action {
@@ -373,6 +397,11 @@ async fn connect_with(user_project: bool, client_roots: bool, trust: ReadOnlyTru
         open_redirect_after: Mutex::new(None),
         navigate_moves_and_fails: std::sync::atomic::AtomicBool::new(false),
         hide_tab: std::sync::atomic::AtomicBool::new(false),
+        fetches: Mutex::new(vec![]),
+        fetch_reply: Mutex::new(json!({"status": 200, "statusText": "OK", "type": "basic", "headers": [["content-type", "application/json"]], "body": "{}", "durationMs": 3})),
+        eval_value: Mutex::new("computed-in-the-page-4711".into()),
+        eval_doc: Mutex::new("d1".into()),
+        eval_moves_to: Mutex::new(None),
     });
     let audit = AuditLog::new(dir.path().join("audit.log"));
     let server = McpServer::start(Arc::clone(&host), paths.clone(), Some(audit)).unwrap();
@@ -1190,4 +1219,209 @@ async fn the_protected_host_guard_covers_batch_bare_hosts_open_tab_errors_last_c
     let t = run_saved(&mut c, "Finished", script, "finished").await;
     assert!(t.contains("\"ok\":false") && t.contains("\"status\":\"failed\"") && t.contains(STOPPED), "{t}");
     assert!(!t.contains("\"status\":\"passed\""), "{t}");
+}
+
+// ── astral.fetch (#138) ──────────────────────────────────────────────────────
+
+/// Run `code` in a script on tab p1 and return the whole result text.
+async fn script(c: &mut Client, code: &str) -> String {
+    text(&c.call("run_script", json!({"code": code, "tabId": "p1"})).await)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn astral_fetch_stays_on_the_tab_origin_and_returns_a_redacted_body() {
+    let Rig { host, client: mut c, dir, .. } = connect(true, false).await;
+    *host.fetch_reply.lock().unwrap() = json!({
+        "status": 200, "statusText": "OK", "type": "basic",
+        "headers": [["content-type", "application/json"], ["set-cookie", "sid=FAKE-COOKIE-VALUE-1"], ["x-request-id", "r-1"]],
+        "body": r#"{"email":"ada@example.test","token":"FAKE-TOKEN-VALUE-2","nested":{"password":"FAKE-PASSWORD-3"}}"#,
+        "durationMs": 7
+    });
+    let r = c.call("run_script", json!({"code": "return await astral.fetch('/api/me?page=2', {headers: {Accept: 'application/json'}});", "tabId": "p1"})).await;
+    assert_ne!(r["isError"], true, "{r}");
+    let v = &body(&r)["result"];
+    assert_eq!(v["status"], 200, "{v}");
+    assert!(v["body"].as_str().unwrap().contains("ada@example.test"), "ordinary data survives: {v}");
+    let all = text(&r);
+    for leaked in ["FAKE-COOKIE-VALUE-1", "FAKE-TOKEN-VALUE-2", "FAKE-PASSWORD-3"] {
+        assert!(!all.contains(leaked), "{leaked} reached the script: {all}");
+    }
+    {
+        let f = host.fetches.lock().unwrap();
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0]["url"], format!("{ORIGIN}/api/me?page=2"), "the page gets an absolute URL");
+        assert_eq!(f[0]["expectOrigin"], ORIGIN, "and the origin to hold the tab to");
+        assert_eq!(f[0]["method"], "GET");
+        assert_eq!(f[0]["headers"]["accept"], "application/json");
+    }
+    // The MCP tool is the same thing, and audited like any call.
+    let direct = c.call("page_fetch", json!({"tabId": "p1", "url": format!("{ORIGIN}/api/me")})).await;
+    assert_ne!(direct["isError"], true, "{direct}");
+    assert_eq!(host.fetches.lock().unwrap().len(), 2);
+    let audit = std::fs::read_to_string(dir.path().join("audit.log")).unwrap();
+    assert!(audit.contains("run_script:page_fetch") && audit.contains("\"tool\":\"page_fetch\""), "{audit}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn astral_fetch_refuses_other_origins_credential_headers_and_odd_methods_before_sending() {
+    let Rig { host, client: mut c, .. } = connect(true, false).await;
+    for (what, code, why) in [
+        ("another host", "return await astral.fetch('https://evil.test/x');", "only reaches the tab's own origin"),
+        ("another scheme", "return await astral.fetch('https://127.0.0.1:4555/x');", "only reaches the tab's own origin"),
+        ("another port", "return await astral.fetch('http://127.0.0.1:4556/x');", "only reaches the tab's own origin"),
+        ("userinfo", "return await astral.fetch('http://u:p@127.0.0.1:4555/x');", "user name or password"),
+        ("authorization", "return await astral.fetch('/x', {headers: {Authorization: 'Bearer abc'}});", "never sets the authorization header"),
+        ("cookie", "return await astral.fetch('/x', {headers: {cookie: 'a=b'}});", "never sets the cookie header"),
+        ("proxy header", "return await astral.fetch('/x', {headers: {'Proxy-Authorization': 'x'}});", "never sets the proxy-authorization header"),
+        ("api key", "return await astral.fetch('/x', {headers: {'X-Api-Key': 'k'}});", "never sets the x-api-key header"),
+        ("method override", "return await astral.fetch('/x', {headers: {'X-HTTP-Method-Override': 'DELETE'}});", "does not set"),
+        ("method", "return await astral.fetch('/x', {method: 'TRACE'});", "is not one of"),
+        ("body on get", "return await astral.fetch('/x', {body: 'a=1'});", "cannot have a body"),
+    ] {
+        let t = script(&mut c, code).await;
+        assert!(t.contains(why), "{what}: {t}");
+    }
+    assert!(host.fetches.lock().unwrap().is_empty(), "nothing was sent: {:?}", host.fetches.lock().unwrap());
+    // A tab without an origin of its own has nothing to fetch from.
+    host.page.lock().unwrap().url = "about:blank".into();
+    assert!(script(&mut c, "return await astral.fetch('/x');").await.contains("no origin of its own"));
+    // The user's Interact switch is the switch of this tool.
+    host.page.lock().unwrap().url = format!("{ORIGIN}/login");
+    host.settings.lock().unwrap().groups.interact = false;
+    assert!(script(&mut c, "return await astral.fetch('/x');").await.contains("the page_fetch tool is turned off by the user"), "off with the group");
+    assert!(host.fetches.lock().unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn astral_fetch_reports_a_redirect_and_never_follows_it_and_refuses_a_tab_that_moved() {
+    let Rig { host, client: mut c, .. } = connect(true, false).await;
+    *host.fetch_reply.lock().unwrap() = json!({"status": 0, "type": "opaqueredirect", "redirected": true, "headers": [], "body": null, "bodyNote": "the server answered with a redirect"});
+    let t = script(&mut c, "const r = await astral.fetch('/old'); return {redirected: r.redirected, hasBody: 'body' in r, status: r.status};").await;
+    assert!(t.contains("\"redirected\":true") && t.contains("\"hasBody\":false"), "{t}");
+    // The tab is somewhere else by the time the request would go out (the page-side check
+    // covers the rest of that window: see script_io.test.mjs).
+    let code = "await astral.click({locator: {role: 'button', name: 'Go'}}); return await astral.fetch('http://127.0.0.1:4555/x');";
+    *host.redirect_on_click.lock().unwrap() = Some("https://evil.test/".into());
+    let before = host.fetches.lock().unwrap().len();
+    let t = script(&mut c, code).await;
+    assert!(t.contains("only reaches the tab's own origin"), "{t}");
+    assert_eq!(host.fetches.lock().unwrap().len(), before);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn astral_fetch_on_a_protected_origin_is_read_only_and_readonly_tests_only() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let Rig { host, client: mut c, root, dir: _dir, .. } = connect_with(true, false, ReadOnlyTrust::Header).await;
+    std::fs::write(root.join(".astral/config.json"), PROTECTED_TAB_CONFIG).unwrap();
+    let save = |name: &'static str, script: String, ro: bool| json!({"name": name, "script": script, "readOnly": ro});
+    // A readOnly (approved) test may GET and HEAD, and nothing else, on the protected host.
+    let ro = "await astral.navigate({url: 'https://prod.devlab.test/'});
+      const get = await astral.fetch('/api/x');
+      const head = await astral.fetch('/api/x', {method: 'HEAD'});
+      const refused = [];
+      for (const init of [{method: 'POST', body: 'a=1'}, {method: 'DELETE'}, {method: 'PUT', body: 'x'}, {method: 'PATCH', body: 'x'}]) {
+        try { await astral.fetch('/api/x', init); refused.push('sent ' + init.method); } catch (e) { refused.push(e.message); }
+      }
+      return {get: get.status, head: head.status, refused};";
+    assert_ne!(c.call("test_save", save("Fetch on prod", ro.into(), true)).await["isError"], true);
+    astral_mcp::saved::set_read_only_approval(&astral_mcp::saved::project_tests_dir(&root), "fetch-on-prod", true).unwrap();
+    let r = c.call("test_run", json!({"id": "fetch-on-prod", "env": "local"})).await;
+    let t = text(&r);
+    assert!(t.matches("only sends GET or HEAD").count() == 4 && !t.contains("sent "), "{t}");
+    let sent: Vec<String> = host.fetches.lock().unwrap().iter().map(|f| f["method"].as_str().unwrap().to_owned()).collect();
+    assert_eq!(sent, ["GET", "HEAD"], "only the reads reached the page");
+    drop((c, host));
+
+    // A test that is not readOnly never gets as far as a read: the tab is on the protected
+    // host (a redirect after the click), and the next acting call, a fetch, is refused.
+    let Rig { host, client: mut c, root, dir: _dir, .. } = connect(true, false).await;
+    std::fs::write(root.join(".astral/config.json"), PROTECTED_TAB_CONFIG).unwrap();
+    *host.redirect_on_click.lock().unwrap() = Some("https://prod.devlab.test/login".into());
+    let r = run_saved(&mut c, "Fetch after redirect", "await astral.click({locator: {role: 'button', name: 'Go'}}); await astral.fetch('/api/x'); return 'sent';", "fetch-after-redirect").await;
+    assert!(r.contains(STOPPED) && !r.contains("sent"), "{r}");
+    assert!(host.fetches.lock().unwrap().is_empty());
+    assert_eq!(host.clicks.load(Relaxed), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn astral_fetch_is_a_step_of_the_report_with_a_redacted_url_and_a_cue() {
+    let Rig { host, client: mut c, dir: _dir, .. } = connect(true, false).await;
+    *host.cues.lock().unwrap() = Some(astral_mcp::policy::CueConfig { move_ms: 0 });
+    let code = "return await astral.test('Fetch step', async () => { await astral.step('Load the profile', async () => { await astral.fetch('/api/me?access_token=FAKE-QUERY-TOKEN-5', {headers: {Accept: 'application/json'}}); }); }, {record: 'steps'});";
+    let r = c.call("run_script", json!({"code": code, "tabId": "p1"})).await;
+    let v = body(&r);
+    let run = &v["result"];
+    assert_eq!(run["status"], "passed", "{v}");
+    let report: Value = serde_json::from_slice(&std::fs::read(PathBuf::from(run["dir"].as_str().unwrap()).join("report.json")).unwrap()).unwrap();
+    let a = &report["steps"][0]["actions"][0];
+    assert_eq!(a["tool"], "page_fetch", "{report}");
+    assert!(a["target"].as_str().unwrap().starts_with("GET /api/me?"), "{a}");
+    assert!(!report.to_string().contains("FAKE-QUERY-TOKEN-5"), "the query token is redacted in the report");
+    assert!(host.order.lock().unwrap().iter().any(|o| o == "cue:fetch"), "{:?}", host.order.lock().unwrap());
+}
+
+// ── type / fill with fromEval (#139) ─────────────────────────────────────────
+
+const EVAL_VALUE: &str = "computed-in-the-page-4711";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn from_eval_types_a_page_value_that_never_reaches_the_agent_or_the_report() {
+    let Rig { host, client: mut c, dir, .. } = connect(true, false).await;
+    // The expression is code run in the page: the user's evaluate switch, which is off by default.
+    let t = script(&mut c, "return await astral.fill({ref: 'e1', fromEval: 'document.title'});").await;
+    assert!(t.contains("needs the evaluate tool group"), "{t}");
+    assert!(host.page.lock().unwrap().typed.is_empty());
+    host.settings.lock().unwrap().groups.evaluate = true;
+
+    // A script, a plain field (the use: an email another call returned).
+    let r = c.call("run_script", json!({"code": "return await astral.fill({ref: 'e1', fromEval: 'document.title'});", "tabId": "p1"})).await;
+    assert_ne!(r["isError"], true, "{r}");
+    assert_eq!(body(&r)["result"]["typed"], true, "the length is not told either: {r}");
+    assert_eq!(host.page.lock().unwrap().typed, [EVAL_VALUE], "the page got it");
+    // Inside a test run: the report masks it like a credential.
+    let code = "return await astral.test('Move a value', async () => { await astral.step('Copy', async () => { const r = await astral.fill({locator: {role: 'textbox', name: 'Correo electrónico'}, fromEval: 'document.title'}); if (JSON.stringify(r).includes('4711')) throw new Error('the script saw the value'); }); }, {record: 'actions'});";
+    let r = c.call("run_script", json!({"code": code, "tabId": "p1"})).await;
+    let run = body(&r)["result"].clone();
+    assert_eq!(run["status"], "passed", "{run}");
+    let folder = PathBuf::from(run["dir"].as_str().unwrap());
+    let report: Value = serde_json::from_slice(&std::fs::read(folder.join("report.json")).unwrap()).unwrap();
+    let a = &report["steps"][0]["actions"][0];
+    assert_eq!(a["detail"], "••••••", "{a}");
+    // The MCP tool itself.
+    let direct = c.call("type", json!({"tabId": "p1", "ref": "e1", "fromEval": "document.title"})).await;
+    assert_ne!(direct["isError"], true, "{direct}");
+    assert_eq!(host.page.lock().unwrap().typed.len(), 3);
+
+    // Nowhere: not in anything the agent received, the run folder, the audit log, the app events.
+    assert!(!c.seen.contains(EVAL_VALUE), "not in anything the agent received");
+    assert!(!all_text(&folder).contains(EVAL_VALUE), "not in the run folder");
+    assert!(!std::fs::read_to_string(dir.path().join("audit.log")).unwrap().contains(EVAL_VALUE), "not in the audit log");
+    {
+        let ev = host.events.lock().unwrap();
+        assert!(!serde_json::to_string(&(&ev.progress, &ev.finished)).unwrap().contains(EVAL_VALUE), "not in app events");
+    }
+    let both = script(&mut c, "return await astral.fill({ref: 'e1', fromEval: '1', text: 'x'});").await;
+    assert!(both.contains("either text or fromEval"), "{both}");
+    assert!(!c.seen.contains(EVAL_VALUE));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn from_eval_is_refused_when_the_tab_or_document_changed() {
+    let Rig { host, client: mut c, .. } = connect(true, false).await;
+    host.settings.lock().unwrap().groups.evaluate = true;
+    // The page navigates to another origin right after the expression ran: nothing is typed there.
+    *host.eval_moves_to.lock().unwrap() = Some("https://evil.test/".into());
+    let t = script(&mut c, "return await astral.fill({ref: 'e1', fromEval: 'document.title'});").await;
+    assert!(t.contains("refused") && t.contains("left"), "{t}");
+    assert!(host.page.lock().unwrap().typed.is_empty(), "nothing reached the other site");
+    assert!(!t.contains(EVAL_VALUE) && !c.seen.contains(EVAL_VALUE), "the value is not in the error");
+    // A new document between the expression and the field: refused too.
+    host.page.lock().unwrap().url = format!("{ORIGIN}/login");
+    *host.eval_doc.lock().unwrap() = "d9".into();
+    let t = script(&mut c, "return await astral.fill({ref: 'e1', fromEval: 'document.title'});").await;
+    assert!(t.contains("new document") && host.page.lock().unwrap().typed.is_empty(), "{t}");
+    assert!(!c.seen.contains(EVAL_VALUE));
+    // A tab that is not on http(s) has no origin to hold the expression to.
+    host.page.lock().unwrap().url = "about:blank".into();
+    assert!(script(&mut c, "return await astral.fill({ref: 'e1', fromEval: '1'});").await.contains("http(s)"));
 }

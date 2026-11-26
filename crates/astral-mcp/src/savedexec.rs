@@ -117,6 +117,11 @@ impl NavGuard {
         self.refused.lock().ok().and_then(|g| g.clone())
     }
 
+    /// Is `url` on a protected origin of this project?
+    pub(crate) fn protects(&self, url: &str) -> bool {
+        url_is_protected(&self.cfg, url)
+    }
+
     /// Re-check `url` (the tab's current one, or a destination) for this run.
     /// A refusal is remembered.
     pub(crate) fn check(&self, url: &str, sv: &SavedCtx, destination: bool) -> Result<(), String> {
@@ -618,6 +623,15 @@ fn tab_site(tab_url: &str) -> TabSite {
     match url::Url::parse(&format!("{}/", o.ascii_serialization())) {
         Ok(base_url) if matches!(base_url.scheme(), "http" | "https") => TabSite::Origin(EnvConfig { name: "tab".into(), base_url, protected: false }),
         _ => TabSite::Unknown,
+    }
+}
+
+/// Is `url` on an origin the config protects? An opaque or unreadable one is
+/// not (here): `astral.fetch` refuses those itself.
+pub(crate) fn url_is_protected(cfg: &ProjectConfig, url: &str) -> bool {
+    match tab_site(url) {
+        TabSite::Origin(e) => cfg.is_protected(&e),
+        _ => false,
     }
 }
 

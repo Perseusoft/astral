@@ -47,12 +47,20 @@ pub const BATCH_TOOLS: &[&str] = &[
 ];
 pub const MAX_BATCH_STEPS: usize = 30;
 
+/// A `fromEval` value shorter than this is not hunted for in results and
+/// reports: replacing one or two characters would mangle every string. The
+/// value itself is never in a result in the first place.
+pub(crate) const MIN_MASKED_CHARS: usize = 4;
+
 /// Extra checks of a `type` made for a credential (see `type_text_with`).
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct TypeOpts<'a> {
     pub(crate) require_sensitive: bool,
     pub(crate) origin: Option<&'a str>,
     pub(crate) hide_count: bool,
+    /// The document a `fromEval` value was computed in: the field must be in
+    /// that same document, or nothing is typed.
+    pub(crate) doc: Option<&'a str>,
 }
 
 /// How the agent asked for input to be delivered.
@@ -312,6 +320,7 @@ impl<H: Host> Handler<H> {
                 "hard_reload" => self.navigate(id, tab, NavAction::HardReload, args).await,
                 "click" => self.click(id, args).await,
                 "type" => self.type_text(id, args, settings).await,
+                "page_fetch" => self.page_fetch(id, tab, args).await,
                 "select" => {
                     let mut a = target(args, true)?;
                     let values: Vec<String> = args
@@ -910,7 +919,94 @@ impl<H: Host> Handler<H> {
     }
 
     async fn type_text(&self, id: &str, args: &Map<String, Value>, settings: &Settings) -> ToolOut {
+        if args.contains_key("fromEval") {
+            return self.type_from_eval(id, args, settings).await.0;
+        }
+        if !args.contains_key("text") {
+            return Err("pass text, or fromEval to type a value computed in the page".into());
+        }
         self.type_text_with(id, args, settings, TypeOpts::default()).await
+    }
+
+    /// `type({fromEval})` (#139): evaluate the expression in this tab, on the
+    /// page the field is on, and type its value, which only this process ever
+    /// holds: it is not in the result, the error, the audit line or the
+    /// report. Returns the value too, so a test run can mask it wherever it
+    /// turns up (a credential typed by name is handled the same way).
+    ///
+    /// Same tab and same origin by construction: the expression runs in the
+    /// tab that is typed into, checked against the engine's URL before it runs
+    /// (the page checks it again, in the same task) and again right before the
+    /// keys; the field must be in the document the expression ran in. The
+    /// expression is arbitrary code, so it needs the `evaluate` group, which
+    /// the user leaves off by default.
+    pub(crate) async fn type_from_eval(&self, id: &str, args: &Map<String, Value>, settings: &Settings) -> (ToolOut, Option<String>) {
+        let mut value = None;
+        let out = self.type_from_eval_inner(id, args, settings, &mut value).await;
+        let out = match (out, value.as_deref()) {
+            (Err(e), Some(v)) if v.chars().count() >= MIN_MASKED_CHARS => Err(e.replace(v, crate::testrun::MASK)),
+            (Ok(Out::Page(w, mut j)), Some(v)) if v.chars().count() >= MIN_MASKED_CHARS => {
+                crate::testexec::mask_value(&mut j, v);
+                Ok(Out::Page(w, j))
+            }
+            (o, _) => o,
+        };
+        (out, value)
+    }
+
+    async fn type_from_eval_inner(&self, id: &str, args: &Map<String, Value>, settings: &Settings, value: &mut Option<String>) -> ToolOut {
+        let expr = require(args, "fromEval")?;
+        if args.contains_key("text") {
+            return Err("pass either text or fromEval, not both".into());
+        }
+        if expr.trim().is_empty() || expr.len() > 10_000 {
+            return Err("fromEval must be an expression of 1 to 10000 bytes".into());
+        }
+        if !settings.groups.evaluate {
+            return Err("fromEval runs code in the page, so it needs the evaluate tool group, which the user turned off (Astral → Settings → Developer)".into());
+        }
+        let url = self.tab_url_now(id).await?;
+        let url = Url::parse(&url).ok().filter(|u| u.origin().is_tuple() && matches!(u.scheme(), "http" | "https")).ok_or("refused: fromEval needs a tab on an http(s) page")?;
+        let (want, want_js) = (crate::project::origin_of(&url), url.origin().ascii_serialization());
+        let v = self.page(id, "evalValue", json!({ "expression": expr, "expectOrigin": want_js }), PAGE_CALL_TIMEOUT).await?;
+        let text = v.get("value").and_then(Value::as_str).ok_or("the expression gave no value")?.to_owned();
+        *value = Some(text.clone());
+        let doc = v.get("doc").and_then(Value::as_str).unwrap_or_default().to_owned();
+        if v.get("origin").and_then(Value::as_str) != Some(want_js.as_str()) || doc.is_empty() {
+            return Err(format!("refused: the expression did not run on {want}"));
+        }
+        let mut a = args.clone();
+        a.remove("fromEval");
+        a.insert("text".into(), json!(text));
+        let opts = TypeOpts { require_sensitive: false, origin: Some(&want), hide_count: true, doc: Some(&doc) };
+        self.type_text_with(id, &a, settings, opts).await
+    }
+
+    /// The tab's address as the engine says it, else as the tab list does.
+    pub(crate) async fn tab_url_now(&self, id: &str) -> Result<String, String> {
+        let host = &*self.shared.host;
+        if let Ok(p) = host.page_state(id).await {
+            return Ok(p.url);
+        }
+        host.list_tabs().await.into_iter().find(|t| t.id == id).map(|t| t.url).ok_or_else(|| "the tab's address cannot be read".to_owned())
+    }
+
+    /// `page_fetch` / `astral.fetch` (#138). All the rules are in
+    /// `pagefetch.rs`; this is the order: plan (refuses anything off-origin
+    /// before sending), cue, read the origin once more, send from the page.
+    async fn page_fetch(&self, id: &str, _tab: Option<&TabInfo>, args: &Map<String, Value>) -> ToolOut {
+        let req = crate::pagefetch::plan(args, &self.tab_url_now(id).await?)?;
+        let (method, path) = req.cue_parts();
+        let _ = self.cue(id, "fetch", json!({ "method": method, "path": path })).await;
+        // Right before the request, as every acting call does: the engine's
+        // URL, not the page's claim. The page checks it again when it sends.
+        let now = self.tab_url_now(id).await.ok().and_then(|u| Url::parse(&u).ok()).map(|u| u.origin().ascii_serialization());
+        if now.as_deref() != Some(req.origin.as_str()) {
+            return Err(format!("refused: the tab left {} before the request was sent", req.origin));
+        }
+        let raw = self.shared.host.page_fetch(id, req.page_json(), Duration::from_secs(30)).await.map_err(|e| crate::capture::clean_text(&e, 500, false))?;
+        let v = crate::pagefetch::finish(&raw, &req)?;
+        Ok(Out::Page(format!("the response to {} {} from tab {id}", req.method, req.shown_url()), v))
     }
 
     /// `type`, with the checks a credential fill adds (`testexec.rs`): the
@@ -940,6 +1036,11 @@ impl<H: Host> Handler<H> {
         a.insert("append".into(), json!(append));
         a.insert("allowPassword".into(), json!(allow_password));
         let f = self.page(id, "focusField", Value::Object(a), PAGE_CALL_TIMEOUT).await?;
+        if let Some(doc) = opts.doc {
+            if f.get("doc").and_then(Value::as_str) != Some(doc) {
+                return Err("refused: the page changed between computing the value and typing it (a new document): nothing was typed".into());
+            }
+        }
         if opts.require_sensitive && f.get("sensitive").and_then(Value::as_bool) != Some(true) {
             return Err("refused: a secret is only typed into a password, one-time-code or other sensitive field (one the page can never read back to you); this field is not one".into());
         }

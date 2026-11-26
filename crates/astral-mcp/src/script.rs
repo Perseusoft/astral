@@ -29,7 +29,7 @@ pub const MAX_CODE_CHARS: usize = 100_000;
 pub const MAX_RESULT_CHARS: usize = 20_000;
 
 /// Short names a script may use besides the camelCase tool names.
-const ALIASES: &[(&str, &str)] = &[("network", "network_requests"), ("console", "console_messages"), ("verifyText", "verify_text_visible"), ("fill", "type")];
+const ALIASES: &[(&str, &str)] = &[("network", "network_requests"), ("console", "console_messages"), ("verifyText", "verify_text_visible"), ("fill", "type"), ("fetch", "page_fetch")];
 
 fn camel(snake: &str) -> String {
     let mut out = String::with_capacity(snake.len());
@@ -102,14 +102,14 @@ pub fn help(topic: Option<&str>, settings: &Settings) -> String {
             "astral.* — every function is async and takes the same argument object as the MCP tool it mirrors (tabId may be left out when run_script got one; a bare string is taken as tabId). Results are parsed objects. A refused or failed call throws an Error.\n",
         );
         for (name, tool) in &fns {
-            if ALIASES.iter().any(|(a, _)| a == name) || SAVED_TOOLS.contains(&tool.as_str()) {
+            if ALIASES.iter().any(|(a, _)| a == name) || SAVED_TOOLS.contains(&tool.as_str()) || tool == "page_fetch" {
                 continue;
             }
             if let Some(spec) = policy::spec(tool) {
                 let _ = writeln!(s, "- {name}() → {tool}: {}{}", first_sentence(spec.description), off(spec.group));
             }
         }
-        s.push_str("Aliases: network = networkRequests, console = consoleMessages, verifyText = verifyTextVisible, fill = type. Also: astral.call(toolName, args), astral.sleep(ms) (max 10000 each), console.log(...) (returned in logs), astral.help('<function>') for arguments and return shape, astral.help('limits').\n");
+        s.push_str("Aliases: network = networkRequests, console = consoleMessages, verifyText = verifyTextVisible, fill = type, fetch(url, init). Also: astral.call(toolName, args), astral.sleep(ms) (max 10000 each), console.log(...) (returned in logs), astral.help('<function>') for arguments and return shape, astral.help('limits').\n");
         let _ = write!(
             s,
             "Test runs{}: astral.test(name, fn, {{tabId, continueOnFailure, record, guide}}), astral.step(name, fn), astral.expect.visible/hidden/text/url/request/noErrors/layout, astral.screenshot({{name}}) — a report with screenshots and evidence per step. astral.help('test').\nSaved tests and credentials: astral.env(), astral.url(path), astral.credential(name), astral.fill({{locator, credential, field}}); testSave/testList/testGet/testDelete/testOpenInAstral/astralProjectInfo/collectionsList/testHistory/testRunExport mirror their tools (test_run, collection_run and guide_export are tools only). astral.help('tests').",

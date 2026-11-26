@@ -38,6 +38,12 @@ fn capture_js_feed_under_node() {
     run_node_test(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/js/capture_feed.test.mjs"));
 }
 
+/// `astral.fetch` (#138) in `js/capture.js` and `evalValue` (#139) in `js/agent.js`.
+#[test]
+fn script_io_js_under_node() {
+    run_node_test(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/js/script_io.test.mjs"));
+}
+
 fn run_node_test(script: &str) {
     let out = match Command::new("node").arg("--test").arg(script).output() {
         Ok(o) => o,

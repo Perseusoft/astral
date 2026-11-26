@@ -160,6 +160,11 @@ const PRELUDE: &str = r#"(function (g, fns) {
     astral[name] = async function (args) { return invoke(tool, args); };
   }
   astral.call = async function (tool, args) { return invoke(String(tool), args); };
+  // astral.fetch(url, init) reads like the web API (#138); {url, method, headers, body, tabId} works too.
+  astral.fetch = async function (url, init) {
+    const a = url !== null && typeof url === 'object' && !Array.isArray(url) ? url : Object.assign({}, init !== null && typeof init === 'object' ? init : {}, { url: url });
+    return invoke('page_fetch', a);
+  };
   astral.help = function (topic) { return help(topic === undefined || topic === null ? '' : String(topic)); };
   astral.sleep = async function (ms) { sleep(Number(ms) || 0); };
 

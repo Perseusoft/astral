@@ -807,6 +807,52 @@
       "name": "click"
     },
     {
+      "description": "Fetch a same-origin URL from the tab's page, with its session. The request and its response appear in network_requests with their bodies. Redirects are not followed. No Authorization, Cookie or Proxy-* header, and no header that looks like a credential, can be set. Returns {status, ok, headers, body}: a text body (redacted like the Network log, up to 1 MB). It acts as the user does: a protected env allows only GET or HEAD, from a readOnly test. In a script: astral.fetch(url, init) with init {method, headers, body}.",
+      "group": "interact",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "body": {
+            "description": "The request body as a string (JSON.stringify an object and set content-type); at most 256 KB; not for GET or HEAD",
+            "type": "string"
+          },
+          "headers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Request headers (never a credential header)",
+            "type": "object"
+          },
+          "method": {
+            "description": "Default GET",
+            "enum": [
+              "GET",
+              "HEAD",
+              "POST",
+              "PUT",
+              "PATCH",
+              "DELETE"
+            ],
+            "type": "string"
+          },
+          "tabId": {
+            "description": "A tab id from list_tabs",
+            "type": "string"
+          },
+          "url": {
+            "description": "A path (/api/items) or an absolute URL on the tab's own origin",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tabId",
+          "url"
+        ],
+        "type": "object"
+      },
+      "name": "page_fetch"
+    },
+    {
       "description": "Press a key (Enter, Tab, Escape, Backspace, ArrowDown, PageDown, F5, a, é, Shift+Tab, Control+a…) on an element (ref or locator, focused first) or on whatever has focus. Real (trusted) key events; Cmd/Meta combinations are synthetic so they cannot paste the user's clipboard. The result says input (native|synthetic, inputNote when it fell back), navigated (and url/newDocument/settled when it did: a navigation the action caused is waited for, up to 10 s, until loaded and quiet) and target, the element's fingerprint {role, name, tag, textHash, text, id, testId, css, nth, count, frame}.",
       "group": "interact",
       "inputSchema": {
@@ -984,6 +1030,10 @@
           "append": {
             "type": "boolean"
           },
+          "fromEval": {
+            "description": "Instead of text: a JavaScript expression evaluated in THIS tab, on the field's own page, as it types; its value goes into the field and never back to you (the result and every report say it is masked). Needs the evaluate group. A value read from a password field is refused",
+            "type": "string"
+          },
           "input": {
             "description": "auto (default): trusted native input, falling back to synthetic DOM events if the page did not receive it; native: fail instead of falling back; synthetic: DOM events only (isTrusted=false)",
             "enum": [
@@ -1028,12 +1078,12 @@
             "type": "string"
           },
           "text": {
+            "description": "What to type. Give this or fromEval",
             "type": "string"
           }
         },
         "required": [
-          "tabId",
-          "text"
+          "tabId"
         ],
         "type": "object"
       },
