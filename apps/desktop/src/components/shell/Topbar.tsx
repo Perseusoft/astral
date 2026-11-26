@@ -235,10 +235,10 @@ const Topbar: Component<Props> = (props) => {
       }}
     >
       {/* macOS traffic-lights spacer — keeps content clear of window controls (~78px) */}
-      <div style={{ width: '78px', "flex-shrink": '0' }} aria-hidden="true" />
+      <div data-tauri-drag-region style={{ width: '78px', "flex-shrink": '0' }} aria-hidden="true" />
 
       {/* Left: Workspace toggle + Logo + Orb + Status */}
-      <div style={{ display: 'flex', "align-items": 'center', gap: '10px', "min-width": '0', "flex-shrink": '1' }}>
+      <div data-tauri-drag-region style={{ display: 'flex', "align-items": 'center', gap: '10px', "min-width": '0', "flex-shrink": '1' }}>
         {/* Workspace sidebar toggle */}
         <button
           data-tour="workspace"
@@ -260,10 +260,10 @@ const Topbar: Component<Props> = (props) => {
           </svg>
         </button>
 
-        <div style={{ width: '1px', height: '14px', background: 'var(--border-subtle)', "flex-shrink": '0' }} />
+        <div data-tauri-drag-region style={{ width: '1px', height: '14px', background: 'var(--border-subtle)', "flex-shrink": '0' }} />
 
         {/* Presence orb */}
-        <div style={{ width: '16px', height: '16px', position: 'relative', display: 'flex', "align-items": 'center', "justify-content": 'center', "flex-shrink": '0' }}>
+        <div data-tauri-drag-region="deep" style={{ width: '16px', height: '16px', position: 'relative', display: 'flex', "align-items": 'center', "justify-content": 'center', "flex-shrink": '0' }}>
           <div style={{
             position: 'absolute', inset: '0', "border-radius": '50%',
             border: isActive() ? '1.5px solid var(--accent)' : '1.5px solid rgba(255,122,61,0.25)',
@@ -281,6 +281,7 @@ const Topbar: Component<Props> = (props) => {
             accessible name. */}
         <span
           class="astral-topbar-status"
+          data-tauri-drag-region="deep"
           role="group"
           title={`Astral · ${agentStatus.text}`}
           aria-label={`Astral · ${agentStatus.text}`}
@@ -295,7 +296,7 @@ const Topbar: Component<Props> = (props) => {
 
         {/* Dots when active */}
         <Show when={isActive()}>
-          <div style={{ display: 'flex', "align-items": 'center', gap: '3px', "margin-left": '2px', "flex-shrink": '0' }}>
+          <div data-tauri-drag-region="deep" style={{ display: 'flex', "align-items": 'center', gap: '3px', "margin-left": '2px', "flex-shrink": '0' }}>
             <span class="dot-1" style={{ width: '3px', height: '3px', "border-radius": '50%', background: 'var(--accent)' }} />
             <span class="dot-2" style={{ width: '3px', height: '3px', "border-radius": '50%', background: 'var(--accent)' }} />
             <span class="dot-3" style={{ width: '3px', height: '3px', "border-radius": '50%', background: 'var(--accent)' }} />
@@ -333,7 +334,7 @@ const Topbar: Component<Props> = (props) => {
           };
 
           return (
-            <div style={{
+            <div data-tauri-drag-region style={{
               display: 'flex', "align-items": 'center', gap: '8px',
               padding: '0 12px', "max-width": '380px',
               animation: 'fadeIn 0.3s ease',
@@ -420,7 +421,7 @@ const Topbar: Component<Props> = (props) => {
       <div data-tauri-drag-region style={{ flex: '1', "align-self": 'stretch' }} />
 
       {/* Right: chat toggle + cart + theme toggle + settings */}
-      <div style={{ display: 'flex', "align-items": 'center', gap: '2px' }}>
+      <div data-tauri-drag-region style={{ display: 'flex', "align-items": 'center', gap: '2px' }}>
         {/* Show-chat moved to a floating bubble (FAB) in App.tsx so the
             topbar stays clean when the sidebar is collapsed. */}
 

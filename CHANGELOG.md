@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Visual refresh (#122). Settings is redesigned: options sit in grouped cards, text is readable in the light theme, and errors are explained in plain words with a Retry button. The Settings window now works as a dialog: Escape closes it (only the innermost dialog when one is open inside it) and its tabs can be used from the keyboard. The workspace sidebar is redesigned with Open and Library sections, a filter, Settings at the bottom and keyboard navigation; the Library sections start collapsed. In Spanish, the Developer tab is now called "Desarrollador".
 - Address-bar history (#132). Typing in the "Open URL" bar or a browser panel's address bar now suggests pages you visited and your bookmarks, above the search suggestions. It is stored only on your computer, never for private tabs; press Shift+Delete (Shift+Backspace on Mac) on a suggestion to forget it, or turn it off or clear it in Settings, General, History.
+- Double-clicking an empty area of the top bar maximizes or restores the window (#133). Before, only the bare bar background responded; the status text, spacers and button groups swallowed the click
 
 ### Changed
 
