@@ -296,6 +296,22 @@ async fn scenario(app: tauri::AppHandle, home: PathBuf) {
     }
     let p = shot_png(&mcp.call("screenshot", wh(&c, None)).await);
     check("a clip without scale is 1 pixel per CSS pixel", dims(&p) == (300, 200), &format!("{:?}", dims(&p)));
+    // At 150% page zoom a CSS pixel is 1.5 view points: the region and its output size follow CSS px, not points.
+    match app.get_webview(&format!("astral-tab-{tab}")) {
+        Some(wv) if wv.set_zoom(1.5).is_ok() => {
+            tokio::time::sleep(Duration::from_millis(700)).await;
+            for s in [1, 2] {
+                let p = shot_png(&mcp.call("screenshot", wh(&c, Some(s))).await);
+                check(&format!("at 150% zoom a 300x200 clip at scale {s} is {}x{} px", 300 * s, 200 * s), dims(&p) == (300 * s, 200 * s), &format!("{:?}", dims(&p)));
+            }
+            let css_w: i64 = mcp.eval(&tab, "Math.round(document.querySelector('#login-email').getBoundingClientRect().width)").await.trim_matches('"').parse().unwrap_or(-1);
+            let sel = shot_png(&mcp.call("screenshot", json!({"tabId": tab, "selector": "#login-email"})).await);
+            check("at 150% zoom a selector shot is the element's CSS size", (i64::from(dims(&sel).0) - css_w).abs() <= 2 && css_w > 0, &format!("{:?} css width {css_w}", dims(&sel)));
+            let _ = wv.set_zoom(1.0);
+            tokio::time::sleep(Duration::from_millis(400)).await;
+        }
+        _ => check("set the tab's zoom to 150%", false, "the tab's webview was not found or refused the zoom"),
+    }
     for (what, args) in [
         ("scale over 3", json!({"tabId": tab, "scale": 4})),
         ("a clip over the pixel cap", json!({"tabId": tab, "clip": {"x": 0, "y": 0, "w": 2000, "h": 50}, "scale": 3})),
