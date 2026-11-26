@@ -607,6 +607,8 @@ async fn scenario(app: tauri::AppHandle, devlab: String, lang: String, out: std:
 
 fn main() {
     astral_desktop::gateway_auth::keep_examples_offline();
+    // This example tests the default store itself (listed in tests/shipped_config.rs).
+    astral_desktop::commands::browser_profile::examples_use_default_store();
     if !cfg!(target_os = "macos") {
         println!("studio_capture: macOS only; nothing to run here");
         return;

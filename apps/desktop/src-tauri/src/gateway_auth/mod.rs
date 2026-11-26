@@ -1064,6 +1064,7 @@ pub fn keep_examples_offline() {
             std::process::exit(2);
         }
         identity_broker::keystore::enable_memory_store_for_examples();
+        crate::commands::browser_profile::examples_open_ephemeral_tabs();
         if identity_broker::keystore::memory_store_active() {
             tracing::warn!("example run: the secret store is in process memory, the OS keychain is not used");
         }

@@ -489,6 +489,8 @@ pub async fn browser_tab_open(
         }
         None => (chat_profile_for(&tab_id), None),
     };
+    // Examples never share a persistent store (debug builds, see browser_profile).
+    let profile = super::browser_profile::example_profile(profile);
 
     if let Some(webview) = app.get_webview(&label) {
         // Webview already exists — show it at the requested bounds and

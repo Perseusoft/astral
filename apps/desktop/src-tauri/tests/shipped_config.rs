@@ -1418,6 +1418,37 @@ fn the_release_build_neither_caches_nor_keeps_the_generated_app_key() {
     assert_eq!(release.matches("ASTRAL_GATEWAY_APP_KEY: ${{ secrets.").count(), 1, "one step receives the secret");
 }
 
+/// Examples open their tabs on a non-persistent store: `keep_examples_offline` turns that
+/// on, and only the examples that test the default store itself (the password manager's
+/// eligibility, the default jar as a baseline) turn it off again, by name.
+#[test]
+fn every_example_opens_ephemeral_tabs_except_the_ones_that_test_the_default_store() {
+    const DEFAULT_STORE_EXAMPLES: &[&str] = &["passwords_e2e.rs", "profiles_e2e.rs", "studio_capture.rs"];
+    let auth = std::fs::read_to_string(src_tauri().join("src/gateway_auth/mod.rs")).expect("gateway_auth");
+    let guard = &auth[auth.find("pub fn keep_examples_offline()").expect("keep_examples_offline")..];
+    let guard = &guard[..guard.find("
+}
+").expect("end of the function")];
+    assert!(guard.contains("examples_open_ephemeral_tabs();"), "keep_examples_offline must turn ephemeral tabs on");
+    let profile = std::fs::read_to_string(src_tauri().join("src/commands/browser.rs")).expect("browser.rs");
+    assert!(profile.contains("browser_profile::example_profile(profile)"), "browser_tab_open must map the profile through example_profile");
+    let mut seen = Vec::new();
+    for entry in std::fs::read_dir(src_tauri().join("examples")).expect("examples") {
+        let path = entry.expect("entry").path();
+        if path.extension().is_none_or(|e| e != "rs") {
+            continue;
+        }
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_owned();
+        let code = std::fs::read_to_string(&path).expect("example");
+        let opts_out = code.contains("browser_profile::examples_use_default_store()");
+        assert_eq!(opts_out, DEFAULT_STORE_EXAMPLES.contains(&name.as_str()), "{name}: only {DEFAULT_STORE_EXAMPLES:?} may use the default store");
+        seen.push(name);
+    }
+    for n in DEFAULT_STORE_EXAMPLES {
+        assert!(seen.iter().any(|s| s == n), "{n} no longer exists: update the list");
+    }
+}
+
 /// An e2e run must never enrol at the production gateway (#46): the script points
 /// the gateway and Sentinel at a closed loopback port, and every example that can
 /// be run bare does the same for itself.
