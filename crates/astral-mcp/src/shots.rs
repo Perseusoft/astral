@@ -25,6 +25,8 @@
 //! back afterwards.
 
 use std::fmt::Write as _;
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use serde_json::{json, Map, Value};
@@ -300,6 +302,30 @@ pub fn drawer_payload(tab: &str, all: &[NetRequest], d: &DrawerOpts) -> Result<V
     Ok(json!({ "rows": rows, "detail": detail }))
 }
 
+/// One cover slot lives in each tab (`shotHost` in `js/agent.js`), so a
+/// picture is prepared, taken and undone by one caller at a time per tab: the
+/// recorder's frames and a script's screenshot would otherwise replace each
+/// other's cover (#137). The token `shotBegin` returns is the second guard.
+static SHOT_LOCKS: LazyLock<std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = LazyLock::new(Default::default);
+
+/// Wait for this tab's turn to put a cover on the page.
+pub(crate) async fn shot_turn(tab: &str) -> tokio::sync::OwnedMutexGuard<()> {
+    let lock = {
+        let mut map = SHOT_LOCKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Forget tabs nobody is using or waiting for.
+        map.retain(|_, l| Arc::strong_count(l) > 1);
+        Arc::clone(map.entry(tab.to_owned()).or_default())
+    };
+    lock.lock_owned().await
+}
+
+/// After a timeout dropped a capture half way: take the tab's turn and remove
+/// whatever cover is left, best effort, so no boxes stay on the page (#137).
+pub(crate) async fn clear_cover<H: Host>(host: &H, tab: &str) {
+    let _turn = shot_turn(tab).await;
+    let _ = host.call_isolated(tab, "shotEnd", json!({}).to_string(), PAGE_CALL_TIMEOUT).await;
+}
+
 impl<H: Host> Handler<H> {
     /// `screenshot`: validate, prepare the page (region, masks, drawer),
     /// capture, always restore the page, then cap the result.
@@ -325,6 +351,7 @@ impl<H: Host> Handler<H> {
                 Some(drawer_payload(id, &all, d)?)
             }
         };
+        let _turn = shot_turn(id).await;
         crate::server::hide_cue(host, id).await;
         let begin = json!({
             "selector": opts.selector,
@@ -344,7 +371,7 @@ impl<H: Host> Handler<H> {
         let taken = self.capture_prepared(id, opts, &prepared).await;
         // Undo whatever happened above, even on an error; the answer says whether
         // the covers were still in place when the picture was taken.
-        let end = self.page(id, "shotEnd", json!({ "scroll": prepared.get("scroll") }), PAGE_CALL_TIMEOUT).await;
+        let end = self.page(id, "shotEnd", json!({ "scroll": prepared.get("scroll"), "token": prepared.get("token") }), PAGE_CALL_TIMEOUT).await;
         let png = taken?;
         cover_intact(&end)?;
         let special = opts.selector.is_some() || opts.clip.is_some() || opts.scale.is_some() || opts.drawer.is_some() || !opts.mask.is_empty();
@@ -410,6 +437,7 @@ pub(crate) fn cover_intact(end: &Result<Value, String>) -> Result<(), String> {
 ///
 /// The page could not be prepared or the overlay was not intact.
 pub(crate) async fn masked_screenshot<H: Host>(host: &H, tab: &str, full_page: bool) -> Result<Vec<u8>, String> {
+    let _turn = shot_turn(tab).await;
     crate::server::hide_cue(host, tab).await;
     let call = |op: &'static str, args: Value| async move {
         let raw = host.call_isolated(tab, op, args.to_string(), PAGE_CALL_TIMEOUT).await?;
@@ -426,15 +454,41 @@ pub(crate) async fn masked_screenshot<H: Host>(host: &H, tab: &str, full_page: b
         tokio::time::sleep(Duration::from_millis(PAINT_MS)).await;
     }
     let taken = host.screenshot(tab, full_page).await;
-    let end = call("shotEnd", json!({ "scroll": prepared.get("scroll") })).await;
+    let end = call("shotEnd", json!({ "scroll": prepared.get("scroll"), "token": prepared.get("token") })).await;
     let png = taken?;
     cover_intact(&end)?;
     Ok(png)
 }
 
+/// [`masked_screenshot`] with a time limit. When the limit fires the capture
+/// is dropped half way, so the cover is removed before this returns.
+///
+/// # Errors
+///
+/// The picture failed or took longer than `limit`.
+pub(crate) async fn masked_screenshot_within<H: Host>(host: &H, tab: &str, full_page: bool, limit: Duration) -> Result<Vec<u8>, String> {
+    if let Ok(r) = tokio::time::timeout(limit, masked_screenshot(host, tab, full_page)).await {
+        return r;
+    }
+    clear_cover(host, tab).await;
+    Err("the screenshot timed out".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn one_cover_at_a_time_per_tab() {
+        let first = shot_turn("tab-lock-test").await;
+        // Another tab does not wait.
+        drop(shot_turn("tab-lock-test-other").await);
+        // The same tab waits until the first turn ends.
+        let waiting = tokio::time::timeout(Duration::from_millis(50), shot_turn("tab-lock-test")).await;
+        assert!(waiting.is_err(), "the second caller must wait");
+        drop(first);
+        assert!(tokio::time::timeout(Duration::from_millis(500), shot_turn("tab-lock-test")).await.is_ok());
+    }
     use crate::feed::RequestKind;
 
     fn args(v: Value) -> Map<String, Value> {

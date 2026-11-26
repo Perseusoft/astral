@@ -1018,20 +1018,35 @@ impl<H: Host> Handler<H> {
     /// The protected-env rule for the direct tool (#138): when the tab's origin
     /// is protected in the config of any project this session knows (client
     /// roots, folders the user added), only GET or HEAD without a body goes
-    /// out. A config that cannot be read does not protect anything here.
+    /// out. It fails closed: when the `.astral/config.json` of a known project
+    /// cannot be read or parsed, protection cannot be ruled out, so anything
+    /// but GET or HEAD is refused. A project with no config file protects
+    /// nothing.
     async fn fetch_protected(&self, req: &crate::pagefetch::FetchReq) -> Result<(), String> {
         if req.is_read() && req.body.is_none() {
             return Ok(());
         }
         let origin = req.origin.clone();
         let projects = self.projects().await;
-        let protected = tokio::task::spawn_blocking(move || {
-            projects.iter().filter_map(|(root, _)| crate::project::load_config(root).ok().flatten()).any(|cfg| crate::savedexec::url_is_protected(&cfg, &origin))
+        let (protected, unreadable) = tokio::task::spawn_blocking(move || {
+            let mut protected = false;
+            let mut unreadable = false;
+            for (root, _) in &projects {
+                match crate::project::load_config(root) {
+                    Ok(Some(cfg)) => protected |= crate::savedexec::url_is_protected(&cfg, &origin),
+                    Ok(None) => {}
+                    Err(_) => unreadable = true,
+                }
+            }
+            (protected, unreadable)
         })
         .await
-        .unwrap_or(true);
+        .unwrap_or((true, true));
         if protected {
             return crate::pagefetch::check_protected(req);
+        }
+        if unreadable {
+            return Err("refused: the .astral/config.json of a project this session knows could not be read, so a protected env cannot be ruled out; astral.fetch and page_fetch only send GET or HEAD until it is fixed".into());
         }
         Ok(())
     }

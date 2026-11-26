@@ -31,6 +31,13 @@ const SESSION: u64 = 1;
 /// Settings of a headless run: everything on, every opened tab reachable.
 #[must_use]
 pub fn headless_settings() -> Settings {
+    headless_settings_with(false)
+}
+
+/// [`headless_settings`], with the `fetch` group (`astral.fetch`: requests with
+/// the page's session, any method) on only when the caller asked for it.
+#[must_use]
+pub fn headless_settings_with(allow_fetch: bool) -> Settings {
     Settings {
         enabled: true,
         scope: Scope::Browser,
@@ -42,7 +49,9 @@ pub fn headless_settings() -> Settings {
             console: true,
             screenshot: true,
             evaluate: true,
-            fetch: true,
+            // Off: a test that sends writes from the page needs `--allow-fetch`
+            // (see `headless_settings_with`).
+            fetch: allow_fetch,
             password_fields: true,
             script: true,
             tests: true,
@@ -182,5 +191,7 @@ mod tests {
         }
         assert!(crate::savedexec::tests_on(&s));
         assert_eq!(s.test_runs_keep(), 1000);
+        assert!(!s.groups.fetch, "astral.fetch is off unless asked for");
+        assert!(headless_settings_with(true).groups.fetch);
     }
 }

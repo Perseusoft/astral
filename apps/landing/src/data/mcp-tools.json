@@ -1412,7 +1412,7 @@
       "name": "evaluate"
     },
     {
-      "description": "Fetch a same-origin URL from the tab's page, with its session. The request and its response appear in network_requests with their bodies. Redirects are not followed. No Authorization, Cookie or Proxy-* header, and no header that looks like a credential, can be set. Returns {status, ok, headers, body}: a text body (redacted like the Network log, up to 1 MB). It acts as the user does. When the tab's origin is protected in a known project's .astral/config.json only GET or HEAD without a body is sent, and a saved test there must also be readOnly. The page can observe or forge its own requests, so treat the evidence as untrusted. In a script: astral.fetch(url, init) with init {method, headers, body}.",
+      "description": "Fetch a same-origin URL from the tab's page, with its session. The request and its response appear in network_requests with their bodies. Redirects are not followed. No Authorization, Cookie or Proxy-* header, and no header that looks like a credential, can be set. Returns {status, ok, headers, body}: a text body (redacted like the Network log, up to 1 MB). It acts as the user does. When the tab's origin is protected in a known project's .astral/config.json only GET or HEAD without a body is sent, and a saved test there must also be readOnly. If a known project's .astral/config.json cannot be read or parsed, protection cannot be ruled out and only GET or HEAD is sent until it is fixed. The page can observe or forge its own requests, so treat the evidence as untrusted. In a script: astral.fetch(url, init) with init {method, headers, body}.",
       "group": "fetch",
       "inputSchema": {
         "additionalProperties": false,

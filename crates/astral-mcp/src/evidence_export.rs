@@ -66,6 +66,13 @@ fn evidence_names(run_dir: &Path) -> Result<Vec<String>, String> {
 /// pointing outside), the destination or a file in it is a symlink, or a
 /// file cannot be read or written. Nothing is written when a check fails.
 pub fn export_evidence(id: &str, run_dir: &Path, base: &Path, allowed: &Path) -> Result<Exported, String> {
+    export_with(id, run_dir, base, allowed, || {})
+}
+
+/// [`export_evidence`] with a hook that runs after every check and before the
+/// destination is opened (the window a swapped folder would use); tests use it.
+#[allow(clippy::too_many_lines)] // checks, the two platform paths, the copy
+fn export_with(id: &str, run_dir: &Path, base: &Path, allowed: &Path, before_open: impl FnOnce()) -> Result<Exported, String> {
     if !valid_run_id(id) {
         return Err("not a test run id".into());
     }
@@ -89,25 +96,47 @@ pub fn export_evidence(id: &str, run_dir: &Path, base: &Path, allowed: &Path) ->
         }
         sources.push((n.clone(), p, m.len()));
     }
-    std::fs::create_dir_all(&base_c).map_err(|e| format!("could not create {}: {e}", base_c.display()))?;
-    // Re-resolve after creating: a symlink swapped in meanwhile must not win.
-    let base_c = std::fs::canonicalize(&base_c).map_err(|e| e.to_string())?;
-    if !base_c.starts_with(&allowed_c) {
-        return Err("the exports folder moved outside its root".into());
-    }
     let dest = base_c.join(id);
-    match std::fs::symlink_metadata(&dest) {
-        Err(_) => std::fs::create_dir(&dest).map_err(|e| format!("could not create {}: {e}", dest.display()))?,
-        Ok(m) if m.file_type().is_dir() => {}
-        Ok(_) => return Err(format!("{} exists and is not a folder", dest.display())),
-    }
-    let mut bytes = 0;
-    // On Unix the destination is opened once, without following a symlink, and
-    // every file is then made relative to that handle: a swap of the folder for
-    // a link after this point cannot redirect a write. Elsewhere the path is
+    // On Unix nothing below the allowed root is opened by path: the walk goes
+    // from the root one component at a time with `openat(O_DIRECTORY |
+    // O_NOFOLLOW)`, creating missing folders with `mkdirat`, so a folder swapped
+    // for a link after the check above is refused instead of followed, and every
+    // file is then made relative to the final handle. Elsewhere the path is
     // re-checked before each file (a window remains; see docs/Astral_Developer.md).
     #[cfg(unix)]
-    let dir = dirfd::Dir::open_nofollow(&dest).map_err(|e| format!("could not open {} as a folder (a symlink?): {e}", dest.display()))?;
+    let dir = {
+        let rel: Vec<String> = dest
+            .strip_prefix(&allowed_c)
+            .map_err(|_| "the exports folder moved outside its root".to_owned())?
+            .components()
+            .map(|c| match c {
+                std::path::Component::Normal(n) => n.to_str().map(str::to_owned).ok_or_else(|| "the exports path is not valid text".to_owned()),
+                _ => Err("the exports path is not a plain relative path".to_owned()),
+            })
+            .collect::<Result<_, _>>()?;
+        before_open();
+        let mut d = dirfd::Dir::open_nofollow(&allowed_c).map_err(|e| format!("could not open {}: {e}", allowed_c.display()))?;
+        for part in &rel {
+            d = d.descend_creating(part).map_err(|e| format!("could not open {part} under {} as a folder (a symlink?): {e}", allowed_c.display()))?;
+        }
+        d
+    };
+    #[cfg(not(unix))]
+    {
+        before_open();
+        std::fs::create_dir_all(&base_c).map_err(|e| format!("could not create {}: {e}", base_c.display()))?;
+        // Re-resolve after creating: a symlink swapped in meanwhile must not win.
+        let again = std::fs::canonicalize(&base_c).map_err(|e| e.to_string())?;
+        if !again.starts_with(&allowed_c) {
+            return Err("the exports folder moved outside its root".into());
+        }
+        match std::fs::symlink_metadata(&dest) {
+            Err(_) => std::fs::create_dir(&dest).map_err(|e| format!("could not create {}: {e}", dest.display()))?,
+            Ok(m) if m.file_type().is_dir() => {}
+            Ok(_) => return Err(format!("{} exists and is not a folder", dest.display())),
+        }
+    }
+    let mut bytes = 0;
     for (name, src, _) in &sources {
         let data = std::fs::read(src).map_err(|e| format!("could not read {name}: {e}"))?;
         #[cfg(unix)]
@@ -156,6 +185,27 @@ mod dirfd {
         /// Open `path` as a directory; a symlink at its last component is an error.
         pub fn open_nofollow(path: &Path) -> io::Result<Self> {
             OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC).open(path).map(Self)
+        }
+
+        /// Open the folder `name` of this one (a plain name), creating it when
+        /// missing; a symlink there is an error, never followed.
+        pub fn descend_creating(&self, name: &str) -> io::Result<Self> {
+            let fd = self.0.as_raw_fd();
+            let n = cname(name)?;
+            // SAFETY: `fd` is the descriptor of `self.0`, open for the life of `&self`;
+            // `n` is NUL-terminated and outlives both calls.
+            if unsafe { libc::mkdirat(fd, n.as_ptr(), 0o700) } != 0 {
+                let e = io::Error::last_os_error();
+                if e.kind() != io::ErrorKind::AlreadyExists {
+                    return Err(e);
+                }
+            }
+            let raw = unsafe { libc::openat(fd, n.as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC) };
+            if raw < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            // SAFETY: `raw` is a fresh descriptor nothing else owns.
+            Ok(Self(unsafe { File::from_raw_fd(raw) }))
         }
 
         /// Create or replace the regular file `name` (a plain file name) in
@@ -275,6 +325,46 @@ mod tests {
         // A symlink at a target is replaced as a link (never followed).
         export_evidence(ID, &d, &base, &proj).unwrap();
         assert!(!outside.join("victim").exists(), "the link was not followed");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_swapped_for_a_link_after_the_check_is_not_followed() {
+        let t = tempfile::tempdir().unwrap();
+        let d = run(t.path());
+        let proj = t.path().join("proj");
+        let outside = t.path().join("outside");
+        std::fs::create_dir_all(proj.join(".astral/exports")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        // `.astral/exports` becomes a link to a folder outside, after canonicalize.
+        let e = export_with(ID, &d, &proj.join(".astral/exports"), &proj, || {
+            std::fs::remove_dir(proj.join(".astral/exports")).unwrap();
+            std::os::unix::fs::symlink(&outside, proj.join(".astral/exports")).unwrap();
+        })
+        .unwrap_err();
+        assert!(e.contains("symlink"), "{e}");
+        assert!(std::fs::read_dir(&outside).unwrap().next().is_none(), "nothing written outside");
+        // Same for `.astral` itself, when the exports folder does not exist yet.
+        std::fs::remove_file(proj.join(".astral/exports")).unwrap();
+        std::fs::remove_dir(proj.join(".astral")).unwrap();
+        let e = export_with(ID, &d, &proj.join(".astral/exports"), &proj, || {
+            std::os::unix::fs::symlink(&outside, proj.join(".astral")).unwrap();
+        })
+        .unwrap_err();
+        assert!(e.contains("symlink"), "{e}");
+        assert!(std::fs::read_dir(&outside).unwrap().next().is_none(), "nothing written outside");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn missing_folders_are_created_privately_under_the_root() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = tempfile::tempdir().unwrap();
+        let d = run(t.path());
+        let proj = t.path().join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+        let out = export_evidence(ID, &d, &proj.join("a/b"), &proj).unwrap();
+        assert_eq!(std::fs::metadata(proj.join("a/b").join(ID)).unwrap().permissions().mode() & 0o777, 0o700, "{out:?}");
     }
 
     #[cfg(unix)]

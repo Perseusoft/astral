@@ -1365,6 +1365,24 @@ async fn the_direct_page_fetch_tool_sends_only_reads_on_a_protected_origin() {
     assert_ne!(post["isError"], true, "{post}");
 }
 
+/// N3 (#138): a known project whose config cannot be parsed fails closed for writes, reads still go.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_direct_page_fetch_tool_refuses_writes_when_a_known_config_is_unreadable() {
+    let Rig { host, client: mut c, root, dir: _dir, .. } = connect(true, false).await;
+    std::fs::write(root.join(".astral/config.json"), "{ this is not json").unwrap();
+    host.projects.lock().unwrap().push(root.clone());
+    host.page.lock().unwrap().url = format!("{ORIGIN}/login");
+    let post = c.call("page_fetch", json!({"tabId": "p1", "url": "/api/x", "method": "POST", "body": "a=1"})).await;
+    assert!(post["isError"] == true && text(&post).contains("could not be read"), "{post}");
+    assert!(host.fetches.lock().unwrap().is_empty());
+    let get = c.call("page_fetch", json!({"tabId": "p1", "url": "/api/x"})).await;
+    assert_ne!(get["isError"], true, "{get}");
+    // Fixed: writes go again on an origin nothing protects.
+    std::fs::write(root.join(".astral/config.json"), PROTECTED_TAB_CONFIG).unwrap();
+    let post = c.call("page_fetch", json!({"tabId": "p1", "url": "/api/x", "method": "POST", "body": "a=1"})).await;
+    assert_ne!(post["isError"], true, "{post}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn astral_fetch_is_a_step_of_the_report_with_a_redacted_url_and_a_cue() {
     let Rig { host, client: mut c, dir: _dir, .. } = connect(true, false).await;

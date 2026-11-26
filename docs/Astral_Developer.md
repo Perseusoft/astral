@@ -235,7 +235,11 @@ Reglas (la lógica está en `crates/astral-mcp/src/pagefetch.rs`):
   la regla de las acciones: sólo pruebas `readOnly` aprobadas, y la comprobación
   falla cerrada (una URL ilegible o un error al planificar es un error, no un
   permiso). Un `POST` contra producción falla aunque la prueba sea `readOnly`.
-  Un config ilegible o un proyecto que Astral no conoce no protege nada.
+  La herramienta directa también falla cerrada con un config ilegible: si el
+  `.astral/config.json` de un proyecto conocido no se puede leer o no es válido, no
+  se puede descartar que el origen esté protegido y sólo se envía `GET` o `HEAD`
+  (un `POST`/`PUT`/`PATCH`/`DELETE` se rechaza) hasta que se corrija. Un proyecto
+  sin `.astral/config.json`, o un proyecto que Astral no conoce, no protege nada.
 
 Límites que no se pueden hacer cumplir:
 

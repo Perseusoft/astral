@@ -85,6 +85,13 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 impl BrowserHost {
+    /// Turn the `fetch` group (`astral.fetch`) on or off; off by default.
+    #[must_use]
+    pub fn with_fetch(mut self, on: bool) -> Self {
+        self.settings.groups.fetch = on;
+        self
+    }
+
     /// `renders`: the engine produces pixels (screenshots) — `false` for
     /// Lightpanda.
     pub fn new(conn: Arc<Conn>, runs_dir: PathBuf, project: PathBuf, renders: bool, progress: ProgressSink) -> Self {

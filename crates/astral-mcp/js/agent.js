@@ -2125,10 +2125,15 @@ if (!globalThis.__astralDev) {
     let shotHost = null;
     let shotRoot = null;
     let shotExpected = 0;
+    // Which begin owns the cover, and the host's inline style as it read back
+    // after being set (a page that edits it from a script changes it).
+    let shotToken = null;
+    let shotCss = '';
+    let shotSeq = 0;
     const SHOT_MAX_MASKS = 500;
     // The inline declarations the cover host needs to be seen; every one is
     // !important, which beats any page stylesheet rule, !important or not.
-    const SHOT_HOST_CSS = 'position:absolute!important;left:0!important;top:0!important;width:0!important;height:0!important;overflow:visible!important;pointer-events:none!important;z-index:2147483647!important;display:block!important;visibility:visible!important;opacity:1!important;transform:none!important;filter:none!important;clip-path:none!important;mix-blend-mode:normal!important;';
+    const SHOT_HOST_CSS = 'position:absolute!important;left:0!important;top:0!important;width:0!important;height:0!important;overflow:visible!important;pointer-events:none!important;z-index:2147483647!important;display:block!important;visibility:visible!important;opacity:1!important;transform:none!important;filter:none!important;clip-path:none!important;mix-blend-mode:normal!important;clip:auto!important;mask:none!important;contain:none!important;content-visibility:visible!important;zoom:1!important;';
     function shotDeep(sel, onlyInputs) {
       const out = [];
       const walk = (root) => {
@@ -2144,23 +2149,36 @@ if (!globalThis.__astralDev) {
     // document, still showing, still holding every box it was given. The
     // host discards the image when this says otherwise (a page can remove or
     // hide the cover from its own scripts).
-    function shotState() {
+    // A property an engine does not report (undefined) is not held against the
+    // cover; one it reports must be what the cover set.
+    function shotSame(v, want) { return v === undefined || v === '' || v === want; }
+    function shotState(token) {
       const h = shotHost;
+      if (token !== undefined && token !== null && token !== shotToken) return { connected: false, intact: false, boxes: 0, expected: shotExpected, foreign: true };
       if (!h) return { connected: false, intact: false, boxes: 0, expected: shotExpected };
       const connected = h.isConnected === true;
       const boxes = shotRoot ? shotRoot.childElementCount : 0;
       let shown = false;
       try {
         const cs = getComputedStyle(h);
-        shown = cs.display !== 'none' && cs.visibility === 'visible' && Number(cs.opacity) === 1 && cs.transform === 'none' && cs.filter === 'none' && cs.clipPath === 'none';
+        shown = cs.display !== 'none' && cs.visibility === 'visible' && Number(cs.opacity) === 1 && cs.transform === 'none' && cs.filter === 'none' && cs.clipPath === 'none'
+          && h.style.cssText === shotCss
+          && shotSame(cs.overflow, 'visible') && shotSame(cs.position, 'absolute') && shotSame(cs.zIndex, '2147483647')
+          && shotSame(cs.clip, 'auto') && shotSame(cs.maskImage === undefined ? cs.webkitMaskImage : cs.maskImage, 'none')
+          && shotSame(cs.contain, 'none') && shotSame(cs.contentVisibility, 'visible');
       } catch (_) { /* unreadable: not intact */ }
       return { connected, boxes, expected: shotExpected, intact: connected && shown && boxes >= shotExpected };
     }
     function shotEnd(args) {
-      const state = shotState();
+      const token = args && args.token;
+      const state = shotState(token);
+      // A token that is not the current cover's: that cover belongs to another
+      // begin. It is left alone and this end reports not intact.
+      if (state.foreign) return Object.assign({ cleared: false }, state);
       if (shotHost) shotHost.remove();
       shotHost = null;
       shotRoot = null;
+      shotToken = null;
       const s = args && args.scroll;
       if (s && typeof s.x === 'number' && typeof s.y === 'number' && (s.x !== window.scrollX || s.y !== window.scrollY)) {
         window.scrollTo({ left: s.x, top: s.y, behavior: 'instant' });
@@ -2202,6 +2220,9 @@ if (!globalThis.__astralDev) {
       document.documentElement.appendChild(host);
       shotHost = host;
       shotRoot = root;
+      shotCss = host.style.cssText;
+      const token = 'shot' + (++shotSeq) + '-' + Math.random().toString(36).slice(2);
+      shotToken = token;
       const o = host.getBoundingClientRect();
       const box = (css, text) => { const d = document.createElement('div'); d.style.cssText = css; if (text != null) d.textContent = text; root.appendChild(d); return d; };
       let masked = 0;
@@ -2255,7 +2276,7 @@ if (!globalThis.__astralDev) {
         }
       }
       shotExpected = root.childElementCount;
-      return { region, masked, drawn, scroll, changed: masked > 0 || drawn || scroll.x !== window.scrollX || scroll.y !== window.scrollY };
+      return { token, region, masked, drawn, scroll, changed: masked > 0 || drawn || scroll.x !== window.scrollX || scroll.y !== window.scrollY };
     }
 
     const OPS = {

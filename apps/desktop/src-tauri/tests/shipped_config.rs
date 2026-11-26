@@ -1576,6 +1576,30 @@ fn the_bundle_copyright_makes_no_license_claim() {
     assert!(!copyright.to_lowercase().contains("mit") && !copyright.to_lowercase().contains("licens"), "{copyright}");
 }
 
+/// S6: the switch that opens tabs on a throwaway store exists only in debug
+/// builds, and nothing but `keep_examples_offline` (inside its debug block)
+/// calls it.
+#[test]
+fn ephemeral_tabs_switch_is_debug_only() {
+    let profile = std::fs::read_to_string(src_tauri().join("src/commands/browser_profile.rs")).expect("browser_profile.rs");
+    assert!(profile.contains("#[cfg(debug_assertions)]\npub fn examples_open_ephemeral_tabs"), "the switch is debug-only");
+    let auth = std::fs::read_to_string(src_tauri().join("src/gateway_auth/mod.rs")).expect("gateway_auth/mod.rs");
+    let at = auth.find("examples_open_ephemeral_tabs()").expect("keep_examples_offline turns it on");
+    let block_start = auth[..at].rfind("#[cfg(debug_assertions)]").expect("a cfg(debug_assertions) block");
+    assert!(at - block_start < 900, "the call is inside the cfg(debug_assertions) block");
+    for entry in walk(&src_tauri().join("src")) {
+        let text = std::fs::read_to_string(&entry).unwrap_or_default();
+        if !entry.ends_with("gateway_auth/mod.rs") && !entry.ends_with("commands/browser_profile.rs") {
+            assert!(!text.contains("examples_open_ephemeral_tabs"), "{} turns ephemeral tabs on", entry.display());
+        }
+    }
+    // Examples may only opt out (`examples_use_default_store`), never in.
+    for entry in walk(&src_tauri().join("examples")) {
+        let text = std::fs::read_to_string(&entry).unwrap_or_default();
+        assert!(!text.contains("examples_open_ephemeral_tabs"), "{} turns ephemeral tabs on itself", entry.display());
+    }
+}
+
 /// #114: the in-memory secret store is reachable only from `keep_examples_offline`
 /// and only in debug builds, so no release build can be pointed away from the
 /// OS keychain. (release.yml also greps the built binary.)

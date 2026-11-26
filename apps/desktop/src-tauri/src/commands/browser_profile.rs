@@ -175,7 +175,9 @@ pub fn format_uuid(u: &[u8; 16]) -> String {
 /// `gateway_auth::keep_examples_offline`; the product never sets it.
 static EXAMPLES_EPHEMERAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Called by `keep_examples_offline` (debug builds only).
+/// Called by `keep_examples_offline` (debug builds only: a release build does
+/// not have this function, so nothing can turn the flag on).
+#[cfg(debug_assertions)]
 pub fn examples_open_ephemeral_tabs() {
     EXAMPLES_EPHEMERAL.store(true, std::sync::atomic::Ordering::Relaxed);
 }

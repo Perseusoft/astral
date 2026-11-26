@@ -165,3 +165,51 @@ test('sensitive fields are masked first and too many masks is an error, never a 
   assert.equal(ok.value.masked, 101, 'the password field and all 100');
   assert.match(w.covers()[0].shadow.children[0].style.cssText, /left:8px/, 'the password field (left 10) is the first box');
 });
+
+test('shotEnd with a token reports intact only for the begin that owns the cover (#137)', async () => {
+  const w = world();
+  const a = (await w.call('shotBegin', { masks: ['#email'] })).value;
+  assert.ok(a.token, 'begin returns a token');
+  // A second begin replaces the cover (the first one's masks are gone).
+  const b = (await w.call('shotBegin', {})).value;
+  assert.notEqual(a.token, b.token);
+  const late = (await w.call('shotEnd', { token: a.token })).value;
+  assert.equal(late.intact, false, 'the first begin no longer owns the cover');
+  assert.equal(w.covers().length, 1, 'the second begin cover is left alone');
+  assert.equal((await w.call('shotEnd', { token: b.token })).value.intact, true);
+  assert.equal(w.covers().length, 0);
+  // No token: ends whatever is there (clean-up after a timeout).
+  await w.call('shotBegin', {});
+  assert.equal((await w.call('shotEnd', {})).value.cleared, true);
+  assert.equal(w.covers().length, 0);
+});
+
+test('the cover host also pins clip, mask, contain, content-visibility and zoom (#138)', async () => {
+  const w = world();
+  await w.call('shotBegin', {});
+  const css = w.covers()[0].style.cssText;
+  for (const p of ['clip:auto', 'mask:none', 'contain:none', 'content-visibility:visible', 'zoom:1', 'overflow:visible', 'position:absolute', 'z-index:2147483647']) assert.ok(css.includes(p + '!important'), p);
+});
+
+test('a page that edits the cover inline style or its computed clip, mask, contain or position is not intact (#138)', async () => {
+  const cases = [
+    (h) => { h.style.cssText = 'display:block'; },
+    (h) => { h.computed = { overflow: 'hidden' }; },
+    (h) => { h.computed = { position: 'static' }; },
+    (h) => { h.computed = { zIndex: '1' }; },
+    (h) => { h.computed = { clip: 'rect(0px, 0px, 0px, 0px)' }; },
+    (h) => { h.computed = { maskImage: 'linear-gradient(red, red)' }; },
+    (h) => { h.computed = { contain: 'paint' }; },
+    (h) => { h.computed = { contentVisibility: 'hidden' }; },
+  ];
+  for (const [i, tamper] of cases.entries()) {
+    const w = world();
+    await w.call('shotBegin', {});
+    tamper(w.covers()[0]);
+    assert.equal((await w.call('shotEnd', {})).value.intact, false, 'case ' + i);
+  }
+  const w = world();
+  await w.call('shotBegin', {});
+  w.covers()[0].computed = { overflow: 'visible', position: 'absolute', zIndex: '2147483647', clip: 'auto', maskImage: 'none', contain: 'none', contentVisibility: 'visible' };
+  assert.equal((await w.call('shotEnd', {})).value.intact, true, 'the expected computed values stay intact');
+});

@@ -930,7 +930,12 @@ impl<H: Host> Handler<H> {
         self.allowed("screenshot", &tab).await?;
         // Password fields are masked in every shot (shots.rs).
         let settings = self.shared.host.settings();
-        let png = tokio::time::timeout(SHOT_TIMEOUT, self.screenshot_with(&tab, &settings, opts)).await.map_err(|_| "the screenshot timed out".to_owned())??;
+        let Ok(taken) = tokio::time::timeout(SHOT_TIMEOUT, self.screenshot_with(&tab, &settings, opts)).await else {
+            // The capture was dropped half way: take the cover off the page.
+            crate::shots::clear_cover(&*self.shared.host, &tab).await;
+            return Err("the screenshot timed out".to_owned());
+        };
+        let png = taken?;
         r.shots += 1;
         // File names never carry page or typed text: the step number and a
         // slug of the shot's name (masked first).
@@ -1043,8 +1048,10 @@ impl<H: Host> Handler<H> {
         let (Some(tab), Some(o)) = (tab, args.as_object()) else { return Err("refused: astral.fetch on a protected project needs a tab whose address can be read".into()) };
         let url = self.tab_url_now(tab).await.map_err(|e| format!("refused: {e}, so a protected origin cannot be ruled out"))?;
         let req = crate::pagefetch::plan(o, &url)?;
-        // The tool plans again from its own read and refuses if the origin
-        // differs from this one before it sends.
+        // The tool then reads the tab's address again and plans again on its
+        // own; it does not compare that plan with this one. If the tab changed
+        // origin in between, the new origin is judged only by the direct tool's
+        // rule (the projects this session knows), not by this run's envs.
         if protects(&req.origin) {
             crate::pagefetch::check_protected(&req)?;
         }
@@ -1537,7 +1544,7 @@ impl<H: Host> Handler<H> {
                     v.notes.push("recording stopped: the tab or the screenshot tool group became unavailable".into());
                     break;
                 }
-                if let Ok(Ok(png)) = tokio::time::timeout(Duration::from_secs(3), crate::shots::masked_screenshot(&*shared.host, &tab, false)).await {
+                if let Ok(png) = crate::shots::masked_screenshot_within(&*shared.host, &tab, false, Duration::from_secs(3)).await {
                     let file = format!("frames/{:06}.png", v.frames.len() + 1);
                     let path = frames_dir.join(format!("{:06}.png", v.frames.len() + 1));
                     v.bytes += png.len() as u64;
