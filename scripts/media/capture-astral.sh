@@ -13,6 +13,7 @@
 # matter. Written to OUT/<light|dark>/NN-<name>.png; OUT defaults to
 # <repo>/target/ui-audit. The layout is 1:1 with the window (STUDIO_CAPTURE_ZOOM
 # defaults to 1.0 here, not 2.0).
+#   scripts/media/capture-astral.sh --video dia2 [OUT.mov]
 #
 # FOOTAGE_DIR defaults to $STUDIO_FOOTAGE_DIR, or <repo>/target/studio-capture.
 # It ends up with, per language (es, en):
@@ -20,6 +21,16 @@
 #   FOOTAGE_DIR/<lang>/full-01-guardar.png .. full-04-zoom.png   the whole window
 # perseu-studio's build.mjs reads footage/<lang>/<file>: point FOOTAGE_DIR at
 # the unit's footage folder.
+#
+# --video dia2 records the day-2 film footage instead: one continuous take
+# (about 40 s, English by default (STUDIO_VIDEO_LANG), light theme, window 1600x900, browser panel expanded, UI at 1.5x so it reads on a phone; STUDIO_VIDEO_ZOOM changes that) of the
+# password-manager flow: sign in to DevLab, "Guardar", sign out, fill from the
+# key in the address bar, Settings, Passwords. The window region is recorded
+# with `screencapture -v` (Screen Recording for the terminal). With Accessibility
+# granted to the terminal the pointer and keys are real events, so the cursor and
+# clicks show; without it the take uses the app's native input and has no visible
+# cursor. STUDIO_CAPTURE_INPUT=native forces that. OUT defaults to
+# ~/Desktop/ASTRAL_SERIE_0.2.8/dia-2/studio/contrasenas-llavero.mov. The series films are English only.
 #
 # STUDIO_CAPTURE_ZOOM (default 2.0) emulates a Retina density on a 1x display
 # and STUDIO_CAPTURE_WINDOW (default 1600x1000, logical px) is the window size.
@@ -43,8 +54,14 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 AUDIT=0
+VIDEO=""
 if [[ "${1:-}" == "--audit" ]]; then AUDIT=1; shift; fi
-if [[ $AUDIT == 1 ]]; then
+if [[ "${1:-}" == --video ]]; then
+  [[ "${2:-}" == dia2 ]] || { echo "capture-astral.sh: --video needs a take name (dia2)" >&2; exit 2; }
+  VIDEO=dia2
+  VIDEO_OUT="${3:-$HOME/Desktop/ASTRAL_SERIE_0.2.8/dia-2/studio/contrasenas-llavero.mov}"
+  OUT="${STUDIO_FOOTAGE_DIR:-$ROOT/target/studio-capture}/video"
+elif [[ $AUDIT == 1 ]]; then
   OUT="${1:-$ROOT/target/ui-audit}"
 else
   OUT="${1:-${STUDIO_FOOTAGE_DIR:-$ROOT/target/studio-capture}}"
@@ -52,7 +69,7 @@ fi
 DEMO_HOME=/tmp/astral-demo
 
 [[ "$(uname -s)" == Darwin ]] || { echo "capture-astral.sh: macOS only" >&2; exit 2; }
-if [[ $AUDIT == 0 ]] && defaults read -g AppleInterfaceStyle >/dev/null 2>&1; then
+if [[ $AUDIT == 0 && -z "$VIDEO" ]] && defaults read -g AppleInterfaceStyle >/dev/null 2>&1; then
   echo "capture-astral.sh: the system appearance is dark; switch it to light (the shots are light theme)." >&2
   exit 2
 fi
@@ -134,6 +151,24 @@ run_language() {
   if [[ $rc -ne 0 ]]; then echo "studio_capture failed for $lang (exit $rc)" >&2; exit 1; fi
 }
 
+if [[ -n "$VIDEO" ]]; then
+  mkdir -p "$(dirname "$VIDEO_OUT")"
+  VIDEO_TMP="$LOGS/take.mov"
+  export STUDIO_CAPTURE_VIDEO="$VIDEO_TMP" STUDIO_CAPTURE_ZOOM="${STUDIO_VIDEO_ZOOM:-1.5}" STUDIO_CAPTURE_SETTINGS_ZOOM="${STUDIO_VIDEO_ZOOM:-1.5}" STUDIO_CAPTURE_WINDOW=1600x900
+  # The app language of the take: English by default (most posts go out in English).
+  run_language "${STUDIO_VIDEO_LANG:-en}"
+  [[ -s "$VIDEO_TMP" ]] || { echo "no recording was written" >&2; exit 1; }
+  mv "$VIDEO_TMP" "$VIDEO_OUT"
+  echo "== video written"
+  ffprobe -v error -show_entries stream=width,height,r_frame_rate,duration -of default=nw=1 "$VIDEO_OUT" 2>/dev/null || ls -l "$VIDEO_OUT"
+  SNAP_AFTER="$(snapshot)"
+  if [[ "$SNAP_BEFORE" != "$SNAP_AFTER" ]]; then
+    echo "WARNING: files the examples could write in $REAL_DATA changed during the run" >&2
+    exit 1
+  fi
+  echo "== the real Application Support folder was not touched by the run"
+  exit 0
+fi
 run_language es
 [[ $AUDIT == 1 ]] || run_language en
 

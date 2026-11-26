@@ -1310,3 +1310,16 @@ Cómo funciona y qué garantiza:
 - La ventana de la app (1600×1000 lógicos, tema claro) pasa a primer plano unos 60 s por idioma: WebKit deja de pintar una ventana tapada y la captura saldría con píxeles viejos. Mientras corre, no uses el ratón sobre ella.
 - Requisitos: Grabación de pantalla concedida al terminal, apariencia del sistema en claro, red para `astrallab.dev`, `pnpm` y `node`. Con zoom 2× en una pantalla 1× la ventana completa sale de 1600×~1000 píxeles; el texto es el de una Retina, el recorte final del slide se sirve a 2×.
 - El contenido es solo de demostración: la cuenta `demo@devlab.test` de DevLab (su contraseña pública de fixture) y la web de Astral.
+
+### Toma de vídeo del día 2 (contraseñas)
+
+```bash
+scripts/media/capture-astral.sh --video dia2 [SALIDA.mov]
+```
+
+Graba, sin nadie al teclado, una sola toma de unos 40 s (ventana 1600×900, tema claro, español, panel del navegador ampliado con su propio control y UI a 1,5× para que se lea en el móvil; `STUDIO_VIDEO_ZOOM` lo cambia) del flujo del gestor de contraseñas: iniciar sesión en DevLab con el usuario demo, «Guardar», cerrar sesión, rellenar desde la llave de la barra de direcciones y Ajustes → Contraseñas. Por defecto escribe `~/Desktop/ASTRAL_SERIE_0.2.8/dia-2/studio/contrasenas-llavero.mov`. La versión inglesa de la película reutiliza este mismo fichero (solo cambian los rótulos).
+
+- Graba la región de la ventana con `screencapture -v -R`; la ventana debe caber en la pantalla (1920×1080 sirve) y el terminal necesita Grabación de pantalla. Si el sistema está en oscuro, el ejemplo pulsa el propio botón «Modo claro» de la app, y DevLab usa su preferencia `devlab:theme`.
+- Con **Accesibilidad** concedida al terminal, el puntero y las teclas son eventos HID reales (`CGEventPost`): se ve el cursor y los clics. Sin ella, el ejemplo lo avisa y usa la entrada nativa del motor (clics y teclas de confianza dentro de la webview, sin cursor visible, y sin `-C`, para que no salga el puntero del dueño). `STUDIO_CAPTURE_INPUT=native` fuerza ese modo.
+- El aviso rojo «3» de la campana se apaga con el propio ajuste Demo Mode de la app (preferencia `astral:session:demoMode`), no con datos sembrados. Al final se cierra Ajustes para que la toma acabe en una página clara (la tarjeta final entra con una cortina clara). Hay unos 6 s de login quieto, la escritura a unos 10 caracteres por segundo y 4 s de colchón al final; los tiempos reales salen como líneas `mark` en la salida. Mientras graba, no uses el ratón sobre la ventana.
+- Igual que las capturas: `HOME` temporal, llavero en memoria, puertos libres y comprobación de que tu carpeta real no cambió. No se probó en Windows ni Linux (el ejemplo solo corre en macOS).
