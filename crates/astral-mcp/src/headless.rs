@@ -42,6 +42,7 @@ pub fn headless_settings() -> Settings {
             console: true,
             screenshot: true,
             evaluate: true,
+            fetch: true,
             password_fields: true,
             script: true,
             tests: true,

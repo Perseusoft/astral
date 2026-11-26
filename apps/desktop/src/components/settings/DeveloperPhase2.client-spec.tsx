@@ -36,7 +36,7 @@ import type {
 const settings = (over: Partial<DevMcpSettings> = {}): DevMcpSettings => ({
   enabled: false,
   scope: 'shared',
-  groups: { read: true, navigate: true, interact: true, network: true, console: true, screenshot: true, evaluate: false, passwordFields: false },
+  groups: { read: true, navigate: true, interact: true, network: true, console: true, screenshot: true, evaluate: false, fetch: false, passwordFields: false },
   ...over,
 });
 

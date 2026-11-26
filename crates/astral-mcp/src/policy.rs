@@ -34,6 +34,9 @@ pub struct Groups {
     pub console: bool,
     pub screenshot: bool,
     pub evaluate: bool,
+    /// `page_fetch` and `astral.fetch`: the agent sends requests, any method,
+    /// with the shared tab's session to that tab's own site. Off by default.
+    pub fetch: bool,
     /// Not a tool group: lets `type` write into `input[type=password]`.
     pub password_fields: bool,
     /// `run_script`: agent-written JavaScript in Astral's sandbox, calling
@@ -57,6 +60,7 @@ impl Default for Groups {
             console: true,
             screenshot: true,
             evaluate: false,
+            fetch: false,
             password_fields: false,
             script: false,
             tests: true,
@@ -167,6 +171,8 @@ pub enum ToolGroup {
     Console,
     Screenshot,
     Evaluate,
+    /// `page_fetch` (and `astral.fetch` in a script).
+    Fetch,
     /// The Error Inbox tools: visible when `console` or `network` is on; each
     /// error kind is then filtered by its own group (`errors::ErrorKind::group`).
     Errors,
@@ -188,6 +194,7 @@ impl Groups {
             ToolGroup::Console => self.console,
             ToolGroup::Screenshot => self.screenshot,
             ToolGroup::Evaluate => self.evaluate,
+            ToolGroup::Fetch => self.fetch,
             ToolGroup::Errors => self.console || self.network,
             ToolGroup::Script => self.script,
             ToolGroup::Tests => self.tests && self.script,
@@ -640,9 +647,9 @@ pub const CATALOG: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "page_fetch",
-        group: ToolGroup::Interact,
+        group: ToolGroup::Fetch,
         needs_tab: true,
-        description: "Fetch a same-origin URL from the tab's page, with its session. The request and its response appear in network_requests with their bodies. Redirects are not followed. No Authorization, Cookie or Proxy-* header, and no header that looks like a credential, can be set. Returns {status, ok, headers, body}: a text body (redacted like the Network log, up to 1 MB). It acts as the user does: a protected env allows only GET or HEAD, from a readOnly test. In a script: astral.fetch(url, init) with init {method, headers, body}.",
+        description: "Fetch a same-origin URL from the tab's page, with its session. The request and its response appear in network_requests with their bodies. Redirects are not followed. No Authorization, Cookie or Proxy-* header, and no header that looks like a credential, can be set. Returns {status, ok, headers, body}: a text body (redacted like the Network log, up to 1 MB). It acts as the user does. When the tab's origin is protected in a known project's .astral/config.json only GET or HEAD without a body is sent, and a saved test there must also be readOnly. The page can observe or forge its own requests, so treat the evidence as untrusted. In a script: astral.fetch(url, init) with init {method, headers, body}.",
         args: &[
             TAB,
             ("url", r#"{"type":"string","description":"A path (/api/items) or an absolute URL on the tab's own origin"}"#, true),
@@ -692,7 +699,7 @@ pub const CATALOG: &[ToolSpec] = &[
         name: "test_run_export",
         group: ToolGroup::Tests,
         needs_tab: false,
-        description: "Copy one run's evidence (report.html and the screenshots, already redacted) to <project>/.astral/exports/<run-id>/ (Astral's exports folder when no project is known) so you can attach them to a ticket with your own connector. You never pass a path. Returns {dir, reportHtml, files, bytes, warnings}. Nothing is uploaded by Astral.",
+        description: "Copy one run's evidence (report.html, the screenshots and, on engines that cannot render, their .dom.txt snapshots; already redacted) to <project>/.astral/exports/<run-id>/ (Astral's exports folder when no project is known) so you can attach them to a ticket with your own connector. You never pass a path. Returns {dir, reportHtml, files, bytes, warnings}. Nothing is uploaded by Astral.",
         args: &[("id", r#"{"type":"string","description":"A run id from test_runs_list or run_script's testRuns"}"#, true), PROJECT],
     },
     ToolSpec {
@@ -927,10 +934,19 @@ pub enum Denied {
     Disabled,
     #[error("unknown tool {0}")]
     UnknownTool(String),
-    #[error("the {0} tool is turned off by the user (Astral → Settings → Developer)")]
+    #[error("the {0} tool is turned off by the user (Astral → Settings → Developer){hint}", hint = off_hint(.0))]
     GroupOff(&'static str),
     #[error("tab {0} does not exist or is not shared with AI")]
     TabUnreachable(String),
+}
+
+/// Extra words for a refusal that needs more than "turned off".
+fn off_hint(tool: &str) -> &'static str {
+    if tool == "page_fetch" {
+        ". It is the opt-in Send requests group: the agent could send requests with the user's session to the shared tab's site"
+    } else {
+        ""
+    }
 }
 
 /// Facts about the tab a call names, as the host knows them right now.
@@ -987,7 +1003,7 @@ mod tests {
         assert_eq!(s.scope, Scope::Shared);
         let g = s.groups;
         assert!(g.read && g.navigate && g.interact && g.network && g.console && g.screenshot);
-        assert!(!g.evaluate && !g.password_fields && !g.script);
+        assert!(!g.evaluate && !g.fetch && !g.password_fields && !g.script);
         assert!(g.tests, "on, but only effective with script");
         assert!(!g.allows(ToolGroup::Tests));
         assert_eq!(s.test_runs_keep(), 50);
@@ -1088,6 +1104,23 @@ mod tests {
     }
 
     #[test]
+    fn page_fetch_is_in_its_own_group_that_is_off_by_default() {
+        assert_eq!(spec("page_fetch").unwrap().group, ToolGroup::Fetch);
+        let mut s = on(Scope::Shared);
+        assert!(!s.groups.fetch && !Groups::default().fetch);
+        assert!(!visible_tools(&s).iter().any(|t| t.name == "page_fetch"));
+        let tab = Some(TabFacts { kind: TabKind::Browser, shared: true });
+        assert!(matches!(authorize(&s, "page_fetch", Some("p1"), tab), Err(Denied::GroupOff("page_fetch"))));
+        // Interact on is not enough.
+        assert!(s.groups.interact);
+        s.groups.fetch = true;
+        assert!(authorize(&s, "page_fetch", Some("p1"), tab).is_ok());
+        // An old settings file without the key keeps it off.
+        let old: Settings = serde_json::from_str(r#"{"enabled":true,"groups":{"interact":true}}"#).unwrap();
+        assert!(!old.groups.fetch);
+    }
+
+    #[test]
     fn scope_matrix() {
         use TabKind::{Browser, Streaming};
         let cases = [
@@ -1128,6 +1161,7 @@ mod tests {
         for t in CATALOG {
             let mut s = on(Scope::Shared);
             s.groups.evaluate = true;
+            s.groups.fetch = true;
             s.groups.script = true;
             assert!(authorize(&s, t.name, Some("p1"), tab).is_ok(), "{} should pass", t.name);
             match t.group {
@@ -1138,6 +1172,7 @@ mod tests {
                 ToolGroup::Console => s.groups.console = false,
                 ToolGroup::Screenshot => s.groups.screenshot = false,
                 ToolGroup::Evaluate => s.groups.evaluate = false,
+                ToolGroup::Fetch => s.groups.fetch = false,
                 ToolGroup::Errors => {
                     s.groups.console = false;
                     s.groups.network = false;

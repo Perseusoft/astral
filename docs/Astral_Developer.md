@@ -43,6 +43,7 @@ Fuente de verdad: `crates/astral-mcp/src/policy.rs`.
 | `console` | sí | Mensajes de consola |
 | `screenshot` | sí | Capturas |
 | `evaluate` | no | Ejecutar JavaScript en la página |
+| `fetch` | no | `page_fetch` / `astral.fetch`: peticiones (también POST y DELETE) con tu sesión al sitio de la pestaña compartida |
 | `passwordFields` | no | Escribir en campos de contraseña |
 | `script` | no | `run_script` (modo código, sandbox QuickJS) |
 | `tests` | sí | Test runs y pruebas guardadas; **sólo efectivo con `script` activo** |
@@ -50,6 +51,30 @@ Fuente de verdad: `crates/astral-mcp/src/policy.rs`.
 El Error Inbox (`errors`, `error_detail`) se ve cuando `console` o `network`
 están activos. Con *compact tools* el agente ve sólo `run_script` y unas pocas
 herramientas esenciales.
+
+### Pestañas: id estable, buscar por URL, sesión vencida (#135)
+
+- **El id de una pestaña no cambia mientras la pestaña existe**: recargar
+  (`reload`, `hard_reload`), navegar y volver atrás conservan el id. Un id nuevo
+  sólo aparece si se cierra el panel y se abre otro (por ejemplo, abrir la
+  página en otro perfil); la pestaña nueva **nunca hereda** el permiso de
+  compartir (`shared: false`): compartir sigue siendo un gesto del usuario. El
+  agente puede pedirlo, no hacerlo. Si una pestaña compartida se cerró,
+  `list_tabs` lo dice y recuerda que hay que pedir que se comparta la nueva.
+- **`list_tabs({url})`**: sólo pestañas **compartidas** cuya URL empieza por
+  `url`, o cuyo origen coincide cuando `url` es un origen sin ruta
+  (`https://app.example`). De las no compartidas no devuelve nada (ni título,
+  ni URL, ni cuántas hay); sin coincidencias dice "No shared tab matches" y
+  que se pida al usuario compartirla.
+- **Sesión vencida**: si una pestaña compartida recibe 401/403 en peticiones a
+  su propio origen después de haber recibido 2xx, `network_requests`,
+  `network_stats` y `list_tabs` añaden un aviso corto ("the session looks
+  expired"). Sale del registro de red que el agente ya puede leer: no expone
+  datos nuevos. Si después vuelve un 2xx (el usuario inició sesión), el aviso
+  desaparece.
+- Verificado en macOS con `devmcp_e2e` (id tras recargar y navegar, filtro por
+  URL, aviso) y pruebas de `crates/astral-mcp`. Windows y Linux: no
+  verificado (sólo CI).
 
 ## 3. Cajón de DevTools
 
@@ -153,7 +178,13 @@ mismas herramientas). Ajuste en el JSON de Developer mode
 Dos capacidades de `run_script` que abren un canal que el modelo no ve del todo.
 Por eso están acotadas, y esta sección dice lo que **no** se puede garantizar.
 
-### `astral.fetch(url, init)` (herramienta `page_fetch`, grupo `interact`)
+### `astral.fetch(url, init)` (herramienta `page_fetch`, grupo `fetch`)
+
+El grupo `fetch` está **apagado por defecto** y se activa en Ajustes → Desarrollador
+(«Enviar peticiones»): con él encendido el agente puede enviar peticiones, también
+`POST` y `DELETE`, con tu sesión al sitio de la pestaña compartida. Sin él,
+`page_fetch` no aparece y `astral.fetch` en un script se rechaza con un mensaje que
+lo explica. Que `interact` esté activo no basta.
 
 Hace una petición HTTP **desde la página de la pestaña**, con su sesión (cookies,
 `credentials: 'same-origin'`). Pasa por el mismo `fetch` que captura la red, así
@@ -193,24 +224,34 @@ Reglas (la lógica está en `crates/astral-mcp/src/pagefetch.rs`):
   devuelve.
 - **Es una acción.** Entra en el informe de la prueba como un paso (`page_fetch`,
   con `GET /ruta`, la URL redactada) y se anuncia en la pestaña con una etiqueta
-  `astral.fetch GET /ruta` (señal de acción, sin el *query* ni el cuerpo). En un
-  **entorno protegido** (#97, #115) sólo se permiten `GET` y `HEAD`, sin cuerpo, y
-  sólo desde pruebas `readOnly` aprobadas; la pestaña se lee justo antes de la
-  llamada, como en cualquier acción. Un `POST` contra producción falla aunque la
-  prueba sea `readOnly`.
+  `astral.fetch GET /ruta` (señal de acción, sin el *query* ni el cuerpo).
+- **Entornos protegidos (#97, #115).** Si el origen de la pestaña está protegido en
+  el `.astral/config.json` de un proyecto conocido (raíces del cliente MCP y
+  carpetas añadidas en Astral), **la propia herramienta** (también `page_fetch`
+  directa, no sólo `astral.fetch`) envía únicamente `GET` y `HEAD` sin cuerpo; un
+  `POST`/`PUT`/`PATCH`/`DELETE` se rechaza antes de enviar. Se planifica una sola vez
+  la petición, se comprueba esa misma y se vuelve a leer la URL del motor justo
+  antes de enviar: si el origen cambió, no sale. En una prueba guardada rige además
+  la regla de las acciones: sólo pruebas `readOnly` aprobadas, y la comprobación
+  falla cerrada (una URL ilegible o un error al planificar es un error, no un
+  permiso). Un `POST` contra producción falla aunque la prueba sea `readOnly`.
+  Un config ilegible o un proyecto que Astral no conoce no protege nada.
 
 Límites que no se pueden hacer cumplir:
 
 - Un script que llama a `astral.fetch` **fuera de una prueba guardada** (un
-  `run_script` suelto sin `project`/`env`) no tiene noción de entorno protegido:
-  sólo se aplican las reglas de origen, cabeceras y redacción. Con `project`/`env`
-  sí se aplica la regla de «sólo lectura» al origen protegido, pero sin la
-  aprobación `readOnly` de una persona (no hay prueba).
-- Sin el grupo `network`, el cuerpo de la respuesta no queda en el log de Network
-  (sí se devuelve al script, redactado).
-- La página puede reemplazar `window.fetch` o interferir en lo que ve su propia
-  petición (ya podía hacerlo con la suya); la respuesta que recibe el script es,
-  como todo lo que viene de una página, dato no fiable.
+  `run_script` suelto) no tiene la aprobación `readOnly` de una persona (no hay
+  prueba): sólo le alcanza la regla de «sólo `GET`/`HEAD`» de arriba, y sólo si el
+  origen está protegido en un proyecto conocido.
+- **Integridad de la evidencia.** La petición sale **de la página**, por su
+  `fetch`. Una página hostil puede observarla (ver URL, cabeceras y cuerpo),
+  reemplazar `window.fetch` o falsificar entradas del log de Network y la respuesta
+  que ve el script. Lo que devuelve `astral.fetch` y lo que se ve en Network es,
+  como todo lo que viene de una página, dato no fiable: no es una prueba de lo que
+  el servidor recibió o contestó.
+- La petición sólo queda en el log de Network **mientras la captura está activa**
+  (grupo `network` encendido y la captura instalada en la pestaña). Sin ella la
+  respuesta sí se devuelve al script (redactada), pero no hay entrada en Network.
 - El valor devuelto está redactado por forma (claves y patrones): un dato sensible
   sin clave reconocible (un número de documento en un campo `value`) **no se
   detecta**.
@@ -259,6 +300,10 @@ Límites que no se pueden hacer cumplir:
   directa; **no** detecta un valor transformado (invertido, troceado, en base64) ni
   un campo de contraseña dentro de un *shadow root* cerrado. No es una garantía;
   el agente con el grupo `evaluate` puede leer el DOM por otros medios.
+- **También por la red.** Si el campo se envía en un formulario o una petición, el
+  valor viaja en esa petición y puede volver al agente por el log de Network
+  (`network_requests`, el cajón de DevTools). El log redacta por forma (claves y
+  patrones), no por el valor que `fromEval` escribió.
 - Los valores de menos de 4 caracteres no se buscan en informes y resultados
   (sustituir uno o dos caracteres estropearía todo el texto); el valor tampoco
   aparece allí por sí mismo.
@@ -280,30 +325,6 @@ Todo lo que genera una prueba (nombres, pasos, informes) va en inglés.
 Para probar sin una app real: DevLab (`node tools/devlab/server.mjs`), con
 flujos de login, registro y recuperación de contraseña y fallos activables.
 Ver `tools/devlab/README.md`.
-
-### Pestañas: id estable, buscar por URL, sesión vencida (#135)
-
-- **El id de una pestaña no cambia mientras la pestaña existe**: recargar
-  (`reload`, `hard_reload`), navegar y volver atrás conservan el id. Un id nuevo
-  sólo aparece si se cierra el panel y se abre otro (por ejemplo, abrir la
-  página en otro perfil); la pestaña nueva **nunca hereda** el permiso de
-  compartir (`shared: false`): compartir sigue siendo un gesto del usuario. El
-  agente puede pedirlo, no hacerlo. Si una pestaña compartida se cerró,
-  `list_tabs` lo dice y recuerda que hay que pedir que se comparta la nueva.
-- **`list_tabs({url})`**: sólo pestañas **compartidas** cuya URL empieza por
-  `url`, o cuyo origen coincide cuando `url` es un origen sin ruta
-  (`https://app.example`). De las no compartidas no devuelve nada (ni título,
-  ni URL, ni cuántas hay); sin coincidencias dice "No shared tab matches" y
-  que se pida al usuario compartirla.
-- **Sesión vencida**: si una pestaña compartida recibe 401/403 en peticiones a
-  su propio origen después de haber recibido 2xx, `network_requests`,
-  `network_stats` y `list_tabs` añaden un aviso corto ("the session looks
-  expired"). Sale del registro de red que el agente ya puede leer: no expone
-  datos nuevos. Si después vuelve un 2xx (el usuario inició sesión), el aviso
-  desaparece.
-- Verificado en macOS con `devmcp_e2e` (id tras recargar y navegar, filtro por
-  URL, aviso) y pruebas de `crates/astral-mcp`. Windows y Linux: no
-  verificado (sólo CI).
 
 ## 5. Pruebas guardadas y `.astral/`
 

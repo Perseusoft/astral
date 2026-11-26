@@ -1038,11 +1038,14 @@ impl<H: Host> Handler<H> {
     /// readOnly rule itself is the one every acting call gets from
     /// [`NavGuard::check`]; this is the extra, method rule.
     async fn fetch_protected_check(&self, protects: &(dyn Fn(&str) -> bool + Sync), args: &Value, tab: Option<&str>) -> Result<(), String> {
-        let (Some(tab), Some(o)) = (tab, args.as_object()) else { return Ok(()) };
-        let Ok(url) = self.tab_url_now(tab).await else { return Ok(()) };
-        // A request the tool itself refuses never gets here with a reason of its own.
-        let Ok(req) = crate::pagefetch::plan(o, &url) else { return Ok(()) };
-        if protects(&url) {
+        // Fails closed: without a tab, readable arguments, a readable address and
+        // a valid plan there is no way to tell what would be sent, so nothing is.
+        let (Some(tab), Some(o)) = (tab, args.as_object()) else { return Err("refused: astral.fetch on a protected project needs a tab whose address can be read".into()) };
+        let url = self.tab_url_now(tab).await.map_err(|e| format!("refused: {e}, so a protected origin cannot be ruled out"))?;
+        let req = crate::pagefetch::plan(o, &url)?;
+        // The tool plans again from its own read and refuses if the origin
+        // differs from this one before it sends.
+        if protects(&req.origin) {
             crate::pagefetch::check_protected(&req)?;
         }
         Ok(())
@@ -1534,7 +1537,7 @@ impl<H: Host> Handler<H> {
                     v.notes.push("recording stopped: the tab or the screenshot tool group became unavailable".into());
                     break;
                 }
-                if let Ok(Ok(png)) = tokio::time::timeout(Duration::from_secs(3), crate::server::screenshot_clean(&*shared.host, &tab, false)).await {
+                if let Ok(Ok(png)) = tokio::time::timeout(Duration::from_secs(3), crate::shots::masked_screenshot(&*shared.host, &tab, false)).await {
                     let file = format!("frames/{:06}.png", v.frames.len() + 1);
                     let path = frames_dir.join(format!("{:06}.png", v.frames.len() + 1));
                     v.bytes += png.len() as u64;

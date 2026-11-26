@@ -1715,6 +1715,8 @@ export default {
   'devmcp.group.screenshot_desc': 'Hacer una captura de una página.',
   'devmcp.group.evaluate': 'Ejecutar JavaScript',
   'devmcp.group.evaluate_desc': 'Ejecutar cualquier script dentro de una página. Puede hacer todo lo que tú podrías hacer en ella.',
+  'devmcp.group.fetch': 'Enviar peticiones',
+  'devmcp.group.fetch_desc': 'La IA puede enviar peticiones (también POST y DELETE) con tu sesión al sitio de la pestaña compartida. Actúa como tú en ese sitio.',
   'devmcp.group.passwordFields': 'Escribir en campos de contraseña',
   'devmcp.group.passwordFields_desc': 'Deja que la IA escriba en campos de contraseña. Nunca ve su valor, esté activado o no.',
   'devmcp.group.script': 'Scripts (modo código)',

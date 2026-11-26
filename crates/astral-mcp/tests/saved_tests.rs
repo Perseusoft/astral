@@ -146,7 +146,7 @@ impl Host for Fake {
             }
             // The screenshot's masking step (shots.rs): nothing to cover, no region.
             "shotBegin" => ok(json!({"region": null, "masked": 0, "drawn": false, "scroll": {"x": 0, "y": 0}, "changed": false})),
-            "shotEnd" => ok(json!({"cleared": true})),
+            "shotEnd" => ok(json!({"cleared": true, "intact": true})),
             "info" => ok(json!({"doc": "d1", "url": url, "readyState": "complete", "lastResourceMsAgo": 10_000})),
             "point" => ok(json!({"x": 100, "y": 50, "ref": r, "doc": "d1", "url": url, "obscuredBy": null, "fingerprint": {"role": "button", "name": "x"}})),
             "click" => {
@@ -355,7 +355,7 @@ fn project(dir: &Path) -> PathBuf {
 }
 
 fn settings() -> Settings {
-    Settings { enabled: true, groups: Groups { script: true, ..Groups::default() }, ..Settings::default() }
+    Settings { enabled: true, groups: Groups { script: true, fetch: true, ..Groups::default() }, ..Settings::default() }
 }
 
 struct Rig {
@@ -1285,10 +1285,11 @@ async fn astral_fetch_refuses_other_origins_credential_headers_and_odd_methods_b
     // A tab without an origin of its own has nothing to fetch from.
     host.page.lock().unwrap().url = "about:blank".into();
     assert!(script(&mut c, "return await astral.fetch('/x');").await.contains("no origin of its own"));
-    // The user's Interact switch is the switch of this tool.
+    // The Fetch switch is the switch of this tool; Interact does not matter.
     host.page.lock().unwrap().url = format!("{ORIGIN}/login");
-    host.settings.lock().unwrap().groups.interact = false;
-    assert!(script(&mut c, "return await astral.fetch('/x');").await.contains("the page_fetch tool is turned off by the user"), "off with the group");
+    host.settings.lock().unwrap().groups.fetch = false;
+    let off = script(&mut c, "return await astral.fetch('/x');").await;
+    assert!(off.contains("the page_fetch tool is turned off by the user") && off.contains("Send requests"), "off with the group: {off}");
     assert!(host.fetches.lock().unwrap().is_empty());
 }
 
@@ -1341,6 +1342,27 @@ async fn astral_fetch_on_a_protected_origin_is_read_only_and_readonly_tests_only
     assert!(r.contains(STOPPED) && !r.contains("sent"), "{r}");
     assert!(host.fetches.lock().unwrap().is_empty());
     assert_eq!(host.clicks.load(Relaxed), 1);
+}
+
+/// S2: the direct tool obeys the protected-env rule too, from the project config the session knows.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_direct_page_fetch_tool_sends_only_reads_on_a_protected_origin() {
+    let Rig { host, client: mut c, root, dir: _dir, .. } = connect(true, false).await;
+    std::fs::write(root.join(".astral/config.json"), PROTECTED_TAB_CONFIG).unwrap();
+    host.projects.lock().unwrap().push(root.clone());
+    host.page.lock().unwrap().url = "https://prod.devlab.test/".into();
+    let post = c.call("page_fetch", json!({"tabId": "p1", "url": "/api/x", "method": "POST", "body": "a=1"})).await;
+    assert!(post["isError"] == true && text(&post).contains("only sends GET or HEAD"), "{post}");
+    let del = c.call("page_fetch", json!({"tabId": "p1", "url": "/api/x", "method": "DELETE"})).await;
+    assert!(del["isError"] == true && text(&del).contains("only sends GET or HEAD"), "{del}");
+    assert!(host.fetches.lock().unwrap().is_empty());
+    let get = c.call("page_fetch", json!({"tabId": "p1", "url": "/api/x"})).await;
+    assert_ne!(get["isError"], true, "{get}");
+    assert_eq!(host.fetches.lock().unwrap().len(), 1);
+    // An origin no config protects keeps its writes.
+    host.page.lock().unwrap().url = format!("{ORIGIN}/login");
+    let post = c.call("page_fetch", json!({"tabId": "p1", "url": "/api/x", "method": "POST", "body": "a=1"})).await;
+    assert_ne!(post["isError"], true, "{post}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -220,6 +220,7 @@ impl Grant {
                 console: false,
                 screenshot: false,
                 evaluate: false,
+                fetch: false,
                 password_fields: false,
                 script: false,
                 tests: false,

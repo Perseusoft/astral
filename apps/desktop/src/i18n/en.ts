@@ -1767,6 +1767,8 @@ export default {
   'devmcp.group.screenshot_desc': 'Take a picture of a page.',
   'devmcp.group.evaluate': 'Run JavaScript',
   'devmcp.group.evaluate_desc': 'Run any script inside a page. It can do anything you could do on that page.',
+  'devmcp.group.fetch': 'Send requests',
+  'devmcp.group.fetch_desc': "The AI can send requests (including POST and DELETE) with your session to the site of the shared tab. It acts as you on that site.",
   'devmcp.group.passwordFields': 'Type into password fields',
   'devmcp.group.passwordFields_desc': 'Let the AI write into password inputs. Their values are never shown to it either way.',
   'devmcp.group.script': 'Scripts (code mode)',

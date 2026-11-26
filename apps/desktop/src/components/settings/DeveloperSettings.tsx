@@ -79,6 +79,7 @@ const GROUPS: ReadonlyArray<{ key: keyof DevMcpGroups; risky: boolean }> = [
   { key: 'console', risky: false },
   { key: 'screenshot', risky: false },
   { key: 'evaluate', risky: true },
+  { key: 'fetch', risky: true },
   { key: 'passwordFields', risky: true },
 ];
 

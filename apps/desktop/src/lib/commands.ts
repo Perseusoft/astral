@@ -521,6 +521,8 @@ export interface DevMcpGroups {
   console: boolean;
   screenshot: boolean;
   evaluate: boolean;
+  /** `page_fetch` / `astral.fetch`: requests with the shared tab's session. Off by default. */
+  fetch: boolean;
   passwordFields: boolean;
   /**
    * Code mode (issue #26): agents may call `run_script`, sandboxed JavaScript

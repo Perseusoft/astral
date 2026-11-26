@@ -995,7 +995,9 @@ impl<H: Host> Handler<H> {
     /// `pagefetch.rs`; this is the order: plan (refuses anything off-origin
     /// before sending), cue, read the origin once more, send from the page.
     async fn page_fetch(&self, id: &str, _tab: Option<&TabInfo>, args: &Map<String, Value>) -> ToolOut {
+        // One read of the tab's address, one plan: the plan that is checked is the plan that is sent.
         let req = crate::pagefetch::plan(args, &self.tab_url_now(id).await?)?;
+        self.fetch_protected(&req).await?;
         let (method, path) = req.cue_parts();
         let _ = self.cue(id, "fetch", json!({ "method": method, "path": path })).await;
         // Right before the request, as every acting call does: the engine's
@@ -1007,6 +1009,27 @@ impl<H: Host> Handler<H> {
         let raw = self.shared.host.page_fetch(id, req.page_json(), Duration::from_secs(30)).await.map_err(|e| crate::capture::clean_text(&e, 500, false))?;
         let v = crate::pagefetch::finish(&raw, &req)?;
         Ok(Out::Page(format!("the response to {} {} from tab {id}", req.method, req.shown_url()), v))
+    }
+
+    /// The protected-env rule for the direct tool (#138): when the tab's origin
+    /// is protected in the config of any project this session knows (client
+    /// roots, folders the user added), only GET or HEAD without a body goes
+    /// out. A config that cannot be read does not protect anything here.
+    async fn fetch_protected(&self, req: &crate::pagefetch::FetchReq) -> Result<(), String> {
+        if req.is_read() && req.body.is_none() {
+            return Ok(());
+        }
+        let origin = req.origin.clone();
+        let projects = self.projects().await;
+        let protected = tokio::task::spawn_blocking(move || {
+            projects.iter().filter_map(|(root, _)| crate::project::load_config(root).ok().flatten()).any(|cfg| crate::savedexec::url_is_protected(&cfg, &origin))
+        })
+        .await
+        .unwrap_or(true);
+        if protected {
+            return crate::pagefetch::check_protected(req);
+        }
+        Ok(())
     }
 
     /// `type`, with the checks a credential fill adds (`testexec.rs`): the
@@ -1223,7 +1246,10 @@ impl<H: Host> Handler<H> {
             let mut step_args = step.get("args").and_then(Value::as_object).cloned().unwrap_or_default();
             // Every step runs on the batch's tab, whatever it says.
             step_args.insert("tabId".into(), json!(id));
-            let outcome = if BATCH_TOOLS.contains(&tool) {
+            let outcome = if tool == "type" && step_args.contains_key("fromEval") {
+                // The value is computed and typed in one flow that does not fit a batch's per-step guard.
+                Err("fromEval cannot run in a batch: call type with fromEval on its own (or from run_script)".to_owned())
+            } else if BATCH_TOOLS.contains(&tool) {
                 match policy::authorize(settings, tool, Some(id), facts) {
                     Ok(spec) => {
                         let allowed = match guard {

@@ -27,7 +27,7 @@ import type { DevMcpSettings, DevMcpStatus } from '../../lib/commands';
 const settings = (over: Partial<DevMcpSettings> = {}): DevMcpSettings => ({
   enabled: true,
   scope: 'shared',
-  groups: { read: true, navigate: true, interact: true, network: true, console: true, screenshot: true, evaluate: false, passwordFields: false },
+  groups: { read: true, navigate: true, interact: true, network: true, console: true, screenshot: true, evaluate: false, fetch: false, passwordFields: false },
   ...over,
 });
 const status = (over: Partial<DevMcpStatus> = {}): DevMcpStatus => ({

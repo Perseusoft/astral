@@ -223,7 +223,7 @@ fn main() {
     assert!(std::env::var_os("HOME").is_some(), "run with a scratch HOME");
     let settings_dir = dirs::data_dir().expect("a data directory under HOME").join("astral");
     std::fs::create_dir_all(&settings_dir).unwrap();
-    std::fs::write(settings_dir.join("devmcp-settings.json"), r#"{"enabled":true,"scope":"browser","groups":{"evaluate":true,"script":true},"slowApiMs":1500}"#).unwrap();
+    std::fs::write(settings_dir.join("devmcp-settings.json"), r#"{"enabled":true,"scope":"browser","groups":{"evaluate":true,"fetch":true,"script":true},"slowApiMs":1500}"#).unwrap();
 
     tauri::Builder::default()
         .setup(|app| {

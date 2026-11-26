@@ -65,6 +65,7 @@ fn group_name(g: ToolGroup) -> &'static str {
         ToolGroup::Console => "console",
         ToolGroup::Screenshot => "screenshot",
         ToolGroup::Evaluate => "evaluate",
+        ToolGroup::Fetch => "fetch",
         ToolGroup::Errors => "console or network",
         ToolGroup::Script => "script",
         ToolGroup::Tests => "tests",
@@ -83,6 +84,8 @@ fn returns(tool: &str) -> &'static str {
         "list_tabs" => "{tabs:[{id, title, url, kind, shared, active, profile}]}",
         "test_runs_list" => "{runs:[{id, name, status, startedAt, durationMs, totals:{steps,passed,failed,assertions,assertionsFailed,screenshots}, summary (markdown), error?, dir, reportHtml, reportJson}], dir}",
         "test_run_get" => "the run: {id, name, status, totals, summary, reportHtml, reportJson, dir, record, steps:[…], video?}; a screenshot cannot pass through a script (call test_run_get directly with includeScreenshot)",
+        "page_fetch" => "{status, ok, method, url, headers, body?, truncated?, bodyNote?, redirected?, statusText?, durationMs?}: a text body, redacted, at most 1 MB",
+        "test_run_export" => "{dir, reportHtml, files, bytes, warnings}: the exported folder, its report.html and the copied file names",
         _ => "the same object the tool returns",
     }
 }
@@ -109,10 +112,10 @@ pub fn help(topic: Option<&str>, settings: &Settings) -> String {
                 let _ = writeln!(s, "- {name}() → {tool}: {}{}", first_sentence(spec.description), off(spec.group));
             }
         }
-        s.push_str("Aliases: network = networkRequests, console = consoleMessages, verifyText = verifyTextVisible, fill = type, fetch(url, init). Also: astral.call(toolName, args), astral.sleep(ms) (max 10000 each), console.log(...) (returned in logs), astral.help('<function>') for arguments and return shape, astral.help('limits').\n");
+        s.push_str("Aliases: network = networkRequests, console = consoleMessages, verifyText = verifyTextVisible, fill = type, fetch(url, init). Also: astral.call(toolName, args), astral.sleep(ms) (max 10000), console.log(...) (in logs), astral.help('<function>') for arguments and results, astral.help('limits').\n");
         let _ = write!(
             s,
-            "Test runs{}: astral.test(name, fn, {{tabId, continueOnFailure, record, guide}}), astral.step(name, fn), astral.expect.visible/hidden/text/url/request/noErrors/layout, astral.screenshot({{name}}) — a report with screenshots and evidence per step. astral.help('test').\nSaved tests and credentials: astral.env(), astral.url(path), astral.credential(name), astral.fill({{locator, credential, field}}); testSave/testList/testGet/testDelete/testOpenInAstral/astralProjectInfo/collectionsList/testHistory/testRunExport mirror their tools (test_run, collection_run and guide_export are tools only). astral.help('tests').",
+            "Test runs{}: astral.test(name, fn, {{tabId, continueOnFailure, record, guide}}), astral.step(name, fn), astral.expect.visible/hidden/text/url/request/noErrors/layout, astral.screenshot({{name}}) — a report with evidence per step. astral.help('test').\nSaved tests and credentials: astral.env(), astral.url(path), astral.credential(name), astral.fill({{locator, credential, field}}); testSave/testList/testGet/testDelete/testOpenInAstral/astralProjectInfo/collectionsList/testHistory/testRunExport mirror their tools (test_run, collection_run, guide_export: tools only). astral.help('tests').",
             off(ToolGroup::Tests)
         );
         return s;

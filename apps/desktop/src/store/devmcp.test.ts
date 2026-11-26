@@ -40,6 +40,7 @@ const settings = (over: Partial<DevMcpSettings> = {}): DevMcpSettings => ({
     console: true,
     screenshot: true,
     evaluate: false,
+    fetch: false,
     passwordFields: false,
   },
   ...over,

@@ -19,7 +19,7 @@
 //!   enabled: boolean;            // default false
 //!   scope: Scope;                // default 'shared'
 //!   groups: { read, navigate, interact, network, console, screenshot: boolean;  // default true
-//!             evaluate, passwordFields: boolean;                                // default false
+//!             evaluate, fetch, passwordFields: boolean;                         // default false
 //!             script: boolean;     // default false: the `run_script` tool (agent JS in Astral's sandbox)
 //!             tests: boolean };    // default true, effective only with script: astral.test + test_runs_* tools
 //!   slowApiMs: number;           // default 1500 (clamped to 100..=120000): Error Inbox `slow` threshold
