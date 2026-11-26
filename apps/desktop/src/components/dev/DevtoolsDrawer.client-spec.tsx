@@ -826,6 +826,16 @@ describe('agent-driven (devmcp:devtools-show)', () => {
     expect(q('[data-devtools-detail] [aria-selected="true"]')?.getAttribute('data-devtools-tab')).toBe('headers');
   });
 
+  it("opens a request's Response tab when the agent asks for it", async () => {
+    stopBridge = activity.installDevtoolsActivityBridge();
+    mount();
+    await settle();
+    show({ tabId: TAB, close: false, view: 'network', requestId: 'r-pay-1', detailTab: 'response' });
+    await settle();
+    expect(q('[data-devtools-detail="r-pay-1"]')).not.toBeNull();
+    expect(q('[data-devtools-detail] [aria-selected="true"]')?.getAttribute('data-devtools-tab')).toBe('response');
+  });
+
   it('ignores malformed asks', () => {
     expect(activity.applyDevtoolsShow({ tabId: TAB, close: false, view: 'elements' as never })).toBe(false);
     expect(activity.applyDevtoolsShow({ tabId: '', close: false, view: 'network' })).toBe(false);

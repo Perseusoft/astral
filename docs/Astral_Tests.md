@@ -1143,7 +1143,10 @@ requestId?, close?})` abre el cajón de DevTools de esa pestaña en la ventana
 de Astral (trae el panel al frente) y muestra la vista pedida; `close: true`
 lo cierra. Con `requestId` (el `id` de la petición o su `seq`, como los da
 `network_requests`) selecciona esa petición en Red y abre su pestaña Tiempos.
-Sigue la regla de pestañas alcanzables (compartida con IA o dentro del
+Con `detail: 'timing'|'response'|'preview'` (junto a `requestId`) abre esa
+pestaña del detalle; `preview` es la misma pestaña Response, que ya muestra el
+JSON con sangría (#134). No hay forma de abrir Headers. Sigue la regla de
+pestañas alcanzables (compartida con IA o dentro del
 ámbito), sólo pestañas de navegador. No lee nada nuevo: devuelve lo que se
 muestra (`{tabId, drawer, view, request?}`; método, URL y estado de la
 petición sólo si el grupo `network` está activo). Rust emite

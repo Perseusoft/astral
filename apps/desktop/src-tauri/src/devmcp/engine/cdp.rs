@@ -261,6 +261,10 @@ impl super::Engine for Cdp {
         within(Duration::from_secs(15), async { session(webview).await?.0.screenshot(full_height).await }).await
     }
 
+    async fn snapshot_region(webview: &tauri::Webview, region: astral_mcp::shots::Region, scale: f64) -> Result<Vec<u8>, String> {
+        within(Duration::from_secs(15), async { session(webview).await?.0.screenshot_region(region, scale).await }).await
+    }
+
     async fn hard_reload(webview: &tauri::Webview) -> Result<(), String> {
         within(Duration::from_secs(3), async { session(webview).await?.0.hard_reload().await }).await
     }

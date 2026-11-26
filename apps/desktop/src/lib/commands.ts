@@ -670,7 +670,7 @@ export interface DevMcpDevtoolsShowEvent {
   view?: DevtoolsShowView;
   /** The drawer's request id (`NetRequest.id`). */
   requestId?: string;
-  detailTab?: 'timing';
+  detailTab?: 'timing' | 'response';
   ts?: number;
 }
 

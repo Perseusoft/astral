@@ -222,6 +222,7 @@ dependencies = [
  "objc2-media-player",
  "objc2-web-kit",
  "plist",
+ "png",
  "prism",
  "regex",
  "reqwest 0.12.28",

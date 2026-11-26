@@ -412,14 +412,42 @@ fn encode_png(tiff: &[u8]) -> Option<Vec<u8>> {
 }
 
 async fn snapshot(webview: &tauri::Webview, full_height: Option<f64>) -> Result<Vec<u8>, String> {
+    snapshot_with(webview, full_height.map(SnapRect::FromTop), None).await
+}
+
+/// `region` is a viewport region in CSS px (`x, y, w, h`), scaled to
+/// `scale` output pixels per CSS pixel: WebKit's `snapshotWidth` is in
+/// points, and the image has the window's backing scale on top of it, so
+/// the width asked for is divided by that.
+async fn snapshot_region(webview: &tauri::Webview, region: astral_mcp::shots::Region, scale: f64) -> Result<Vec<u8>, String> {
+    snapshot_with(webview, Some(SnapRect::Region(region)), Some(scale)).await
+}
+
+/// What a snapshot covers besides the viewport.
+enum SnapRect {
+    /// The view's width, this many CSS px from the top.
+    FromTop(f64),
+    Region(astral_mcp::shots::Region),
+}
+
+/// One `takeSnapshot`: the viewport, or a rect, optionally at `scale` output
+/// pixels per CSS pixel.
+async fn snapshot_with(webview: &tauri::Webview, rect: Option<SnapRect>, scale: Option<f64>) -> Result<Vec<u8>, String> {
     on_webview(webview, Duration::from_secs(15), move |wk, mtm, tx| {
         // SAFETY: main thread; a fresh configuration; the block is
         // retained by WebKit until it is called.
         unsafe {
             let cfg = WKSnapshotConfiguration::new(mtm);
-            if let Some(h) = full_height {
-                let width = wk.frame().size.width;
-                cfg.setRect(CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(width, h)));
+            if let Some(rect) = rect {
+                let (x, y, w, h) = match rect {
+                    SnapRect::FromTop(h) => (0.0, 0.0, wk.frame().size.width, h),
+                    SnapRect::Region(r) => (r.x, r.y, r.w, r.h),
+                };
+                cfg.setRect(CGRect::new(CGPoint::new(x, y), CGSize::new(w, h)));
+                if let Some(scale) = scale {
+                    let backing = wk.window().map_or(1.0, |win| win.backingScaleFactor()).max(1.0);
+                    cfg.setSnapshotWidth(Some(&objc2_foundation::NSNumber::new_f64(w * scale / backing)));
+                }
             }
             let block = RcBlock::new(move |image: *mut NSImage, error: *mut NSError| {
                 if image.is_null() {
@@ -487,6 +515,10 @@ impl super::Engine for Mac {
 
     async fn snapshot(webview: &tauri::Webview, full_height: Option<f64>) -> Result<Vec<u8>, String> {
         snapshot(webview, full_height).await
+    }
+
+    async fn snapshot_region(webview: &tauri::Webview, region: astral_mcp::shots::Region, scale: f64) -> Result<Vec<u8>, String> {
+        snapshot_region(webview, region, scale).await
     }
 
     async fn hard_reload(webview: &tauri::Webview) -> Result<(), String> {

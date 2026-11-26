@@ -303,6 +303,14 @@ impl Host for BrowserHost {
         within(Duration::from_secs(15), self.session(&t).screenshot(height)).await
     }
 
+    async fn screenshot_region(&self, tab_id: &str, region: astral_mcp::shots::Region, scale: f64) -> Result<Vec<u8>, String> {
+        if !self.renders {
+            return Err("this engine (Lightpanda) does not render pages: no screenshots".into());
+        }
+        let t = self.tab(tab_id)?;
+        within(Duration::from_secs(15), self.session(&t).screenshot_region(region, scale)).await
+    }
+
     fn renders(&self) -> bool {
         self.renders
     }

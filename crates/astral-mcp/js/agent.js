@@ -2058,10 +2058,128 @@ if (!globalThis.__astralDev) {
       return { drawn: true, doc: DOC_ID };
     }
 
+    // ── Screenshot evidence (#134, #136, #139) ─────────────────────────────
+    // `shotBegin` prepares one screenshot and `shotEnd` undoes it: it finds
+    // the region (a selector or a clip in document px), paints opaque boxes
+    // over `mask` selectors and over every password field (best effort: the
+    // light DOM and open shadow roots of this document; not iframes, canvas
+    // or a value the page shows some other way), and can draw a read-only
+    // DevTools drawer from data Astral's host already redacted (never
+    // headers; every string goes in as textContent). The boxes are part of
+    // the page's pixels, so the image leaves the engine already covered.
+    // Same closed shadow root and isolated world as the cues: snapshots and
+    // find never see it. Removed by shotEnd, whatever happened in between.
+    let shotHost = null;
+    function shotDeep(sel, onlyInputs) {
+      const out = [];
+      const walk = (root) => {
+        let list;
+        try { list = root.querySelectorAll(sel); } catch (_) { throw new Error('invalid CSS selector: ' + String(sel).slice(0, 80)); }
+        for (const el of list) out.push(el);
+        for (const el of root.querySelectorAll('*')) if (el.shadowRoot) walk(el.shadowRoot);
+      };
+      walk(document);
+      return onlyInputs ? out.filter(isSensitive) : out;
+    }
+    function shotEnd(args) {
+      if (shotHost) shotHost.remove();
+      shotHost = null;
+      const s = args && args.scroll;
+      if (s && typeof s.x === 'number' && typeof s.y === 'number' && (s.x !== window.scrollX || s.y !== window.scrollY)) {
+        window.scrollTo({ left: s.x, top: s.y, behavior: 'instant' });
+      }
+      return { cleared: true };
+    }
+    function shotBegin(args) {
+      shotEnd({});
+      const scroll = { x: window.scrollX, y: window.scrollY };
+      let region = null;
+      if (args.selector) {
+        const el = shotDeep(String(args.selector), false).find((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; });
+        if (!el) throw new Error('no visible element matches the selector');
+        el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+        const r = el.getBoundingClientRect();
+        region = { x: Math.floor(r.left), y: Math.floor(r.top), w: Math.ceil(r.width), h: Math.ceil(r.height) };
+      } else if (args.clip) {
+        const c = args.clip;
+        const de = document.documentElement;
+        const docW = Math.max(de.scrollWidth, document.body ? document.body.scrollWidth : 0);
+        const docH = Math.max(de.scrollHeight, document.body ? document.body.scrollHeight : 0);
+        if (c.x >= docW || c.y >= docH) throw new Error('the clip is outside the page (the page is ' + docW + 'x' + docH + ' CSS px)');
+        const inView = c.x >= scroll.x && c.y >= scroll.y && c.x + c.w <= scroll.x + window.innerWidth && c.y + c.h <= scroll.y + window.innerHeight;
+        if (!inView) window.scrollTo({ left: c.x, top: c.y, behavior: 'instant' });
+        region = { x: c.x - window.scrollX, y: c.y - window.scrollY, w: c.w, h: c.h };
+      } else if (args.viewport) {
+        region = { x: 0, y: 0, w: window.innerWidth, h: window.innerHeight };
+      }
+      const wants = [];
+      for (const sel of (args.masks || [])) for (const el of shotDeep(String(sel), false)) wants.push(el);
+      for (const el of shotDeep('input', true)) wants.push(el);
+      const host = document.createElement('astral-shot-cover');
+      host.setAttribute('aria-hidden', 'true');
+      host.style.cssText = 'position:absolute!important;left:0!important;top:0!important;width:0!important;height:0!important;overflow:visible!important;pointer-events:none!important;z-index:2147483647!important;display:block!important;';
+      const root = host.attachShadow({ mode: 'closed' });
+      document.documentElement.appendChild(host);
+      shotHost = host;
+      const o = host.getBoundingClientRect();
+      const box = (css, text) => { const d = document.createElement('div'); d.style.cssText = css; if (text != null) d.textContent = text; root.appendChild(d); return d; };
+      let masked = 0;
+      for (const el of wants.slice(0, 500)) {
+        const r = el.getBoundingClientRect();
+        if (!(r.width > 0 && r.height > 0)) continue;
+        box('position:absolute;background:#000;left:' + (r.left - o.left - 2) + 'px;top:' + (r.top - o.top - 2) + 'px;width:' + (r.width + 4) + 'px;height:' + (r.height + 4) + 'px');
+        masked++;
+      }
+      let drawn = false;
+      const dr = args.drawer;
+      if (dr && typeof dr === 'object') {
+        drawn = true;
+        const mono = 'font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;';
+        const panel = box('position:fixed;left:0;right:0;bottom:0;height:min(48vh,400px);box-sizing:border-box;display:flex;flex-direction:column;background:#1b1c21;color:#e6e6ea;border-top:1px solid #3b3c45;' + mono);
+        const bar = document.createElement('div');
+        bar.style.cssText = 'display:flex;gap:14px;align-items:center;padding:5px 10px;border-bottom:1px solid #3b3c45;background:#24252c;font:600 11px/1.2 -apple-system,BlinkMacSystemFont,sans-serif;';
+        for (const [i, t] of ['Network'].entries()) { const b = document.createElement('div'); b.textContent = t; b.style.cssText = 'padding:3px 0;color:' + (i === 0 ? '#fff;border-bottom:2px solid #7c83ff' : '#9a9aa6'); bar.appendChild(b); }
+        const note = document.createElement('div');
+        note.textContent = 'redacted capture';
+        note.style.cssText = 'margin-left:auto;color:#9a9aa6;font-weight:500';
+        bar.appendChild(note);
+        panel.appendChild(bar);
+        const body = document.createElement('div');
+        body.style.cssText = 'display:flex;flex:1;min-height:0;';
+        panel.appendChild(body);
+        const list = document.createElement('div');
+        list.style.cssText = 'flex:' + (dr.detail ? '0 0 42%' : '1') + ';overflow:hidden;border-right:' + (dr.detail ? '1px solid #3b3c45' : '0') + ';';
+        for (const row of (dr.rows || []).slice(0, 40)) {
+          const d = document.createElement('div');
+          d.textContent = String(row.text).slice(0, 200);
+          d.style.cssText = 'padding:2px 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;' + (row.selected ? 'background:#34365a;' : '') + (row.bad ? 'color:#ff8a8a;' : '');
+          list.appendChild(d);
+        }
+        if (!(dr.rows || []).length) { const d = document.createElement('div'); d.textContent = 'No requests captured yet.'; d.style.cssText = 'padding:8px 10px;color:#9a9aa6'; list.appendChild(d); }
+        body.appendChild(list);
+        if (dr.detail) {
+          const pane = document.createElement('div');
+          pane.style.cssText = 'flex:1;min-width:0;display:flex;flex-direction:column;';
+          const head = document.createElement('div');
+          head.textContent = String(dr.detail.title).slice(0, 200);
+          head.style.cssText = 'padding:4px 10px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+          const tabs = document.createElement('div');
+          tabs.style.cssText = 'padding:0 10px 4px;color:#9a9aa6;border-bottom:1px solid #3b3c45;';
+          tabs.textContent = String(dr.detail.tab);
+          const pre = document.createElement('div');
+          pre.textContent = String(dr.detail.text).slice(0, 6000);
+          pre.style.cssText = 'flex:1;min-height:0;overflow:hidden;white-space:pre-wrap;word-break:break-all;padding:6px 10px;';
+          pane.appendChild(head); pane.appendChild(tabs); pane.appendChild(pre);
+          body.appendChild(pane);
+        }
+      }
+      return { region, masked, drawn, scroll, changed: masked > 0 || drawn || scroll.x !== window.scrollX || scroll.y !== window.scrollY };
+    }
+
     const OPS = {
       snapshot, find, point, click, type, submitCheck, focusField, checkField, select, pressKey, focusTarget, scroll, waitFor,
       verifyText, verifyElement, verifyValue, readable, html, drainResources, info, evaluate, probe: probeResult,
-      markAction, clearMarks, cue, cueHide,
+      markAction, clearMarks, cue, cueHide, shotBegin, shotEnd,
       // The responsive layout probe (js/layout.js, appended to this library
       // by scripts.rs): looked up at call time, so its load order is free.
       layoutCheck: (a) => layout().check(a),

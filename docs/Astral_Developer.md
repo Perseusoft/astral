@@ -63,6 +63,47 @@ cajón y se abre en su propia ventana.
 
 Código: `apps/desktop/src/components/dev/DevtoolsDrawer.tsx`.
 
+## 3a. Capturas como evidencia (#134, #136, #139)
+
+`screenshot` acepta, además de `fullPage`:
+
+| Argumento | Efecto |
+|---|---|
+| `selector` | Captura sólo ese elemento (CSS; se lleva a la vista; el primero visible). |
+| `clip: {x, y, w, h}` | Región en píxeles CSS de documento; la página se desplaza a ella y se restaura al terminar. |
+| `scale` (1 a 3) | Píxeles de salida por píxel CSS en una región o en el viewport. Sin `scale`, una captura normal sale a la densidad de la pantalla y una región a 1. |
+| `mask: [selectores]` | Pinta cajas opacas sobre esos elementos **antes** de que el motor haga la imagen. |
+| `drawer: true` | Dibuja el panel Network encima del viewport; con `requestId` (id o `seq`) y `detail: 'response'\|'preview'\|'timing'` abre esa petición. |
+
+Límites (un valor fuera de rango es un error, no se recorta): `scale` de 1 a 3;
+`clip.w` y `clip.h` de 1 a 16384 px CSS; la imagen final, como mucho 4096 px por
+lado y 8 MiB; hasta 50 selectores en `mask`. `fullPage` no se combina con región,
+`scale` ni `drawer`; `selector` y `clip` son excluyentes; el cajón va sobre el
+viewport (sin región).
+
+**Tapado.** Los campos de contraseña (`input[type=password]` y los
+`autocomplete` de contraseña) se tapan **siempre** en las capturas del agente y
+de los test runs; `mask` añade los que el agente indique. Es una ayuda, **no una
+garantía**: cubre el documento y sus shadow roots abiertos, no iframes ni
+`canvas`, ni un dato que la página muestre de otra forma. Si el tapado falla, la
+captura falla: nunca sale sin tapar. Las señales de acción no salen en ninguna
+captura.
+
+**El cajón de la captura no es el del usuario.** El cajón real vive en la
+ventana de Astral, junto a otros paneles; la captura del agente lo redibuja sobre
+la página con **los mismos datos ya redactados** que devuelve `network_requests`
+(el feed de `capture.rs`: URL sin tokens, cuerpo sin campos secretos) y nada más:
+método, URL, estado, duración y el cuerpo o los tiempos de la petición elegida.
+No hay pestaña Headers, ni siquiera con cabeceras redactadas. Necesita el grupo
+`network` (si no, error). Todo texto entra como texto, nunca como HTML.
+
+Dentro de un test, `astral.screenshot({name, ...})` acepta los mismos
+argumentos; fuera, es la herramienta. Motores: macOS (WKWebView) y Windows
+(WebView2, por CDP) capturan a la resolución pedida; en Linux (WebKitGTK) la
+región debe estar dentro del área visible y `scale` amplía los píxeles del
+motor (no añade detalle). Verificado de extremo a extremo sólo en macOS
+(`engine_e2e`); Linux y Windows no verificados.
+
 ## 3b. Señales de acción (#112)
 
 Cuando un agente actúa en una pestaña compartida, quien la mira ve **su puntero**
@@ -308,6 +349,7 @@ no se cumple, no que no se sepa.
 |---|---|---|---|---|
 | Modo Desarrollador: servidor MCP y motor de página | I V D | I V D (X11; Wayland no) | I D | Motor elegido en compilación por `cfg`: `mac.rs` (WKWebView), `gtk.rs` (WebKitGTK, exige ≥ 2.40 en ejecución; si no, `platformSupported` es falso), `cdp.rs` (WebView2); `stub.rs` en otros Unix. V: job `desktop-e2e` de CI (`collections_e2e` por el puente MCP) en macOS y Ubuntu, bloqueante; en Windows es `continue-on-error` (#34). Linux además a mano en contenedor ([Astral_Tests.md](Astral_Tests.md#verificación-en-linux)). D: `release.yml` comprueba que `astral-mcp` va dentro del `.dmg` (con `codesign`), del `.deb` y el AppImage (`check-linux-bundles.sh`) y del `.msi` y el instalador NSIS. |
 | Cajón de DevTools (Problems, Network, Console, Performance) | I D | I D | I D | El feed lo captura el motor en los tres. La interfaz Solid no tiene cobertura de CI (los tests `*.client-spec.tsx` no corren en CI); el feed se probó a mano con `devtools_feed_e2e` sólo en Linux (documentado). Sin V documentada en macOS ni Windows para la interfaz. |
+| Capturas por región, `scale`, `mask` y cajón (#134, #136, #139) | I V D | I D (región dentro del área visible; `scale` amplía) | I D (por CDP) | Sección 3a. V sólo en macOS: `engine_e2e` a mano (tamaños exactos de `clip` a escala 1, 2 y 3, caja sólida sobre la contraseña, el cajón desaparece después). Linux y Windows no verificados. |
 | Test runs e informe (`report.html`, capturas, red y consola) | I V D | I V D | I D | V en macOS y Linux: `collections_e2e` en CI ejecuta pruebas contra DevLab; informes con evidencia, `test_runs_e2e` a mano en Linux (34/34). Windows: sin V. |
 | Vídeo de las pruebas | MP4: I D | MP4: —; PNG animado: I V | MP4: —; PNG animado: I | `video.rs` (AVFoundation) es sólo macOS; el resto recurre al PNG animado (`engine/mod.rs`, `cdp.rs`, `gtk.rs`). El MP4 no tiene cobertura de CI. |
 | Pruebas guardadas y colecciones (`.astral/`, ▶ Play, entornos protegidos) | I V D | I V D | I D | `collections_e2e` y `saved_tests_e2e`; `desktop-e2e` bloqueante en macOS y Ubuntu, informativo en Windows. Credenciales del llavero: V sólo a mano en Linux (Secret Service, `engine_e2e`). |

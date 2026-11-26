@@ -46,6 +46,10 @@ impl super::Engine for Stub {
         Err(UNSUPPORTED.into())
     }
 
+    async fn snapshot_region(_: &tauri::Webview, _: astral_mcp::shots::Region, _: f64) -> Result<Vec<u8>, String> {
+        Err(UNSUPPORTED.into())
+    }
+
     async fn hard_reload(_: &tauri::Webview) -> Result<(), String> {
         Err("Hard reload is not supported on this platform (macOS, Windows and Linux only)".into())
     }

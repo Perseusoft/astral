@@ -120,6 +120,11 @@ pub trait Engine {
     /// PNG of the viewport, or `full_height` CSS px from the top.
     fn snapshot(webview: &tauri::Webview, full_height: Option<f64>) -> impl Future<Output = Result<Vec<u8>, String>> + Send;
 
+    /// PNG of `region` (viewport CSS px, past the viewport allowed like
+    /// `full_height`), at `scale` output pixels per CSS pixel. The caller has
+    /// range-checked both (`astral_mcp::shots`).
+    fn snapshot_region(webview: &tauri::Webview, region: astral_mcp::shots::Region, scale: f64) -> impl Future<Output = Result<Vec<u8>, String>> + Send;
+
     /// Reload bypassing the cache.
     fn hard_reload(webview: &tauri::Webview) -> impl Future<Output = Result<(), String>> + Send;
 
@@ -216,6 +221,15 @@ pub async fn native_input(webview: &tauri::Webview, input: NativeInput) -> Resul
 /// When the engine cannot render or encode it, or on an unsupported platform.
 pub async fn snapshot(webview: &tauri::Webview, full_height: Option<f64>) -> Result<Vec<u8>, String> {
     Current::snapshot(webview, full_height).await
+}
+
+/// See [`Engine::snapshot_region`].
+///
+/// # Errors
+///
+/// When the engine cannot render or encode it, or on an unsupported platform.
+pub async fn snapshot_region(webview: &tauri::Webview, region: astral_mcp::shots::Region, scale: f64) -> Result<Vec<u8>, String> {
+    Current::snapshot_region(webview, region, scale).await
 }
 
 /// See [`Engine::hard_reload`].

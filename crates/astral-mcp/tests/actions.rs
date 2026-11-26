@@ -127,6 +127,9 @@ impl Host for Fake {
         }
         let target_ref = args["ref"].as_str().map(str::to_owned).or_else(|| (args["locator"]["name"] == "Next").then(|| "e2".to_owned()));
         match op {
+            // The screenshot's masking step (shots.rs): nothing to cover, no region.
+            "shotBegin" => ok(json!({"region": null, "masked": 0, "drawn": false, "scroll": {"x": 0, "y": 0}, "changed": false})),
+            "shotEnd" => ok(json!({"cleared": true})),
             "info" => ok(json!({"doc": doc, "url": url, "readyState": if loading { "loading" } else { "complete" }, "lastResourceMsAgo": 10_000})),
             "point" => {
                 let r = target_ref.ok_or("pass ref")?;

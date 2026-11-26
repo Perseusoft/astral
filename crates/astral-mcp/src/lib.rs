@@ -83,6 +83,7 @@ pub mod script;
 pub mod scripts;
 pub mod server;
 pub mod setup;
+pub mod shots;
 pub mod site;
 pub mod snapdiff;
 pub mod sourcemaps;
