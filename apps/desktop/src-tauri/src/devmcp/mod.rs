@@ -898,6 +898,13 @@ impl Host for DevMcp {
         engine::call_js(&wv, engine::World::Page, scripts::CAPTURE_DRAIN_BODY.into(), vec![("key", self.capture_key.clone())], Duration::from_secs(3)).await
     }
 
+    async fn page_fetch(&self, tab_id: &str, req: String, timeout: Duration) -> Result<String, String> {
+        let wv = self.webview(tab_id)?;
+        engine::call_js(&wv, engine::World::Page, scripts::CAPTURE_FETCH_BODY.into(), vec![("key", self.capture_key.clone()), ("req", req)], timeout)
+            .await?
+            .ok_or_else(|| "the page returned nothing".to_owned())
+    }
+
     async fn navigate(&self, tab_id: &str, action: NavAction) -> Result<(), String> {
         let wv = self.webview(tab_id)?;
         match action {

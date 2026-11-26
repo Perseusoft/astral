@@ -361,6 +361,13 @@ pub fn redact_url(raw: &str) -> String {
 /// what is *returned*, after redaction of the whole.
 #[must_use]
 pub fn redact_body(body: &str) -> (String, bool) {
+    redact_body_capped(body, MAX_BODY_BYTES)
+}
+
+/// [`redact_body`] with another cap: what `astral.fetch` returns to a script
+/// (#138) is redacted the same way as the Network log, but up to 1 MB.
+#[must_use]
+pub fn redact_body_capped(body: &str, max: usize) -> (String, bool) {
     let trimmed = body.trim_start();
     let redacted = if trimmed.starts_with('{') || trimmed.starts_with('[') {
         match serde_json::from_str::<Value>(trimmed) {
@@ -384,12 +391,12 @@ pub fn redact_body(body: &str) -> (String, bool) {
     } else {
         crate::redact::redact_text(body)
     };
-    let mut cut = redacted.len().min(MAX_BODY_BYTES);
+    let mut cut = redacted.len().min(max);
     while !redacted.is_char_boundary(cut) {
         cut -= 1;
     }
     let truncated = cut < redacted.len();
-    (clean_text(&redacted[..cut], MAX_BODY_BYTES, true), truncated)
+    (clean_text(&redacted[..cut], max, true), truncated)
 }
 
 // ── Parsers ──────────────────────────────────────────────────────────────────

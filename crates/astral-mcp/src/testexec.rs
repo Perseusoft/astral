@@ -33,7 +33,7 @@ use crate::testrun::{
 };
 
 /// Tools whose calls a run records as actions (and marks on the page).
-const ACTING: &[&str] = &["navigate", "back", "forward", "reload", "hard_reload", "open_tab", "click", "type", "select", "press_key", "scroll", "wait_for", "batch", "evaluate"];
+const ACTING: &[&str] = &["navigate", "back", "forward", "reload", "hard_reload", "open_tab", "click", "type", "select", "press_key", "scroll", "wait_for", "batch", "evaluate", "page_fetch"];
 /// …and of those, the ones marked on the page and photographed in `actions` mode.
 const MARKED: &[&str] = &["navigate", "back", "forward", "reload", "hard_reload", "click", "type", "select", "press_key"];
 /// Runs per `run_script` call.
@@ -214,6 +214,12 @@ fn caption_with(tool: &str, args: &Value, lang: Lang, result: Option<&Value>) ->
         "navigate" => {
             let url = args.get("url").and_then(Value::as_str).map(redact_url).map(|u| clean_text(&u, 100, false)).unwrap_or_default();
             fill(t.go_to, &[("url", &url)])
+        }
+        // Not localised: a request is a technical step, and the path is all it shows.
+        "page_fetch" => {
+            let method = args.get("method").and_then(Value::as_str).map_or_else(|| "GET".to_owned(), |m| clean_text(&m.to_ascii_uppercase(), 10, false));
+            let url = args.get("url").and_then(Value::as_str).map(crate::pagefetch::shown_arg).map(|u| clean_text(&u, 100, false)).unwrap_or_default();
+            format!("fetch {method} {url}")
         }
         "back" => t.back.into(),
         "forward" => t.forward.into(),
@@ -1019,6 +1025,23 @@ impl<H: Host> Handler<H> {
         if tool != "open_tab" {
             self.nav_guard_tab(sv, tab).await?;
         }
+        if tool == "page_fetch" {
+            self.fetch_protected_check(&|u: &str| g.protects(u), args, tab).await?;
+        }
+        Ok(())
+    }
+
+    /// `astral.fetch` on a protected origin sends only GET or HEAD (#138). The
+    /// readOnly rule itself is the one every acting call gets from
+    /// [`NavGuard::check`]; this is the extra, method rule.
+    async fn fetch_protected_check(&self, protects: &(dyn Fn(&str) -> bool + Sync), args: &Value, tab: Option<&str>) -> Result<(), String> {
+        let (Some(tab), Some(o)) = (tab, args.as_object()) else { return Ok(()) };
+        let Ok(url) = self.tab_url_now(tab).await else { return Ok(()) };
+        // A request the tool itself refuses never gets here with a reason of its own.
+        let Ok(req) = crate::pagefetch::plan(o, &url) else { return Ok(()) };
+        if protects(&url) {
+            crate::pagefetch::check_protected(&req)?;
+        }
         Ok(())
     }
 
@@ -1034,6 +1057,17 @@ impl<H: Host> Handler<H> {
         }
         let tool_name = if tool == "fill" { "type" } else { tool };
         let cred = tool_name == "type" && args.get("credential").is_some();
+        // A value computed in the page (#139): treated as a secret from here on.
+        let from_eval = tool_name == "type" && !cred && args.get("fromEval").is_some();
+        if tool_name == "page_fetch" && s.saved.as_ref().and_then(|sv| sv.nav_guard.as_ref()).is_none() {
+            // A protected origin only ever gets a read (#138). A saved run asks the
+            // same of `nav_guard_before`, which also records the refusal as an action.
+            let cfg = s.project.as_ref().map(|p| p.config.clone());
+            let tab = args.get("tabId").and_then(Value::as_str).map(str::to_owned).or_else(|| s.active.as_ref().and_then(|r| r.tab.clone())).or_else(|| default_tab.map(str::to_owned));
+            if let Some(cfg) = cfg {
+                self.fetch_protected_check(&|u: &str| crate::savedexec::url_is_protected(&cfg, u), &args, tab.as_deref()).await?;
+            }
+        }
         if let Some(sv) = s.saved.clone() {
             if ACTING.contains(&tool_name) {
                 let (index, name, rid) = s.active.as_ref().map_or((0, String::new(), None), |r| {
@@ -1046,11 +1080,14 @@ impl<H: Host> Handler<H> {
             if cred {
                 return self.credential_type(s.project.clone(), args, default_tab, run).await.result;
             }
+            if from_eval {
+                return self.type_value_from_eval(args, default_tab, run).await.result;
+            }
             return self.script_call(tool, args, default_tab, run).await;
         };
         // What a credential fill shows: the username or a plain field as is,
         // a secret as a mask (decided from the config, before typing).
-        let cred_shown = cred.then(|| credential_shown(s.project.as_deref(), &args));
+        let cred_shown = (cred || from_eval).then(|| credential_shown(s.project.as_deref(), &args));
         let call_tab = args.get("tabId").and_then(Value::as_str).map(str::to_owned).or_else(|| r.tab.clone()).or_else(|| default_tab.map(str::to_owned));
         let default = r.tab.clone().or_else(|| default_tab.map(str::to_owned));
         if !ACTING.contains(&tool_name) {
@@ -1069,7 +1106,7 @@ impl<H: Host> Handler<H> {
         // A secret known before the page answers (the script said so, the field's
         // name says so, or it is a secret credential): its text never reaches the page.
         let known_secret = tool_name == "type"
-            && (matches!(cred_shown, Some((true, _))) || args.get("secret").and_then(Value::as_bool) == Some(true) || target_desc(&args).is_some_and(|d| testrun::names_a_secret(&d)) || target_desc(&orig).is_some_and(|d| testrun::names_a_secret(&d)));
+            && (from_eval || matches!(cred_shown, Some((true, _))) || args.get("secret").and_then(Value::as_bool) == Some(true) || target_desc(&args).is_some_and(|d| testrun::names_a_secret(&d)) || target_desc(&orig).is_some_and(|d| testrun::names_a_secret(&d)));
         let caption = if guided && known_secret {
             crate::guide::secret_caption(lang, names_password(&field) || names_password(&orig_field), &field)
         } else {
@@ -1132,6 +1169,9 @@ impl<H: Host> Handler<H> {
                 } else if cred {
                     let c = self.credential_type(s.project.clone(), args.clone(), default.as_deref(), run).await;
                     (c.result, c.secret_value)
+                } else if from_eval {
+                    let c = self.type_value_from_eval(args.clone(), default.as_deref(), run).await;
+                    (c.result, c.secret_value)
                 } else {
                     (self.script_call_guarded(tool, args.clone(), default.as_deref(), run, batch_guard.as_ref().map(|g| g as &dyn crate::tools::StepGuard)).await, None)
                 };
@@ -1189,6 +1229,10 @@ impl<H: Host> Handler<H> {
         let target = target_desc(&args).or_else(|| match tool_name {
             "navigate" | "open_tab" => args.get("url").and_then(Value::as_str).map(|u| clean_text(&redact_url(u), 200, false)),
             "press_key" => args.get("key").and_then(Value::as_str).map(|k| format!("key {}", clean_text(k, 30, false))),
+            "page_fetch" => args.get("url").and_then(Value::as_str).map(|u| {
+                let m = args.get("method").and_then(Value::as_str).map_or_else(|| "GET".to_owned(), |m| clean_text(&m.to_ascii_uppercase(), 10, false));
+                clean_text(&format!("{m} {}", crate::pagefetch::shown_arg(u)), 200, false)
+            }),
             _ => None,
         });
         let action = Action {
@@ -1758,7 +1802,7 @@ fn credential_shown(p: Option<&ProjectCtx>, args: &Value) -> (bool, String) {
 }
 
 /// Replace every occurrence of `secret` in the strings of `v`.
-fn mask_value(v: &mut Value, secret: &str) {
+pub(crate) fn mask_value(v: &mut Value, secret: &str) {
     match v {
         Value::String(s) if s.contains(secret) => *s = s.replace(secret, MASK),
         Value::Array(a) => a.iter_mut().for_each(|x| mask_value(x, secret)),
@@ -1781,6 +1825,45 @@ impl<H: Host> Handler<H> {
     /// for a secret, the field is a sensitive one. The value is masked in
     /// the result and the error, and never reaches the script, the audit log
     /// or a progress message.
+    pub(crate) async fn type_value_from_eval(&self, args: Value, default_tab: Option<&str>, run: &str) -> CredOut {
+        let Value::Object(mut a) = args else { return CredOut { result: Err("arguments must be an object".into()), secret_value: None } };
+        if !a.contains_key("tabId") {
+            if let Some(t) = default_tab {
+                a.insert("tabId".into(), json!(t));
+            }
+        }
+        let tab = a.get("tabId").and_then(Value::as_str).map(str::to_owned);
+        let host = &*self.shared.host;
+        let settings = host.settings();
+        let allowed = async {
+            if !settings.enabled || !settings.groups.script {
+                return Err("run_script was turned off by the user (Astral → Settings → Developer)".to_owned());
+            }
+            let tab = tab.as_deref().ok_or("no tab: pass tabId to run_script or to the call")?;
+            let tabs = host.list_tabs().await;
+            let facts = tabs.iter().find(|t| t.id == tab).map(|t| policy::TabFacts { kind: t.kind, shared: t.shared });
+            policy::authorize(&settings, "type", Some(tab), facts).map_err(|e| e.to_string())?;
+            Ok(tab.to_owned())
+        }
+        .await;
+        let (result, value) = match allowed {
+            Err(e) => (Err(e), None),
+            Ok(tab) => {
+                let (out, value) = self.type_from_eval(&tab, &a, &settings).await;
+                let result = out.map(|o| {
+                    let mut v = o.into_script_value();
+                    if let Some(m) = v.as_object_mut() {
+                        m.insert("masked".into(), json!(true));
+                    }
+                    v
+                });
+                (result, value)
+            }
+        };
+        self.record_via("run_script:type", tab, result.as_ref().err().map(String::as_str), Some(&format!("run_script:{run}")));
+        CredOut { result, secret_value: value.filter(|v| v.chars().count() >= crate::tools::MIN_MASKED_CHARS) }
+    }
+
     pub(crate) async fn credential_type(&self, project: Option<Arc<ProjectCtx>>, args: Value, default_tab: Option<&str>, run: &str) -> CredOut {
         let Value::Object(mut a) = args else { return CredOut { result: Err("arguments must be an object".into()), secret_value: None } };
         if !a.contains_key("tabId") {
@@ -1871,7 +1954,7 @@ impl<H: Host> Handler<H> {
             // fields) does not apply. The field must be a sensitive one.
             s2.groups.password_fields = true;
         }
-        let opts = crate::tools::TypeOpts { require_sensitive: secret, origin: Some(&want), hide_count: secret };
+        let opts = crate::tools::TypeOpts { require_sensitive: secret, origin: Some(&want), hide_count: secret, doc: None };
         let out = self.type_text_with(tab, a, &s2, opts).await?;
         let mut v = out.into_script_value();
         if let Some(o) = v.as_object_mut() {

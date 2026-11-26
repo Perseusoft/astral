@@ -450,6 +450,10 @@
 
   // ── fetch ─────────────────────────────────────────────────────────────────
   const origFetch = window.fetch;
+  // The wrapper below, kept for `astral.fetch` (#138): a request the agent
+  // asks for goes through the same path as the page's own, so it is logged
+  // with its headers and bodies like any other.
+  let trackedFetch = null;
   if (typeof origFetch === 'function') {
     const wrapped = function (input, init) {
       if (!enabled) return origFetch.apply(this, arguments);
@@ -501,6 +505,7 @@
       }).finally(() => { inflight = Math.max(0, inflight - 1); lastActivity = Date.now(); });
       return p;
     };
+    trackedFetch = wrapped;
     try { window.fetch = wrapped; } catch (_) {}
   }
 
@@ -660,7 +665,66 @@
 
   try { window.addEventListener('pagehide', stashCarry, true); } catch (_) {}
 
+  // `astral.fetch` (#138). The spec comes from Rust, which already refused
+  // anything off-origin; every check is repeated HERE, in the same task as the
+  // request, so a navigation between Rust's check and this call cannot send it
+  // to another site. Same-origin only, the session's cookies and nothing else
+  // (`credentials: 'same-origin'`), redirects never followed (an opaque
+  // redirect is reported, not chased), text bodies only, capped.
+  const FETCH_MAX_BODY = 1024 * 1024;
+  const FETCH_TIMEOUT_MS = 20000;
+  async function agentFetch(specJson) {
+    const spec = JSON.parse(specJson);
+    if (typeof trackedFetch !== 'function') throw new Error('fetch is not captured in this page, so the request could not be logged');
+    const want = String(spec.expectOrigin || '');
+    if (!want || location.origin !== want) throw new Error('refused: the tab left ' + want + ' before the request was sent');
+    const u = new URL(String(spec.url), location.href);
+    if (u.origin !== want || (u.protocol !== 'http:' && u.protocol !== 'https:') || u.username || u.password) throw new Error('refused: only ' + want + ' can be fetched');
+    const method = String(spec.method || 'GET').toUpperCase();
+    const init = { method, credentials: 'same-origin', redirect: 'manual', cache: 'no-store', mode: 'same-origin' };
+    if (spec.headers && typeof spec.headers === 'object') init.headers = spec.headers;
+    if (typeof spec.body === 'string' && method !== 'GET' && method !== 'HEAD') init.body = spec.body;
+    const ctl = new AbortController();
+    init.signal = ctl.signal;
+    const timer = setTimeout(() => ctl.abort(), FETCH_TIMEOUT_MS);
+    const t0 = performance.now();
+    try {
+      const res = await trackedFetch(u.href, init);
+      const out = { status: res.status, statusText: String(res.statusText || '').slice(0, 100), type: res.type, redirected: res.type === 'opaqueredirect',
+        url: String(res.url || ''), headers: redactHeaders(headerPairs(res.headers)), body: null, bodyNote: null, truncated: false };
+      // A response that came from elsewhere (cannot happen with redirect
+      // 'manual'; checked anyway): its body is dropped, not returned.
+      let finalOrigin = want;
+      try { if (res.url) finalOrigin = new URL(res.url).origin; } catch (_) { finalOrigin = ''; }
+      if (finalOrigin !== want) { out.bodyNote = 'the response came from another origin; its body was dropped'; }
+      else if (res.type === 'opaqueredirect') { out.bodyNote = 'the server answered with a redirect, which astral.fetch does not follow: fetch the final same-origin URL'; }
+      else if (method === 'HEAD') { out.bodyNote = 'HEAD has no body'; }
+      else {
+        const type = res.headers.get('content-type') || '';
+        if (!TEXTY.test(type)) out.bodyNote = type ? 'non-text (' + type.slice(0, 60) + '): the body is not returned' : 'no content-type: the body is not returned';
+        else if (!res.body || !res.body.getReader) out.bodyNote = 'unreadable';
+        else {
+          const reader = res.body.getReader();
+          const dec = new TextDecoder();
+          let text = '';
+          let bytes = 0;
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            bytes += value.byteLength;
+            text += dec.decode(value, { stream: true });
+            if (bytes > FETCH_MAX_BODY) { out.truncated = true; try { await reader.cancel(); } catch (_) {} break; }
+          }
+          out.body = text.slice(0, FETCH_MAX_BODY);
+        }
+      }
+      out.durationMs = Math.round(performance.now() - t0);
+      return JSON.stringify(out);
+    } finally { clearTimeout(timer); }
+  }
+
   const api = Object.freeze({
+    fetch: agentFetch,
     drain() {
       const out = { net, con, errs, pend, navs, droppedNet, droppedCon, droppedErr, inflight, lastActivityMsAgo: Date.now() - lastActivity, enabled };
       net = []; con = []; errs = []; pend = []; navs = []; droppedNet = 0; droppedCon = 0; droppedErr = 0; bodyBytes = 0;

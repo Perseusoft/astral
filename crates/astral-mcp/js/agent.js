@@ -1811,6 +1811,39 @@ if (!globalThis.__astralDev) {
       return { result: JSON.parse(json) };
     }
 
+    // `type({fromEval})` / `fill({fromEval})` (#139): evaluate an expression in
+    // THIS document and hand the string to Rust, which types it into a field of
+    // the same document. The value goes to Rust only; the agent never gets it
+    // (see tools.rs `type_from_eval`). Errors never carry it either: a thrown
+    // message is withheld, because a page can put the value in it.
+    //
+    // A value equal to, or containing, what a password field of this document
+    // holds is refused. That catches the direct copy and nothing cleverer (a
+    // transformed or partial value gets through): documented, not a guarantee.
+    async function evalValue(args) {
+      if (args.expectOrigin && location.origin !== args.expectOrigin) {
+        throw new Error('refused: the tab left ' + String(args.expectOrigin).slice(0, 200) + ' before the expression ran');
+      }
+      let v;
+      try {
+        v = (0, eval)(String(args.expression));
+        if (v && typeof v.then === 'function') v = await v;
+      } catch (_) {
+        throw new Error('the fromEval expression threw an error (its message is withheld: it could carry the value)');
+      }
+      if (typeof v === 'number' || typeof v === 'boolean') v = String(v);
+      if (typeof v !== 'string') throw new Error('the fromEval expression must give a string, number or boolean (got ' + (v === null ? 'null' : typeof v) + ')');
+      if (v.length > 10000) throw new Error('the fromEval value is longer than 10000 characters');
+      if (v) {
+        let secrets = [];
+        try { secrets = Array.from(document.querySelectorAll('input')).filter((el) => isPassword(el) && el.value).map((el) => el.value); } catch (_) {}
+        if (secrets.some((p) => v === p || (p.length >= 4 && v.includes(p)))) {
+          throw new Error('refused: the value comes from a password field, and a password never moves to another field through fromEval');
+        }
+      }
+      return { value: v, origin: location.origin, doc: DOC_ID };
+    }
+
     // ── Test-run action markers ─────────────────────────────────────────────
     // During an agent's test run (run_script + astral.test) each action is
     // shown on the page: a box around the target, a ripple at the click point
@@ -1965,7 +1998,8 @@ if (!globalThis.__astralDev) {
       '.cp{position:fixed;left:0;top:0;width:20px;height:24px;background:#4f46e5;clip-path:polygon(0 0,0 100%,28% 76%,48% 100%,66% 91%,46% 68%,80% 68%);transition-property:transform;transition-timing-function:cubic-bezier(.22,.8,.3,1)}' +
       '.cr{position:fixed;width:30px;height:30px;margin:-15px 0 0 -15px;border-radius:50%;border:2px solid #4f46e5;opacity:0;animation:astral-cue-ripple .55s ease-out}' +
       '@keyframes astral-cue-ripple{from{transform:scale(.3);opacity:.9}to{transform:scale(1.6);opacity:0}}' +
-      '.cf{position:fixed;border:2px solid #4f46e5;border-radius:5px;box-shadow:0 0 0 3px rgba(79,70,229,.22)}';
+      '.cf{position:fixed;border:2px solid #4f46e5;border-radius:5px;box-shadow:0 0 0 3px rgba(79,70,229,.22)}' +
+      '.cl{position:fixed;right:14px;bottom:14px;max-width:60vw;padding:5px 9px;border-radius:7px;background:rgba(79,70,229,.94);color:#fff;font:600 12px/1.3 ui-monospace,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}';
     let cueBox = null;
     let cuePointer = null;
     let cueRing = null;
@@ -1988,20 +2022,7 @@ if (!globalThis.__astralDev) {
       if (cueBox) cueBox.style.display = 'none';
       return { hidden: !!cueBox };
     }
-    function cue(args) {
-      // A test-run marker already shows this action.
-      if (markHost && markTimer) return { drawn: false };
-      const kind = String(args.kind || '');
-      let el = null;
-      if (args.ref || args.locator) { try { el = target(args); } catch (_) {} }
-      else if (kind === 'key') { el = document.activeElement; if (el === document.body || el === document.documentElement) el = null; }
-      if (!el || el.ownerDocument !== document) return { drawn: false };
-      bringIntoView(el);
-      const r = el.getBoundingClientRect();
-      if (!(r.width > 0 || r.height > 0)) return { drawn: false };
-      const moveMs = Math.min(Math.max(Number(args.moveMs) || 0, 0), 1000);
-      const x = Math.round(r.left + r.width / 2);
-      const y = Math.round(r.top + r.height / 2);
+    function ensureCueBox() {
       const root = markRoot(true);
       if (!cueBox) {
         cueBox = document.createElement('div');
@@ -2026,6 +2047,38 @@ if (!globalThis.__astralDev) {
         root.appendChild(cueBox);
         cuePointer = null; cueRing = null;
       }
+    }
+    // `astral.fetch` (#138): no element to point at, so a small label says what
+    // is being requested. Method and path only, never the query or a body.
+    function cueFetch(args) {
+      ensureCueBox();
+      cueBox.style.display = '';
+      const old = cueBox.querySelector('.cl');
+      if (old) old.remove();
+      const l = document.createElement('div');
+      l.className = 'cl';
+      l.textContent = ('astral.fetch ' + String(args.method || 'GET') + ' ' + String(args.path || '')).slice(0, 120);
+      cueBox.appendChild(l);
+      clearTimeout(cueTimer);
+      cueTimer = setTimeout(cueIdle, CUE_IDLE_MS);
+      return { drawn: true, doc: DOC_ID };
+    }
+    function cue(args) {
+      // A test-run marker already shows this action.
+      if (markHost && markTimer) return { drawn: false };
+      const kind = String(args.kind || '');
+      if (kind === 'fetch') return cueFetch(args);
+      let el = null;
+      if (args.ref || args.locator) { try { el = target(args); } catch (_) {} }
+      else if (kind === 'key') { el = document.activeElement; if (el === document.body || el === document.documentElement) el = null; }
+      if (!el || el.ownerDocument !== document) return { drawn: false };
+      bringIntoView(el);
+      const r = el.getBoundingClientRect();
+      if (!(r.width > 0 || r.height > 0)) return { drawn: false };
+      const moveMs = Math.min(Math.max(Number(args.moveMs) || 0, 0), 1000);
+      const x = Math.round(r.left + r.width / 2);
+      const y = Math.round(r.top + r.height / 2);
+      ensureCueBox();
       cueBox.style.display = '';
       if (!cuePointer) {
         cuePointer = document.createElement('div');
@@ -2060,7 +2113,7 @@ if (!globalThis.__astralDev) {
 
     const OPS = {
       snapshot, find, point, click, type, submitCheck, focusField, checkField, select, pressKey, focusTarget, scroll, waitFor,
-      verifyText, verifyElement, verifyValue, readable, html, drainResources, info, evaluate, probe: probeResult,
+      verifyText, verifyElement, verifyValue, readable, html, drainResources, info, evaluate, evalValue, probe: probeResult,
       markAction, clearMarks, cue, cueHide,
       // The responsive layout probe (js/layout.js, appended to this library
       // by scripts.rs): looked up at call time, so its load order is free.

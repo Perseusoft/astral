@@ -227,6 +227,15 @@ pub trait Host: Send + Sync + 'static {
     /// Drain the page-world capture of a tab. `Ok(None)` when it is not
     /// installed in the current document.
     fn drain_page(&self, tab_id: &str) -> impl Future<Output = Result<Option<String>, String>> + Send;
+    /// Make a same-origin request in the tab's PAGE world, through the capture's
+    /// `fetch` wrapper, so it is logged like the page's own (`astral.fetch`,
+    /// #138). `req` is [`crate::pagefetch::FetchReq::page_json`]; the answer is
+    /// the page's result JSON. The page re-checks the origin in the same task as
+    /// the request. Hosts that cannot (the default) say so, and the tool fails.
+    fn page_fetch(&self, tab_id: &str, req: String, timeout: Duration) -> impl Future<Output = Result<String, String>> + Send {
+        let _ = (tab_id, req, timeout);
+        async { Err("astral.fetch is not available on this engine".to_owned()) }
+    }
     fn navigate(&self, tab_id: &str, action: NavAction) -> impl Future<Output = Result<(), String>> + Send;
     /// Ask the UI to open a browser tab, wait for it, mark it shared. Returns
     /// the new tab id.

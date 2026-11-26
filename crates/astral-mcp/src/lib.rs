@@ -69,6 +69,7 @@ pub mod input;
 pub mod layout;
 pub mod listing;
 pub mod nav;
+pub mod pagefetch;
 pub mod perf;
 pub mod policy;
 pub mod project;

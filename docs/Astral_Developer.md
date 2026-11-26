@@ -107,6 +107,121 @@ mismas herramientas). Ajuste en el JSON de Developer mode
   `elementFromPoint`, ni el snapshot, ni `find`/`verify_element`, ni la consola,
   ni la captura. Windows (CDP) y GTK: no verificado localmente, sólo en CI.
 
+## 3c. Peticiones desde la página y valores sin pasar por el modelo (#138, #139)
+
+Dos capacidades de `run_script` que abren un canal que el modelo no ve del todo.
+Por eso están acotadas, y esta sección dice lo que **no** se puede garantizar.
+
+### `astral.fetch(url, init)` (herramienta `page_fetch`, grupo `interact`)
+
+Hace una petición HTTP **desde la página de la pestaña**, con su sesión (cookies,
+`credentials: 'same-origin'`). Pasa por el mismo `fetch` que captura la red, así
+que aparece en Network (`networkRequests`, cajón de DevTools) con sus cabeceras y
+cuerpos, redactados igual que cualquier petición. `init` es `{method, headers,
+body, tabId}`; devuelve `{status, ok, headers, body, bodyNote?, redirected?}`.
+
+```js
+const me = await astral.fetch('/api/me');
+await astral.fetch('/api/items', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'x' }) });
+```
+
+Reglas (la lógica está en `crates/astral-mcp/src/pagefetch.rs`):
+
+- **Sólo el origen de la pestaña** (relativo o absoluto, mismo esquema, host y
+  puerto). Otro origen, otro puerto, `user:pass@` o un esquema que no sea
+  http(s) se rechazan **antes de enviar**. Se comprueba con la URL del motor, otra
+  vez justo antes de la petición y una tercera dentro de la página, en la misma
+  tarea que el `fetch` (si la pestaña navega entre medias, no sale).
+- **Redirecciones: no se siguen** (`redirect: 'manual'`). Una redirección vuelve
+  como `redirected: true`, sin cuerpo; el script pide la URL final si es del mismo
+  origen. Así ninguna redirección puede llevar la petición a otro sitio.
+- **Métodos:** `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`.
+- **Cabeceras:** nunca `Authorization`, `Cookie`, `Proxy-*` ni ninguna cuyo nombre
+  parezca una credencial (`*token*`, `*key*`, `*secret*`, `*session*`, `*csrf*`,
+  `*auth*`…), sea cual sea el valor; tampoco `Host`, `Origin`, `Referer`, `Sec-*`
+  ni `X-HTTP-Method-Override` y parientes (convertirían un `GET` en una escritura).
+  Un valor que parece una credencial (JWT, `Bearer …`, clave con prefijo) también
+  se rechaza. **No hay credenciales por nombre para cabeceras** (las credenciales
+  de `.astral/config.json` se teclean en campos, no se envían en cabeceras), así
+  que no hay forma de poner una. Una API que pida un token en cabecera se prueba
+  desde la interfaz (`click` y `type`), no con `astral.fetch`.
+- **Cuerpo:** una cadena, hasta 256 KB, nunca en `GET`/`HEAD`.
+- **Respuesta:** sólo texto (JSON, XML, `text/*`, formularios, JavaScript), hasta
+  1 MB, **redactada** como el log de Network (claves como `token` o `password`,
+  JWT, `Bearer …`, cabeceras `Set-Cookie`). Lo que no es texto se describe, no se
+  devuelve.
+- **Es una acción.** Entra en el informe de la prueba como un paso (`page_fetch`,
+  con `GET /ruta`, la URL redactada) y se anuncia en la pestaña con una etiqueta
+  `astral.fetch GET /ruta` (señal de acción, sin el *query* ni el cuerpo). En un
+  **entorno protegido** (#97, #115) sólo se permiten `GET` y `HEAD`, sin cuerpo, y
+  sólo desde pruebas `readOnly` aprobadas; la pestaña se lee justo antes de la
+  llamada, como en cualquier acción. Un `POST` contra producción falla aunque la
+  prueba sea `readOnly`.
+
+Límites que no se pueden hacer cumplir:
+
+- Un script que llama a `astral.fetch` **fuera de una prueba guardada** (un
+  `run_script` suelto sin `project`/`env`) no tiene noción de entorno protegido:
+  sólo se aplican las reglas de origen, cabeceras y redacción. Con `project`/`env`
+  sí se aplica la regla de «sólo lectura» al origen protegido, pero sin la
+  aprobación `readOnly` de una persona (no hay prueba).
+- Sin el grupo `network`, el cuerpo de la respuesta no queda en el log de Network
+  (sí se devuelve al script, redactado).
+- La página puede reemplazar `window.fetch` o interferir en lo que ve su propia
+  petición (ya podía hacerlo con la suya); la respuesta que recibe el script es,
+  como todo lo que viene de una página, dato no fiable.
+- El valor devuelto está redactado por forma (claves y patrones): un dato sensible
+  sin clave reconocible (un número de documento en un campo `value`) **no se
+  detecta**.
+- Windows (WebView2/CDP) y el runner `astral-test` implementan lo mismo, pero no
+  se han verificado; en Windows el código sólo se compila y prueba en CI (#34).
+
+### `type` / `fill` con `fromEval`
+
+`fromEval` escribe en un campo un valor **calculado en la propia página**, sin que
+el valor vuelva al agente. Sirve para mover un dato (el email que devolvió otra
+llamada) a una acción.
+
+```js
+await astral.fill({ locator: { role: 'textbox', name: 'Email' }, fromEval: "document.querySelector('#owner-email').textContent" });
+```
+
+- La expresión se evalúa **en la misma pestaña y el mismo origen** que el campo, en
+  el momento de escribir: se comprueba el origen (URL del motor) antes, la propia
+  página lo comprueba al evaluar, el campo debe estar en **el mismo documento** en
+  que corrió la expresión, y el origen se vuelve a comprobar justo antes de teclear.
+  No hay forma de leer en una pestaña y escribir en otra, ni de copiar de un sitio
+  a otro. Los marcos de otro origen son inalcanzables por construcción (el motor no
+  entra en ellos).
+- Es una **evaluación de código**: exige el grupo `evaluate` (apagado por defecto);
+  con él apagado la llamada se rechaza. La expresión corre en el mundo aislado (ve
+  el DOM, no las variables globales de la página), como la herramienta `evaluate`.
+- El valor **no sale de Rust**: no está en el resultado (`{typed: true, masked:
+  true}`, sin longitud), ni en errores, el log de auditoría, los mensajes de
+  progreso, los eventos de la app, los informes, el NDJSON/JUnit de `astral-test`
+  ni los subtítulos de una guía (se muestra `••••••`, igual que una credencial
+  tecleada por nombre). En una prueba se registra como secreto y se enmascara donde
+  aparezca. Un error de la expresión se devuelve sin su mensaje (podría llevar el
+  valor).
+- Es una acción: las reglas de entornos protegidos se aplican como a `type`.
+- El interruptor «campos de contraseña» sigue mandando: `fromEval` sólo escribe en
+  un campo de contraseña si el usuario lo permitió.
+
+Límites que no se pueden hacer cumplir:
+
+- **El valor está en la página.** Una vez escrito en un campo normal, el agente
+  puede leerlo con `snapshot`, `find` o `verify_value`, como cualquier cosa que la
+  página muestre. `fromEval` evita que el valor pase por la respuesta de *esa*
+  llamada, no que el agente lo vea después en la página.
+- **Contraseñas:** se rechaza un valor igual a (o que contiene, si tiene ≥ 4
+  caracteres) el contenido de un `input[type=password]` del documento. Es la copia
+  directa; **no** detecta un valor transformado (invertido, troceado, en base64) ni
+  un campo de contraseña dentro de un *shadow root* cerrado. No es una garantía;
+  el agente con el grupo `evaluate` puede leer el DOM por otros medios.
+- Los valores de menos de 4 caracteres no se buscan en informes y resultados
+  (sustituir uno o dos caracteres estropearía todo el texto); el valor tampoco
+  aparece allí por sí mismo.
+
 ## 4. Test runs (#31)
 
 Dentro de `run_script`, `astral.test` / `astral.step` / `astral.expect`

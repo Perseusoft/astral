@@ -165,6 +165,8 @@ Reglas:
 | `astral.url(path)` | `baseUrl` + `path` (una URL absoluta se devuelve tal cual) |
 | `astral.credential(nombre)` | `{name, username?, fields}` — nunca un secreto |
 | `astral.fill({tabId?, locator \| ref, credential, field?})` | `{typed: true, masked: true, credential, field, …}` |
+| `astral.fill({tabId?, locator \| ref, fromEval})` | `{typed: true, masked: true, …}`: escribe un valor calculado en la página, que no vuelve al script (#139) |
+| `astral.fetch(url, init?)` | `{status, ok, headers, body, …}`: petición del mismo origen con la sesión de la pestaña, registrada en Network (#138) |
 
 `astral.type` acepta lo mismo. `field` por defecto es `"password"`; también
 `"username"`, `"otp"` (el código TOTP actual, calculado de `otpSecret`) o una
@@ -189,6 +191,14 @@ credenciales configuradas.
 
 `run_script` acepta `project` y `env` para usar todo esto fuera de una prueba
 guardada (por defecto: el primer proyecto y su `defaultEnv`).
+
+`astral.fetch` y `fromEval` (reglas y límites en
+[Astral_Developer.md](Astral_Developer.md#3c-peticiones-desde-la-página-y-valores-sin-pasar-por-el-modelo-138-139))
+cuentan como acciones: en un entorno protegido `astral.fetch` sólo envía `GET` y
+`HEAD` desde pruebas `readOnly` aprobadas, y `fromEval` sigue las mismas reglas que
+`type`. Las credenciales **no** se pueden usar en cabeceras de `astral.fetch`
+(no existe esa vía: se escriben en campos), y un valor de `fromEval` se trata como
+un secreto en el informe (`••••••`).
 
 ## Colecciones y entornos protegidos (#36)
 
