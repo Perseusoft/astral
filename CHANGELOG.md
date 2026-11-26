@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.11] - 2026-11-26
+
 ### Added
 
 - Visual refresh (#122). Settings is redesigned: options sit in grouped cards, text is readable in the light theme, and errors are explained in plain words with a Retry button. The Settings window now works as a dialog: Escape closes it (only the innermost dialog when one is open inside it) and its tabs can be used from the keyboard. The workspace sidebar is redesigned with Open and Library sections, a filter, Settings at the bottom and keyboard navigation; the Library sections start collapsed. In Spanish, the Developer tab is now called "Desarrollador".
@@ -412,7 +414,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - First public preview of Astral.
 
-[Unreleased]: https://github.com/Perseusoft/astral/compare/v0.2.10...HEAD
+[Unreleased]: https://github.com/Perseusoft/astral/compare/v0.2.11...HEAD
+[0.2.11]: https://github.com/Perseusoft/astral/compare/v0.2.10...v0.2.11
 [0.2.10]: https://github.com/Perseusoft/astral/compare/v0.2.9...v0.2.10
 [0.2.9]: https://github.com/Perseusoft/astral/compare/v0.2.8...v0.2.9
 [0.2.8]: https://github.com/Perseusoft/astral/compare/v0.2.7...v0.2.8
