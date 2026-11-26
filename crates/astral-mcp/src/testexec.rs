@@ -1659,6 +1659,36 @@ impl<H: Host> Handler<H> {
         }))
     }
 
+    /// `test_run_export`: copy a run's report.html and screenshots into the
+    /// project's `.astral/exports/<run-id>/` (see `evidence_export`).
+    pub(crate) async fn test_run_export_tool(&self, args: &Map<String, Value>) -> ToolOut {
+        let id = crate::server::require(args, "id")?.to_owned();
+        let root = self.shared.host.test_runs_dir().ok_or("this Astral has no test runs folder")?;
+        let data = root.parent().map_or_else(|| root.clone(), std::path::Path::to_path_buf);
+        // The destination is Astral's choice, never the caller's.
+        let (base, allowed) = match self.pick_project(crate::server::arg_str(args, "project")).await? {
+            Some((project, _)) => (project.join(".astral").join("exports"), project),
+            None => (data.join("exports"), data),
+        };
+        let (report, dir) = {
+            let (root, id) = (root.clone(), id.clone());
+            tokio::task::spawn_blocking(move || testrun::read_report(&root, &id)).await.map_err(|e| e.to_string())??
+        };
+        let secret = report.secret_typed || report.steps.iter().any(|s| s.actions.iter().any(|a| a.detail.as_deref() == Some(testrun::MASK)));
+        let exported = tokio::task::spawn_blocking(move || crate::evidence_export::export_evidence(&id, &dir, &base, &allowed)).await.map_err(|e| e.to_string())??;
+        let mut warnings = Vec::new();
+        if report.status == Status::Failed {
+            warnings.push("the run failed: the evidence shows a failure, not a passing flow".to_owned());
+        }
+        if secret {
+            warnings.push("a masked value (a password, a code) was typed during this run: the report hides it, but screenshots show the page as it looked; look at them before sharing".to_owned());
+        }
+        let mut v = serde_json::to_value(&exported).unwrap_or(Value::Null);
+        v["warnings"] = json!(warnings);
+        v["next"] = json!("Astral uploads nothing. Attach the files in dir to the ticket with your own connector (Asana, Jira, GitHub).");
+        Ok(Out::Plain(v))
+    }
+
     pub(crate) async fn test_run_get(&self, args: &Map<String, Value>, settings: &Settings) -> ToolOut {
         let root = self.shared.host.test_runs_dir().ok_or("this Astral has no test runs folder")?;
         let id = crate::server::require(args, "id")?.to_owned();

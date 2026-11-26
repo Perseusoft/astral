@@ -499,3 +499,53 @@ async fn a_page_that_navigates_during_the_cue_gets_no_action() {
     }
     server.stop();
 }
+
+fn entry(url: &str, status: u16) -> astral_mcp::capture::NetworkEntry {
+    astral_mcp::capture::NetworkEntry {
+        seq: 0,
+        kind: astral_mcp::capture::NetKind::Fetch,
+        method: Some("GET".into()),
+        url: url.into(),
+        status,
+        ts: 0,
+        duration_ms: 1.0,
+        request_headers: vec![],
+        response_headers: vec![],
+        request_body: None,
+        response_body: None,
+        body_note: None,
+        body_truncated: false,
+        error: None,
+        timing: None,
+        extra: Default::default(),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn list_tabs_filters_shared_tabs_by_origin_or_prefix() {
+    let (_host, server, mut c, _d) = connect().await;
+    let ids = |r: &Value| body(r)["tabs"].as_array().unwrap().iter().map(|t| t["id"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+    assert_eq!(ids(&c.call("list_tabs", json!({"url": "https://fake.test"})).await), ["p1"], "bare origin");
+    assert_eq!(ids(&c.call("list_tabs", json!({"url": "https://fake.test/"})).await), ["p1"]);
+    assert_eq!(ids(&c.call("list_tabs", json!({})).await), ["p1"]);
+    let none = c.call("list_tabs", json!({"url": "https://other.test"})).await;
+    assert!(ids(&none).is_empty(), "{none}");
+    let t = text(&none);
+    assert!(t.contains("No shared tab matches") && t.contains("share a tab"), "{t}");
+    assert!(!t.contains("fake.test"), "an unmatched filter reveals nothing about other tabs: {t}");
+    server.stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_shared_tabs_own_401_after_a_2xx_adds_a_session_hint() {
+    let (host, server, mut c, _d) = connect().await;
+    host.hub.ingest_page("p1", astral_mcp::capture::PageDrain { network: vec![entry("https://fake.test/api/me", 200), entry("https://fake.test/api/me", 401)], ..Default::default() }, 0);
+    let t = text(&c.call("network_requests", json!({"tabId": "p1"})).await);
+    assert!(t.contains("session looks expired"), "{t}");
+    let t = text(&c.call("list_tabs", json!({})).await);
+    assert!(t.contains("session looks expired") && t.contains("[p1]"), "{t}");
+    host.hub.ingest_page("p1", astral_mcp::capture::PageDrain { network: vec![entry("https://fake.test/api/me", 200)], ..Default::default() }, 0);
+    let t = text(&c.call("network_requests", json!({"tabId": "p1"})).await);
+    assert!(!t.contains("session looks expired"), "signing in again clears it: {t}");
+    server.stop();
+}

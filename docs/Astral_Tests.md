@@ -452,6 +452,8 @@ secreto en Astral para permitirlo allí.
 | `test_history({id, env?, limit?, project?})` | Historial local de la prueba, más reciente primero |
 | `guide_export({runIds, format, outDir?, wikiPath?, title?, overwrite?})` | Exporta ejecuciones en modo guía como carpeta de una wiki de Azure DevOps, un documento Word o una página HTML para pegar en Loop, Notion o Confluence ([ver abajo](#exportar-una-guía-a-azure-devops-wiki)); sólo herramienta |
 
+| `test_run_export({id, project?})` | Copia la evidencia de una ejecución (`report.html` y las capturas, ya redactadas) a `<proyecto>/.astral/exports/<run-id>/` ([ver abajo](#exportar-la-evidencia-de-una-ejecución-137)) |
+
 `test_run`, `collection_run` y `guide_export` no se pueden llamar desde `run_script`.
 
 Prompt MCP: `create-test-for-ticket` (`ticket`, `flow?`, `env?`). El prompt
@@ -808,6 +810,41 @@ WebKitGTK) no se aplica; no se probó en Windows (el código de `ffmpeg` se
 compila y se prueba en CI); el `.docx` no se abrió en Word (sólo lleva la
 mención); no se comprobó el subtitulado en reproductores concretos más allá de
 `ffprobe`.
+
+## Exportar la evidencia de una ejecución (#137)
+
+Para cerrar el ciclo con el ticket (Asana, Jira, GitHub) sin copiar archivos a
+mano, `test_run_export({id, project?})` (grupo `tests`) copia a una carpeta el
+`report.html` de la ejecución y sus capturas (`NN-*.png`, y los `NN-*.dom.txt`
+que el informe enlaza). Devuelve `{dir, reportHtml, files, bytes, warnings}`.
+
+- **Destino**: `<proyecto>/.astral/exports/<run-id>/`. Sin proyecto conocido,
+  la carpeta de exportaciones de Astral (`<data_dir>/astral/exports/<run-id>/`,
+  la misma de `guide_export`). **El agente no pasa ninguna ruta**: sólo el id.
+- **Qué se valida** antes de escribir nada: el id tiene forma de id de
+  ejecución (sin `/` ni `..`); la carpeta de exportación, con los enlaces
+  simbólicos resueltos, queda dentro del proyecto (o de la carpeta de datos de
+  Astral), así que un `.astral` o un `exports` que apunte fuera se rechaza;
+  el destino no es un enlace simbólico; sólo se leen archivos regulares (un
+  enlace simbólico dentro de la carpeta de la ejecución se ignora). Repetir la
+  exportación reemplaza los archivos.
+- **Lo exportado ya va redactado**: es lo mismo que hay en la carpeta de la
+  ejecución (los secretos de las pruebas y las cabeceras y tokens ya se
+  enmascararon al escribir el informe). Las capturas son imágenes: si en la
+  ejecución se escribió un valor enmascarado (una contraseña, un código), el
+  resultado lo avisa en `warnings` para que se miren antes de compartirlas.
+  No se exportan `report.json`, vídeos ni guías.
+- **Astral no sube nada**: subir a Asana exigiría guardar el token de un
+  servicio externo. El agente adjunta la carpeta con su propio conector.
+- **No hay (aún) una carpeta elegida en Ajustes**: sólo la ruta del proyecto
+  (o la de exportaciones de Astral). Elegir una carpeta propia una vez en
+  Ajustes queda pendiente.
+- **`astral-test`** ya deja `<out>/<testId>/report.html` y las capturas en la
+  carpeta que se da con `--out`, así que no necesita un indicador nuevo.
+- Verificado: pruebas en `crates/astral-mcp/src/evidence_export.rs` y
+  `tests/test_runs.rs`, y `test_runs_e2e` en macOS (proyecto, carpeta de Astral,
+  ids con `..`, `exports` como enlace simbólico hacia fuera). Windows: no
+  verificado (sólo CI).
 
 ## Exportar una guía a Azure DevOps Wiki
 

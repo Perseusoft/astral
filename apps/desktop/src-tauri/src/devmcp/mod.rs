@@ -1281,6 +1281,10 @@ pub fn tab_closed(tab_id: &str) {
         ip.tab_closed(tab_id);
     }
     lock(&st.watched).remove(tab_id);
+    if st.is_shared(tab_id) {
+        // So list_tabs can say a shared tab is gone and a new one is not shared.
+        st.hub.note_shared_closed(tab_id);
+    }
     st.hub.forget(tab_id);
     lock(&st.installed).remove(tab_id);
     lock(&st.errors_throttle).remove(tab_id);

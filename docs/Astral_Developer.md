@@ -114,7 +114,8 @@ convierten un script en una prueba. Cada ejecución deja una carpeta en
 `<data_dir>/astral/test-runs/<id>/` con `report.html` (legible),
 `report.json`, una captura por paso, errores de red y consola, y una sección
 de rendimiento. Con `record: 'video'` se graba además `recording.mp4` (macOS).
-El agente las consulta con `test_runs_list` y `test_run_get`. Ajustes →
+El agente las consulta con `test_runs_list` y `test_run_get`, y puede copiar la
+evidencia a una carpeta con `test_run_export` (#137; ver `docs/Astral_Tests.md`). Ajustes →
 Desarrollador permite apagar los test runs y fijar cuántos se conservan
 (`testRunsKeep`, por defecto 50).
 
@@ -123,6 +124,30 @@ Todo lo que genera una prueba (nombres, pasos, informes) va en inglés.
 Para probar sin una app real: DevLab (`node tools/devlab/server.mjs`), con
 flujos de login, registro y recuperación de contraseña y fallos activables.
 Ver `tools/devlab/README.md`.
+
+### Pestañas: id estable, buscar por URL, sesión vencida (#135)
+
+- **El id de una pestaña no cambia mientras la pestaña existe**: recargar
+  (`reload`, `hard_reload`), navegar y volver atrás conservan el id. Un id nuevo
+  sólo aparece si se cierra el panel y se abre otro (por ejemplo, abrir la
+  página en otro perfil); la pestaña nueva **nunca hereda** el permiso de
+  compartir (`shared: false`): compartir sigue siendo un gesto del usuario. El
+  agente puede pedirlo, no hacerlo. Si una pestaña compartida se cerró,
+  `list_tabs` lo dice y recuerda que hay que pedir que se comparta la nueva.
+- **`list_tabs({url})`**: sólo pestañas **compartidas** cuya URL empieza por
+  `url`, o cuyo origen coincide cuando `url` es un origen sin ruta
+  (`https://app.example`). De las no compartidas no devuelve nada (ni título,
+  ni URL, ni cuántas hay); sin coincidencias dice "No shared tab matches" y
+  que se pida al usuario compartirla.
+- **Sesión vencida**: si una pestaña compartida recibe 401/403 en peticiones a
+  su propio origen después de haber recibido 2xx, `network_requests`,
+  `network_stats` y `list_tabs` añaden un aviso corto ("the session looks
+  expired"). Sale del registro de red que el agente ya puede leer: no expone
+  datos nuevos. Si después vuelve un 2xx (el usuario inició sesión), el aviso
+  desaparece.
+- Verificado en macOS con `devmcp_e2e` (id tras recargar y navegar, filtro por
+  URL, aviso) y pruebas de `crates/astral-mcp`. Windows y Linux: no
+  verificado (sólo CI).
 
 ## 5. Pruebas guardadas y `.astral/`
 

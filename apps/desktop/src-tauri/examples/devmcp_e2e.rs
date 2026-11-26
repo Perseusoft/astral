@@ -173,6 +173,7 @@ async fn scenario(app: tauri::AppHandle) {
     check("the main window is never a target", r["isError"] == true, &r.to_string());
 
     phase_2a(&mut mcp, &app, &base).await;
+    phase_tabs(&mut mcp, &app, &base).await;
     if let Ok(devlab) = std::env::var("DEVMCP_E2E_DEVLAB") {
         phase_devlab(&mut mcp, &devlab).await;
     }
@@ -183,6 +184,44 @@ async fn scenario(app: tauri::AppHandle) {
     println!("ALL PASS");
     astral_desktop::devmcp::shutdown();
     app.exit(0);
+}
+
+/// #135: a tab keeps its id across reloads and navigations, `list_tabs({url})`
+/// looks at shared tabs only, and a shared tab's own 401 after a 2xx says the
+/// session looks expired.
+async fn phase_tabs(mcp: &mut Mcp, app: &tauri::AppHandle, base: &str) {
+    const T: &str = "panel-e2e";
+    let ids = |t: &str| -> Vec<String> { serde_json::from_str::<Value>(t.split("\n<<<END").next().unwrap_or("").split(">>>\n").nth(1).unwrap_or("{}")).ok().and_then(|v| v["tabs"].as_array().map(|a| a.iter().filter_map(|t| t["id"].as_str().map(str::to_owned)).collect())).unwrap_or_default() };
+    let before = text(&mcp.call("list_tabs", json!({})).await);
+    check("the tab is listed before the reload", ids(&before).contains(&T.to_owned()), &before);
+    for (tool, args) in [("reload", json!({"tabId": T})), ("hard_reload", json!({"tabId": T})), ("navigate", json!({"tabId": T, "url": format!("{base}/page.html?again=1")}))] {
+        let r = mcp.call(tool, args).await;
+        check(&format!("{tool} succeeds"), r["isError"] != true, &r.to_string());
+        let after = text(&mcp.call("list_tabs", json!({})).await);
+        check(&format!("the tab id survives {tool}"), ids(&after).contains(&T.to_owned()) && ids(&after).len() == ids(&before).len(), &after);
+    }
+    astral_desktop::devmcp::set_shared_for_test(T, false).expect("unshare");
+    let r = text(&mcp.call("list_tabs", json!({"url": base})).await);
+    check("list_tabs({url}) never matches an unshared tab", ids(&r).is_empty() && r.contains("No shared tab matches") && !r.contains("Harness Page"), &r);
+    astral_desktop::devmcp::set_shared_for_test(T, true).expect("share");
+    let r = text(&mcp.call("list_tabs", json!({"url": base})).await);
+    check("list_tabs({url: origin}) finds the shared tab", ids(&r) == [T], &r);
+    let r = text(&mcp.call("list_tabs", json!({"url": format!("{base}/page.html")})).await);
+    check("list_tabs({url: prefix}) finds the shared tab", ids(&r) == [T], &r);
+    let r = text(&mcp.call("list_tabs", json!({"url": "http://127.0.0.1:1"})).await);
+    check("list_tabs({url}) with no match says to ask the user", ids(&r).is_empty() && r.contains("No shared tab matches"), &r);
+
+    mcp.call("navigate", json!({"tabId": T, "url": format!("{base}/page.html")})).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    // From the page's own world, so the capture sees the status codes.
+    use tauri::Manager as _;
+    let wv = app.get_webview(&format!("astral-tab-{T}")).expect("panel webview");
+    wv.eval("fetch('/api/auth-ok').then(function () { return fetch('/api/auth-denied'); })").expect("eval");
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    let net = text(&mcp.call("network_requests", json!({"tabId": T})).await);
+    check("a 401 after a 2xx adds the session-expired hint", net.contains("session looks expired"), &net);
+    // Back to how the later phases expect the panel: not shared.
+    astral_desktop::devmcp::set_shared_for_test(T, false).expect("unshare");
 }
 
 /// Trusted input, navigation settle, compact snapshots, diff, verify, batch.

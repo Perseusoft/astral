@@ -246,12 +246,33 @@ impl<H: Host> Handler<H> {
             let host = &*self.shared.host;
             match spec.name {
                 "list_tabs" => {
-                    let visible: Vec<&TabInfo> = tabs.iter().filter(|t| policy::tab_reachable(settings, t.kind, t.shared)).collect();
-                    let trailer = if visible.is_empty() {
-                        "No tabs are shared with you. Ask the user to share a tab with AI in Astral, or open one with open_tab.".to_owned()
+                    let wanted = arg_str(args, "url").map(str::trim).filter(|u| !u.is_empty());
+                    let visible: Vec<&TabInfo> = tabs
+                        .iter()
+                        .filter(|t| policy::tab_reachable(settings, t.kind, t.shared))
+                        // The url filter looks at shared tabs only.
+                        .filter(|t| wanted.is_none_or(|u| t.shared && listing::url_matches(&t.url, u)))
+                        .collect();
+                    let mut trailer = String::new();
+                    if visible.iter().any(|t| t.shared) {
+                        host.hub().clear_closed_shared();
                     } else {
-                        String::new()
-                    };
+                        let closed = host.hub().closed_shared();
+                        if wanted.is_some() {
+                            trailer.push_str("No shared tab matches. ");
+                        } else if visible.is_empty() {
+                            trailer.push_str("No tabs are shared with you. ");
+                        }
+                        if !closed.is_empty() {
+                            let _ = write!(trailer, "A tab that was shared ({}) has been closed; a new tab is never shared automatically. ", closed.join(", "));
+                        }
+                        trailer.push_str("Ask the user to share a tab with AI in Astral, or open one with open_tab.");
+                    }
+                    for t in visible.iter().filter(|t| t.shared) {
+                        if let Some(h) = listing::origin_of(&t.url).and_then(|o| host.hub().session_hint(&t.id, &o)) {
+                            let _ = write!(trailer, "{}{} [{}]", if trailer.is_empty() { "" } else { " " }, h, t.id);
+                        }
+                    }
                     Ok(Out::PageText {
                         what: "the list of Astral tabs (titles and URLs are page-controlled)".into(),
                         body: json_text(&json!({ "tabs": visible })),
@@ -377,6 +398,7 @@ impl<H: Host> Handler<H> {
                 "test_runs_list" => self.test_runs_list(args).await,
                 "test_run_get" => self.test_run_get(args, settings).await,
                 "guide_export" => self.guide_export_tool(args).await,
+                "test_run_export" => self.test_run_export_tool(args).await,
                 "test_save" => self.test_save(args).await,
                 "test_list" => self.test_list(args).await,
                 "test_get" => self.test_get(args).await,
@@ -413,6 +435,10 @@ impl<H: Host> Handler<H> {
                         objects.iter().map(crate::server::json_compact).collect::<Vec<_>>().join("\n")
                     };
                     let mut trailer = format!("{} shown · nextSince={next} (pass since={next} for only newer entries).", entries.len());
+                    if let Some(h) = origin.as_deref().and_then(|o| host.hub().session_hint(id, o)) {
+                        trailer.push(' ');
+                        trailer.push_str(&h);
+                    }
                     if detail == listing::Detail::Compact && !entries.is_empty() {
                         trailer.push_str(" Lines: seq METHOD path status duration size initiator (- = unknown; ERR = no response). verbose=true or fields=[requestHeaders,responseHeaders,timing,…] for detail.");
                     } else if !entries.is_empty() {
@@ -428,7 +454,8 @@ impl<H: Host> Handler<H> {
                 "network_stats" => {
                     refresh_capture(host, id).await;
                     let stats = host.hub().stats(id);
-                    Ok(Out::PageText { what: format!("per-endpoint network latency of tab {id}"), body: json_text(&stats), trailer: String::new() })
+                    let trailer = tab.and_then(|t| listing::origin_of(&t.url)).and_then(|o| host.hub().session_hint(id, &o)).unwrap_or_default();
+                    Ok(Out::PageText { what: format!("per-endpoint network latency of tab {id}"), body: json_text(&stats), trailer })
                 }
                 "page_performance" => {
                     refresh_capture(host, id).await;

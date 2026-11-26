@@ -39,6 +39,10 @@ class H(http.server.BaseHTTPRequestHandler):
             n = int(self.headers.get('Content-Length') or 0)
             if n: self.rfile.read(n)
             return self.send(500, json.dumps({'error': 'card declined', 'token': 'tok_live_SECRET'}), 'application/json', {'Server-Timing': 'db;dur=12.5;desc="charge"'})
+        if p == '/api/auth-ok':
+            return self.send(200, '{"user":"u"}', 'application/json')
+        if p == '/api/auth-denied':
+            return self.send(401, '{"error":"expired"}', 'application/json')
         if p == '/api/slow':
             time.sleep(0.6)
             return self.send(200, '{"ok":true}', 'application/json')

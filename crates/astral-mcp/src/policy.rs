@@ -308,8 +308,8 @@ pub const CATALOG: &[ToolSpec] = &[
         name: "list_tabs",
         group: ToolGroup::Read,
         needs_tab: false,
-        description: "List the Astral tabs you may use: id, title, url, kind (browser|streaming), shared, active, profile (the tab's cookie/storage jar: default, ephemeral, or project with an id). Only tabs the user shared with AI (or that you opened) appear unless the user widened the scope.",
-        args: &[],
+        description: "List the Astral tabs you may use: id, title, url, kind (browser|streaming), shared, active, profile (the tab's cookie/storage jar: default, ephemeral, or project with an id). Only tabs the user shared with AI (or that you opened) appear unless the user widened the scope. Ids stay the same while a tab exists (reloads, navigations); a NEW tab is never shared automatically, so ask the user to share it. url: only shared tabs whose URL starts with it, or whose origin equals it when it is a bare origin.",
+        args: &[("url", r#"{"type":"string","description":"Optional: find a shared tab by origin (https://app.example) or URL prefix"}"#, false)],
     },
     ToolSpec {
         name: "snapshot",
@@ -662,6 +662,13 @@ pub const CATALOG: &[ToolSpec] = &[
             ("step", r#"{"type":"integer","minimum":1,"description":"With includeScreenshot: the step (1-based) whose last screenshot to return"}"#, false),
             ("verbose", r#"{"type":"boolean","description":"Every step with its evidence (default: failed steps in full, passed steps in one line)"}"#, false),
         ],
+    },
+    ToolSpec {
+        name: "test_run_export",
+        group: ToolGroup::Tests,
+        needs_tab: false,
+        description: "Copy one run's evidence (report.html and the screenshots, already redacted) to <project>/.astral/exports/<run-id>/ (Astral's exports folder when no project is known) so you can attach them to a ticket with your own connector. You never pass a path. Returns {dir, reportHtml, files, bytes, warnings}. Nothing is uploaded by Astral.",
+        args: &[("id", r#"{"type":"string","description":"A run id from test_runs_list or run_script's testRuns"}"#, true), PROJECT],
     },
     ToolSpec {
         name: "guide_export",

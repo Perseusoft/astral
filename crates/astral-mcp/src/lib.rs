@@ -54,6 +54,7 @@ pub mod capture;
 pub mod cdp;
 pub mod collections;
 pub mod errors;
+pub mod evidence_export;
 pub mod feed;
 pub mod gitstate;
 pub mod guide;
