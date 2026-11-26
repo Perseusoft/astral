@@ -13,8 +13,8 @@ import { workspaceOpen, setWorkspaceOpen } from '../../store/workspace';
 import { demoMode } from '../../store/demoMode';
 import { updateAvailable, updateStatus } from '../../store/updates';
 import { isTauri } from '../../lib/platform';
-import { type TabProfile, historyNoteTyped } from '../../lib/commands';
-import { typedAddress } from '../../lib/history-suggest';
+import { type TabProfile } from '../../lib/commands';
+import { noteTypedAddress } from '../../lib/history-suggest';
 import { SearchSuggestList, createSearchSuggest } from '../browser/SearchSuggest';
 import { splitStatusText } from '../../lib/status-text';
 import { projectDisplayName } from '../../lib/browser-profile';
@@ -730,6 +730,10 @@ const UrlPill: Component = () => {
   // Local history and bookmarks under the field (#132); no engine suggestions
   // here. Nothing is asked or saved when the new panel will be private.
   const suggest = createSearchSuggest('', () => profileChoice() === 'ephemeral', { search: false });
+  // Choosing Private with rows on screen: drop them and ignore pending replies.
+  createEffect(() => {
+    if (profileChoice() === 'ephemeral') suggest.close();
+  });
   useBrowserBlocker('url-suggest', () => suggest.count() > 0);
   function openHistoryUrl(url: string) {
     suggest.close();
@@ -739,8 +743,8 @@ const UrlPill: Component = () => {
 
   function submit() {
     const raw = value().trim();
-    const typed = profileChoice() === 'ephemeral' ? null : typedAddress(raw);
-    if (typed) void historyNoteTyped(typed).catch(() => {});
+    // Default profile only: never noted for private or project panels.
+    noteTypedAddress(raw, chosenProfile());
     // Spawn a new browser FloatingPanel — normalizeUserUrl handles empty/search/domain
     dataStore.spawnBrowserPanel(raw, { profile: chosenProfile() });
     close();

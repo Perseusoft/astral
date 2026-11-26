@@ -150,6 +150,57 @@ describe('history suggestions in the address bar', () => {
     expect(options().length).toBe(2);
   });
 
+  it('Shift+Backspace removes a highlighted history row too', async () => {
+    mount();
+    await type('rust');
+    key('ArrowDown');
+    key('Backspace', true);
+    expect(calls('history_remove')).toEqual([['history_remove', { url: 'https://docs.rs/serde' }]]);
+    key('Backspace'); // plain Backspace edits the text
+    expect(calls('history_remove').length).toBe(1);
+  });
+
+  it('keeps the highlight across a reply that still has the highlighted row', async () => {
+    mount();
+    await type('rust');
+    key('ArrowDown');
+    key('ArrowDown');
+    expect(selected()).toEqual(['false', 'true']);
+    // A new reply with the rows in another order: the same URL stays highlighted.
+    invoke.mockImplementation(async (cmd: string) => (cmd === 'history_query' ? [ROWS[1], ROWS[0]] : undefined));
+    await type('rust l');
+    expect(selected()).toEqual(['true', 'false']);
+  });
+
+  it('drops the highlight when its row is gone from the reply', async () => {
+    mount();
+    await type('rust');
+    key('ArrowDown');
+    invoke.mockImplementation(async (cmd: string) => (cmd === 'history_query' ? [ROWS[1]] : undefined));
+    await type('rust l');
+    expect(selected()).toEqual(['false']);
+  });
+
+  it('falls back to the host for a row with an empty title', async () => {
+    invoke.mockImplementation(async (cmd: string) =>
+      cmd === 'history_query'
+        ? [{ url: 'https://docs.rs/serde', title: '', visitCount: 1, lastVisitMs: 1, source: 'history' }]
+        : undefined);
+    mount();
+    await type('docs');
+    expect(options()[0].textContent).toContain('docs.rs');
+    expect(options()[0].querySelector('span')?.textContent).toBe('docs.rs');
+  });
+
+  it('keeps the search chips in a group inside the listbox', async () => {
+    mount();
+    await type('rust');
+    await wait(SUGGEST_DEBOUNCE_MS + 50);
+    const group = host.querySelector('[role="listbox"] > [role="group"]');
+    expect(group?.getAttribute('aria-label')).toBeTruthy();
+    expect(group?.querySelectorAll('[role="option"]').length).toBe(1);
+  });
+
   it('asks nothing in an ephemeral panel', async () => {
     mount(true);
     await type('rust');
@@ -178,7 +229,7 @@ describe('history suggestions in the address bar', () => {
   it('clears the rows when the field is emptied', async () => {
     mount();
     await type('rust');
-    expect(options().length).toBe(3 - 1);
+    expect(options().length).toBe(2);
     await type('');
     expect(options()).toEqual([]);
   });

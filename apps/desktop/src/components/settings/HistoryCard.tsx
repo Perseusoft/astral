@@ -1,7 +1,7 @@
 /**
  * Settings, General, History (#132): the "Save history" switch and "Clear
  * history" with an inline confirmation (no window.confirm). The history is a
- * local database; nothing here reads it back, only counts nothing and clears.
+ * local database; this card never reads it back, it only switches it and clears it.
  */
 import { type Component, Show, createSignal, onMount } from 'solid-js';
 import { Button, Switch } from '@astral/astral-ui';

@@ -7,11 +7,12 @@
  * looks like an address, and need no setting beyond "Save history". Then the
  * optional engine suggestions (#120): off unless the user turned them on,
  * debounced, never for text that looks like an address. Nothing of either is
- * asked in a private tab; Rust refuses both as well.
+ * asked in a private tab (the caller's `isPrivate`; Rust only filters what is
+ * recorded, not what is asked).
  *
  * The field keeps focus (combobox pattern): Down/Up move the highlight across
  * both kinds, Enter on a highlighted entry opens it, Escape closes the list,
- * Shift+Delete on a history row removes it from the history. In a panel the
+ * Shift+Delete (Shift+Backspace on a Mac laptop) on a history row removes it from the history. In a panel the
  * list is a strip in the panel's own layout, not a popup over the webview.
  */
 
@@ -65,11 +66,14 @@ export function createSearchSuggest(
   let timer: ReturnType<typeof setTimeout> | undefined;
   let seq = 0;
   let historySeq = 0;
+  // URL of the highlighted history row when the last edit happened.
+  let keepUrl: string | null = null;
 
   function close() {
     clearTimeout(timer);
     seq++;
     historySeq++;
+    keepUrl = null;
     setItems([]);
     setHistory([]);
     setActive(-1);
@@ -86,8 +90,12 @@ export function createSearchSuggest(
       .then((rows) => {
         // Stale (the user kept typing, or closed it) or the tab turned private.
         if (mine !== historySeq || isPrivate()) return;
-        setHistory(Array.isArray(rows) ? rows.slice(0, HISTORY_ROWS) : []);
-        setActive(-1);
+        const next = Array.isArray(rows) ? rows.slice(0, HISTORY_ROWS) : [];
+        // Keep the highlight when its row is still there (the reply of the
+        // previous keystroke must not drop the user's selection).
+        const at = keepUrl ? next.findIndex((r) => r.url === keepUrl) : -1;
+        setHistory(next);
+        setActive(at);
       })
       .catch(() => {
         // History is a convenience: a failure shows nothing.
@@ -99,6 +107,7 @@ export function createSearchSuggest(
     clearTimeout(timer);
     seq++;
     setItems([]);
+    keepUrl = active() >= 0 && active() < history().length ? history()[active()].url : null;
     setActive(-1);
     setQuery(text);
     askHistory(text);
@@ -146,7 +155,7 @@ export function createSearchSuggest(
       }
       return true;
     }
-    if (e.key === 'Delete' && e.shiftKey && a >= 0 && a < history().length && history()[a].source === 'history') {
+    if ((e.key === 'Delete' || e.key === 'Backspace') && e.shiftKey && a >= 0 && a < history().length && history()[a].source === 'history') {
       e.preventDefault();
       removeHistory(history()[a].url);
       return true;
@@ -273,7 +282,7 @@ export const SearchSuggestList: Component<{
           )}
         </For>
         <Show when={c().items().length > 0}>
-          <div style={{ display: 'flex', 'flex-wrap': 'wrap', gap: '4px', padding: '4px 8px' }}>
+          <div role="group" aria-label={t('search.suggest.label')} style={{ display: 'flex', 'flex-wrap': 'wrap', gap: '4px', padding: '4px 8px' }}>
             <For each={c().items()}>
               {(text, i) => {
                 const idx = () => c().history().length + i();

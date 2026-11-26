@@ -5,7 +5,7 @@ import { draggingPanelId, resizingPanelId } from '../../store/selection';
 import { dataStore } from '../../store/data';
 import { nativeOcclusion } from '../../store/native-occlusion';
 import { occlusionLog, occluderKind, type HideReason } from '../../store/occlusion-log';
-import { type TabProfile, historyNoteTyped } from '../../lib/commands';
+import { type TabProfile } from '../../lib/commands';
 import { followPanelMotion, isPanelTransformAnimating, panelFrameOf, type PanelMotion } from '../../lib/panel-motion';
 import { DevtoolsButton } from '../dev/DevtoolsButton';
 import { drawerHeight, forgetTab, isDrawerOpen } from '../../store/devtools-activity';
@@ -20,7 +20,7 @@ import { PasswordOfferBanner } from '../passwords/PasswordOfferBanner';
 import { PasswordSuggest } from '../passwords/PasswordSuggest';
 import { searchUrlFor } from '../../store/search-engine';
 import { SearchSuggestList, createSearchSuggest } from './SearchSuggest';
-import { typedAddress } from '../../lib/history-suggest';
+import { noteTypedAddress } from '../../lib/history-suggest';
 
 // The drawer (Network, Console, Performance) loads when first opened.
 const DevtoolsDrawer = lazy(() => import('../dev/DevtoolsDrawer'));
@@ -377,7 +377,8 @@ export const BrowserPanelBody: Component<Props> = (props) => {
 
   let urlInputRef: HTMLInputElement | undefined;
 
-  // Private tabs never ask an engine for suggestions (Rust refuses as well).
+  // Private tabs never ask for suggestions, engine or history (decided here;
+  // Rust only filters what is recorded).
   const suggest = createSearchSuggest(props.panelId, () => props.profile?.kind === 'ephemeral');
   function pickSuggestion(text: string) {
     // A suggestion is always a search, even when it looks like an address.
@@ -394,10 +395,9 @@ export const BrowserPanelBody: Component<Props> = (props) => {
     if (suggest.onKeyDown(e, pickSuggestion, pickHistoryUrl)) return;
     if (e.key === 'Enter' && urlInputRef) {
       e.preventDefault();
-      // A hand-typed address weighs more in the history ranking (#132). Never
-      // for a private tab; Rust refuses it as well.
-      const typed = props.profile?.kind === 'ephemeral' ? null : typedAddress(urlInputRef.value);
-      if (typed) void historyNoteTyped(typed).catch(() => {});
+      // A hand-typed address weighs more in the history ranking (#132). Only
+      // for the default profile: never private or project tabs.
+      noteTypedAddress(urlInputRef.value, props.profile);
       browserStore.navigate(props.panelId, urlInputRef.value);
       urlInputRef.blur();
     }

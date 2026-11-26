@@ -3,13 +3,30 @@
  * without a DOM.
  */
 
-/** The https/http URL a typed address stands for, or null when the text is a search. */
+import { historyNoteTyped, type TabProfile } from './commands';
+import { normalizeUserUrl } from '../store/browser';
+import { searchUrlFor } from '../store/search-engine';
+
+/**
+ * The URL a typed address navigates to, or null when the text is a search.
+ * Derived from `normalizeUserUrl`, so the URL noted for ranking is the one the
+ * bar opens (`localhost:4555` is a search there, hence null here too).
+ */
 export function typedAddress(input: string): string | null {
   const raw = input.trim();
-  if (!raw || /\s/.test(raw)) return null;
-  if (/^https?:\/\/\S+$/i.test(raw)) return raw;
-  if (/^[\w-]+(\.[\w-]+)+(:\d+)?([/?#].*)?$/i.test(raw)) return `https://${raw}`;
-  return null;
+  if (!raw) return null;
+  const url = normalizeUserUrl(raw);
+  return url === searchUrlFor(raw) ? null : url;
+}
+
+/**
+ * Tell the history that the user typed `input` by hand, when that is a
+ * default-profile address. Private and project profiles are never noted.
+ */
+export function noteTypedAddress(input: string, profile: TabProfile | undefined): void {
+  if (profile && profile.kind !== 'default') return;
+  const typed = typedAddress(input);
+  if (typed) void historyNoteTyped(typed).catch(() => {});
 }
 
 /** Host of a URL for a row without a title; the URL itself when it does not parse. */
