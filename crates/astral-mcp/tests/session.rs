@@ -58,7 +58,7 @@ impl Host for Fake {
                 let region = if region.is_null() && a["viewport"] == true { json!({"x": 0, "y": 0, "w": 1000, "h": 700}) } else { region };
                 json!({"ok": true, "value": {"region": region, "masked": 1, "drawn": a["drawer"].is_object(), "scroll": {"x": 0, "y": 0}, "changed": false}})
             }
-            "shotEnd" => json!({"ok": true, "value": {"cleared": true}}),
+            "shotEnd" => json!({"ok": true, "value": {"cleared": true, "intact": true}}),
             _ => json!({"ok": false, "error": "stale ref e9: take a new snapshot"}),
         }
         .to_string())

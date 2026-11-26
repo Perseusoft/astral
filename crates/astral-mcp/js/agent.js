@@ -2123,6 +2123,12 @@ if (!globalThis.__astralDev) {
     // Same closed shadow root and isolated world as the cues: snapshots and
     // find never see it. Removed by shotEnd, whatever happened in between.
     let shotHost = null;
+    let shotRoot = null;
+    let shotExpected = 0;
+    const SHOT_MAX_MASKS = 500;
+    // The inline declarations the cover host needs to be seen; every one is
+    // !important, which beats any page stylesheet rule, !important or not.
+    const SHOT_HOST_CSS = 'position:absolute!important;left:0!important;top:0!important;width:0!important;height:0!important;overflow:visible!important;pointer-events:none!important;z-index:2147483647!important;display:block!important;visibility:visible!important;opacity:1!important;transform:none!important;filter:none!important;clip-path:none!important;mix-blend-mode:normal!important;';
     function shotDeep(sel, onlyInputs) {
       const out = [];
       const walk = (root) => {
@@ -2134,14 +2140,32 @@ if (!globalThis.__astralDev) {
       walk(document);
       return onlyInputs ? out.filter(isSensitive) : out;
     }
+    // The state of the cover as the engine took the picture: still in the
+    // document, still showing, still holding every box it was given. The
+    // host discards the image when this says otherwise (a page can remove or
+    // hide the cover from its own scripts).
+    function shotState() {
+      const h = shotHost;
+      if (!h) return { connected: false, intact: false, boxes: 0, expected: shotExpected };
+      const connected = h.isConnected === true;
+      const boxes = shotRoot ? shotRoot.childElementCount : 0;
+      let shown = false;
+      try {
+        const cs = getComputedStyle(h);
+        shown = cs.display !== 'none' && cs.visibility === 'visible' && Number(cs.opacity) === 1 && cs.transform === 'none' && cs.filter === 'none' && cs.clipPath === 'none';
+      } catch (_) { /* unreadable: not intact */ }
+      return { connected, boxes, expected: shotExpected, intact: connected && shown && boxes >= shotExpected };
+    }
     function shotEnd(args) {
+      const state = shotState();
       if (shotHost) shotHost.remove();
       shotHost = null;
+      shotRoot = null;
       const s = args && args.scroll;
       if (s && typeof s.x === 'number' && typeof s.y === 'number' && (s.x !== window.scrollX || s.y !== window.scrollY)) {
         window.scrollTo({ left: s.x, top: s.y, behavior: 'instant' });
       }
-      return { cleared: true };
+      return Object.assign({ cleared: true }, state);
     }
     function shotBegin(args) {
       shotEnd({});
@@ -2165,19 +2189,23 @@ if (!globalThis.__astralDev) {
       } else if (args.viewport) {
         region = { x: 0, y: 0, w: window.innerWidth, h: window.innerHeight };
       }
-      const wants = [];
-      for (const sel of (args.masks || [])) for (const el of shotDeep(String(sel), false)) wants.push(el);
-      for (const el of shotDeep('input', true)) wants.push(el);
+      // Sensitive fields first; then the caller's selectors. Over the cap is an
+      // error, never a slice: a field that fell off the end would be photographed.
+      const wantSet = new Set(shotDeep('input', true));
+      for (const sel of (args.masks || [])) for (const el of shotDeep(String(sel), false)) wantSet.add(el);
+      if (wantSet.size > SHOT_MAX_MASKS) throw new Error('too many elements to mask (' + wantSet.size + ', at most ' + SHOT_MAX_MASKS + '): use a narrower mask selector or a smaller region');
+      const wants = [...wantSet];
       const host = document.createElement('astral-shot-cover');
       host.setAttribute('aria-hidden', 'true');
-      host.style.cssText = 'position:absolute!important;left:0!important;top:0!important;width:0!important;height:0!important;overflow:visible!important;pointer-events:none!important;z-index:2147483647!important;display:block!important;';
+      host.style.cssText = SHOT_HOST_CSS;
       const root = host.attachShadow({ mode: 'closed' });
       document.documentElement.appendChild(host);
       shotHost = host;
+      shotRoot = root;
       const o = host.getBoundingClientRect();
       const box = (css, text) => { const d = document.createElement('div'); d.style.cssText = css; if (text != null) d.textContent = text; root.appendChild(d); return d; };
       let masked = 0;
-      for (const el of wants.slice(0, 500)) {
+      for (const el of wants) {
         const r = el.getBoundingClientRect();
         if (!(r.width > 0 && r.height > 0)) continue;
         box('position:absolute;background:#000;left:' + (r.left - o.left - 2) + 'px;top:' + (r.top - o.top - 2) + 'px;width:' + (r.width + 4) + 'px;height:' + (r.height + 4) + 'px');
@@ -2226,6 +2254,7 @@ if (!globalThis.__astralDev) {
           body.appendChild(pane);
         }
       }
+      shotExpected = root.childElementCount;
       return { region, masked, drawn, scroll, changed: masked > 0 || drawn || scroll.x !== window.scrollX || scroll.y !== window.scrollY };
     }
 

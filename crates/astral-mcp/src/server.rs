@@ -630,13 +630,6 @@ tokio::task_local! {
     pub(crate) static CUE_WAITED: std::cell::Cell<u64>;
 }
 
-/// `Host::screenshot` with the live cue pointer hidden first (only when the
-/// host shows cues), so no screenshot or recorded frame ever carries it.
-pub(crate) async fn screenshot_clean<H: Host>(host: &H, tab_id: &str, full_page: bool) -> Result<Vec<u8>, String> {
-    hide_cue(host, tab_id).await;
-    host.screenshot(tab_id, full_page).await
-}
-
 /// Hide the live cue pointer (only when the host shows cues).
 pub(crate) async fn hide_cue<H: Host>(host: &H, tab_id: &str) {
     if host.action_cues().is_some() {

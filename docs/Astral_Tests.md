@@ -835,7 +835,11 @@ que el informe enlaza). Devuelve `{dir, reportHtml, files, bytes, warnings}`.
   ejecución (sin `/` ni `..`); la carpeta de exportación, con los enlaces
   simbólicos resueltos, queda dentro del proyecto (o de la carpeta de datos de
   Astral), así que un `.astral` o un `exports` que apunte fuera se rechaza;
-  el destino no es un enlace simbólico; sólo se leen archivos regulares (un
+  el destino no es un enlace simbólico (en macOS y Linux se abre una sola vez con
+  `O_DIRECTORY|O_NOFOLLOW` y cada archivo se crea relativo a ese descriptor, así que
+  cambiar la carpeta por un enlace durante la escritura no redirige nada; en Windows
+  la ruta se vuelve a comprobar antes de cada archivo y queda una ventana mínima,
+  no verificado); sólo se leen archivos regulares (un
   enlace simbólico dentro de la carpeta de la ejecución se ignora). Repetir la
   exportación reemplaza los archivos.
 - **Lo exportado ya va redactado**: es lo mismo que hay en la carpeta de la

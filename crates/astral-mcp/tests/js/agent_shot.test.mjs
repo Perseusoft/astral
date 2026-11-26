@@ -17,6 +17,7 @@ function world() {
   class HTMLInputElement {}
   const mk = (tag, box = [0, 0, 0, 0]) => ({
     tag, children: [], style: {}, attrs: {}, isConnected: false, className: '', textContent: '', ownerDocument: doc,
+    get childElementCount() { return this.children.length; },
     setAttribute(k, v) { this.attrs[k] = v; },
     getAttribute(k) { return this.attrs[k] ?? null; },
     appendChild(c) { c.isConnected = this.isConnected; c.parent = this; this.children.push(c); return c; },
@@ -41,6 +42,7 @@ function world() {
   doc.documentElement.isConnected = true;
   doc.body = null;
   const ctx = { console, crypto: globalThis.crypto, performance, URL, WeakRef, Date, Math, document: doc, HTMLInputElement, setTimeout, clearTimeout, innerWidth: 1000, innerHeight: 800, scrollX: 0, scrollY: 0, location: { href: 'https://x.test/' } };
+  ctx.getComputedStyle = (el) => ({ display: 'block', visibility: 'visible', opacity: '1', transform: 'none', filter: 'none', clipPath: 'none', ...(el.computed || {}) });
   ctx.scrollTo = (o) => { scrolls.push(o); ctx.scrollX = o.left; ctx.scrollY = o.top; };
   ctx.window = ctx;
   ctx.globalThis = ctx;
@@ -115,4 +117,51 @@ test('the drawer shows only the text it was given, as text', async () => {
   assert.ok(!flat.some((n) => n.tag === 'img'), 'no element built from text');
   await call('shotEnd', {});
   assert.equal(covers().length, 0);
+});
+
+test('shotEnd reports an intact cover, and a cover the page removed or hid is not intact', async () => {
+  let w = world();
+  await w.call('shotBegin', {});
+  const ok = (await w.call('shotEnd', {})).value;
+  assert.deepEqual([ok.intact, ok.connected, ok.boxes, ok.expected], [true, true, 1, 1]);
+
+  w = world();
+  await w.call('shotBegin', {});
+  w.covers()[0].remove();
+  assert.equal((await w.call('shotEnd', {})).value.intact, false, 'removed by the page');
+
+  w = world();
+  await w.call('shotBegin', {});
+  w.covers()[0].computed = { opacity: '0' };
+  assert.equal((await w.call('shotEnd', {})).value.intact, false, 'made transparent');
+
+  w = world();
+  await w.call('shotBegin', {});
+  w.covers()[0].shadow.children.length = 0;
+  assert.equal((await w.call('shotEnd', {})).value.intact, false, 'boxes gone');
+
+  assert.equal((await world().call('shotEnd', {})).value.intact, false, 'no cover at all (the document changed)');
+});
+
+test('the cover host carries every visibility property as !important inline', async () => {
+  const w = world();
+  await w.call('shotBegin', {});
+  const css = w.covers()[0].style.cssText;
+  for (const p of ['visibility:visible', 'opacity:1', 'transform:none', 'filter:none', 'clip-path:none', 'display:block']) assert.ok(css.includes(p + '!important'), p);
+});
+
+test('sensitive fields are masked first and too many masks is an error, never a slice', async () => {
+  const w = world();
+  // 600 distinct elements behind one selector, plus the password field.
+  const many = Array.from({ length: 600 }, (_, i) => { const e = w.doc.createElement('div'); e.getBoundingClientRect = () => ({ left: i, top: 0, width: 5, height: 5 }); return e; });
+  const orig = w.doc.querySelectorAll;
+  w.doc.querySelectorAll = (sel) => (sel === '.many' ? many : orig(sel));
+  const r = await w.call('shotBegin', { masks: ['.many'] });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /too many elements to mask/);
+  assert.equal(w.covers().length, 0, 'no cover is left behind');
+  w.doc.querySelectorAll = (sel) => (sel === '.many' ? many.slice(0, 100) : orig(sel));
+  const ok = await w.call('shotBegin', { masks: ['.many'] });
+  assert.equal(ok.value.masked, 101, 'the password field and all 100');
+  assert.match(w.covers()[0].shadow.children[0].style.cssText, /left:8px/, 'the password field (left 10) is the first box');
 });

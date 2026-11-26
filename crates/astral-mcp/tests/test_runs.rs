@@ -91,7 +91,7 @@ impl Host for Fake {
         match op {
             // The screenshot's masking step (shots.rs): nothing to cover, no region.
             "shotBegin" => ok(json!({"region": null, "masked": 0, "drawn": false, "scroll": {"x": 0, "y": 0}, "changed": false})),
-            "shotEnd" => ok(json!({"cleared": true})),
+            "shotEnd" => ok(json!({"cleared": true, "intact": true})),
             "info" => ok(json!({"doc": "d1", "url": "https://shop.test/", "readyState": "complete", "lastResourceMsAgo": 10_000})),
             "point" => ok(json!({"x": 100, "y": 50, "ref": r, "doc": "d1", "url": "https://shop.test/", "obscuredBy": null, "fingerprint": {"role": "button", "name": "x"}})),
             "click" => {

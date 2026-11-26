@@ -739,7 +739,7 @@ impl<H: crate::server::Host> crate::server::Handler<H> {
         let png = if shot && !check.findings.is_empty() {
             match self.page(tab, "layoutMarks", check.marks_args(), MARKS_TIMEOUT).await {
                 Ok(_) => {
-                    let png = tokio::time::timeout(SHOT_TIMEOUT, crate::server::screenshot_clean(host, tab, true)).await.ok().and_then(Result::ok);
+                    let png = tokio::time::timeout(SHOT_TIMEOUT, crate::shots::masked_screenshot(host, tab, true)).await.ok().and_then(Result::ok);
                     let _ = self.page(tab, "layoutClear", json!({}), MARKS_TIMEOUT).await;
                     png
                 }

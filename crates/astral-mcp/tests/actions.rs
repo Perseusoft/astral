@@ -129,7 +129,7 @@ impl Host for Fake {
         match op {
             // The screenshot's masking step (shots.rs): nothing to cover, no region.
             "shotBegin" => ok(json!({"region": null, "masked": 0, "drawn": false, "scroll": {"x": 0, "y": 0}, "changed": false})),
-            "shotEnd" => ok(json!({"cleared": true})),
+            "shotEnd" => ok(json!({"cleared": true, "intact": true})),
             "info" => ok(json!({"doc": doc, "url": url, "readyState": if loading { "loading" } else { "complete" }, "lastResourceMsAgo": 10_000})),
             "point" => {
                 let r = target_ref.ok_or("pass ref")?;
@@ -366,6 +366,9 @@ async fn a_batch_stops_at_the_first_failure_and_checks_every_step() {
     let v = body(&c.call("batch", json!({"tabId": "p1", "steps": [{"tool": "evaluate", "args": {"expression": "1"}}]})).await);
     assert_eq!(v["ok"], false);
     assert!(v["results"][0]["error"].as_str().unwrap().contains("cannot run in a batch"));
+    let v = body(&c.call("batch", json!({"tabId": "p1", "steps": [{"tool": "type", "args": {"ref": "e1", "fromEval": "document.title"}}]})).await);
+    assert_eq!(v["ok"], false);
+    assert!(v["results"][0]["error"].as_str().unwrap().contains("fromEval cannot run in a batch"), "{v}");
     let r = c.call("batch", json!({"tabId": "p1", "steps": []})).await;
     assert_eq!(r["isError"], true);
     server.stop();

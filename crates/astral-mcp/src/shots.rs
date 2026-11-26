@@ -320,6 +320,8 @@ impl<H: Host> Handler<H> {
                 }
                 refresh_capture(host, id).await;
                 let (all, _) = host.hub().feed.network(id, 0, None);
+                let navs = host.hub().feed.navigations(id, 0);
+                let all = current_page_requests(all, navs.last().map(|n| (n.nav_id, n.url.as_str())));
                 Some(drawer_payload(id, &all, d)?)
             }
         };
@@ -332,11 +334,19 @@ impl<H: Host> Handler<H> {
             "drawer": drawer,
         });
         // Fail closed: a page that cannot be masked is not photographed.
-        let prepared = self.page(id, "shotBegin", begin, PAGE_CALL_TIMEOUT).await.map_err(|e| format!("could not prepare the screenshot (masking and region): {e}"))?;
+        let prepared = match self.page(id, "shotBegin", begin, PAGE_CALL_TIMEOUT).await {
+            Ok(p) => p,
+            Err(e) => {
+                let _ = self.page(id, "shotEnd", json!({}), PAGE_CALL_TIMEOUT).await;
+                return Err(format!("could not prepare the screenshot (masking and region): {e}"));
+            }
+        };
         let taken = self.capture_prepared(id, opts, &prepared).await;
-        // Undo whatever happened above, even on an error.
-        let _ = self.page(id, "shotEnd", json!({ "scroll": prepared.get("scroll") }), PAGE_CALL_TIMEOUT).await;
+        // Undo whatever happened above, even on an error; the answer says whether
+        // the covers were still in place when the picture was taken.
+        let end = self.page(id, "shotEnd", json!({ "scroll": prepared.get("scroll") }), PAGE_CALL_TIMEOUT).await;
         let png = taken?;
+        cover_intact(&end)?;
         let special = opts.selector.is_some() || opts.clip.is_some() || opts.scale.is_some() || opts.drawer.is_some() || !opts.mask.is_empty();
         if special && png.len() > MAX_IMAGE_BYTES {
             return Err(format!("the image is {} bytes, over the {} byte limit: use a smaller region or a lower scale", png.len(), MAX_IMAGE_BYTES));
@@ -361,6 +371,65 @@ impl<H: Host> Handler<H> {
         check_output(region.w, region.h, scale)?;
         host.screenshot_region(id, region, scale).await
     }
+}
+
+/// The requests the drawer may draw: only those of the document on screen
+/// (`nav_id`) and only to the page's own origin. A request of an earlier page
+/// or to another site (a payment provider, an analytics host) is not in a
+/// picture of this one, and with no navigation known there is nothing to draw.
+#[must_use]
+pub(crate) fn current_page_requests(all: Vec<NetRequest>, current: Option<(u64, &str)>) -> Vec<NetRequest> {
+    let Some((nav_id, url)) = current else { return Vec::new() };
+    let Some(origin) = url::Url::parse(url).ok().map(|u| u.origin()).filter(url::Origin::is_tuple) else { return Vec::new() };
+    all.into_iter().filter(|q| q.nav_id == nav_id && url::Url::parse(&q.url).is_ok_and(|u| u.origin() == origin)).collect()
+}
+
+/// Was the mask overlay still in place when the picture was taken? `shotEnd`
+/// answers `intact: true` only when the cover was in the document, shown, and
+/// held every box it was given. Anything else (the page removed or hid it, it
+/// navigated, the call failed) means the image may show what it should not.
+///
+/// # Errors
+///
+/// The picture must be discarded.
+pub(crate) fn cover_intact(end: &Result<Value, String>) -> Result<(), String> {
+    match end {
+        Ok(v) if v.get("intact").and_then(Value::as_bool) == Some(true) => Ok(()),
+        Ok(_) => Err("the screenshot was discarded: the page removed or hid Astral's mask overlay (or changed document) while it was taken".into()),
+        Err(e) => Err(format!("the screenshot was discarded: the mask overlay could not be verified ({})", clean_text(e, 200, false))),
+    }
+}
+
+/// A screenshot of `tab` with every password and sensitive field covered
+/// (nothing else asked for), for the callers that have no [`Handler`]: the
+/// recorded frames of a test run and the layout check's picture. Fails closed:
+/// a page that cannot be masked, or whose overlay was disturbed, gives no
+/// image at all, never an unmasked one.
+///
+/// # Errors
+///
+/// The page could not be prepared or the overlay was not intact.
+pub(crate) async fn masked_screenshot<H: Host>(host: &H, tab: &str, full_page: bool) -> Result<Vec<u8>, String> {
+    crate::server::hide_cue(host, tab).await;
+    let call = |op: &'static str, args: Value| async move {
+        let raw = host.call_isolated(tab, op, args.to_string(), PAGE_CALL_TIMEOUT).await?;
+        crate::scripts::parse_op_result(&raw)
+    };
+    let prepared = match call("shotBegin", json!({ "masks": [], "viewport": false, "drawer": null })).await {
+        Ok(p) => p,
+        Err(e) => {
+            let _ = call("shotEnd", json!({})).await;
+            return Err(format!("could not prepare the screenshot (masking): {e}"));
+        }
+    };
+    if prepared.get("changed").and_then(Value::as_bool).unwrap_or(false) {
+        tokio::time::sleep(Duration::from_millis(PAINT_MS)).await;
+    }
+    let taken = host.screenshot(tab, full_page).await;
+    let end = call("shotEnd", json!({ "scroll": prepared.get("scroll") })).await;
+    let png = taken?;
+    cover_intact(&end)?;
+    Ok(png)
 }
 
 #[cfg(test)]
@@ -397,6 +466,38 @@ mod tests {
             action: None,
             initiator: None,
             error_group_id: None,
+        }
+    }
+
+    #[test]
+    fn the_drawer_lists_only_the_current_document_and_its_own_origin() {
+        let mut same = req(1, 200, None);
+        same.nav_id = 3;
+        same.url = "https://app.test/api/a".into();
+        let mut older = req(2, 200, None);
+        older.nav_id = 2;
+        older.url = "https://app.test/api/b".into();
+        let mut other_site = req(3, 200, None);
+        other_site.nav_id = 3;
+        other_site.url = "https://pay.example/charge".into();
+        let mut other_port = req(4, 200, None);
+        other_port.nav_id = 3;
+        other_port.url = "https://app.test:8443/x".into();
+        let mut junk = req(5, 200, None);
+        junk.nav_id = 3;
+        junk.url = "not a url".into();
+        let all = vec![same.clone(), older, other_site, other_port, junk];
+        let kept = current_page_requests(all.clone(), Some((3, "https://app.test/page")));
+        assert_eq!(kept.iter().map(|q| q.seq).collect::<Vec<_>>(), [1]);
+        assert!(current_page_requests(all.clone(), None).is_empty());
+        assert!(current_page_requests(all, Some((3, "about:blank"))).is_empty());
+    }
+
+    #[test]
+    fn only_an_intact_cover_keeps_the_picture() {
+        assert!(cover_intact(&Ok(json!({"cleared": true, "intact": true}))).is_ok());
+        for bad in [Ok(json!({"cleared": true})), Ok(json!({"intact": false})), Ok(json!({"intact": "true"})), Err("timeout".to_owned())] {
+            assert!(cover_intact(&bad).unwrap_err().contains("discarded"), "{bad:?}");
         }
     }
 
