@@ -5,7 +5,7 @@ import { draggingPanelId, resizingPanelId } from '../../store/selection';
 import { dataStore } from '../../store/data';
 import { nativeOcclusion } from '../../store/native-occlusion';
 import { occlusionLog, occluderKind, type HideReason } from '../../store/occlusion-log';
-import type { TabProfile } from '../../lib/commands';
+import { type TabProfile, historyNoteTyped } from '../../lib/commands';
 import { followPanelMotion, isPanelTransformAnimating, panelFrameOf, type PanelMotion } from '../../lib/panel-motion';
 import { DevtoolsButton } from '../dev/DevtoolsButton';
 import { drawerHeight, forgetTab, isDrawerOpen } from '../../store/devtools-activity';
@@ -20,6 +20,7 @@ import { PasswordOfferBanner } from '../passwords/PasswordOfferBanner';
 import { PasswordSuggest } from '../passwords/PasswordSuggest';
 import { searchUrlFor } from '../../store/search-engine';
 import { SearchSuggestList, createSearchSuggest } from './SearchSuggest';
+import { typedAddress } from '../../lib/history-suggest';
 
 // The drawer (Network, Console, Performance) loads when first opened.
 const DevtoolsDrawer = lazy(() => import('../dev/DevtoolsDrawer'));
@@ -384,10 +385,19 @@ export const BrowserPanelBody: Component<Props> = (props) => {
     urlInputRef?.blur();
   }
 
+  function pickHistoryUrl(url: string) {
+    browserStore.navigate(props.panelId, url);
+    urlInputRef?.blur();
+  }
+
   function onUrlKeyDown(e: KeyboardEvent) {
-    if (suggest.onKeyDown(e, pickSuggestion)) return;
+    if (suggest.onKeyDown(e, pickSuggestion, pickHistoryUrl)) return;
     if (e.key === 'Enter' && urlInputRef) {
       e.preventDefault();
+      // A hand-typed address weighs more in the history ranking (#132). Never
+      // for a private tab; Rust refuses it as well.
+      const typed = props.profile?.kind === 'ephemeral' ? null : typedAddress(urlInputRef.value);
+      if (typed) void historyNoteTyped(typed).catch(() => {});
       browserStore.navigate(props.panelId, urlInputRef.value);
       urlInputRef.blur();
     }
@@ -470,9 +480,9 @@ export const BrowserPanelBody: Component<Props> = (props) => {
             onInput={(e) => suggest.onInput(e.currentTarget.value)}
             onBlur={() => suggest.close()}
             role="combobox"
-            aria-expanded={suggest.items().length > 0}
+            aria-expanded={suggest.count() > 0}
             aria-autocomplete="list"
-            aria-controls={suggest.items().length > 0 ? `suggest-${props.panelId}` : undefined}
+            aria-controls={suggest.count() > 0 ? `suggest-${props.panelId}` : undefined}
             aria-activedescendant={suggest.active() >= 0 ? `suggest-${props.panelId}-${suggest.active()}` : undefined}
             onFocus={onUrlFocus}
             placeholder={t('browser.url_placeholder')}
@@ -526,7 +536,7 @@ export const BrowserPanelBody: Component<Props> = (props) => {
               inside the drawer. */}
           <DevtoolsButton tabId={props.panelId} disabled={!panelState()} />
         </div>
-        <SearchSuggestList id={`suggest-${props.panelId}`} controller={suggest} onPick={pickSuggestion} />
+        <SearchSuggestList id={`suggest-${props.panelId}`} controller={suggest} onPick={pickSuggestion} onPickUrl={pickHistoryUrl} />
       </Show>
 
       {/* Stays mounted while minimised (hidden): the offer lives in the component. */}

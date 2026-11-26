@@ -42,12 +42,13 @@ function type(text: string) {
   field().dispatchEvent(new Event('input', { bubbles: true }));
 }
 const key = (k: string) => field().dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+const searchCalls = () => invoke.mock.calls.filter((c) => c[0] === 'search_suggest');
 const options = () => [...host.querySelectorAll('[role="option"]')].map((o) => o.textContent);
 
 beforeEach(() => {
   localStorage.clear();
   invoke.mockReset();
-  invoke.mockImplementation(async () => ['rust lang', 'rustup', 'rust book']);
+  invoke.mockImplementation(async (cmd: string) => (cmd === 'history_query' ? [] : ['rust lang', 'rustup', 'rust book']));
   picked = [];
   setSearchEngine('duckduckgo');
   setSearchSuggestions(true);
@@ -67,7 +68,7 @@ describe('search suggestions in the address bar', () => {
     mount();
     type('rust');
     await wait(SUGGEST_DEBOUNCE_MS + 50);
-    expect(invoke).not.toHaveBeenCalled();
+    expect(searchCalls()).toEqual([]);
     expect(options()).toEqual([]);
   });
 
@@ -75,7 +76,7 @@ describe('search suggestions in the address bar', () => {
     mount();
     type('r'); type('ru'); type('rus'); type('rust');
     await wait(SUGGEST_DEBOUNCE_MS + 50);
-    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(searchCalls().length).toBe(1);
     expect(invoke).toHaveBeenCalledWith('search_suggest', { tabId: 't1', engine: 'duckduckgo', lang: 'en', query: 'rust' });
     expect(options()).toEqual(['rust lang', 'rustup', 'rust book']);
   });
@@ -84,7 +85,7 @@ describe('search suggestions in the address bar', () => {
     mount(true);
     type('rust');
     await wait(SUGGEST_DEBOUNCE_MS + 50);
-    expect(invoke).not.toHaveBeenCalled();
+    expect(searchCalls()).toEqual([]);
     expect(options()).toEqual([]);
   });
 
@@ -95,7 +96,7 @@ describe('search suggestions in the address bar', () => {
     setSearchEngine('bing');
     type('rust');
     await wait(SUGGEST_DEBOUNCE_MS + 50);
-    expect(invoke).not.toHaveBeenCalled();
+    expect(searchCalls()).toEqual([]);
   });
 
   it('shows nothing when the call fails', async () => {

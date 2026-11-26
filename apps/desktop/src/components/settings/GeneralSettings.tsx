@@ -26,6 +26,7 @@ import { Button, Segmented, Switch } from '@astral/astral-ui';
 import UpdateRow from './UpdateRow';
 import DefaultBrowserRow from './DefaultBrowserRow';
 import SearchEngineRow from './SearchEngineRow';
+import HistoryCard from './HistoryCard';
 import ErrorReportsCard from './ErrorReportsCard';
 import { SettingsCallout, SettingsGroup, SettingsPage, SettingsRow } from './SettingsLayout';
 import { openBookmarksImportDialog } from '../../store/bookmarks';
@@ -197,6 +198,11 @@ const GeneralSettings: Component = () => {
           </Button>
         </SettingsRow>
       </SettingsGroup>
+
+      {/* Local history for the address-bar suggestions (#132). Desktop only. */}
+      <Show when={isTauri()}>
+        <HistoryCard />
+      </Show>
 
       <SettingsGroup label={t('settings.group.content_ai')}>
         {/* Translate content (§19.8) — what Astral does when a service has no
