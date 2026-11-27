@@ -525,6 +525,12 @@ export interface DevMcpGroups {
   fetch: boolean;
   passwordFields: boolean;
   /**
+   * `upload` / `astral.upload`: the agent attaches files from the project (and the upload folders) to a page's file
+   * input; Astral reads the bytes itself. Off by default. Optional because a backend from before #151 does not send
+   * it; read it through `?? false`.
+   */
+  upload?: boolean;
+  /**
    * Code mode (issue #26): agents may call `run_script`, sandboxed JavaScript
    * that calls Astral's tools and returns only what the script returns. Off by
    * default. Optional only because a backend built before code mode does not
@@ -683,6 +689,25 @@ export const devmcpGetSettings = (): Promise<DevMcpSettings> => invoke<DevMcpSet
 /** Save and apply live (starts/stops the socket). Resolves with the new status. */
 export const devmcpSetSettings = (settings: DevMcpSettings): Promise<DevMcpStatus> =>
   invoke<DevMcpStatus>('devmcp_set_settings', { settings });
+
+/** `saved_tests.rs` `UploadFolder` (camelCase): a folder an agent's `upload` may read from, besides the project root. */
+export interface UploadFolder {
+  /** Canonical absolute path. */
+  path: string;
+  /** Also files the folder's .gitignore matches. Hidden files are never uploaded, whatever this says. */
+  allowIgnored: boolean;
+  addedAt: number;
+  /** False when the folder was deleted or moved since it was added. */
+  exists: boolean;
+}
+
+export const uploadFoldersList = (): Promise<UploadFolder[]> => invoke<UploadFolder[]>('upload_folders_list');
+
+/** Rejects with Rust's reason (home, filesystem root, Astral's data folder, relative or missing path). Adding again updates the flag. */
+export const uploadFoldersAdd = (path: string, allowIgnored = false): Promise<void> =>
+  invoke('upload_folders_add', { path, allowIgnored });
+
+export const uploadFoldersRemove = (path: string): Promise<void> => invoke('upload_folders_remove', { path });
 
 /** Rejects for an id that is not a tab. */
 export const devmcpSetTabShared = (tabId: string, shared: boolean): Promise<void> =>

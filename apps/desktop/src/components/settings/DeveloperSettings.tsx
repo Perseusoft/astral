@@ -5,6 +5,7 @@ import { t } from '../../i18n';
 import { DEFAULT_ACTION_CUES, DEFAULT_SLOW_API_MS, type DevMcpGroups, type DevMcpScope, type DevMcpSettings } from '../../lib/commands';
 import { formatDateTime } from '../../lib/format-locale';
 import ProjectsCard from './ProjectsCard';
+import UploadFoldersCard from './UploadFoldersCard';
 import BrowserProfilesCard from './BrowserProfilesCard';
 import McpClientsCard from './McpClientsCard';
 import {
@@ -81,6 +82,7 @@ const GROUPS: ReadonlyArray<{ key: keyof DevMcpGroups; risky: boolean }> = [
   { key: 'evaluate', risky: true },
   { key: 'fetch', risky: true },
   { key: 'passwordFields', risky: true },
+  { key: 'upload', risky: false },
 ];
 
 const HINT = { 'font-size': 'var(--font-caption)', color: 'var(--text-muted)', 'line-height': '1.5' } as const;
@@ -605,6 +607,9 @@ const DeveloperSettings: Component = () => {
               />
             </SettingsRow>
           </SettingsGroup>
+
+          {/* Folders an agent's upload may read from (#151). */}
+          <UploadFoldersCard />
 
           {/* Advanced: Error Inbox threshold and action cues. */}
           <SettingsGroup label={t('devmcp.section.advanced')}>

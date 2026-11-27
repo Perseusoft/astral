@@ -144,6 +144,17 @@ describe('while the mode is on', () => {
     expect(sent()).toEqual([{ ...s, groups: { ...s.groups, evaluate: true } }]);
   });
 
+  it('shows the upload group, off, not risky, and saves it with the whole settings object', async () => {
+    mount(status());
+    const row = q('[data-devmcp-group="upload"]')!;
+    expect(row.getAttribute('data-risky')).toBeNull();
+    expect(q('[data-devmcp-switch="upload"]')!.getAttribute('aria-checked')).toBe('false');
+    q('[data-devmcp-switch="upload"]')!.click();
+    await settle();
+    expect(sent().at(-1)!.groups.upload).toBe(true);
+    expect(sent().at(-1)!.groups.read).toBe(true);
+  });
+
   it('marks evaluate, fetch and password fields as risky, and only those', () => {
     mount(status());
     const risky = [...host.querySelectorAll('[data-devmcp-group][data-risky="true"]')].map((el) => el.getAttribute('data-devmcp-group'));
