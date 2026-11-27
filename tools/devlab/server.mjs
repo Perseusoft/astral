@@ -1008,6 +1008,9 @@ const server = createServer(async (req, res) => {
     } else if (path === '/csp/strict.html') {
       // A page under a strict style-src, for Astral's overlays (#112).
       await serveFile(req, res, 'csp/strict.html', { headers: { 'Content-Security-Policy': "default-src 'self'; style-src 'self'" } });
+    } else if (path === '/upload') {
+      // A file input that shows what the page received (Astral's `upload`, #151).
+      await serveFile(req, res, 'upload.html');
     } else if (path === '/assets/version.js') {
       serveVersionAsset(req, res);
     } else if (/^\/orders\/\d+\/?$/.test(path)) {

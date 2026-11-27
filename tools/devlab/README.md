@@ -182,6 +182,15 @@ desborda, una insignia encima del botón «Pay now», un botón de 16 px y texto
 `astral.expect.layout`) y la colección `layout` de
 `crates/astral-test/fixtures/devlab-ci`.
 
+## Página de subida de archivos (#151)
+
+`/upload` tiene dos `<input type=file>`: uno visible (`single-input`, solo
+imágenes) y otro oculto con `display:none` (`attach-input`, `multiple`) que se
+abre con la etiqueta «Attach files» (`attach-button`) o con «Browse…». No envía
+nada: lista lo que la página recibió (`received-file`: nombre, tamaño, tipo y
+SHA-256 de los bytes) y cuenta los eventos `input` y `change` (`events`). La usa
+la herramienta `upload` de Astral en los e2e.
+
 ## Escenarios de prueba de ejemplo
 
 Empieza siempre con `POST /__devlab/reset`.
