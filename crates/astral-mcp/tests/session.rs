@@ -389,6 +389,28 @@ async fn a_scripted_session_end_to_end() {
     assert!(!paths.socket.exists() && !paths.token.exists());
 }
 
+/// Stop must hold even when the new token cannot be written: the old token
+/// stops working at once and the error is still reported.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stop_holds_when_the_token_file_cannot_be_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = DevPaths::in_dir(dir.path().join("dev"));
+    let host = Arc::new(Fake::default());
+    *host.settings.lock().unwrap() = Settings { enabled: true, ..Settings::default() };
+    let server = McpServer::start(Arc::clone(&host), paths.clone(), None).unwrap();
+    let old_token = transport::read_token(&paths).unwrap();
+
+    // A non-empty directory where the token file goes: the rename cannot replace it.
+    std::fs::remove_file(&paths.token).unwrap();
+    std::fs::create_dir_all(paths.token.join("blocker")).unwrap();
+    assert!(server.disconnect_all().is_err(), "the write failure must still be reported");
+
+    let mut s = tokio::net::UnixStream::connect(&paths.socket).await.unwrap();
+    let refused = transport::client_handshake(&mut s, &old_token).await.unwrap_err();
+    assert!(refused.to_string().contains("bad token"), "{refused}");
+    server.stop();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn run_script_end_to_end() {
     let dir = tempfile::tempdir().unwrap();

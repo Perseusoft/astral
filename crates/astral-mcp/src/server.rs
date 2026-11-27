@@ -889,15 +889,18 @@ impl<H: Host> McpServer<H> {
     ///
     /// # Errors
     ///
-    /// When the new token cannot be written (the sessions are killed anyway).
+    /// When the new token cannot be written to disk (the sessions are killed and
+    /// the old token is refused anyway; only a bridge that reads the token file
+    /// has nothing new to read until the next successful rotation).
     #[cfg(any(unix, windows))]
     pub fn disconnect_all(&self) -> Result<(), TransportError> {
         // Rotate first, then cut: a bridge that reconnects the instant its
         // session dies must meet the new token, not slip back in on the old one.
+        // The in-memory token is swapped before the file is written: if the
+        // write fails, the old token is still dead and Stop still holds.
         let rotated = transport::new_token().and_then(|token| {
-            transport::write_token(&self.shared.paths, &token)?;
-            *self.shared.token.write().unwrap_or_else(std::sync::PoisonError::into_inner) = token;
-            Ok(())
+            *self.shared.token.write().unwrap_or_else(std::sync::PoisonError::into_inner) = token.clone();
+            transport::write_token(&self.shared.paths, &token)
         });
         for s in self.shared.sessions.lock().values() {
             s.ct.cancel();
