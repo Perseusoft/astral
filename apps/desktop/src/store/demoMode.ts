@@ -3,24 +3,23 @@ import { createSignal } from 'solid-js';
 const LS_KEY = 'astral:session:demoMode';
 
 /**
- * Demo Mode is ON by default.
+ * Demo Mode is OFF by default (owner decision, 27 Nov 2026).
  *
- * Without it the account-scoped UADP services (banking, email, calendar,
- * social) are filtered out of the tool list, so a first-time user asking
- * "show me my inbox" is told to connect an account they have no way to
- * connect yet. Starting in demo means the product demonstrates itself.
- *
- * Only an explicit "false" turns it off — an absent key is a first run,
- * not a choice to disable it.
+ * A fresh install must not show fake notifications or demo services as if
+ * they were the user's own data. Only an explicit stored "true" turns it on;
+ * an absent key is a user who never chose, so it reads false. An explicit
+ * "true" or "false" is a choice and is kept.
  */
-function readLocalStorage(): boolean {
+export function readDemoMode(storage: Pick<Storage, 'getItem'> | undefined): boolean {
   try {
-    const raw = localStorage.getItem(LS_KEY);
-    if (raw === null) return true;
-    return raw === 'true';
+    return storage?.getItem(LS_KEY) === 'true';
   } catch {
-    return true;
+    return false;
   }
+}
+
+function readLocalStorage(): boolean {
+  return readDemoMode(typeof localStorage === 'undefined' ? undefined : localStorage);
 }
 
 function writeLocalStorage(value: boolean): void {
