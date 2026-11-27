@@ -556,24 +556,6 @@ pub fn upload_roots() -> Vec<astral_mcp::upload::AllowedRoot> {
     upload_folders_path().map(|p| astral_mcp::upload::load_folders(&p)).unwrap_or_default().iter().map(astral_mcp::upload::UploadFolder::root).collect()
 }
 
-/// A folder the user may allow for uploads: the folder rules of a project
-/// (`validated_folder`), and not the home folder itself (too much of the
-/// user's life under one switch: add the folder that holds what is to be
-/// attached) nor Astral's own data folder or anything that contains it (the
-/// app's settings, reports and local sockets are not for a web page).
-fn check_upload_folder(canon: &Path, home: Option<&Path>, data: Option<&Path>) -> Result<(), String> {
-    let same = |a: &Path, b: &Path| std::fs::canonicalize(b).map_or_else(|_| a == b, |b| a == b);
-    if home.is_some_and(|h| same(canon, h)) {
-        return Err("the home folder as a whole cannot be an upload folder: add the folder that holds the files to attach (for example Pictures/Screenshots)".into());
-    }
-    if let Some(d) = data.and_then(|d| std::fs::canonicalize(d).ok()) {
-        if canon.starts_with(&d) || d.starts_with(canon) {
-            return Err("Astral's own data folder, or a folder that contains it, cannot be an upload folder".into());
-        }
-    }
-    Ok(())
-}
-
 fn edit_projects(f: impl FnOnce(&mut Vec<ProjectEntry>)) -> Result<(), String> {
     let path = projects_path().ok_or("no data directory")?;
     let mut list = project::load_projects(&path);
@@ -911,22 +893,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_upload_folder_is_never_the_home_folder_or_astrals_data() {
+    fn settings_refuses_the_folders_an_upload_would_refuse() {
         let t = tempfile::tempdir().unwrap();
         let base = std::fs::canonicalize(t.path()).unwrap();
-        let (home, data, pics) = (base.join("home"), base.join("home/data/astral"), base.join("home/Pictures"));
-        for d in [&data, &pics] {
-            std::fs::create_dir_all(d).unwrap();
+        let pics = base.join("Pictures");
+        std::fs::create_dir_all(&pics).unwrap();
+        // The same check an upload runs on every root: Settings uses `check_folder`.
+        // (On Windows the temp folder is under %LOCALAPPDATA%, which is refused.)
+        #[cfg(not(windows))]
+        assert!(astral_mcp::upload::check_folder(&pics).is_ok());
+        #[cfg(windows)]
+        let _ = &pics;
+        if let Some(h) = dirs::home_dir().and_then(|h| std::fs::canonicalize(h).ok()) {
+            assert!(astral_mcp::upload::check_folder(&h).unwrap_err().contains("home folder"));
         }
-        let check = |p: &Path| check_upload_folder(p, Some(&home), Some(&data));
-        assert!(check(&home).unwrap_err().contains("home folder"));
-        assert!(check(&data).unwrap_err().contains("data folder"));
-        assert!(check(&data.join("test-runs")).unwrap_err().contains("data folder"));
-        // A folder that contains the data folder would expose it.
-        assert!(check(&base.join("home/data")).unwrap_err().contains("data folder"));
-        assert!(check(&pics).is_ok());
-        // Nothing known: only the folder rules apply.
-        assert!(check_upload_folder(&pics, None, None).is_ok());
+        if let Some(d) = dirs::data_dir().map(|d| d.join("astral")).filter(|d| d.exists()) {
+            assert!(astral_mcp::upload::check_folder(&std::fs::canonicalize(d).unwrap()).is_err());
+        }
     }
 
     #[test]
@@ -1127,7 +1110,9 @@ pub fn upload_folders_list(webview: tauri::Webview) -> Result<Vec<UploadFolderVi
 pub fn upload_folders_add(webview: tauri::Webview, path: String, allow_ignored: Option<bool>) -> Result<(), String> {
     main_only(&webview)?;
     let canon = validated_folder(&path).map_err(|e| e.replace("a project", "an upload folder"))?;
-    check_upload_folder(&canon, dirs::home_dir().as_deref(), dirs::data_dir().map(|d| d.join("astral")).as_deref())?;
+    // The same rules every upload root gets when an upload runs (home, Astral's
+    // data, system app-data), so Settings says no up front.
+    astral_mcp::upload::check_folder(&canon)?;
     let file = upload_folders_path().ok_or("no data directory")?;
     let mut list = astral_mcp::upload::load_folders(&file);
     let allow = allow_ignored.unwrap_or(false);
