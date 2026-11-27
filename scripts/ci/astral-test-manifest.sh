@@ -52,7 +52,7 @@ VERSION="$1"
 DIST="$2"
 PUB="$3"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=release-host.sh
+# shellcheck source-path=SCRIPTDIR
 source "${here}/release-host.sh"
 HOST="$RELEASE_HOST"
 

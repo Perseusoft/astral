@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Releases are served from `downloads.astrallab.dev` (#154): the download page, the docs, `latest.json` and the `astral-test` manifest point there. The old host, `downloads.perseusoft.tech`, keeps working as a second custom domain of the same bucket, because installed apps up to 0.2.11 poll it for updates. From this version on the app tries the new host first and the old one as a fallback. The release workflow now stops before building if either host does not serve `latest.json`, and the downloads counter (not deployed yet) counts both hosts. Not verified on Windows.
+- Releases are served from `downloads.astrallab.dev` (#154): the download page, the docs, `latest.json` and the `astral-test` manifest point there. The old host, `downloads.perseusoft.tech`, keeps working as a second custom domain of the same bucket, because installed apps up to 0.2.11 poll it for updates. From this version on the app tries the new host first and the old one as a fallback for the update check only: installers are downloaded from the primary host, so both hosts must stay up. The release workflow now stops before building if either host does not serve `latest.json`, and the downloads counter (not deployed yet) counts both hosts. Not verified on Windows.
 
 ### Added
 

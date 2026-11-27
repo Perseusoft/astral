@@ -51,7 +51,7 @@ NOTES="${2:?notes file}"
 PLATFORMS="${3:?platforms file}"
 OUT="${4:?output file}"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=release-host.sh
+# shellcheck source-path=SCRIPTDIR
 source "${here}/release-host.sh"
 RELEASE_NOTES_RAW="${RELEASE_NOTES_RAW:-$VERSION}"
 

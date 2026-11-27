@@ -2,7 +2,8 @@
 # Sourced by the release scripts: the one place the public download host lives
 # on the shell side (#154). The landing keeps its own constant
 # (apps/landing/src/data/downloads.ts RELEASE_HOST) and tauri.conf.json lists
-# both hosts; tests keep the three in step.
+# both hosts; apps/desktop/src-tauri/tests/shipped_config.rs keeps the three in
+# step (it parses the two defaults below).
 #
 # RELEASE_HOST is the primary host: manifests and docs point at it. It is a
 # custom domain of the `astral-storage` R2 bucket.

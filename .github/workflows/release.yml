@@ -594,6 +594,9 @@ jobs:
         run: |
           set -euo pipefail
           PUB=astral-test-publish
+          # Sourced before any upload: the log lines at the end must not be able
+          # to fail a job whose objects are already published.
+          source scripts/ci/release-host.sh
 
           put() {  # put <local file> <key> <content-type> <cache-control> [disposition]
             local args=(--endpoint-url "${R2_ENDPOINT}" --content-type "$3" --cache-control "$4")
@@ -641,7 +644,6 @@ jobs:
           put "${PUB}/latest.json" "astral-test/latest.json" "application/json" "public, max-age=300"
 
           echo "=== astral-test published ==="
-          source scripts/ci/release-host.sh
           echo "Manifest:  ${RELEASE_HOST}/astral-test/latest.json"
           echo "Versioned: ${RELEASE_HOST}/astral-test/${VERSION}/"
 
@@ -835,6 +837,9 @@ jobs:
           R2_BUCKET: ${{ secrets.R2_BUCKET_NAME }}
         run: |
           DEST="astral-releases/${VERSION}"
+          # Sourced before the uploads: a failure here must not mark a published
+          # release as failed.
+          source scripts/ci/release-host.sh
 
           # Upload latest.json at root and versioned path
           aws s3 cp /tmp/latest.json "s3://${R2_BUCKET}/astral-releases/latest.json" \
@@ -846,6 +851,5 @@ jobs:
             --content-type "application/json"
 
           echo "=== Upload complete ==="
-          source scripts/ci/release-host.sh
           echo "Downloads at: ${RELEASE_HOST}/astral-releases/${VERSION}/"
 

@@ -48,7 +48,7 @@ UPLOAD="${UPLOAD:-0}"
 
 DEST="astral-releases/${VERSION}"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=release-host.sh
+# shellcheck source-path=SCRIPTDIR
 source "${here}/release-host.sh"
 BASE="${RELEASE_HOST}/${DEST}"
 

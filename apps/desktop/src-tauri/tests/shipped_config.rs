@@ -583,6 +583,61 @@ fn the_updater_reads_the_same_manifest_the_download_page_does() {
     );
 }
 
+/// `scripts/ci/release-host.sh` is where the shell side keeps the two download
+/// hosts (#154). Its `:-` defaults, the updater endpoints and the landing's
+/// `RELEASE_HOST` are three copies of one fact; this keeps them equal.
+#[test]
+fn the_release_host_script_matches_the_updater_endpoints_and_the_landing() {
+    const MANIFEST_PATH: &str = "/astral-releases/latest.json";
+    let config = read_json("tauri.conf.json");
+    let endpoints: Vec<String> = config["plugins"]["updater"]["endpoints"]
+        .as_array()
+        .expect("plugins.updater.endpoints must be an array")
+        .iter()
+        .map(|e| e.as_str().expect("an endpoint must be a string").to_string())
+        .collect();
+    assert_eq!(endpoints.len(), 2, "expected the primary and the legacy endpoint");
+    let host_of = |endpoint: &str| {
+        endpoint
+            .strip_suffix(MANIFEST_PATH)
+            .unwrap_or_else(|| panic!("endpoint {endpoint:?} must end in {MANIFEST_PATH}"))
+            .to_string()
+    };
+
+    let script = std::fs::read_to_string(repo_root().join("scripts/ci/release-host.sh"))
+        .expect("scripts/ci/release-host.sh must be readable");
+    // `NAME="${NAME:-default}"`
+    let default_of = |name: &str| -> String {
+        let prefix = format!("{name}=\"${{{name}:-");
+        let line = script
+            .lines()
+            .find(|l| l.starts_with(&prefix))
+            .unwrap_or_else(|| panic!("release-host.sh has no `{prefix}...}}\"` default"));
+        line[prefix.len()..]
+            .strip_suffix("}\"")
+            .unwrap_or_else(|| panic!("cannot parse the default in {line:?}"))
+            .to_string()
+    };
+    assert_eq!(
+        default_of("RELEASE_HOST"),
+        host_of(&endpoints[0]),
+        "release-host.sh RELEASE_HOST must be the host of plugins.updater.endpoints[0]"
+    );
+    assert_eq!(
+        default_of("LEGACY_RELEASE_HOST"),
+        host_of(&endpoints[1]),
+        "release-host.sh LEGACY_RELEASE_HOST must be the host of plugins.updater.endpoints[1]"
+    );
+
+    let downloads = std::fs::read_to_string(repo_root().join("apps/landing/src/data/downloads.ts"))
+        .expect("the landing downloads list must be readable");
+    assert_eq!(
+        ts_const(&downloads, "RELEASE_HOST").as_deref(),
+        Some(host_of(&endpoints[0]).as_str()),
+        "apps/landing/src/data/downloads.ts RELEASE_HOST must be the primary updater host"
+    );
+}
+
 /// The value of `export const NAME = "…"` or `` = `…` `` in a TypeScript
 /// source, without its quotes.
 fn ts_const(source: &str, name: &str) -> Option<String> {

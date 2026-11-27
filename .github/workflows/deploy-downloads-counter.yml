@@ -6,7 +6,8 @@
 # repository level: create it with the owner as required reviewer and
 # deployment branches limited to `main`, then put these there:
 #   CLOUDFLARE_API_TOKEN   token with Workers Scripts Edit, Workers Routes Edit
-#                          (zone perseusoft.tech) and D1 Edit
+#                          on both zones (perseusoft.tech and astrallab.dev)
+#                          and D1 Edit
 #   CLOUDFLARE_ACCOUNT_ID  the Cloudflare account id
 #   D1_DATABASE_ID         id printed by `wrangler d1 create astral-downloads-counter`
 #

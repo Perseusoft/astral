@@ -59,11 +59,15 @@ Un Worker opcional delante de `astral-releases/*` cuenta descargas y actualizaci
 sistema operativo, sin guardar IP ni identificadores: `infra/downloads-counter/README.md`.
 Por eso `platforms.*.url` de `latest.json` lleva `?src=update` y la landing añade `?src=web`.
 
-## Custom domains
+## Dominios personalizados
 
-Both hosts are custom domains of this one bucket, with identical paths (#154).
-To add the primary host: Cloudflare dashboard → R2 → bucket `astral-storage` →
-Settings → Custom Domains → Add `downloads.astrallab.dev`. The `astrallab.dev`
-zone must be on the same Cloudflare account. Do not remove
-`downloads.perseusoft.tech`. CORS rules above belong to the bucket and apply to
-both hosts. `scripts/ci/check-release-hosts.sh` checks that both answer.
+Los dos hosts son dominios personalizados de este único bucket, con rutas
+idénticas (#154). Para añadir el host principal: panel de Cloudflare → R2 →
+bucket `astral-storage` → Settings → Custom Domains → Add
+`downloads.astrallab.dev`. La zona `astrallab.dev` debe estar en la misma cuenta
+de Cloudflare. No quites `downloads.perseusoft.tech`: es el endpoint del
+actualizador de las apps hasta la 0.2.11 y el respaldo de las posteriores. Las
+reglas CORS de arriba pertenecen al bucket y valen para ambos hosts.
+`scripts/ci/check-release-hosts.sh` comprueba que los dos responden, siguen
+redirecciones y devuelven la misma versión. Ver "Download hosts (#154)" en
+`RELEASE.md`.

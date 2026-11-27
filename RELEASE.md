@@ -374,6 +374,33 @@ hosts from `scripts/ci/release-host.sh`; the landing has its own constant
 (`apps/landing/src/data/downloads.ts`), and `shipped_config.rs` keeps the
 updater endpoints in step with it.
 
+**What the fallback covers.** The old host is a fallback for the update check
+only. Installers (`platforms.*.url` in `latest.json`) are fetched from the
+primary host, so both hosts must stay up: the legacy one for apps up to 0.2.11
+and as the second endpoint, the primary one for every download.
+
+**Do not merge until the new host answers.** `deploy-landing.yml` runs
+`scripts/ci/check-release-hosts.sh` before it deploys, so a push to `main` that
+touches `apps/landing/**` fails while `downloads.astrallab.dev` does not serve
+`astral-releases/latest.json`. Add the custom domain first, then merge. The
+check also fails if the two hosts report different `version` values (the wrong
+bucket or a stale manifest). It follows redirects (https only, at most three) and
+logs a redirected host as such.
+
+**No interstitials.** Keep the `astrallab.dev` zone security settings (Bot Fight
+Mode, Under Attack Mode, challenge rules, WAF) from serving a 200 interstitial or
+challenge page on the downloads host. The updater stops at a 200 response whose
+body is not JSON and does not try the fallback endpoint; a challenge page would
+silently stop updates. Exempt `downloads.astrallab.dev` if needed.
+
+**Later, optional: retire the old host as a redirect.** Once most installs have
+moved past 0.2.11, the owner may turn `downloads.perseusoft.tech` into a redirect
+to the new host. Use a 302 first (not a 301, which clients cache for good), keep
+the path and the query string (`?src=update`, `?src=web`; the counter reads it),
+and test it with an installed 0.2.11 doing a real update check before relying on
+it. Only then consider a 301. `check-release-hosts.sh` already passes a redirected
+legacy host.
+
 ### How the pieces fit
 
 ```
