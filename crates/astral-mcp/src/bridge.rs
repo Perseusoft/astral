@@ -170,6 +170,8 @@ enum Capture {
 
 /// A byte-at-a-time reader of the top-level `"id"` and `"method"` keys of one
 /// JSON object. O(1) memory: it never holds the line.
+// The flags are the states of one byte-at-a-time parser, not independent options.
+#[allow(clippy::struct_excessive_bools)]
 struct IdScan {
     depth: u32,
     in_str: bool,

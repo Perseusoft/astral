@@ -899,7 +899,7 @@ impl<H: Host> McpServer<H> {
         // The in-memory token is swapped before the file is written: if the
         // write fails, the old token is still dead and Stop still holds.
         let rotated = transport::new_token().and_then(|token| {
-            *self.shared.token.write().unwrap_or_else(std::sync::PoisonError::into_inner) = token.clone();
+            self.shared.token.write().unwrap_or_else(std::sync::PoisonError::into_inner).clone_from(&token);
             transport::write_token(&self.shared.paths, &token)
         });
         for s in self.shared.sessions.lock().values() {
