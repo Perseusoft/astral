@@ -816,13 +816,17 @@ impl<H: Host> McpServer<H> {
     /// When the new token cannot be written (the sessions are killed anyway).
     #[cfg(any(unix, windows))]
     pub fn disconnect_all(&self) -> Result<(), TransportError> {
+        // Rotate first, then cut: a bridge that reconnects the instant its
+        // session dies must meet the new token, not slip back in on the old one.
+        let rotated = transport::new_token().and_then(|token| {
+            transport::write_token(&self.shared.paths, &token)?;
+            *self.shared.token.write().unwrap_or_else(std::sync::PoisonError::into_inner) = token;
+            Ok(())
+        });
         for s in self.shared.sessions.lock().values() {
             s.ct.cancel();
         }
-        let token = transport::new_token()?;
-        transport::write_token(&self.shared.paths, &token)?;
-        *self.shared.token.write().unwrap_or_else(std::sync::PoisonError::into_inner) = token;
-        Ok(())
+        rotated
     }
 
     /// # Errors

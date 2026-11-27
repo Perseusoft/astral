@@ -372,7 +372,8 @@ async fn a_scripted_session_end_to_end() {
     let old_token = transport::read_token(&paths).unwrap();
     server.disconnect_all().unwrap();
     let ended = tokio::time::timeout(Duration::from_secs(5), bridge_task).await.expect("bridge did not end").unwrap();
-    assert!(ended.unwrap_err().contains("closed the MCP session"));
+    let why = ended.unwrap_err();
+    assert!(why.contains("refused") && why.contains("bad token"), "{why}");
     assert_ne!(transport::read_token(&paths).unwrap(), old_token);
 
     let mut s = tokio::net::UnixStream::connect(&paths.socket).await.unwrap();
