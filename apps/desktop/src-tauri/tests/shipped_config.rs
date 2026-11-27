@@ -1202,6 +1202,10 @@ fn the_saved_test_commands_are_main_window_only_and_never_return_a_secret() {
         // Read-only approval: the approve command asks through a native dialog.
         "tests-approve-read-only",
         "tests-revoke-read-only",
+        // #151: the folders an agent's `upload` may read from.
+        "upload-folders-list",
+        "upload-folders-add",
+        "upload-folders-remove",
     ];
     for cmd in commands {
         assert!(default.contains(cmd), "default.json must grant {cmd}");

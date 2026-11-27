@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-upload-folders-list"
+description = "Enables the upload_folders_list command without any pre-configured scope."
+commands.allow = ["upload_folders_list"]
+
+[[permission]]
+identifier = "deny-upload-folders-list"
+description = "Denies the upload_folders_list command without any pre-configured scope."
+commands.deny = ["upload_folders_list"]

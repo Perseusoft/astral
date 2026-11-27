@@ -196,6 +196,10 @@ fn main() {
                 "astral_projects_list",
                 "astral_projects_add",
                 "astral_projects_remove",
+                // Folders an agent's `upload` may read from (#151), main window only.
+                "upload_folders_list",
+                "upload_folders_add",
+                "upload_folders_remove",
                 "astral_config_get",
                 "astral_secret_set",
                 "astral_secret_clear",

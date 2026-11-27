@@ -1066,6 +1066,11 @@ impl Host for DevMcp {
         saved_tests::user_projects()
     }
 
+    /// The folders the user allowed for `upload` in Settings (#151).
+    fn upload_folders(&self) -> Vec<astral_mcp::upload::AllowedRoot> {
+        saved_tests::upload_roots()
+    }
+
     /// Only the approval store counts here, never a test's own header.
     fn read_only_trust(&self) -> astral_mcp::approvals::ReadOnlyTrust {
         saved_tests::read_only_trust()
