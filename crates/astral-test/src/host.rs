@@ -92,6 +92,14 @@ impl BrowserHost {
         self
     }
 
+    /// Turn the `upload` group (`astral.upload`) on or off; off by default. On,
+    /// a test may put files of its own project folder into a page.
+    #[must_use]
+    pub fn with_upload(mut self, on: bool) -> Self {
+        self.settings.groups.upload = on;
+        self
+    }
+
     /// `renders`: the engine produces pixels (screenshots) — `false` for
     /// Lightpanda.
     pub fn new(conn: Arc<Conn>, runs_dir: PathBuf, project: PathBuf, renders: bool, progress: ProgressSink) -> Self {
@@ -433,6 +441,12 @@ impl Host for BrowserHost {
 
     fn user_projects(&self) -> Vec<PathBuf> {
         vec![self.project.clone()]
+    }
+
+    /// The project the tests live in is the one folder uploads read from
+    /// (there is no MCP client here to name roots, and no Settings).
+    fn upload_folders(&self) -> Vec<astral_mcp::upload::AllowedRoot> {
+        vec![astral_mcp::upload::AllowedRoot { path: self.project.clone(), allow_ignored: false }]
     }
 
     /// The repository is the source of truth in CI: keep trusting the test's
