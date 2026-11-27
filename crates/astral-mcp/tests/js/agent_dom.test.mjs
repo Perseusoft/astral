@@ -66,3 +66,52 @@ test('type without a target says why when nothing editable has focus', opts, asy
   assert.match(r.error, /focused element is not an editable field \(button\)/);
   assert.equal(d.getElementById('a').value, '');
 });
+
+// ── #144: CSS locators ───────────────────────────────────────────────────────
+const CSS_PAGE = '<div class="ed" id="e1" contenteditable="true">one</div><div class="ed" id="e2" contenteditable="true">two</div>' +
+  '<div class="ed" id="gone" style="display:none"></div><button class="ed" id="btn">Save</button><div id="h"></div>';
+
+test('find({css}) returns visible matches, with no role or name needed', opts, async () => {
+  const { call } = page(CSS_PAGE);
+  const r = await call('find', { css: '.ed' });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.value.count, 3, 'two editors and the button; the display:none one is not visible');
+  assert.deepEqual(r.value.matches.map((m) => m.role).sort(), ['button', 'generic', 'generic'].sort());
+});
+
+test('a CSS locator combines with role and nth, and acts through locate()', opts, async () => {
+  const { d, call } = page(CSS_PAGE);
+  const r = await call('find', { css: '.ed', role: 'button' });
+  assert.equal(r.value.count, 1);
+  assert.equal(r.value.matches[0].name, 'Save');
+  d.getElementById('e2').focus();
+  const second = await call('focusTarget', { locator: { css: '[contenteditable]', nth: 1 } });
+  assert.equal(second.ok, true, JSON.stringify(second));
+  assert.equal(d.activeElement.id, 'e2');
+  const first = await call('focusTarget', { locator: { css: '[contenteditable]', nth: 0 } });
+  assert.equal(d.activeElement.id, 'e1');
+  assert.ok(first.value.ref);
+});
+
+test('a CSS locator that matches several elements asks for nth; a bad selector is a clear error', opts, async () => {
+  const { call } = page(CSS_PAGE);
+  const amb = await call('focusTarget', { locator: { css: '.ed' } });
+  assert.equal(amb.ok, false);
+  assert.match(amb.error, /3 elements match css="\.ed"/);
+  const bad = await call('find', { css: 'div[' });
+  assert.equal(bad.ok, false);
+  assert.match(bad.error, /invalid CSS selector/);
+  const none = await call('focusTarget', { locator: { css: '.nothing' } });
+  assert.match(none.error, /no visible element matches css="\.nothing"/);
+});
+
+test('a CSS locator reaches into an open shadow root', opts, async () => {
+  const { d, call } = page(CSS_PAGE);
+  const root = d.getElementById('h').attachShadow({ mode: 'open' });
+  const inner = d.createElement('span');
+  inner.className = 'inside';
+  inner.textContent = 'in the shadow';
+  root.appendChild(inner);
+  const r = await call('find', { css: '.inside' });
+  assert.equal(r.value.count, 1, JSON.stringify(r));
+});

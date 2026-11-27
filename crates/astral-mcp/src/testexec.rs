@@ -166,6 +166,9 @@ fn target_desc(args: &Value) -> Option<String> {
     if let Some(t) = loc.get("text").and_then(Value::as_str) {
         parts.push(format!("text \"{}\"", clean_text(t, 80, false)));
     }
+    if let Some(c) = loc.get("css").and_then(Value::as_str) {
+        parts.push(format!("css \"{}\"", clean_text(c, 80, false)));
+    }
     if let Some(n) = loc.get("nth").and_then(Value::as_u64) {
         parts.push(format!("nth {n}"));
     }

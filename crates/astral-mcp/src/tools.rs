@@ -91,9 +91,9 @@ fn valid_ref(r: &str) -> Result<&str, String> {
     }
 }
 
-/// A `{role, name, text, nth, exact}` locator, validated before it reaches the page.
+/// A `{role, name, text, css, nth, exact}` locator, validated before it reaches the page.
 pub(crate) fn sanitize_locator(v: &Value) -> Result<Value, String> {
-    let o = v.as_object().ok_or("locator must be an object {role, name, text, nth, exact}")?;
+    let o = v.as_object().ok_or("locator must be an object {role, name, text, css, nth, exact}")?;
     let mut out = Map::new();
     for (k, val) in o {
         match k.as_str() {
@@ -111,6 +111,13 @@ pub(crate) fn sanitize_locator(v: &Value) -> Result<Value, String> {
                 }
                 out.insert(k.clone(), json!(s));
             }
+            "css" => {
+                let s = val.as_str().ok_or("locator.css must be a string")?;
+                if s.trim().is_empty() || s.chars().count() > 500 || s.chars().any(char::is_control) {
+                    return Err("locator.css must be a CSS selector of 1 to 500 characters, on one line".into());
+                }
+                out.insert("css".into(), json!(s.trim()));
+            }
             "nth" => {
                 let n = val.as_u64().filter(|n| *n <= 10_000).ok_or("locator.nth must be an integer from 0")?;
                 out.insert("nth".into(), json!(n));
@@ -118,11 +125,11 @@ pub(crate) fn sanitize_locator(v: &Value) -> Result<Value, String> {
             "exact" => {
                 out.insert("exact".into(), json!(val.as_bool().ok_or("locator.exact must be a boolean")?));
             }
-            other => return Err(format!("unknown locator key {:?}: use role, name, text, nth, exact", other.chars().take(20).collect::<String>())),
+            other => return Err(format!("unknown locator key {:?}: use role, name, text, css, nth, exact", other.chars().take(20).collect::<String>())),
         }
     }
-    if !out.contains_key("role") && !out.contains_key("name") && !out.contains_key("text") {
-        return Err("a locator needs at least one of role, name, text".into());
+    if !out.contains_key("role") && !out.contains_key("name") && !out.contains_key("text") && !out.contains_key("css") {
+        return Err("a locator needs at least one of role, name, text, css".into());
     }
     Ok(Value::Object(out))
 }
@@ -140,11 +147,11 @@ pub(crate) fn target(args: &Map<String, Value>, required: bool) -> Result<Map<St
     Ok(m)
 }
 
-/// The top-level `role/name/text/nth/exact` arguments of `find` and
+/// The top-level `role/name/text/css/nth/exact` arguments of `find` and
 /// `verify_element`, as a locator object.
 fn top_level_locator(args: &Map<String, Value>) -> Result<Value, String> {
     let mut m = Map::new();
-    for k in ["role", "name", "text", "nth", "exact"] {
+    for k in ["role", "name", "text", "css", "nth", "exact"] {
         if let Some(v) = args.get(k) {
             m.insert(k.into(), v.clone());
         }
@@ -1433,7 +1440,15 @@ mod tests {
         assert_eq!(sanitize_locator(&json!({"role": "Button", "name": "Save"})).unwrap(), json!({"role": "button", "name": "Save"}));
         assert!(sanitize_locator(&json!({"nth": 1})).is_err(), "needs role, name or text");
         assert!(sanitize_locator(&json!({"role": "button\"]"})).is_err());
-        assert!(sanitize_locator(&json!({"role": "button", "css": "#x"})).is_err());
+        // A CSS selector is a locator on its own, or narrows a role (#144).
+        assert_eq!(sanitize_locator(&json!({"css": " [data-x=\"1\"] > div "})).unwrap(), json!({"css": "[data-x=\"1\"] > div"}));
+        assert_eq!(sanitize_locator(&json!({"role": "textbox", "css": ".ed", "nth": 1})).unwrap(), json!({"role": "textbox", "css": ".ed", "nth": 1}));
+        assert!(sanitize_locator(&json!({"nth": 1, "exact": true})).is_err(), "nth alone is not a locator");
+        assert!(sanitize_locator(&json!({"css": ""})).is_err());
+        assert!(sanitize_locator(&json!({"css": "a\nb"})).is_err());
+        assert!(sanitize_locator(&json!({"css": "x".repeat(501)})).is_err());
+        assert!(sanitize_locator(&json!({"css": 5})).is_err());
+        assert!(sanitize_locator(&json!({"role": "button", "xpath": "//a"})).is_err());
         assert!(sanitize_locator(&json!({"text": "x".repeat(501)})).is_err());
         assert!(sanitize_locator(&json!("button")).is_err());
         let full = sanitize_locator(&json!({"role": "link", "name": "More", "nth": 2, "exact": true})).unwrap();

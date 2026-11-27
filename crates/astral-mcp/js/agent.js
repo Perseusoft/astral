@@ -407,9 +407,11 @@ if (!globalThis.__astralDev) {
     }
 
     // ── Visibility ──────────────────────────────────────────────────────────
-    function isHidden(el) {
-      if (el.getAttribute('aria-hidden') === 'true') return true;
-      if (el.hasAttribute('inert')) return true;
+    // `soft`: ignore aria-hidden and inert (what a modal sets on the page under
+    // it) and judge only what CSS hides.
+    function isHidden(el, soft) {
+      if (!soft && el.getAttribute('aria-hidden') === 'true') return true;
+      if (!soft && el.hasAttribute('inert')) return true;
       if (typeof el.checkVisibility === 'function') {
         // `display: contents` elements report invisible but their children
         // render; let the children decide.
@@ -938,7 +940,7 @@ if (!globalThis.__astralDev) {
     }
 
     // ── Locators ────────────────────────────────────────────────────────────
-    // {role, name, text, nth, exact}: resolved against the live DOM with the
+    // {role, name, text, css, nth, exact}: resolved against the live DOM with the
     // same role/name rules the snapshot uses, so what a snapshot shows as
     // `button "Save"` is found by {role: "button", name: "Save"}. Name and
     // text match case-insensitively by substring unless exact=true.
@@ -947,13 +949,18 @@ if (!globalThis.__astralDev) {
       if (!r && clickable(el, null)) r = 'generic';
       return r;
     }
-    function findAll(loc) {
-      if (!loc || typeof loc !== 'object') throw new Error('a locator is an object {role, name, text, nth, exact}');
+    function findAll(loc, soft) {
+      if (!loc || typeof loc !== 'object') throw new Error('a locator is an object {role, name, text, css, nth, exact}');
       const role = loc.role ? String(loc.role).toLowerCase() : null;
       const name = loc.name != null ? String(loc.name) : null;
       const text = loc.text != null ? String(loc.text) : null;
+      const css = loc.css != null && String(loc.css).trim() !== '' ? String(loc.css).trim() : null;
       const exact = !!loc.exact;
-      if (!role && name == null && text == null) throw new Error('a locator needs role, name or text');
+      if (!role && name == null && text == null && !css) throw new Error('a locator needs role, name, text or css');
+      if (css) {
+        // Reject a selector the engine cannot parse once, with a clear error.
+        try { document.createDocumentFragment().querySelector(css); } catch (_) { throw new Error('invalid CSS selector ' + JSON.stringify(css.slice(0, 80))); }
+      }
       const out = [];
       const stack = [document.body || document.documentElement];
       let walked = 0;
@@ -961,7 +968,7 @@ if (!globalThis.__astralDev) {
         const el = stack.pop();
         if (!el || el.nodeType !== 1) continue;
         if (++walked > MAX_WALK) break;
-        if (SKIP_TAGS.has(el.localName) || isHidden(el)) continue;
+        if (SKIP_TAGS.has(el.localName) || isHidden(el, soft)) continue;
         const kids = domKids(el);
         if (el.localName === 'iframe' || el.localName === 'frame') {
           let doc = null;
@@ -969,15 +976,16 @@ if (!globalThis.__astralDev) {
           if (doc && (doc.body || doc.documentElement)) kids.push(doc.body || doc.documentElement);
         }
         for (let i = kids.length - 1; i >= 0; i--) if (kids[i].nodeType === 1) stack.push(kids[i]);
+        if (css) { let m = false; try { m = el.matches(css); } catch (_) {} if (!m) continue; }
         const r = effectiveRole(el);
-        if (role) { if (r !== role) continue; } else if (!r && text == null) continue;
+        if (role) { if (r !== role) continue; } else if (!r && text == null && !css) continue;
         if (name != null && !matchText(nameOf(el, r), name, exact)) continue;
         if (text != null && !matchText(textOf(el, 0), text, exact)) continue;
         out.push(el);
       }
       // A text-only locator matches every ancestor of the text too: keep the
       // innermost elements.
-      if (text != null && !role) return out.filter((a) => !out.some((b) => b !== a && a.contains(b)));
+      if (text != null && !role && !css) return out.filter((a) => !out.some((b) => b !== a && a.contains(b)));
       return out;
     }
     function locDesc(loc) {
@@ -985,6 +993,7 @@ if (!globalThis.__astralDev) {
       if (loc.role) parts.push('role=' + String(loc.role));
       if (loc.name != null) parts.push('name' + (loc.exact ? '=' : '~') + JSON.stringify(String(loc.name)).slice(0, 80));
       if (loc.text != null) parts.push('text' + (loc.exact ? '=' : '~') + JSON.stringify(String(loc.text)).slice(0, 80));
+      if (loc.css != null) parts.push('css=' + JSON.stringify(String(loc.css)).slice(0, 80));
       if (loc.nth != null) parts.push('nth=' + loc.nth);
       return parts.join(' ');
     }
@@ -1703,7 +1712,7 @@ if (!globalThis.__astralDev) {
         if (args.ref) {
           try { els = [resolve(args.ref)]; } catch (e) { why = String(e.message || e); }
         } else {
-          const loc = { role: args.role, name: args.name, text: args.text, exact: args.exact };
+          const loc = { role: args.role, name: args.name, text: args.text, css: args.css, exact: args.exact };
           // Hidden elements are skipped by findAll, which is what "hidden" wants.
           els = findAll(loc);
           if (args.nth != null) els = els[Math.floor(Number(args.nth))] ? [els[Math.floor(Number(args.nth))]] : [];

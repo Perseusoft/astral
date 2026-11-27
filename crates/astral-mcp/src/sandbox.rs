@@ -251,15 +251,15 @@ const PRELUDE: &str = r#"(function (g, fns) {
     if (typeof loc === 'string') return /^e\d+$/.test(loc) ? { ref: loc } : { text: loc };
     if (loc && typeof loc === 'object' && !Array.isArray(loc)) {
       const a = {};
-      for (const k of ['ref', 'role', 'name', 'text', 'nth', 'exact']) if (loc[k] !== undefined) a[k] = loc[k];
+      for (const k of ['ref', 'role', 'name', 'text', 'css', 'nth', 'exact']) if (loc[k] !== undefined) a[k] = loc[k];
       return a;
     }
-    throw new TypeError('a locator is {role, name, text, nth, exact}, a ref like "e12", or a text');
+    throw new TypeError('a locator is {role, name, text, css, nth, exact}, a ref like "e12", or a text');
   }
   function locText(loc) {
     const a = locArgs(loc);
     if (a.ref) return 'ref ' + a.ref;
-    return [a.role, a.name !== undefined ? JSON.stringify(String(a.name)) : null, a.text !== undefined ? 'text ' + JSON.stringify(String(a.text)) : null, a.nth !== undefined ? 'nth ' + a.nth : null].filter(Boolean).join(' ');
+    return [a.role, a.name !== undefined ? JSON.stringify(String(a.name)) : null, a.text !== undefined ? 'text ' + JSON.stringify(String(a.text)) : null, a.css !== undefined ? 'css ' + JSON.stringify(String(a.css)) : null, a.nth !== undefined ? 'nth ' + a.nth : null].filter(Boolean).join(' ');
   }
   const timeoutOf = (o) => Math.min(30000, Math.max(0, Number(o && o.timeoutMs !== undefined ? o.timeoutMs : 5000) || 0));
   const expect = {

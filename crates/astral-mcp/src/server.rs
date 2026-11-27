@@ -953,7 +953,7 @@ pub struct Handler<H: Host> {
 
 const INSTRUCTIONS: &str = "Astral is a desktop browser. These tools drive the browser tabs the user shared with you. \
 Start with list_tabs, then snapshot(tabId) (compact by default; interactive=true for just what you can act on) to read a page as a tree with refs (e12). \
-Act with click/type/select/press_key using a ref or a locator {role, name}; find(role, name, text) returns refs without a snapshot. \
+Act with click/type/select/press_key using a ref or a locator {role, name} (or {css} for an element with no accessible name); find(role, name, text, css) returns refs without a snapshot. \
 Clicks and keys are real (trusted) input. Every action reports navigated/url, and waits for a navigation it caused to load. \
 After an action use snapshot_diff instead of a new snapshot; verify_* check a page in one line; batch runs several steps in one call. \
 Refs belong to the tab's current document and are shared by all sessions: they stay valid until the element leaves the page or the tab navigates. \
