@@ -29,6 +29,35 @@ que hace cada agente aparece en el feed de actividad y en el log de auditoría.
 Código: `crates/astral-mcp` (motor) y `apps/desktop/src-tauri/src/devmcp/`
 (lado plataforma).
 
+### El puente se reconecta (#148)
+
+Si la conexión del puente con la app se corta a mitad de sesión (la app se
+cuelga, se desconecta a ese cliente o cierra el socket) y el token no cambió,
+`astral-mcp` **no termina**: el cliente sigue con su servidor MCP vivo.
+
+- Mientras Astral no está, **cada petición del cliente recibe una respuesta de
+  error** JSON-RPC (código `-32000`, "Astral is not reachable right now and
+  astral-mcp is reconnecting. Retry in a few seconds"), nunca silencio. Eso
+  incluye las que estaban en vuelo al caerse la conexión, una línea a medias
+  enviada al socket muerto y una petición de más de 64 KB (el puente no guarda
+  líneas tan largas, pero lee su `id` de nivel superior esté donde esté). Una
+  línea de respuesta a medias se cierra con un salto de línea antes de las
+  líneas de error, para que no se pegue a la siguiente.
+- Reintenta con espera creciente (250 ms hasta 5 s), con **el token con el que
+  empezó**, repite el `initialize` y `notifications/initialized` del cliente en
+  la sesión nueva (la respuesta duplicada se descarta) y avisa con
+  `notifications/tools/list_changed`. Después, la siguiente llamada funciona.
+- **Sigue haciendo falta reiniciar el servidor MCP en el cliente** cuando el
+  token cambió: **Stop** en Ajustes → Desarrollador, volver a activar el modo
+  Desarrollador, o reiniciar Astral. El puente no relee el token (si lo hiciera
+  desharía el Stop): termina con el motivo ("bad token") en stderr y en
+  `astral-mcp.log`, como antes. Stop invalida el token anterior en memoria
+  aunque no se pueda escribir el archivo nuevo; en ese caso Stop devuelve el
+  error y el puente no vuelve a entrar.
+- Verificado con tests de `crates/astral-mcp` (`bridge_reconnect`, `session`)
+  contra una app falsa sobre un socket Unix real. Windows (tubería con nombre):
+  compila y se prueba en CI; no verificado en Windows.
+
 ## 2. Grupos de herramientas y permisos
 
 Cada herramienta pertenece a un grupo que se activa en Ajustes → Desarrollador.
@@ -80,6 +109,67 @@ herramientas esenciales.
 - Verificado en macOS con `devmcp_e2e` (id tras recargar y navegar, filtro por
   URL, aviso) y pruebas de `crates/astral-mcp`. Windows y Linux: no
   verificado (sólo CI).
+
+### Localizadores, escritura y teclas (#143 a #147)
+
+- **Localizador CSS (#144).** Un localizador puede ser `{css}`, solo o junto con
+  `role`, `name`, `text` y `nth`, para elementos sin nombre accesible (un
+  `contenteditable`, un widget propio). Busca en el documento, en shadow roots
+  **abiertos** y en iframes del **mismo origen**. Un selector que no se puede
+  interpretar es un error claro. Vale en `find`, `verify_element`, las acciones
+  y `run_script`.
+- **`type` en el elemento enfocado (#143).** `type({text})` sin `ref` ni
+  `locator` escribe en el elemento que tiene el foco (mirando dentro de shadow
+  roots abiertos e iframes del mismo origen), como ya hacía `press_key`. Si
+  nada editable tiene el foco, falla y dice que se pase un `ref` o `locator`, o
+  que se haga clic antes en el campo.
+- **`find`: qué tapa a un elemento (#145).** Cada coincidencia lleva
+  `obscuredBy` (lo que está encima ahora, p. ej. un popup; `null` si nada lo
+  cubre o está fuera de pantalla) y los elementos tapados siguen listándose.
+  Cuando no hay coincidencias pero hay elementos ocultos bajo una página
+  `aria-hidden` o `inert` (lo que hacen un selector de fechas o un modal),
+  `hiddenByDialog` los lista y el error de una acción por localizador nombra
+  esos elementos y el que los cubre. Sólo se aconseja cerrar el popup (Escape o
+  su botón de cierre) cuando hay de verdad un diálogo o popover abierto
+  (`dialog[open]`, `[aria-modal=true]`, `[role=dialog]`, `:popover-open`); si no,
+  dice que el elemento está oculto por `aria-hidden` o `inert`.
+- **Retroceso y Alt/Cmd+Flecha (#146).** Sin un campo de texto enfocado, esas
+  teclas son «atrás/adelante» del navegador y enviadas de forma nativa sacan la
+  pestaña de la página. Con `input=auto` (por defecto) `press_key` las envía
+  **sólo a la página**, como evento sintético, y lo dice en `inputNote`; con
+  `input=native` las **rechaza** (nombra la tecla y dónde está el foco).
+  `input=synthetic` las envía como evento sintético sin aviso. Si el foco está
+  en algo que Astral no puede mirar por dentro (un iframe de otro origen o un
+  shadow root cerrado), el estado es desconocido: se envía la tecla nativa y se
+  avisa en `inputNote` de que puede volver atrás. Una prueba guardada que pulsa
+  Retroceso sobre un elemento no editable vuelve a funcionar sin
+  `input: "synthetic"`. Cmd+Flecha sigue siendo siempre sintético.
+- **`press_key` informa de las navegaciones (#146).** Cualquier tecla que
+  inicie una navegación se informa (`navigated`, `url`), no sólo Intro y
+  Espacio. Coste: tras toda tecla que no sea Intro, Espacio, Retroceso ni
+  Alt/Cmd+Flecha, Astral espera **120 ms** y hace una consulta a la página para
+  ver si carga o cambió de documento o de URL. No se salta ninguna tecla porque
+  una página puede asociar cualquiera (las flechas de una presentación, un
+  atajo `g`) a una navegación. Un cambio sólo del `#fragmento` no cuenta y no
+  dispara la espera completa.
+- **`read_page`: `readable` y `emptyBecause` (#147).** `read_page` devuelve
+  siempre el texto legible, los encabezados y los enlaces en `readable` (campo
+  del objeto tipado si Prism tipó la página, o junto a `prism`). Si el texto
+  está vacío, `readable.emptyBecause` lista los motivos detectables: la página
+  sigue cargando, aún no hay nada renderizado, custom elements que quizá tienen
+  un shadow root cerrado, iframes (de otro origen o del mismo), texto oculto
+  por CSS.
+- **`network_requests` y `initiator: agent` (#149).** `evaluate` corre en el
+  mundo aislado, cuyo `fetch` y XHR no pasan por la captura del mundo de la
+  página. La biblioteca del agente los registra en ese mundo y aparecen en
+  `network_requests` con `initiator: "agent"`, con las mismas redacciones de
+  cabeceras, URLs y cuerpos que las peticiones de la página. Los cuerpos sólo
+  se guardan donde la pestaña los guarda para agentes. Si se agota el
+  presupuesto de cuerpos, la nota dice si se perdió el cuerpo de la petición o
+  el de la respuesta.
+- Verificado sólo con tests de `crates/astral-mcp` (jsdom sobre `js/agent.js` y
+  un host falso); esta revisión no se ejerció en un WKWebView real. Windows y
+  Linux: no verificado.
 
 ## 3. Cajón de DevTools
 
