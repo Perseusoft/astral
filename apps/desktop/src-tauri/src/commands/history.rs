@@ -11,6 +11,8 @@
 //! ```text
 //! history_query({ text, limit? })   -> { url, title, visitCount, lastVisitMs, source: 'history' | 'bookmark' }[]
 //!                                      empty text -> []; limit default 6, max 20; local bookmarks merged, deduped by url
+//! history_recent({ limit? })        -> same shape as history_query; the top pages by frecency, one row per url,
+//!                                      history only (no bookmarks); limit default 10, max 20; [] when "Save history" is off
 //! history_note_typed({ url })       -> void   the user submitted this URL from an address bar; counted as typed
 //!                                      if the page loads within ~30 s (a URL that never loads creates no row)
 //! history_remove({ url })           -> void
@@ -32,6 +34,9 @@ use tokio::sync::OnceCell;
 
 use super::browser::MAIN_WINDOW;
 use crate::history::{self, BookmarkHit, HistoryStore, Suggestion, TypedPending};
+
+/// Default `history_recent` limit.
+const RECENT_DEFAULT_LIMIT: usize = 10;
 
 static STORE: OnceCell<HistoryStore> = OnceCell::const_new();
 static PENDING: OnceLock<TypedPending> = OnceLock::new();
@@ -90,6 +95,14 @@ pub async fn history_query(webview: tauri::Webview, text: String, limit: Option<
         Err(_) => Vec::new(),
     };
     Ok(history::merge_bookmarks(hist, &bookmarks, limit))
+}
+
+/// Recent and frequent pages, for an address bar focused with no text.
+#[tauri::command]
+pub async fn history_recent(webview: tauri::Webview, limit: Option<usize>) -> Result<Vec<Suggestion>, String> {
+    main_only(&webview)?;
+    let limit = history::clamp_limit(Some(limit.unwrap_or(RECENT_DEFAULT_LIMIT)));
+    store().await?.recent(limit, history::now_ms()).await.map_err(e)
 }
 
 #[tauri::command]

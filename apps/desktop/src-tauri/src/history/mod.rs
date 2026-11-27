@@ -432,6 +432,40 @@ impl HistoryStore {
         Ok(rows)
     }
 
+    /// The top `limit` pages by frecency (ties: most recent, then URL), for an
+    /// address bar focused with no text. One row per URL; a removed or cleared
+    /// URL has no row, so it never comes back. Empty when "Save history" is off.
+    ///
+    /// # Errors
+    /// `Storage`.
+    pub async fn recent(&self, limit: usize, now: i64) -> Result<Vec<Suggestion>> {
+        if !self.enabled().await? {
+            return Ok(Vec::new());
+        }
+        let mut rows: Vec<Suggestion> = sqlx::query(
+            "SELECT url, title, visit_count, typed_count, last_visit_ms FROM history ORDER BY last_visit_ms DESC LIMIT ?1",
+        )
+        .bind(CANDIDATES)
+        .fetch_all(&self.pool)
+        .await?
+        .iter()
+        .map(|r| {
+            let (visits, typed, last): (i64, i64, i64) = (r.get("visit_count"), r.get("typed_count"), r.get("last_visit_ms"));
+            Suggestion {
+                url: r.get("url"),
+                title: r.get("title"),
+                visit_count: visits,
+                last_visit_ms: last,
+                source: Source::History,
+                score: frecency(visits, typed, last, now),
+            }
+        })
+        .collect();
+        rows.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| b.last_visit_ms.cmp(&a.last_visit_ms)).then_with(|| a.url.cmp(&b.url)));
+        rows.truncate(limit);
+        Ok(rows)
+    }
+
     /// Forget one URL.
     ///
     /// # Errors
@@ -679,6 +713,50 @@ mod tests {
         assert!(frecency(1, 0, NOW, NOW) > frecency(1, 0, NOW - 60 * DAY, NOW));
         assert!(frecency(1, 1, NOW, NOW) > frecency(2, 0, NOW, NOW));
         assert!((frecency(4, 0, NOW - 30 * DAY, NOW) - 2.0).abs() < 1e-9);
+    }
+
+    #[tokio::test]
+    async fn recent_ranks_by_frecency_and_is_empty_for_an_empty_store() {
+        let s = store().await;
+        assert!(s.recent(10, NOW).await.unwrap().is_empty());
+        for _ in 0..3 {
+            s.record_visit("https://old.example.com/", "Old", false, NOW - 120 * DAY).await.unwrap();
+        }
+        s.record_visit("https://new.example.com/", "New", false, NOW).await.unwrap();
+        s.record_visit("https://typed.example.com/", "Typed", true, NOW - 1000).await.unwrap();
+        s.record_visit("https://typed.example.com/", "Typed", true, NOW).await.unwrap();
+        let r = s.recent(10, NOW).await.unwrap();
+        let urls: Vec<_> = r.iter().map(|x| x.url.as_str()).collect();
+        assert_eq!(urls, ["https://typed.example.com/", "https://new.example.com/", "https://old.example.com/"]);
+        assert_eq!(r[0].visit_count, 2);
+        assert_eq!(r[0].source, Source::History);
+    }
+
+    #[tokio::test]
+    async fn recent_honours_the_limit_and_the_clamp() {
+        let s = store().await;
+        for i in 0..30 {
+            s.record_visit(&format!("https://site{i}.example.com/"), "t", false, NOW - i).await.unwrap();
+        }
+        assert_eq!(s.recent(3, NOW).await.unwrap().len(), 3);
+        assert_eq!(s.recent(clamp_limit(Some(1000)), NOW).await.unwrap().len(), MAX_LIMIT);
+        assert_eq!(s.recent(clamp_limit(Some(0)), NOW).await.unwrap().len(), 1);
+        assert_eq!(s.recent(clamp_limit(None), NOW).await.unwrap().len(), DEFAULT_LIMIT);
+    }
+
+    #[tokio::test]
+    async fn recent_skips_removed_rows_and_is_empty_when_history_is_off() {
+        let s = store().await;
+        s.record_visit("https://a.example.com/", "A", false, NOW).await.unwrap();
+        s.record_visit("https://b.example.com/", "B", false, NOW - 1000).await.unwrap();
+        s.remove("https://a.example.com/").await.unwrap();
+        let r = s.recent(10, NOW).await.unwrap();
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].url, "https://b.example.com/");
+        s.set_enabled(false).await.unwrap();
+        assert!(s.recent(10, NOW).await.unwrap().is_empty());
+        s.set_enabled(true).await.unwrap();
+        assert_eq!(s.recent(10, NOW).await.unwrap().len(), 1);
     }
 
     #[tokio::test]

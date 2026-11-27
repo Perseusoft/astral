@@ -1289,6 +1289,7 @@ fn the_history_commands_are_main_window_only() {
     let commands = [
         "history-query",
         "history-note-typed",
+        "history-recent",
         "history-remove",
         "history-clear",
         "history-enabled-get",

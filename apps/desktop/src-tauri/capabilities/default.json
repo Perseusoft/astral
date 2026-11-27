@@ -186,6 +186,7 @@
     "allow-passwords-suggest-close",
     "allow-history-query",
     "allow-history-note-typed",
+    "allow-history-recent",
     "allow-history-remove",
     "allow-history-clear",
     "allow-history-enabled-get",

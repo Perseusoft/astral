@@ -265,6 +265,7 @@ fn main() {
                 // `commands/history.rs`: local browsing history (#132). Main window only.
                 "history_query",
                 "history_note_typed",
+                "history_recent",
                 "history_remove",
                 "history_clear",
                 "history_enabled_get",

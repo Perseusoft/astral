@@ -557,6 +557,7 @@ fn main() {
             // Local browsing history for address-bar suggestions (`commands/history.rs`, #132). Main window only.
             commands::history::history_query,
             commands::history::history_note_typed,
+            commands::history::history_recent,
             commands::history::history_remove,
             commands::history::history_clear,
             commands::history::history_enabled_get,
