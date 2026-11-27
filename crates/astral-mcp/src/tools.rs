@@ -1117,6 +1117,9 @@ impl<H: Host> Handler<H> {
         if now.as_deref() != Some(origin.as_str()) {
             return Err(format!("refused: the tab left {origin} before the files were sent"));
         }
+        // The durable record and the app-side notice, before a byte leaves and
+        // whatever the cue setting is (the page cue above is a courtesy).
+        self.record_upload(id, &origin, &files);
         let before = before_of(&probe);
         self.remember(id, &before);
         let token = {
@@ -1181,28 +1184,34 @@ impl<H: Host> Handler<H> {
     }
 
     /// The folders `upload` may read from for this session: its client's
-    /// project roots (the roots `.astral/` is read from; the app's own
-    /// replays, session 0, see every connected client's), then the folders
-    /// the host says the user allowed.
+    /// project roots (the roots `.astral/` is read from), then the folders
+    /// the host says the user allowed. The app's own replays (session 0) get
+    /// only the root of the project the replayed test belongs to (no root
+    /// when it has none): they never see another client's roots. Every root
+    /// is judged again by `upload.rs` (home, Astral's data, system app-data).
     async fn upload_roots(&self) -> Vec<crate::upload::AllowedRoot> {
-        let roots = if self.session == 0 { self.shared.all_client_roots() } else { self.shared.session_roots(self.session).await };
+        let roots = if self.session == 0 {
+            self.replay_root.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().cloned().collect()
+        } else {
+            self.shared.session_roots(self.session).await
+        };
         let mut v: Vec<crate::upload::AllowedRoot> = roots.into_iter().map(|path| crate::upload::AllowedRoot { path, allow_ignored: false }).collect();
         v.extend(self.shared.host.upload_folders());
         v
     }
 
     /// `upload` on a protected env is refused, whatever the group says: it
-    /// puts files from this machine into a production page. Same sources as
-    /// [`Self::fetch_protected`] (every project this session knows) and the
-    /// same fail-closed rule: a config that cannot be read could be hiding a
+    /// puts files from this machine into a production page. Every project the
+    /// app knows is consulted ([`Self::every_known_project`]), not only this
+    /// session's, and the rule fails closed: a config that cannot be read could be hiding a
     /// protected env.
     async fn upload_protected(&self, url: &str, origin: &str) -> Result<(), String> {
-        let projects = self.projects().await;
+        let projects = self.every_known_project().await;
         let url = url.to_owned();
         let (protected, unreadable) = tokio::task::spawn_blocking(move || {
             let mut protected = false;
             let mut unreadable = false;
-            for (root, _) in &projects {
+            for root in &projects {
                 match crate::project::load_config(root) {
                     Ok(Some(cfg)) => protected |= crate::savedexec::url_is_protected(&cfg, &url),
                     Ok(None) => {}

@@ -134,6 +134,34 @@ pub struct Activity {
     pub tab_id: Option<String>,
     pub ok: bool,
     pub ts: i64,
+    /// What an upload put into the tab: `{origin, files: [{name, size}], bytes}`
+    /// (never a path). Only the `upload_files` activity carries it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<Value>,
+}
+
+/// An agent is about to put files from this computer into a page (`upload`,
+/// #151). Emitted whatever the cue setting says, so the app can show it
+/// outside the page: the page cue is a courtesy, this is the notice.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UploadNotice {
+    pub session_id: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client: Option<String>,
+    pub tab_id: String,
+    /// The tab's origin, as `WebKit` reports it, right before the bytes go out.
+    pub origin: String,
+    /// File names (never paths) and sizes.
+    pub files: Vec<UploadedFile>,
+    pub bytes: u64,
+    pub ts: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UploadedFile {
+    pub name: String,
+    pub size: u64,
 }
 
 /// One top-level tool call from an MCP session, for the host's own bookkeeping
@@ -297,6 +325,11 @@ pub trait Host: Send + Sync + 'static {
     }
     fn on_client(&self, event: ClientEvent);
     fn on_activity(&self, event: Activity);
+    /// Files from this computer are about to go into a page (`upload`, #151).
+    /// The app shows it outside the page (`devmcp:upload`).
+    fn on_upload(&self, event: UploadNotice) {
+        let _ = event;
+    }
     /// A top-level tool call finished. Default: ignored.
     fn on_tool_call(&self, call: ToolCall) {
         let _ = call;
@@ -917,7 +950,7 @@ async fn serve_connection<H: Host>(stream: transport::Stream, shared: Arc<Shared
         map.insert(id, SessionEntry { peer: None, ct: ct.clone(), name: None, version: None, connected_at: now_ms(), subscriptions: HashSet::new(), roots_supported: false, roots: None });
         id
     };
-    let handler = Handler { shared: Arc::clone(&shared), session, snaps: Mutex::new(HashMap::new()) };
+    let handler = Handler { shared: Arc::clone(&shared), session, snaps: Mutex::new(HashMap::new()), replay_root: Mutex::new(None) };
     match handler.serve_with_ct((reader, write), ct.clone()).await {
         Ok(running) => {
             if let Some(s) = shared.sessions.lock().get_mut(&session) {
@@ -958,12 +991,12 @@ pub(crate) struct SnapState {
 impl<H: Host> Handler<H> {
     /// The app's own handler (session 0): replays the user starts with ▶.
     pub(crate) fn for_app(shared: Arc<Shared<H>>) -> Self {
-        Self { shared, session: 0, snaps: Mutex::new(HashMap::new()) }
+        Self { shared, session: 0, snaps: Mutex::new(HashMap::new()), replay_root: Mutex::new(None) }
     }
 
     /// A fresh handler on an existing session (a background job it started).
     pub(crate) fn for_session(shared: Arc<Shared<H>>, session: u64) -> Self {
-        Self { shared, session, snaps: Mutex::new(HashMap::new()) }
+        Self { shared, session, snaps: Mutex::new(HashMap::new()), replay_root: Mutex::new(None) }
     }
 }
 
@@ -973,6 +1006,10 @@ pub struct Handler<H: Host> {
     pub(crate) session: u64,
     /// Tab id → the last full snapshot this session took of it.
     pub(crate) snaps: Mutex<HashMap<String, SnapState>>,
+    /// The app's own replays (session 0): the folder of the project the saved
+    /// test being replayed belongs to, set by `execute`. The only project
+    /// root `upload` offers session 0.
+    pub(crate) replay_root: Mutex<Option<std::path::PathBuf>>,
 }
 
 const INSTRUCTIONS: &str = "Astral is a desktop browser. These tools drive the browser tabs the user shared with you. \
@@ -1386,6 +1423,24 @@ impl<H: Host> Handler<H> {
 
     /// [`Self::record_via`] with what a file-writing tool did.
     pub(crate) fn record_full(&self, tool: &str, tab_id: Option<String>, error: Option<&str>, via: Option<&str>, detail: Option<&Value>) {
+        self.record_detailed(tool, tab_id, error, via, detail, None);
+    }
+
+    /// The record of an upload that is about to send its bytes, written
+    /// before they go (so it exists even if the send fails halfway) and
+    /// whatever the cue setting is: the audit log and the activity list get
+    /// the file names, sizes and the page's origin, and the app is told
+    /// ([`Host::on_upload`]).
+    pub(crate) fn record_upload(&self, tab_id: &str, origin: &str, files: &[crate::upload::UploadFile]) {
+        let list: Vec<UploadedFile> = files.iter().map(|f| UploadedFile { name: clean_text(&f.name, 200, false), size: f.bytes.len() as u64 }).collect();
+        let bytes: u64 = list.iter().map(|f| f.size).sum();
+        let origin = clean_text(origin, 200, false);
+        let detail = serde_json::json!({ "origin": origin, "files": list, "bytes": bytes });
+        self.record_detailed("upload_files", Some(tab_id.to_owned()), None, None, Some(&detail), Some(detail.clone()));
+        self.shared.host.on_upload(UploadNotice { session_id: self.session, client: self.shared.client_name(self.session), tab_id: tab_id.to_owned(), origin, files: list, bytes, ts: now_ms() });
+    }
+
+    fn record_detailed(&self, tool: &str, tab_id: Option<String>, error: Option<&str>, via: Option<&str>, detail: Option<&Value>, activity_detail: Option<Value>) {
         let ts = now_ms();
         let tool = clean_text(tool, 64, false);
         if let Some(audit) = &self.shared.audit {
@@ -1402,7 +1457,7 @@ impl<H: Host> Handler<H> {
                 detail,
             });
         }
-        self.shared.host.on_activity(Activity { session_id: self.session, tool, tab_id, ok: error.is_none(), ts });
+        self.shared.host.on_activity(Activity { session_id: self.session, tool, tab_id, ok: error.is_none(), ts, detail: activity_detail });
     }
 
     async fn dispatch(&self, tool: &str, tab_id: Option<&str>, args: &Map<String, Value>) -> ToolOut {

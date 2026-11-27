@@ -16,7 +16,9 @@ use std::time::Duration;
 use astral_mcp::bridge;
 use astral_mcp::hub::DevHub;
 use astral_mcp::policy::{CueConfig, Groups, Settings, TabKind};
-use astral_mcp::server::{Activity, ClientEvent, Host, McpServer, NavAction, PageState, TabInfo, TabProfile};
+use astral_mcp::audit::AuditLog;
+use astral_mcp::savedexec::{PlayRequest, TestFinished};
+use astral_mcp::server::{Activity, ClientEvent, Host, McpServer, NavAction, PageState, TabInfo, TabProfile, UploadNotice};
 use astral_mcp::transport::DevPaths;
 use astral_mcp::upload::AllowedRoot;
 use base64::Engine as _;
@@ -50,6 +52,17 @@ struct Fake {
     /// The target is not a file input: `uploadTarget` says so.
     not_an_input: Mutex<bool>,
     folders: Mutex<Vec<AllowedRoot>>,
+    /// Whether the host draws action cues in the page.
+    cues_on: Mutex<bool>,
+    /// What the app was told: activity and upload notices.
+    activity: Mutex<Vec<Activity>>,
+    uploads: Mutex<Vec<UploadNotice>>,
+    /// Projects the user added in Astral.
+    projects: Mutex<Vec<PathBuf>>,
+    /// Where test runs are kept.
+    runs: Mutex<Option<PathBuf>>,
+    /// The status of every replay that ended.
+    finished: Mutex<Vec<&'static str>>,
 }
 
 fn upload_settings() -> Settings {
@@ -129,16 +142,30 @@ impl Host for Fake {
         Ok(PageState { url: self.url.lock().unwrap().clone(), loading: false })
     }
     fn action_cues(&self) -> Option<CueConfig> {
-        Some(CueConfig { move_ms: 0 })
+        (*self.cues_on.lock().unwrap()).then_some(CueConfig { move_ms: 0 })
     }
     fn upload_folders(&self) -> Vec<AllowedRoot> {
         self.folders.lock().unwrap().clone()
     }
     fn user_projects(&self) -> Vec<PathBuf> {
-        Vec::new()
+        self.projects.lock().unwrap().clone()
+    }
+    fn tests_dir(&self) -> Option<PathBuf> {
+        None
     }
     fn on_client(&self, _event: ClientEvent) {}
-    fn on_activity(&self, _event: Activity) {}
+    fn on_activity(&self, event: Activity) {
+        self.activity.lock().unwrap().push(event);
+    }
+    fn on_upload(&self, event: UploadNotice) {
+        self.uploads.lock().unwrap().push(event);
+    }
+    fn on_test_finished(&self, event: TestFinished) {
+        self.finished.lock().unwrap().push(event.status);
+    }
+    fn test_runs_dir(&self) -> Option<PathBuf> {
+        self.runs.lock().unwrap().clone()
+    }
 }
 
 struct Client {
@@ -189,7 +216,7 @@ fn body(result: &Value) -> Value {
 
 struct Rig {
     host: Arc<Fake>,
-    _server: McpServer<Fake>,
+    server: McpServer<Fake>,
     c: Client,
     /// The project: a git repo the client advertises as its root.
     root: PathBuf,
@@ -202,6 +229,11 @@ fn write(p: &Path, bytes: &[u8]) {
 }
 
 async fn connect(settings: Settings, client_roots: bool, config: Option<&str>) -> Rig {
+    connect_with(settings, client_roots, config, None).await
+}
+
+/// `connect`, with an audit log at `audit` when given.
+async fn connect_with(settings: Settings, client_roots: bool, config: Option<&str>, audit: Option<&str>) -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let base = std::fs::canonicalize(dir.path()).unwrap();
     let paths = DevPaths::in_dir(base.join("dev"));
@@ -226,8 +258,15 @@ async fn connect(settings: Settings, client_roots: bool, config: Option<&str>) -
         multiple: Mutex::new(true),
         not_an_input: Mutex::new(false),
         folders: Mutex::default(),
+        cues_on: Mutex::new(true),
+        activity: Mutex::default(),
+        uploads: Mutex::default(),
+        projects: Mutex::default(),
+        runs: Mutex::new(Some(base.join("runs"))),
+        finished: Mutex::default(),
     });
-    let server = McpServer::start(Arc::clone(&host), paths.clone(), None).unwrap();
+    let log = audit.map(|a| AuditLog::new(base.join(a)));
+    let server = McpServer::start(Arc::clone(&host), paths.clone(), log).unwrap();
     let (to_bridge, bridge_in) = tokio::io::duplex(1 << 22);
     let (bridge_out, from_bridge) = tokio::io::duplex(1 << 22);
     tokio::spawn(async move { bridge::run(&paths, bridge_in, bridge_out).await });
@@ -236,7 +275,7 @@ async fn connect(settings: Settings, client_roots: bool, config: Option<&str>) -
     let caps = if client_roots { json!({"roots": {"listChanged": true}}) } else { json!({}) };
     c.request("initialize", json!({"protocolVersion": "2025-06-18", "capabilities": caps, "clientInfo": {"name": "t", "version": "1"}})).await;
     c.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).await;
-    Rig { host, _server: server, c, root, dir }
+    Rig { host, server, c, root, dir }
 }
 
 fn no_page_traffic(host: &Fake) {
@@ -430,4 +469,139 @@ async fn an_unshared_tab_is_refused_like_any_other_tool() {
     let r = c.call("upload", json!({"tabId": "nope", "ref": "e7", "paths": ["shot.png"]})).await;
     assert_eq!(r["isError"], true);
     assert!(text(&r).contains("does not exist or is not shared"), "{}", text(&r));
+}
+
+/// Another MCP client on the same server, rooted at `root`.
+async fn extra_client(base: &Path, root: &Path) -> Client {
+    let paths = DevPaths::in_dir(base.join("dev"));
+    let (to_bridge, bridge_in) = tokio::io::duplex(1 << 22);
+    let (bridge_out, from_bridge) = tokio::io::duplex(1 << 22);
+    tokio::spawn(async move { bridge::run(&paths, bridge_in, bridge_out).await });
+    let mut c = Client { to_bridge, from_bridge: BufReader::new(from_bridge).lines(), next_id: 0, roots: vec![Url::from_file_path(root).unwrap().to_string()] };
+    c.request("initialize", json!({"protocolVersion": "2025-06-18", "capabilities": {"roots": {"listChanged": true}}, "clientInfo": {"name": "other", "version": "1"}})).await;
+    c.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).await;
+    // Let it answer `roots/list`.
+    for _ in 0..4 {
+        c.request("tools/list", json!({})).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    c
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_upload_leaves_a_durable_record_and_an_app_notice_even_with_cues_off() {
+    let Rig { host, mut c, root, dir, .. } = connect_with(upload_settings(), true, None, Some("audit.log")).await;
+    *host.cues_on.lock().unwrap() = false;
+    let r = c.call("upload", json!({"tabId": "p1", "ref": "e7", "paths": ["shot.png", "docs/notes.txt"]})).await;
+    assert_ne!(r["isError"], true, "the upload does not depend on the in-page cue: {r}");
+    {
+        let p = host.page.lock().unwrap();
+        assert!(p.applied && !p.ops.contains(&"cue".to_owned()), "{:?}", p.ops);
+    }
+    // The audit log: one line for the files with their names, sizes and the page's origin.
+    let log = std::fs::read_to_string(std::fs::canonicalize(dir.path()).unwrap().join("audit.log")).unwrap();
+    let line: Value = log.lines().map(|l| serde_json::from_str::<Value>(l).unwrap()).find(|v| v["tool"] == "upload_files").expect("an upload_files line");
+    assert_eq!(line["ok"], true);
+    assert_eq!(line["tabId"], "p1");
+    assert_eq!(line["detail"]["origin"], "https://fake.test");
+    assert_eq!(line["detail"]["files"], json!([{"name": "shot.png", "size": 7}, {"name": "notes.txt", "size": 11}]));
+    assert_eq!(line["detail"]["bytes"], 18);
+    assert!(!log.contains(&root.display().to_string()) && !log.contains("docs/notes.txt"), "no path in the log: {log}");
+    // The call itself is in the log too.
+    assert!(log.lines().any(|l| l.contains("\"tool\":\"upload\"") && l.contains("\"ok\":true")), "{log}");
+    // The activity list and the app notice carry the same facts.
+    let acts = host.activity.lock().unwrap();
+    let a = acts.iter().find(|a| a.tool == "upload_files").expect("an activity");
+    assert_eq!(a.detail.as_ref().unwrap()["origin"], "https://fake.test");
+    assert!(acts.iter().filter(|a| a.tool != "upload_files").all(|a| a.detail.is_none()));
+    let ups = host.uploads.lock().unwrap();
+    assert_eq!(ups.len(), 1);
+    assert_eq!((ups[0].tab_id.as_str(), ups[0].origin.as_str(), ups[0].bytes), ("p1", "https://fake.test", 18));
+    assert_eq!(ups[0].files.iter().map(|f| (f.name.as_str(), f.size)).collect::<Vec<_>>(), [("shot.png", 7), ("notes.txt", 11)]);
+    let wire = serde_json::to_string(&ups[0]).unwrap();
+    assert!(wire.contains("\"tabId\":\"p1\"") && !wire.contains(&root.display().to_string()), "{wire}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_upload_leaves_no_files_record() {
+    let Rig { host, mut c, dir: _dir, .. } = connect_with(upload_settings(), true, None, Some("audit.log")).await;
+    let r = c.call("upload", json!({"tabId": "p1", "ref": "e7", "paths": [".env"]})).await;
+    assert_eq!(r["isError"], true);
+    assert!(host.uploads.lock().unwrap().is_empty());
+    assert!(!host.activity.lock().unwrap().iter().any(|a| a.tool == "upload_files"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_replay_from_the_app_reads_only_its_tests_project_and_the_settings_folders() {
+    // Client A is rooted at `repo` (which holds a-only.txt); the test belongs to project B.
+    let Rig { host, server, mut c, root, dir, .. } = connect(upload_settings(), true, None).await;
+    let base = std::fs::canonicalize(dir.path()).unwrap();
+    write(&root.join("a-only.txt"), b"from client A");
+    let b = base.join("project-b");
+    write(&b.join("b.txt"), b"from B");
+    write(&b.join(".astral/config.json"), br#"{"project": "b", "envs": {"dev": {"baseUrl": "http://127.0.0.1:4555"}}, "defaultEnv": "dev"}"#);
+    let shots = base.join("Screenshots");
+    write(&shots.join("shot2.png"), b"png");
+    *host.projects.lock().unwrap() = vec![b.clone()];
+    *host.folders.lock().unwrap() = vec![AllowedRoot { path: shots.clone(), allow_ignored: false }];
+    *host.settings.lock().unwrap() = Settings { enabled: true, groups: Groups { upload: true, script: true, tests: true, ..Groups::default() }, ..Settings::default() };
+    let play = |id: &str| PlayRequest { id: id.to_owned(), project_root: Some(b.clone()), slow_mo_ms: Some(0), tab_id: Some("p1".into()), ..PlayRequest::default() };
+    let run = |name: &'static str, path: String| {
+        let script = format!("return await astral.upload({{tabId: 'p1', ref: 'e7', paths: [{path:?}]}});");
+        (name, script)
+    };
+    let mut ids = Vec::new();
+    for (name, script) in [
+        run("own project", "b.txt".into()),
+        run("settings folder", shots.join("shot2.png").display().to_string()),
+        run("client A root", root.join("a-only.txt").display().to_string()),
+    ] {
+        let saved = c.call("test_save", json!({"name": name, "script": script, "project": b.display().to_string()})).await;
+        assert_ne!(saved["isError"], true, "{saved}");
+        ids.push(name.replace(' ', "-").to_lowercase());
+    }
+    let mut results = Vec::new();
+    for id in &ids {
+        let before = host.finished.lock().unwrap().len();
+        server.play(play(id)).await.unwrap();
+        for _ in 0..400 {
+            if host.finished.lock().unwrap().len() > before {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        results.push(*host.finished.lock().unwrap().last().expect("the replay ended"));
+    }
+    assert_eq!(results, ["passed", "passed", "failed"], "its own project and the Settings folder, never another client's root");
+    let p = host.page.lock().unwrap();
+    assert_eq!(p.ops.iter().filter(|o| *o == "uploadApply").count(), 2, "{:?}", p.ops);
+    assert!(!p.bytes.iter().any(|b| b == b"from client A"));
+    assert!(host.uploads.lock().unwrap().len() == 2);
+    // The same file through client A's own session is fine: the root is A's.
+    drop(p);
+    let r = c.call("upload", json!({"tabId": "p1", "ref": "e7", "paths": ["a-only.txt"]})).await;
+    assert_ne!(r["isError"], true, "{r}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_protected_env_of_another_clients_project_refuses_the_upload() {
+    // Client 1's own project has no protected env; client 2's project protects https://fake.test.
+    let Rig { host, mut c, dir, .. } = connect(upload_settings(), true, None).await;
+    let base = std::fs::canonicalize(dir.path()).unwrap();
+    let other = base.join("other-project");
+    write(&other.join(".git/HEAD"), b"ref: refs/heads/main");
+    write(&other.join(".astral/config.json"), PROTECTED.as_bytes());
+    let _c2 = extra_client(&base, &other).await;
+    let r = c.call("upload", json!({"tabId": "p1", "ref": "e7", "paths": ["shot.png"]})).await;
+    assert_eq!(r["isError"], true, "{r}");
+    assert!(text(&r).contains("protected env"), "{}", text(&r));
+    no_page_traffic(&host);
+    // A project the user added in Astral counts too.
+    let Rig { host, mut c, dir, .. } = connect(upload_settings(), true, None).await;
+    let added = std::fs::canonicalize(dir.path()).unwrap().join("added");
+    write(&added.join(".astral/config.json"), PROTECTED.as_bytes());
+    *host.projects.lock().unwrap() = vec![added];
+    let r = c.call("upload", json!({"tabId": "p1", "ref": "e7", "paths": ["shot.png"]})).await;
+    assert!(text(&r).contains("protected env"), "{}", text(&r));
+    no_page_traffic(&host);
 }

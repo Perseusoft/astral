@@ -449,7 +449,7 @@ impl<H: InProcessHost> InProcess<H> {
         Arc::clone(chats.entry(caller.key()).or_insert_with(|| {
             let session = CHAT_SESSION_BASE + self.next.fetch_add(1, Ordering::Relaxed);
             self.shared.name_session(session, caller.client_name());
-            Arc::new(ChatEntry { handler: Handler { shared: Arc::clone(&self.shared), session, snaps: Mutex::new(HashMap::new()) }, grant: Mutex::new(Grant::chat_default()), pending: Mutex::new(HashMap::new()) })
+            Arc::new(ChatEntry { handler: Handler { shared: Arc::clone(&self.shared), session, snaps: Mutex::new(HashMap::new()), replay_root: Mutex::new(None) }, grant: Mutex::new(Grant::chat_default()), pending: Mutex::new(HashMap::new()) })
         }))
     }
 
