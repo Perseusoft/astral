@@ -627,6 +627,32 @@ export interface DevMcpActivityEvent {
   tabId?: string;
   ok: boolean;
   ts: number;
+  /** Only for `tool === 'upload_files'`: what is going into the page (never a path). */
+  detail?: DevMcpUploadDetail;
+}
+
+/** One file an agent uploads: its name (never a path) and size in bytes. */
+export interface DevMcpUploadFile {
+  name: string;
+  size: number;
+}
+
+/** `{origin, files, bytes}` of an upload, in `devmcp:activity.detail` and `devmcp:upload`. */
+export interface DevMcpUploadDetail {
+  origin: string;
+  files: DevMcpUploadFile[];
+  bytes: number;
+}
+
+/**
+ * `devmcp:upload` — `server.rs` `UploadNotice` (camelCase). Sent before the
+ * bytes go into the page, always, even with in-page cues off. No paths.
+ */
+export interface DevMcpUploadEvent extends DevMcpUploadDetail {
+  sessionId: number;
+  client?: string;
+  tabId: string;
+  ts: number;
 }
 
 /** `devmcp:tab-shared`. */
@@ -659,6 +685,7 @@ export interface DevMcpTabOwner {
 
 export const DEVMCP_CLIENT_EVENT = 'devmcp:client';
 export const DEVMCP_ACTIVITY_EVENT = 'devmcp:activity';
+export const DEVMCP_UPLOAD_EVENT = 'devmcp:upload';
 export const DEVMCP_TAB_SHARED_EVENT = 'devmcp:tab-shared';
 export const DEVMCP_STATUS_EVENT = 'devmcp:status';
 export const DEVMCP_OPEN_TAB_REQUEST_EVENT = 'devmcp:open-tab-request';

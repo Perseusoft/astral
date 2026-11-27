@@ -18,6 +18,8 @@
  *    `try_lock`, which can be one change behind.
  *  • **Activity.** `devmcp:activity` on a tab lights that panel's banner for
  *    `BANNER_IDLE_MS`, then it fades to the panel's dot.
+ *  • **Uploads** (#151). `devmcp:upload` shows a notice on that tab's panel for
+ *    `UPLOAD_NOTICE_MS`, whatever the in-page cue setting says.
  *  • **Agent tabs.** `devmcp:open-tab-request` creates a browser panel whose
  *    id is exactly the requested tab id, through the same `spawnBrowserPanel`
  *    every other browser panel uses.
@@ -33,12 +35,15 @@
 
 import { createSignal } from 'solid-js';
 
+import { formatBytes } from '../lib/devtools-format';
+
 import {
   DEVMCP_ACTIVITY_EVENT,
   DEVMCP_CLIENT_EVENT,
   DEVMCP_OPEN_TAB_REQUEST_EVENT,
   DEVMCP_STATUS_EVENT,
   DEVMCP_TAB_SHARED_EVENT,
+  DEVMCP_UPLOAD_EVENT,
   devmcpDisconnect,
   devmcpSetSettings,
   devmcpSetTabShared,
@@ -50,6 +55,8 @@ import {
   type DevMcpSettings,
   type DevMcpStatus,
   type DevMcpTabSharedEvent,
+  type DevMcpUploadDetail,
+  type DevMcpUploadEvent,
 } from '../lib/commands';
 import type { TabProfile } from '../lib/commands';
 import { isChatSession } from '../lib/browser-agent';
@@ -68,6 +75,13 @@ export const BANNER_IDLE_MS = 5_000;
  */
 export const OPEN_TAB_FALLBACK_MS = 1_500;
 
+/**
+ * How long an upload notice stays on its panel (#151). Longer than the banner:
+ * it is a security notice and has to be readable, and each new upload on the
+ * tab restarts nothing for the others, they expire on their own.
+ */
+export const UPLOAD_NOTICE_MS = 8_000;
+
 /** Rust's prefixes for streaming surfaces (`commands/streaming_app.rs`). */
 const STREAMING_MOUNT_PREFIX = 'streaming-app-';
 const STREAMING_WINDOW_PREFIX = 'astral-app-';
@@ -82,12 +96,28 @@ export interface TabActivity {
   tool: string;
   ok: boolean;
   ts: number;
+  detail?: DevMcpUploadDetail;
+}
+
+/** An upload going into a tab's page, as the panel's notice shows it. */
+export interface UploadNotice {
+  id: number;
+  /** The client's display name, or `null` when it gave none. */
+  client: string | null;
+  origin: string;
+  files: Array<{ name: string; size: number }>;
+  bytes: number;
+  ts: number;
 }
 
 const [status, setStatus] = createSignal<DevMcpStatus | null>(null);
 const [shared, setShared] = createSignal<ReadonlySet<string>>(new Set());
 const [clients, setClients] = createSignal<readonly DevMcpClient[]>([]);
 const [activity, setActivity] = createSignal<ReadonlyMap<string, TabActivity>>(new Map());
+
+const [uploads, setUploads] = createSignal<ReadonlyMap<string, readonly UploadNotice[]>>(new Map());
+let uploadSeq = 0;
+const uploadTimers = new Map<number, ReturnType<typeof setTimeout>>();
 
 const bannerTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
@@ -168,7 +198,24 @@ export interface PanelBanner {
   chat: boolean;
   tool: string;
   ok: boolean;
+  /** What an upload puts into the page; only when `tool` is `upload_files`. */
+  detail?: DevMcpUploadDetail;
 }
+
+/** A tool's name as the banner shows it; unknown tools show as they are. */
+export function toolLabel(tool: string): string {
+  return tool === 'upload_files' ? t('devmcp.tool.upload_files') : tool;
+}
+
+/** `notes.txt (11 B)`, up to three of them and `+N more`. Names only, never a path. */
+export function uploadFilesText(files: ReadonlyArray<{ name: string; size: number }>): string {
+  const shown = files.slice(0, 3).map((f) => t('devmcp.upload.file', { name: f.name, size: formatBytes(f.size) }));
+  if (files.length > 3) shown.push(t('devmcp.upload.more', { n: String(files.length - 3) }));
+  return shown.join(', ');
+}
+
+/** The notices on this tab, oldest first. Reactive. */
+export const uploadNoticesFor = (tabId: string): readonly UploadNotice[] => uploads().get(tabId) ?? [];
 
 /**
  * What the banner on this tab's panel says, or `null` when there is none: no
@@ -180,7 +227,7 @@ export function bannerFor(tabId: string): PanelBanner | null {
   const client = clients().find((c) => c.sessionId === a.sessionId);
   if (!client) return null;
   const chat = isChatSession(client.sessionId);
-  return { client: chat ? t('browse.client_name') : clientDisplayName(client.name), chat, tool: a.tool, ok: a.ok };
+  return { client: chat ? t('browse.client_name') : clientDisplayName(client.name), chat, tool: a.tool, ok: a.ok, ...(a.detail ? { detail: a.detail } : {}) };
 }
 
 /**
@@ -251,7 +298,8 @@ export function applyActivity(e: DevMcpActivityEvent): void {
   if (!e || typeof e.tabId !== 'string' || !e.tabId) return;
   const tabId = e.tabId;
   const next = new Map(activity());
-  next.set(tabId, { sessionId: e.sessionId, tool: String(e.tool ?? ''), ok: !!e.ok, ts: e.ts });
+  const detail = e.tool === 'upload_files' ? cleanUpload(e.detail) : null;
+  next.set(tabId, { sessionId: e.sessionId, tool: String(e.tool ?? ''), ok: !!e.ok, ts: e.ts, ...(detail ? { detail } : {}) });
   setActivity(next);
   const old = bannerTimers.get(tabId);
   if (old) clearTimeout(old);
@@ -261,6 +309,50 @@ export function applyActivity(e: DevMcpActivityEvent): void {
       bannerTimers.delete(tabId);
       dropActivity((_, id) => id !== tabId);
     }, BANNER_IDLE_MS),
+  );
+}
+
+/** Keep only what the UI may show: names, sizes, origin. Anything else (a path) is dropped. */
+function cleanUpload(raw: unknown): DevMcpUploadDetail | null {
+  const d = raw as Partial<DevMcpUploadDetail> | null | undefined;
+  if (!d || typeof d.origin !== 'string' || !Array.isArray(d.files)) return null;
+  const files = d.files
+    .filter((f) => f && typeof f.name === 'string' && typeof f.size === 'number')
+    .map((f) => ({ name: f.name.length > 80 ? `${f.name.slice(0, 79)}…` : f.name, size: f.size }));
+  const bytes = typeof d.bytes === 'number' ? d.bytes : files.reduce((n, f) => n + f.size, 0);
+  return { origin: d.origin, files, bytes };
+}
+
+/**
+ * `devmcp:upload`: files are about to go into this tab's page. Always shown on
+ * the panel, whatever the in-page cue setting is, for `UPLOAD_NOTICE_MS`.
+ */
+export function applyUpload(e: DevMcpUploadEvent): void {
+  if (!e || typeof e.tabId !== 'string' || !e.tabId) return;
+  const d = cleanUpload(e);
+  if (!d) return;
+  const id = ++uploadSeq;
+  const chat = typeof e.sessionId === 'number' && isChatSession(e.sessionId);
+  const notice: UploadNotice = {
+    id,
+    client: chat ? t('browse.client_name') : clientDisplayName(e.client),
+    ...d,
+    ts: e.ts,
+  };
+  const tabId = e.tabId;
+  const next = new Map(uploads());
+  next.set(tabId, [...(next.get(tabId) ?? []), notice]);
+  setUploads(next);
+  uploadTimers.set(
+    id,
+    setTimeout(() => {
+      uploadTimers.delete(id);
+      const left = new Map(uploads());
+      const rest = (left.get(tabId) ?? []).filter((n) => n.id !== id);
+      if (rest.length) left.set(tabId, rest);
+      else left.delete(tabId);
+      setUploads(left);
+    }, UPLOAD_NOTICE_MS),
   );
 }
 
@@ -404,6 +496,7 @@ export function installDevMcpBridge(): () => void {
           void refreshDevMcpStatus();
         }),
         listen<DevMcpActivityEvent>(DEVMCP_ACTIVITY_EVENT, (e) => applyActivity(e.payload)),
+        listen<DevMcpUploadEvent>(DEVMCP_UPLOAD_EVENT, (e) => applyUpload(e.payload)),
         listen<DevMcpTabSharedEvent>(DEVMCP_TAB_SHARED_EVENT, (e) => applyTabShared(e.payload)),
         listen<DevMcpOpenTabRequest>(DEVMCP_OPEN_TAB_REQUEST_EVENT, (e) => {
           handleOpenTabRequest(e.payload);
@@ -431,6 +524,9 @@ export function installDevMcpBridge(): () => void {
 export function resetDevMcpForTests(): void {
   for (const timer of bannerTimers.values()) clearTimeout(timer);
   bannerTimers.clear();
+  for (const timer of uploadTimers.values()) clearTimeout(timer);
+  uploadTimers.clear();
+  setUploads(new Map());
   setStatus(null);
   setShared(new Set<string>());
   setClients([]);

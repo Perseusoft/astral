@@ -71,7 +71,7 @@ import { StreamingPanelBody } from '../streaming/StreamingPanelBody';
 import { PluginPanelBody } from '../plugins/PluginPanelBody';
 // Loaded when first shown, so they stay out of the startup bundle (as the dialogs in App.tsx).
 const TestsPanelBody = lazy(() => import('../tests/TestsPanelBody'));
-import { DevActivityBanner, DevAgentDot, DevShareToggle } from '../dev/DevMcpPanelChrome';
+import { DevActivityBanner, DevAgentDot, DevShareToggle, DevUploadNotice } from '../dev/DevMcpPanelChrome';
 import { ProfileBadge, ResourceChip } from '../dev/PanelResourceChrome';
 import BrowserDevMenu from '../dev/BrowserDevMenu';
 const ErrorBadge = lazy(() => import('../dev/ErrorInbox').then((m) => ({ default: m.ErrorBadge })));
@@ -1019,6 +1019,7 @@ const FloatingPanel: Component<Props> = (props) => {
           flow under the header, never over the native webview below it. */}
       <Show when={!props.panel.minimized}>
         <DevActivityBanner tabId={devTabId()} />
+        <DevUploadNotice tabId={devTabId()} />
       </Show>
 
       {/* Content language (§19) — Astral's chrome, deliberately above the body and

@@ -1,4 +1,4 @@
-import { type Component, Show } from 'solid-js';
+import { type Component, For, Show } from 'solid-js';
 
 import { t } from '../../i18n';
 import {
@@ -9,6 +9,9 @@ import {
   isTabShared,
   setTabSharedWithAi,
   showsAgentDot,
+  toolLabel,
+  uploadFilesText,
+  uploadNoticesFor,
 } from '../../store/devmcp';
 import { stopAllBrowserTurns } from '../../store/browser-agent';
 
@@ -136,7 +139,8 @@ export const DevActivityBanner: Component<{ tabId: string | null }> = (props) =>
             {t('devmcp.banner.controlling', { client: b().client ?? t('devmcp.banner.someone') })}
           </span>
           <span class="mono" style={{ 'font-size': '10px', color: 'var(--text-muted)', 'white-space': 'nowrap', overflow: 'hidden', 'text-overflow': 'ellipsis', flex: '1', 'min-width': '0' }}>
-            {t('devmcp.banner.last_tool', { tool: b().tool })}
+            {t('devmcp.banner.last_tool', { tool: toolLabel(b().tool) })}
+            {b().detail ? ` · ${uploadFilesText(b().detail!.files)} → ${b().detail!.origin}` : ''}
             {b().ok ? '' : ` · ${t('devmcp.banner.failed')}`}
           </span>
           <button
@@ -164,6 +168,47 @@ export const DevActivityBanner: Component<{ tabId: string | null }> = (props) =>
           </button>
         </div>
       )}
+    </Show>
+  );
+};
+
+/**
+ * Under the header: files an agent is putting into this page (#151). Astral's
+ * own chrome, because a page can hide the in-page cue and must not be able to
+ * hide this. Shown whatever the cue setting is, for `UPLOAD_NOTICE_MS`; several
+ * uploads stack, the newest last. Names and sizes only, never a path.
+ */
+export const DevUploadNotice: Component<{ tabId: string | null }> = (props) => {
+  const notices = () => (props.tabId ? uploadNoticesFor(props.tabId) : []);
+  return (
+    <Show when={notices().length > 0}>
+      <div
+        role="status"
+        aria-live="polite"
+        data-devmcp-upload={props.tabId!}
+        class="astral-chrome astral-chrome-strip"
+        style={{
+          display: 'flex',
+          'flex-direction': 'column',
+          gap: '2px',
+          'padding-block': '4px',
+          'border-bottom': `1px solid ${AGENT}44`,
+          background: `${AGENT}14`,
+          'flex-shrink': '0',
+        }}
+      >
+        <For each={notices()}>
+          {(n) => (
+            <span data-devmcp-upload-row style={{ 'font-size': '11px', 'font-weight': '600', color: AGENT, 'overflow-wrap': 'anywhere' }}>
+              {t('devmcp.upload.notice', {
+                client: n.client ?? t('devmcp.banner.someone'),
+                files: uploadFilesText(n.files),
+                origin: n.origin,
+              })}
+            </span>
+          )}
+        </For>
+      </div>
     </Show>
   );
 };

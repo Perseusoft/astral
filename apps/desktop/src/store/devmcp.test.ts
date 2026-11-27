@@ -89,9 +89,9 @@ describe('boot', () => {
     });
     const stop = dev.installDevMcpBridge();
     await vi.waitFor(() => expect(dev.devmcpStatusSignal()).not.toBeNull());
-    expect(listenersAtAsk).toBe(5);
+    expect(listenersAtAsk).toBe(6);
     expect(new Set(listenOrder)).toEqual(
-      new Set(['devmcp:status', 'devmcp:client', 'devmcp:activity', 'devmcp:tab-shared', 'devmcp:open-tab-request']),
+      new Set(['devmcp:status', 'devmcp:client', 'devmcp:activity', 'devmcp:upload', 'devmcp:tab-shared', 'devmcp:open-tab-request']),
     );
     expect(dev.isTabShared('browser-1')).toBe(true);
     stop();
