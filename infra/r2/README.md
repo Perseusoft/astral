@@ -71,3 +71,21 @@ reglas CORS de arriba pertenecen al bucket y valen para ambos hosts.
 `scripts/ci/check-release-hosts.sh` comprueba que los dos responden, siguen
 redirecciones y devuelven la misma versión. Ver "Download hosts (#154)" en
 `RELEASE.md`.
+
+### Inventario de Cloudflare (27 nov 2026, #154)
+
+- El bucket `astral-storage` tiene tres dominios personalizados:
+  `downloads.perseusoft.tech` (heredado), `downloads.astrallab.dev` (principal,
+  añadido el 27 nov 2026) y `releases.astrallab.dev` (existía antes y el código
+  no lo usa: candidato a eliminar). Los tres tienen TLS mínimo 1.0.
+- La URL pública `r2.dev` está activada. Es una tercera puerta que esquiva los
+  dominios personalizados y el futuro contador: se recomienda desactivarla.
+- El CORS del bucket permite GET y HEAD desde `astral.perseusoft.tech`,
+  `www.astral.perseusoft.tech`, `perseusoft.tech`, `astrallab.dev`,
+  `www.astrallab.dev`, `staging.astrallab.dev`, `localhost:4321` y
+  `localhost:1420`.
+- No hay reglas de caché, WAF, redirección ni Worker en ninguno de los dos hosts
+  de descargas.
+- Browser Integrity Check está desactivado en `perseusoft.tech` y activado en
+  `astrallab.dev`. Falta una Configuration Rule que lo desactive para
+  `downloads.astrallab.dev` (pendiente, paso del propietario).
