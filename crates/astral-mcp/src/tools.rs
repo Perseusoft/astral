@@ -730,7 +730,11 @@ impl<H: Host> Handler<H> {
     }
 
     /// A short look, after a key that is not known to navigate, at whether the
-    /// tab is loading or already shows another document or URL.
+    /// tab is loading or already shows another document or URL (a change of the
+    /// `#fragment` alone does not count). It costs 120 ms and one page call.
+    /// It runs after every such key, arrows, Tab and Escape included: a page can
+    /// bind any key to a navigation (a slideshow's arrows, a `g` shortcut), so
+    /// no key is skipped.
     async fn key_started_navigation(&self, id: &str, before: &Before) -> bool {
         tokio::time::sleep(Duration::from_millis(120)).await;
         if self.shared.host.page_state(id).await.is_ok_and(|p| p.loading) {
@@ -739,7 +743,10 @@ impl<H: Host> Handler<H> {
         match self.page(id, "info", json!({}), Duration::from_millis(1500)).await {
             Ok(v) => {
                 let now = before_of(&v);
-                now.doc != before.doc || (!before.url.is_empty() && now.url != before.url)
+                // A change of the #fragment alone is the page scrolling or routing
+                // inside itself, not a navigation worth a full settle.
+                let page_of = |u: &str| u.split('#').next().unwrap_or_default().to_owned();
+                now.doc != before.doc || (!before.url.is_empty() && page_of(&now.url) != page_of(&before.url))
             }
             // The document is being replaced.
             Err(_) => true,

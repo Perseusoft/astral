@@ -68,6 +68,8 @@ struct Fake {
     focus_unknown: Mutex<bool>,
     /// Any native key starts a navigation (a page shortcut, Backspace-as-back).
     key_navigates: Mutex<bool>,
+    /// Any native key changes only the URL's #fragment.
+    key_hash: Mutex<bool>,
     /// The arguments of every `focusField` call.
     field_asks: Mutex<Vec<Value>>,
 }
@@ -101,6 +103,7 @@ impl Fake {
             editable: Mutex::new(false),
             focus_unknown: Mutex::new(false),
             key_navigates: Mutex::new(false),
+            key_hash: Mutex::new(false),
             field_asks: Mutex::new(vec![]),
         }
     }
@@ -240,6 +243,9 @@ impl Host for Fake {
         }
         if matches!(input, NativeInput::Keys(_)) && *self.key_navigates.lock().unwrap() {
             p.nav_started = Some(Instant::now());
+        }
+        if matches!(input, NativeInput::Keys(_)) && *self.key_hash.lock().unwrap() {
+            p.url = "https://fake.test/#section".into();
         }
         p.native.push(input);
         Ok(NativeReport { app_active: false, window_key: false, on_screen: true })
@@ -529,6 +535,18 @@ async fn a_key_that_navigates_the_tab_says_so() {
     let v = body(&c.call("press_key", json!({"tabId": "p1", "ref": "e1", "key": "g"})).await);
     assert_eq!(v["navigated"], true, "{v}");
     assert_eq!(v["url"], "https://fake.test/next", "{v}");
+    server.stop();
+}
+
+/// A key that only changes the #fragment is not a navigation: no settle, no report.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_key_that_only_changes_the_hash_is_not_a_navigation() {
+    let (host, server, mut c, _d) = connect().await;
+    *host.key_hash.lock().unwrap() = true;
+    let t0 = Instant::now();
+    let v = body(&c.call("press_key", json!({"tabId": "p1", "ref": "e1", "key": "g"})).await);
+    assert_eq!(v["navigated"], Value::Null, "{v}");
+    assert!(t0.elapsed() < Duration::from_millis(1500), "no full settle: {:?}", t0.elapsed());
     server.stop();
 }
 
