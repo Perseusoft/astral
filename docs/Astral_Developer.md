@@ -62,6 +62,10 @@ herramientas esenciales.
   compartir (`shared: false`): compartir sigue siendo un gesto del usuario. El
   agente puede pedirlo, no hacerlo. Si una pestaña compartida se cerró,
   `list_tabs` lo dice y recuerda que hay que pedir que se comparta la nueva.
+  El id de una pestaña no cambia mientras la pestaña existe (recargas, navegaciones,
+  volver a iniciar sesión): lo que cambia es el documento (refs, ids de documento).
+  Un popup que abre la pestaña (inicio de sesión, `window.open`) no es una pestaña:
+  no tiene id y el agente recibe un aviso con su origen en el siguiente resultado.
 - **`list_tabs({url})`**: sólo pestañas **compartidas** cuya URL empieza por
   `url`, o cuyo origen coincide cuando `url` es un origen sin ruta
   (`https://app.example`). De las no compartidas no devuelve nada (ni título,
@@ -100,6 +104,19 @@ Código: `apps/desktop/src/components/dev/DevtoolsDrawer.tsx`.
 | `scale` (1 a 3) | Píxeles de salida por píxel CSS en una región o en el viewport. Sin `scale`, una captura normal sale a la densidad de la pantalla y una región a 1. |
 | `mask: [selectores]` | Pinta cajas opacas sobre esos elementos **antes** de que el motor haga la imagen. |
 | `drawer: true` | Dibuja el panel Network encima del viewport; con `requestId` (id o `seq`) y `detail: 'response'\|'preview'\|'timing'` abre esa petición. |
+| `devtools: true` | Lo que ve el usuario: devuelve **dos imágenes**, la página (con los mismos `mask` y tapado) y el cajón DevTools **real** de esa pestaña, en la vista en que esté (issues, network, console, performance). Ábrelo antes con `devtools_show`. |
+
+`devtools: true` fotografía la ventana de Astral recortada al rectángulo del
+cajón de esa pestaña (nunca otros paneles ni el chat) y se **rechaza** si algo
+no se puede garantizar: faltan los grupos read, network o console; la captura de
+la pestaña no guarda cuerpos para agentes (el cajón los muestra); el cajón tiene
+historial anterior al momento en que la pestaña se compartió con la IA (el
+cajón se pinta del feed del usuario, que guarda más que el log del agente);
+hay un menú o diálogo encima; o el cajón cambió mientras se fotografiaba. No
+se combina con `fullPage`, `selector`, `clip`, `scale` ni `drawer`, y no existe
+dentro de `run_script` ni de un test. Verificado sólo con tests unitarios; falta
+la prueba e2e en la app real (macOS primero; GTK y WebView2 usan la misma ruta,
+sin verificar).
 
 Límites (un valor fuera de rango es un error, no se recorta): `scale` de 1 a 3;
 `clip.w` y `clip.h` de 1 a 16384 px CSS; la imagen final, como mucho 4096 px por

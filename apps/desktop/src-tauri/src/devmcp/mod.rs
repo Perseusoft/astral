@@ -951,6 +951,23 @@ impl Host for DevMcp {
         engine::snapshot_region(&wv, region, scale).await
     }
 
+    /// The user's DevTools drawer for this tab, from the app window's own
+    /// snapshot, cropped to the drawer's rectangle (see [`drawer_probe`]).
+    async fn screenshot_devtools_drawer(&self, tab_id: &str) -> Result<astral_mcp::server::DrawerPicture, String> {
+        if tab_of_label(&label_of_tab(tab_id).unwrap_or_default()).is_none_or(|(_, k)| k != TabKind::Browser) {
+            return Err("the DevTools drawer exists only for browser tabs".into());
+        }
+        let main = self.app.get_webview(MAIN_WINDOW).ok_or("Astral's window is not available")?;
+        let before = drawer_probe(&main, tab_id).await?;
+        let png = engine::snapshot_region(&main, before.region, 1.0).await?;
+        // The user, or a page timer in the shell, may have moved or switched it meanwhile.
+        let after = drawer_probe(&main, tab_id).await?;
+        if after != before {
+            return Err("the DevTools drawer changed while it was photographed: try again".into());
+        }
+        Ok(astral_mcp::server::DrawerPicture { png, view: before.view })
+    }
+
     /// The app's engines (WKWebView, WebView2, WebKitGTK) resize the tab's
     /// panel to the viewport's CSS size; DPR, touch and the user agent stay
     /// the system's and are reported `notEmulated` (#39).
@@ -1302,6 +1319,61 @@ pub fn page_load_started(tab_id: &str) {
 #[must_use]
 pub fn tab_reachable_by_agent(tab_id: &str) -> bool {
     state().is_ok_and(|st| crate::passwords::agent_reach(st.agent_reachable(tab_id), st.in_process.get().is_some_and(|ip| ip.holds_tab(tab_id))))
+}
+
+/// Where the drawer is and what it shows, as the app shell reports it.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct DrawerProbe {
+    pub region: astral_mcp::shots::Region,
+    pub view: String,
+}
+
+/// Runs in the app shell (the main webview). Finds the one
+/// `[data-devtools-drawer=<tab>]` section and answers its rectangle in the
+/// window's CSS px and the selected view, or says why not: absent, too small,
+/// not wholly inside the window, or covered by anything that is not the
+/// drawer (a menu, a dialog, a toast), tested at five points. Only that
+/// rectangle is ever photographed: never the chat, never another panel.
+pub(crate) const DRAWER_PROBE_BODY: &str = r#"
+const all = Array.from(document.querySelectorAll('[data-devtools-drawer]')).filter((e) => e.getAttribute('data-devtools-drawer') === tab);
+if (all.length !== 1) return JSON.stringify({ ok: false, error: 'the DevTools drawer is not open for this tab: open it with devtools_show' });
+const el = all[0];
+const r = el.getBoundingClientRect();
+if (r.width < 40 || r.height < 40) return JSON.stringify({ ok: false, error: 'the DevTools drawer is too small to photograph' });
+if (r.left < 0 || r.top < 0 || r.right > window.innerWidth + 0.5 || r.bottom > window.innerHeight + 0.5) return JSON.stringify({ ok: false, error: 'the DevTools drawer is not wholly inside the window' });
+for (const [fx, fy] of [[0.05, 0.05], [0.95, 0.05], [0.05, 0.95], [0.95, 0.95], [0.5, 0.5]]) {
+  const hit = document.elementFromPoint(r.left + r.width * fx, r.top + r.height * fy);
+  if (!hit || !el.contains(hit)) return JSON.stringify({ ok: false, error: 'something covers the DevTools drawer (a menu or a dialog): close it first' });
+}
+const sel = el.querySelector('[role="tab"][aria-selected="true"]');
+const id = sel ? sel.id || '' : '';
+const at = id.lastIndexOf('-tab-');
+return JSON.stringify({ ok: true, x: r.left, y: r.top, w: r.width, h: r.height, view: at < 0 ? '' : id.slice(at + 5) });
+"#;
+
+pub(crate) async fn drawer_probe(main: &tauri::Webview, tab_id: &str) -> Result<DrawerProbe, String> {
+    let raw = engine::call_js(main, engine::World::Page, DRAWER_PROBE_BODY.into(), vec![("tab", tab_id.to_owned())], Duration::from_secs(3))
+        .await?
+        .ok_or("Astral's window returned nothing")?;
+    parse_drawer_probe(&raw)
+}
+
+pub(crate) fn parse_drawer_probe(raw: &str) -> Result<DrawerProbe, String> {
+    let v: serde_json::Value = serde_json::from_str(raw).map_err(|_| "Astral's window answered something unexpected".to_owned())?;
+    if v.get("ok").and_then(serde_json::Value::as_bool) != Some(true) {
+        let why = v.get("error").and_then(serde_json::Value::as_str).unwrap_or("the DevTools drawer cannot be photographed");
+        return Err(astral_mcp::capture::clean_text(why, 200, false));
+    }
+    let n = |k: &str| v.get(k).and_then(serde_json::Value::as_f64).filter(|x| x.is_finite()).ok_or_else(|| "Astral's window gave no drawer size".to_owned());
+    let region = astral_mcp::shots::Region { x: n("x")?, y: n("y")?, w: n("w")?, h: n("h")? };
+    let view = v.get("view").and_then(serde_json::Value::as_str).unwrap_or_default();
+    if !matches!(view, "issues" | "network" | "console" | "perf") {
+        return Err("the DevTools drawer shows a view this build does not capture".into());
+    }
+    if region.w > 8192.0 || region.h > 8192.0 {
+        return Err("the DevTools drawer is larger than the capture limit".into());
+    }
+    Ok(DrawerProbe { region, view: view.to_owned() })
 }
 
 /// A page in `tab_id` opened a popup window (`window.open`, a sign-in). The
@@ -1827,6 +1899,21 @@ where
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_drawer_probe_answer_is_validated() {
+        let ok = r#"{"ok":true,"x":10,"y":300.5,"w":900,"h":240,"view":"console"}"#;
+        let p = super::parse_drawer_probe(ok).unwrap();
+        assert_eq!(p.view, "console");
+        assert_eq!(p.region.h, 240.0);
+        let msg = |s: &str| super::parse_drawer_probe(s).unwrap_err();
+        assert!(msg(r#"{"ok":false,"error":"something covers the DevTools drawer"}"#).contains("covers"));
+        assert!(msg(r#"{"ok":true,"x":0,"y":0,"w":10,"h":10,"view":"tests"}"#).contains("view"));
+        assert!(msg(r#"{"ok":true,"x":0,"y":0,"w":10,"h":10,"view":""}"#).contains("view"));
+        assert!(msg(r#"{"ok":true,"x":0,"y":0,"w":99999,"h":10,"view":"network"}"#).contains("limit"));
+        assert!(msg(r#"{"ok":true,"y":0,"w":10,"h":10,"view":"network"}"#).contains("size"));
+        assert!(msg("nonsense").contains("unexpected"));
+    }
+
     use super::*;
 
     #[tokio::test]

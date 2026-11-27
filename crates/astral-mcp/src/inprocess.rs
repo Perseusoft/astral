@@ -947,6 +947,7 @@ fn out_text(out: Out) -> String {
         Out::Plain(v) => json_compact(&v),
         Out::Failed { message, .. } => message,
         Out::Image(_) => "(an image: images are not sent to the chat model)".into(),
+        Out::Images { value, .. } => format!("{}\n(images were omitted)", json_compact(&value)),
         Out::PageImage { what, value, .. } => {
             let mut s = untrusted::wrap(&what, &capped(&json_compact(&value)));
             s.push_str("\n(an image was omitted)");

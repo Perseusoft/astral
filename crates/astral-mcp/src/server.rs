@@ -241,6 +241,14 @@ pub struct ClientInfo {
     pub connected_at: i64,
 }
 
+/// The user's `DevTools` drawer, photographed by the host.
+#[derive(Debug)]
+pub struct DrawerPicture {
+    pub png: Vec<u8>,
+    /// issues, network, console or perf: the view on screen.
+    pub view: String,
+}
+
 /// What the server needs from the app. Everything platform-specific.
 pub trait Host: Send + Sync + 'static {
     fn settings(&self) -> Settings;
@@ -276,6 +284,14 @@ pub trait Host: Send + Sync + 'static {
     /// without regions keeps the default error.
     fn screenshot_region(&self, _tab_id: &str, _region: crate::shots::Region, _scale: f64) -> impl Future<Output = Result<Vec<u8>, String>> + Send {
         async { Err("screenshot clip, selector and scale are not supported by this host".to_owned()) }
+    }
+    /// A picture of the user's `DevTools` drawer for this tab, as the user
+    /// sees it (the app's own window, cropped to the drawer's rectangle and
+    /// nothing else). `Ok` only when the drawer is open for that tab, fully
+    /// visible and showing one of its four views. A host without a drawer
+    /// keeps the default error.
+    fn screenshot_devtools_drawer(&self, _tab_id: &str) -> impl Future<Output = Result<DrawerPicture, String>> + Send {
+        async { Err("the real DevTools drawer cannot be captured on this host".to_owned()) }
     }
     /// Whether the engine renders pixels. A host whose engine does not
     /// (Lightpanda in `astral-test`) keeps the default `screenshot` error and
@@ -483,6 +499,13 @@ pub async fn refresh_capture<H: Host>(host: &H, tab_id: &str) {
     let feed_full = host.feed_full(tab_id);
     let mut changed = Vec::new();
     let mut activity = crate::feed::Activity::default();
+    // Where the agent's log of this tab begins, before the drain is numbered:
+    // a picture of the user's own drawer is allowed only for what is after it.
+    if full {
+        host.hub().mark_reach(tab_id);
+    } else {
+        host.hub().mark_unreached(tab_id);
+    }
     match host.drain_page(tab_id).await {
         Ok(Some(raw)) => match parse_page_drain(&raw, now) {
             Ok(mut d) => {
@@ -1336,6 +1359,9 @@ pub(crate) enum Out {
     Image(Vec<u8>),
     /// Page-derived JSON (wrapped) followed by an image (`test_run_get`).
     PageImage { what: String, value: Value, png: Vec<u8> },
+    /// Our own JSON followed by several images (`screenshot` with `devtools`:
+    /// the page, then the user's `DevTools` drawer).
+    Images { value: Value, pngs: Vec<Vec<u8>> },
 }
 
 /// A text block with the host's registered literal secrets masked
@@ -1378,6 +1404,9 @@ impl Out {
             Out::Plain(v) => vec![text_block(json_compact(&v))],
             Out::Failed { message, .. } => vec![text_block(message)],
             Out::Image(png) => vec![ContentBlock::image(base64::engine::general_purpose::STANDARD.encode(png), "image/png")],
+            Out::Images { value, pngs } => std::iter::once(text_block(json_compact(&value)))
+                .chain(pngs.into_iter().map(|png| ContentBlock::image(base64::engine::general_purpose::STANDARD.encode(png), "image/png")))
+                .collect(),
             Out::PageImage { what, value, png } => vec![
                 text_block(untrusted::wrap(&what, &capped(&json_compact(&value)))),
                 ContentBlock::image(base64::engine::general_purpose::STANDARD.encode(png), "image/png"),
@@ -1388,7 +1417,7 @@ impl Out {
     /// As one `batch` step result.
     pub(crate) fn into_step(self) -> Value {
         match self {
-            Out::Page(_, v) | Out::Plain(v) | Out::Lines { data: v, .. } | Out::PageError { value: v, .. } | Out::PageImage { value: v, .. } => v,
+            Out::Page(_, v) | Out::Plain(v) | Out::Lines { data: v, .. } | Out::PageError { value: v, .. } | Out::PageImage { value: v, .. } | Out::Images { value: v, .. } => v,
             Out::PageText { body, trailer, .. } => {
                 let mut m = Map::new();
                 m.insert("text".into(), Value::String(body));

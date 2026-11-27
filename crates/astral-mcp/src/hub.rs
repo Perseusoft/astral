@@ -164,6 +164,10 @@ pub struct DevHub {
     /// Popup windows a tab opened that the agent has not been told about:
     /// (opener tab id, origin only). Bounded.
     popups: Mutex<VecDeque<(String, String)>>,
+    /// Per tab: the counter's value when the agent's log began to be kept
+    /// (the tab became one an agent may read). The user's feed holds items
+    /// numbered at or below it that the agent never could read.
+    reach_floor: Mutex<HashMap<String, u64>>,
 }
 
 fn push_bounded<T>(q: &mut VecDeque<T>, item: T, dropped: &mut u64) {
@@ -194,6 +198,7 @@ impl Default for DevHub {
             perf: Mutex::new(crate::perf::PerfBook::default()),
             closed_shared: Mutex::new(VecDeque::new()),
             popups: Mutex::new(VecDeque::new()),
+            reach_floor: Mutex::new(HashMap::new()),
         }
     }
 }
@@ -485,6 +490,25 @@ impl DevHub {
         })
     }
 
+    /// The agent may read this tab's capture now: remember where its log began
+    /// (once, until [`Self::mark_unreached`]). Call before numbering a drain.
+    pub fn mark_reach(&self, tab: &str) {
+        let at = self.last_seq();
+        self.reach_floor.lock().unwrap_or_else(std::sync::PoisonError::into_inner).entry(tab.to_owned()).or_insert(at);
+    }
+
+    /// The agent cannot read this tab's capture: what the feed gathers from
+    /// now on is the user's alone, so the next reach starts a new floor.
+    pub fn mark_unreached(&self, tab: &str) {
+        self.reach_floor.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(tab);
+    }
+
+    /// Where the agent's log of this tab began, if the tab is reachable.
+    #[must_use]
+    pub fn reach_floor(&self, tab: &str) -> Option<u64> {
+        self.reach_floor.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(tab).copied()
+    }
+
     /// A tab opened a popup window (`window.open`, `target=_blank`, a sign-in
     /// flow). Only the origin is kept: a sign-in URL carries state and tokens.
     pub fn note_popup(&self, opener: &str, url: &str) {
@@ -508,6 +532,7 @@ impl DevHub {
     /// Forget a tab entirely (closed).
     pub fn forget(&self, tab: &str) {
         self.popups.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|(t, _)| t != tab);
+        self.mark_unreached(tab);
         self.forget_log(tab);
         self.errors.forget(tab);
         self.feed.forget(tab);
@@ -717,6 +742,22 @@ mod tests {
         let only_denied = DevHub::new();
         only_denied.ingest_page("u", page(vec![net(NetKind::Fetch, "https://a/me", 1.0, 403)]), 0);
         assert!(only_denied.session_hint("u", "https://a").is_none(), "never signed in: not an expiry");
+    }
+
+    #[test]
+    fn the_reach_floor_is_set_once_and_reset_when_the_tab_is_unreachable() {
+        let hub = DevHub::new();
+        assert_eq!(hub.reach_floor("t"), None);
+        hub.mark_reach("t");
+        let first = hub.reach_floor("t").unwrap();
+        hub.stamp_page(&mut PageDrain { navs: vec![], ..PageDrain::default() });
+        hub.mark_reach("t");
+        assert_eq!(hub.reach_floor("t"), Some(first));
+        hub.mark_unreached("t");
+        assert_eq!(hub.reach_floor("t"), None);
+        hub.mark_reach("t");
+        hub.forget("t");
+        assert_eq!(hub.reach_floor("t"), None);
     }
 
     #[test]
