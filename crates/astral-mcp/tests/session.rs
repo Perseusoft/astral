@@ -49,6 +49,7 @@ impl Host for Fake {
             "type" => json!({"ok": true, "value": {"typed": 3, "args": serde_json::from_str::<Value>(&args_json).unwrap()}}),
             "focusField" => json!({"ok": true, "value": {"ref": "e1", "doc": "d1", "url": "https://shared.example/", "multiline": false, "fingerprint": {"role": "textbox", "name": "Q"}}}),
             "html" => json!({"ok": true, "value": {"html": "<title>Shared page</title><script type=\"application/ld+json\">{\"@type\":\"Article\",\"headline\":\"Hello\"}</script>"}}),
+            "readable" => json!({"ok": true, "value": {"url": "https://shared.example/", "title": "Shared page", "text": "Readable body text.", "truncated": false, "headings": [], "links": [], "linksTotal": 0}}),
             "readerText" => json!({"ok": true, "value": {"article": {"title": "Hello", "byline": "Ada", "text": "Clean article text.", "length": 19, "truncated": false}}}),
             "drainResources" => json!({"ok": true, "value": {"resources": []}}),
             // The screenshot's masking step: a region only when it was asked for one.
@@ -221,6 +222,8 @@ async fn a_scripted_session_end_to_end() {
     // Readability's clean text rides along, and the call went to the reader op.
     assert!(page.contains("\"article\"") && page.contains("Clean article text."), "{page}");
     assert!(host.calls.lock().unwrap().iter().any(|(_, op, a)| op == "readerText" && a.contains("12000")));
+    // #147: a Prism-typed page still carries the page's readable text.
+    assert!(page.contains("\"readable\"") && page.contains("Readable body text."), "{page}");
 
     // The typed shape survives in a script: `uadp_type` is still top level with the article beside it.
     host.settings.lock().unwrap().groups.script = true;

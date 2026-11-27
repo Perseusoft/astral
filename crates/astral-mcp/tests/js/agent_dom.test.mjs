@@ -19,7 +19,8 @@ const opts = { skip: !JSDOM && 'jsdom is not installed' };
 function page(html) {
   const dom = new JSDOM('<!doctype html><body>' + html + '</body>', { runScripts: 'outside-only', pretendToBeVisual: true, url: 'https://app.test/' });
   const w = dom.window;
-  // jsdom has no isContentEditable.
+  // jsdom has no innerText (no layout) and no isContentEditable.
+  Object.defineProperty(w.HTMLElement.prototype, 'innerText', { get() { return this.textContent; }, configurable: true });
   Object.defineProperty(w.HTMLElement.prototype, 'isContentEditable', { get() { return this.getAttribute('contenteditable') === 'true' || this.getAttribute('contenteditable') === ''; } });
   w.eval(src);
   const call = async (op, args) => JSON.parse(await w.__astralDev.call(op, JSON.stringify(args || {})));
@@ -185,4 +186,28 @@ test('focusTarget says whether an editable element has focus', opts, async () =>
     assert.equal(r.value.editable, want, id);
     assert.equal(r.value.activeTag, d.getElementById(id).localName);
   }
+});
+
+// ── #147: readable text, and why it is empty ─────────────────────────────────
+test('readable returns the page text, with no emptyBecause', opts, async () => {
+  const { call } = page('<main><p>' + 'Quarterly numbers are in and they look healthy. '.repeat(6) + '</p></main>');
+  const r = await call('readable', {});
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.ok(r.value.text.length > 0);
+  assert.equal(r.value.emptyBecause, undefined);
+});
+
+test('readable says why the text is empty: nothing rendered, custom elements, iframes', opts, async () => {
+  let p = page('');
+  let r = await p.call('readable', {});
+  assert.equal(r.value.text, '');
+  assert.ok(r.value.emptyBecause.some((m) => /nothing is rendered yet/.test(m)), JSON.stringify(r.value.emptyBecause));
+
+  p = page('<app-shell></app-shell><x-card></x-card>');
+  r = await p.call('readable', {});
+  assert.ok(r.value.emptyBecause.some((m) => /2 custom element\(s\).*closed shadow root/.test(m)), JSON.stringify(r.value.emptyBecause));
+
+  p = page('<iframe src="about:blank"></iframe>');
+  r = await p.call('readable', {});
+  assert.ok(r.value.emptyBecause.some((m) => /same-origin iframe/.test(m)), JSON.stringify(r.value.emptyBecause));
 });

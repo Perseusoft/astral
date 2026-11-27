@@ -637,22 +637,28 @@ impl<H: Host> Handler<H> {
             .ok()
             .and_then(|v| v.get("article").cloned())
             .filter(|a| !a.is_null());
+        // The page's readable text, outline and links, whether or not Prism
+        // typed the page (#147): a typed object is often only metadata (JSON-LD,
+        // OpenGraph), while what an agent reading a link aggregator or a web
+        // app needs is the text. When the text is empty, `emptyBecause` says why.
+        let readable = self.page(id, "readable", json!({}), PAGE_CALL_TIMEOUT).await.unwrap_or_else(|e| json!({ "error": e }));
         if typed {
             // The typed shape is kept (`uadp_type`, `id`, … stay at the top
-            // level); the article text is one more field on the object.
+            // level); the article and the readable text are more fields on the object.
             let mut derived = derived;
-            let what = if let (Some(a), Some(obj)) = (article, derived.as_object_mut()) {
-                obj.insert("article".into(), a);
-                format!("the structured content of tab {id}, derived by Prism, with the page's article text in `article`")
-            } else {
-                format!("the structured content of tab {id}, derived by Prism")
-            };
+            let has_article = article.is_some();
+            if let Some(obj) = derived.as_object_mut() {
+                if let Some(a) = article {
+                    obj.insert("article".into(), a);
+                }
+                obj.insert("readable".into(), readable);
+            }
+            let what = format!(
+                "the structured content of tab {id}, derived by Prism, with the page's {}readable text, headings and links in `readable`",
+                if has_article { "article text in `article`, its " } else { "" }
+            );
             return Ok(Out::PageText { what, body: json_text(&derived), trailer: String::new() });
         }
-        // Prism found no declared type (the floor, uadp:web_page): add the
-        // page's readable text, outline and links, which is what an agent
-        // reading e.g. a link aggregator actually needs.
-        let readable = self.page(id, "readable", json!({}), PAGE_CALL_TIMEOUT).await.unwrap_or_else(|e| json!({ "error": e }));
         let mut body = json!({ "prism": derived, "readable": readable });
         if let Some(a) = article {
             body["article"] = a;

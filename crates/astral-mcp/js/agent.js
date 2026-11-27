@@ -1863,7 +1863,44 @@ if (!globalThis.__astralDev) {
         linksTotal++;
         if (links.length < maxLinks && isVisible(a)) links.push({ text: t, href: clean(href, MAX_URL) });
       }
-      return { url: location.href, title: document.title, text, truncated, headings, links, linksTotal };
+      const out = { url: location.href, title: document.title, text, truncated, headings, links, linksTotal };
+      if (!text) out.emptyBecause = whyEmpty(body);
+      return out;
+    }
+    // Why the readable text is empty, as far as the page lets us tell: still
+    // loading, nothing rendered, content in a closed shadow root or a
+    // cross-origin iframe (neither can be read from here), or only hidden.
+    function whyEmpty(body) {
+      const why = [];
+      const rs = document.readyState;
+      if (rs !== 'complete') why.push('the document is still ' + rs + ': read again once it has loaded');
+      if (!body.childElementCount) {
+        why.push('nothing is rendered yet (the body has no elements): a script-built page may still be starting, wait_for it and read again');
+        return why;
+      }
+      let closed = 0;
+      let frames = 0;
+      let sameOriginFrames = 0;
+      let walked = 0;
+      const stack = [body];
+      while (stack.length && walked < 5000) {
+        const el = stack.pop();
+        walked++;
+        if (el.localName && el.localName.includes('-') && !el.shadowRoot && !el.childElementCount && !(el.textContent || '').trim()) closed++;
+        if (el.localName === 'iframe' || el.localName === 'frame') {
+          let doc = null;
+          try { doc = el.contentDocument; } catch (_) { doc = null; }
+          if (doc) sameOriginFrames++; else frames++;
+        }
+        for (const k of el.children) stack.push(k);
+        if (el.shadowRoot) for (const k of el.shadowRoot.children) stack.push(k);
+      }
+      if (closed) why.push(closed + ' custom element(s) have no light-DOM content: their text is probably in a closed shadow root, which cannot be read (use snapshot or a css locator)');
+      if (frames) why.push(frames + ' iframe(s) show another origin, which cannot be read from here');
+      if (sameOriginFrames) why.push(sameOriginFrames + ' same-origin iframe(s) hold the content: readable text covers the top document only, use snapshot');
+      if ((body.textContent || '').trim()) why.push('the page has text but none of it is visible (hidden by CSS)');
+      if (!why.length) why.push('the page has no visible text');
+      return why;
     }
 
     // The DOM as HTML, with every value a password manager would guard
