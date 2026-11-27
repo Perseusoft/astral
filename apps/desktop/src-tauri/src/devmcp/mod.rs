@@ -1040,6 +1040,10 @@ impl Host for DevMcp {
         lock(&self.installed).get(tab_id).is_some_and(|c| c.full)
     }
 
+    fn capture_bodies(&self, tab_id: &str) -> bool {
+        lock(&self.installed).get(tab_id).is_none_or(|c| c.bodies)
+    }
+
     fn on_feed(&self, tab_id: &str, activity: astral_mcp::feed::Activity) {
         if self.is_watched(tab_id) {
             self.emit(EVENT_DEVTOOLS_ACTIVITY, ActivityEvent { tab_id: tab_id.to_owned(), activity });

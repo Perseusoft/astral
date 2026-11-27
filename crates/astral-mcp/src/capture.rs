@@ -112,6 +112,11 @@ pub struct NetworkEntry {
     pub error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timing: Option<Timing>,
+    /// `"agent"` for a request the agent made itself (from `evaluate`, in the
+    /// isolated world), absent for the page's own. Set by Rust, never read
+    /// from what the page says.
+    #[serde(rename = "initiator", skip_serializing_if = "Option::is_none", default)]
+    pub initiated_by: Option<String>,
     /// What only the user's devtools drawer shows (`feed.rs`). Never
     /// serialised, so the agent's `network_requests` output is unchanged.
     #[serde(skip)]
@@ -221,6 +226,9 @@ pub struct PageDrain {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ResourceDrain {
     pub resources: Vec<NetworkEntry>,
+    /// Fetch/XHR the agent made from the isolated world (`evaluate`), marked
+    /// `initiated_by: "agent"`. Parsed and redacted exactly like the page's.
+    pub agent_requests: Vec<NetworkEntry>,
     pub dropped: u64,
     pub last_resource_ms_ago: u64,
     /// The document's performance snapshot, when it changed (`perf.rs`).
@@ -446,6 +454,7 @@ fn parse_net(v: &Value, now_ms: i64) -> Option<NetworkEntry> {
         body_truncated,
         error: string(v, "error", 300, false),
         timing: None,
+        initiated_by: None,
         extra,
     })
 }
@@ -508,6 +517,7 @@ fn parse_resource(v: &Value, now_ms: i64) -> Option<NetworkEntry> {
         body_note: None,
         body_truncated: false,
         error: None,
+        initiated_by: None,
         extra: NetExtra::default(),
         timing: Some(Timing {
             initiator_type: initiator,
@@ -565,7 +575,22 @@ pub fn parse_resource_drain(v: &Value, now_ms: i64) -> ResourceDrain {
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     ResourceDrain {
         resources: list.iter().take(MAX_ENTRIES_PER_DRAIN).filter_map(|e| parse_resource(e, now_ms)).collect(),
-        dropped: count(v, "dropped", 1e9) as u64,
+        agent_requests: v
+            .get("agentRequests")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+            .iter()
+            .take(MAX_ENTRIES_PER_DRAIN)
+            .filter_map(|e| parse_net(e, now_ms))
+            .map(|mut e| {
+                // Whatever the entry says, this list is the agent's own.
+                e.initiated_by = Some("agent".into());
+                e.extra = NetExtra::default();
+                e
+            })
+            .collect(),
+        dropped: count(v, "dropped", 1e9) as u64 + count(v, "droppedAgentRequests", 1e9) as u64,
         last_resource_ms_ago: count(v, "lastResourceMsAgo", 1e12) as u64,
         perf: crate::perf::parse_perf(v.get("perf"), now_ms),
     }
@@ -694,6 +719,32 @@ mod tests {
         assert!(t.detailed);
         assert!((t.ttfb - 20.0).abs() < f64::EPSILON);
         assert_eq!(d.dropped, 2);
+    }
+
+    #[test]
+    fn agent_requests_are_marked_and_redacted_like_the_pages() {
+        let v = json!({"agentRequests": [{
+            "kind": "fetch", "method": "post", "url": "https://self/api?access_token=abc123&x=1", "ts": NOW, "status": 201, "duration": 12,
+            "requestHeaders": [["Authorization", "Bearer s3cret"], ["content-type", "application/json"]],
+            "responseHeaders": [["set-cookie", "sid=zzz"]],
+            "requestBody": "{\"password\":\"hunter2\",\"name\":\"n\"}", "responseBody": "{\"token\":\"tok-1\",\"id\":7}",
+            // The page cannot make this claim through the agent's list: it is overwritten.
+            "initiator": "page"
+        }], "droppedAgentRequests": 3});
+        let d = parse_resource_drain(&v, NOW);
+        assert_eq!(d.agent_requests.len(), 1);
+        let e = &d.agent_requests[0];
+        assert_eq!(e.initiated_by.as_deref(), Some("agent"));
+        assert_eq!(e.method.as_deref(), Some("POST"));
+        assert!(e.url.contains("access_token=%5Bredacted%5D") || e.url.contains("access_token=[redacted]"), "{}", e.url);
+        assert!(e.request_headers.iter().any(|(k, v)| k == "authorization" && v == REDACTED));
+        assert!(e.response_headers.iter().any(|(k, v)| k == "set-cookie" && v == REDACTED));
+        let all = serde_json::to_string(e).unwrap();
+        for leaked in ["s3cret", "hunter2", "tok-1", "abc123", "zzz"] {
+            assert!(!all.contains(leaked), "{leaked} leaked: {all}");
+        }
+        assert!(all.contains("\"initiator\":\"agent\""), "{all}");
+        assert_eq!(d.dropped, 3);
     }
 
     #[test]

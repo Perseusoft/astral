@@ -16,12 +16,13 @@ try {
 }
 const opts = { skip: !JSDOM && 'jsdom is not installed' };
 
-function page(html) {
+function page(html, pre) {
   const dom = new JSDOM('<!doctype html><body>' + html + '</body>', { runScripts: 'outside-only', pretendToBeVisual: true, url: 'https://app.test/' });
   const w = dom.window;
   // jsdom has no innerText (no layout) and no isContentEditable.
   Object.defineProperty(w.HTMLElement.prototype, 'innerText', { get() { return this.textContent; }, configurable: true });
   Object.defineProperty(w.HTMLElement.prototype, 'isContentEditable', { get() { return this.getAttribute('contenteditable') === 'true' || this.getAttribute('contenteditable') === ''; } });
+  if (pre) pre(w);
   w.eval(src);
   const call = async (op, args) => JSON.parse(await w.__astralDev.call(op, JSON.stringify(args || {})));
   return { w, d: w.document, call };
@@ -210,4 +211,48 @@ test('readable says why the text is empty: nothing rendered, custom elements, if
   p = page('<iframe src="about:blank"></iframe>');
   r = await p.call('readable', {});
   assert.ok(r.value.emptyBecause.some((m) => /same-origin iframe/.test(m)), JSON.stringify(r.value.emptyBecause));
+});
+
+// ── #149: requests the agent makes from evaluate are recorded ────────────────
+test('a fetch made from evaluate is recorded with its bodies and handed out by drainResources', opts, async () => {
+  let page_fetch_calls = 0;
+  const { w, call } = page('', (win) => {
+    win.TextDecoder = TextDecoder; // jsdom has none
+    win.fetch = async (input, init) => {
+      page_fetch_calls++;
+      const text = '{"name":"x","token":"abc"}';
+      return {
+        status: 201, statusText: 'Created', headers: new win.Headers({ 'content-type': 'application/json', 'set-cookie': 'a=b' }),
+        body: { getReader() { let done = false; return { read: async () => (done ? { done: true } : ((done = true), { done: false, value: new TextEncoder().encode(text) })), cancel() {} }; } },
+        clone() { return this; },
+      };
+    };
+  });
+  const r = await call('evaluate', { expression: "fetch('/api/tasks?x=1', { method: 'post', headers: { 'content-type': 'application/json', authorization: 'Bearer t' }, body: '{\"a\":1}' }).then((r) => r.status)" });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.value.result, 201, 'the page code still gets the real response');
+  assert.equal(page_fetch_calls, 1);
+  await new Promise((res) => setTimeout(res, 20));
+  const d = await call('drainResources', {});
+  assert.equal(d.value.agentRequests.length, 1, JSON.stringify(d));
+  const e = d.value.agentRequests[0];
+  assert.equal(e.kind, 'fetch');
+  assert.equal(e.method, 'POST');
+  assert.equal(e.url, 'https://app.test/api/tasks?x=1');
+  assert.equal(e.status, 201);
+  assert.equal(e.requestBody, '{"a":1}');
+  assert.equal(e.responseBody, '{"name":"x","token":"abc"}', 'raw here: Rust redacts, exactly as for page requests');
+  assert.deepEqual(e.requestHeaders.map((h) => h[0].toLowerCase()).sort(), ['authorization', 'content-type']);
+  const again = await call('drainResources', {});
+  assert.equal(again.value.agentRequests.length, 0, 'a drain empties the buffer');
+});
+
+test('a failed fetch from evaluate is recorded with its error', opts, async () => {
+  const { call } = page('', (win) => { win.fetch = async () => { throw new TypeError('Load failed'); }; });
+  const r = await call('evaluate', { expression: "fetch('/x').catch((e) => e.message)" });
+  assert.equal(r.value.result, 'Load failed');
+  await new Promise((res) => setTimeout(res, 10));
+  const d = await call('drainResources', {});
+  assert.equal(d.value.agentRequests[0].status, 0);
+  assert.equal(d.value.agentRequests[0].error, 'Load failed');
 });

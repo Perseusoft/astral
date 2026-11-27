@@ -113,6 +113,165 @@ if (!globalThis.__astralDev) {
     function neuter() { seen.add(window); neuterRealm(window); }
     neuter();
 
+    // ── Requests the agent makes (#149) ─────────────────────────────────────
+    // `evaluate` (and run_script's evaluate, and `fromEval`) run in THIS world,
+    // which has its own `fetch` and XMLHttpRequest, so the page-world capture
+    // (capture.js) never sees a request made from here. These wrappers record
+    // it, and `drainResources` hands the records to Rust next to the resource
+    // timing. Only code this library runs can reach them: the page has no access
+    // to this world, so everything recorded here is the agent's own, and the
+    // entries are marked `initiator: "agent"` by Rust to tell them from the
+    // page's. The records are raw: Rust redacts headers, URLs and bodies exactly
+    // as it does the page's (capture.rs `parse_net`), and nothing here is ever
+    // sent to the page.
+    const MAX_AGENT_NET = 200;
+    const MAX_AGENT_BODY = 64 * 1024;
+    const MAX_AGENT_HEADERS = 64;
+    const AGENT_BODY_BUDGET = 4 * 1024 * 1024;
+    const AGENT_TEXTY = /^(text\/|application\/(json|[\w.+-]*\+json|xml|[\w.+-]*\+xml|javascript|x-www-form-urlencoded|graphql))/i;
+    const agentNet = [];
+    let droppedAgentNet = 0;
+    let agentBodyBytes = 0;
+    function agentRecord(entry) {
+      for (const f of ['requestBody', 'responseBody']) {
+        const b = entry[f];
+        if (typeof b !== 'string') continue;
+        if (agentBodyBytes + b.length > AGENT_BODY_BUDGET) { entry[f] = null; entry.responseBodyNote = 'body budget exhausted until the next drain'; }
+        else agentBodyBytes += b.length;
+      }
+      if (agentNet.length >= MAX_AGENT_NET) { agentNet.shift(); droppedAgentNet++; }
+      agentNet.push(entry);
+    }
+    function agentPairs(h) {
+      try {
+        if (!h) return [];
+        if (typeof Headers === 'function' && h instanceof Headers) return Array.from(h.entries()).slice(0, MAX_AGENT_HEADERS);
+        if (Array.isArray(h)) return h.slice(0, MAX_AGENT_HEADERS).map((p) => [String(p[0]), String(p[1])]);
+        if (typeof h === 'object') return Object.keys(h).slice(0, MAX_AGENT_HEADERS).map((k) => [k, String(h[k])]);
+      } catch (_) {}
+      return [];
+    }
+    function agentUrl(u) { try { return new URL(String(u), location.href).href; } catch (_) { return String(u).slice(0, 2048); } }
+    function agentRequestBody(b) {
+      if (b == null) return null;
+      if (typeof b === 'string') return b.slice(0, MAX_AGENT_BODY);
+      if (typeof URLSearchParams === 'function' && b instanceof URLSearchParams) return b.toString().slice(0, MAX_AGENT_BODY);
+      return '[non-text body]';
+    }
+    async function agentReadBody(res) {
+      const type = res.headers.get('content-type') || '';
+      if (!AGENT_TEXTY.test(type)) return { body: null, note: type ? 'non-text (' + type.slice(0, 60) + ')' : 'no content-type' };
+      if (!res.body || !res.body.getReader) return { body: null, note: 'unreadable' };
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let out = '';
+      let truncated = false;
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          out += dec.decode(value, { stream: true });
+          if (out.length >= MAX_AGENT_BODY) { out = out.slice(0, MAX_AGENT_BODY); truncated = true; break; }
+        }
+      } finally { try { reader.cancel(); } catch (_) {} }
+      return { body: out, truncated };
+    }
+    const nativeFetch = typeof window.fetch === 'function' ? window.fetch : null;
+    if (nativeFetch) {
+      try {
+        window.fetch = function (input, init) {
+          const t0 = performance.now();
+          const ts = Date.now();
+          let method = 'GET';
+          let url = '';
+          let reqHeaders = [];
+          let reqBody = null;
+          try {
+            const isReq = typeof Request === 'function' && input instanceof Request;
+            url = agentUrl(isReq ? input.url : input);
+            method = String((init && init.method) || (isReq && input.method) || 'GET').toUpperCase();
+            reqHeaders = agentPairs((init && init.headers) || (isReq && input.headers));
+            reqBody = agentRequestBody(init && init.body);
+          } catch (_) {}
+          const p = nativeFetch.apply(this, arguments);
+          p.then(async (res) => {
+            const entry = {
+              kind: 'fetch', method, url, ts, status: res.status, statusText: res.statusText, duration: performance.now() - t0,
+              requestHeaders: reqHeaders, responseHeaders: agentPairs(res.headers), requestBody: reqBody,
+            };
+            try { const r = await agentReadBody(res.clone()); entry.responseBody = r.body; entry.responseBodyNote = r.note || null; entry.responseBodyTruncated = !!r.truncated; }
+            catch (_) { entry.responseBodyNote = 'unreadable'; }
+            agentRecord(entry);
+          }, (err) => {
+            agentRecord({
+              kind: 'fetch', method, url, ts, status: 0, duration: performance.now() - t0, requestHeaders: reqHeaders, requestBody: reqBody,
+              error: String((err && err.message) || err).slice(0, 300),
+            });
+          });
+          return p;
+        };
+      } catch (_) {}
+    }
+    const AgentXHR = window.XMLHttpRequest;
+    if (AgentXHR && AgentXHR.prototype) {
+      try {
+        const meta = new WeakMap();
+        const oOpen = AgentXHR.prototype.open;
+        const oSet = AgentXHR.prototype.setRequestHeader;
+        const oSend = AgentXHR.prototype.send;
+        AgentXHR.prototype.open = function (method, url) {
+          try { meta.set(this, { method: String(method || 'GET').toUpperCase(), url: agentUrl(url), headers: [] }); } catch (_) {}
+          return oOpen.apply(this, arguments);
+        };
+        AgentXHR.prototype.setRequestHeader = function (k, v) {
+          const m = meta.get(this);
+          if (m && m.headers.length < MAX_AGENT_HEADERS) m.headers.push([String(k), String(v)]);
+          return oSet.apply(this, arguments);
+        };
+        AgentXHR.prototype.send = function (body) {
+          const m = meta.get(this);
+          if (m) {
+            const t0 = performance.now();
+            const ts = Date.now();
+            const reqBody = agentRequestBody(body);
+            const xhr = this;
+            let ended = null;
+            xhr.addEventListener('abort', function () { ended = 'abort'; });
+            xhr.addEventListener('timeout', function () { ended = 'timeout'; });
+            xhr.addEventListener('error', function () { ended = 'error'; });
+            xhr.addEventListener('loadend', function () {
+              const resHeaders = [];
+              try {
+                for (const line of String(xhr.getAllResponseHeaders() || '').trim().split(/[\r\n]+/)) {
+                  const i = line.indexOf(':');
+                  if (i > 0 && resHeaders.length < MAX_AGENT_HEADERS) resHeaders.push([line.slice(0, i).trim(), line.slice(i + 1).trim()]);
+                }
+              } catch (_) {}
+              const entry = {
+                kind: 'xhr', method: m.method, url: m.url, ts, status: xhr.status, statusText: xhr.statusText,
+                duration: performance.now() - t0, requestHeaders: m.headers, responseHeaders: resHeaders, requestBody: reqBody,
+              };
+              if (xhr.status === 0) entry.error = ended === 'abort' ? 'canceled' : ended === 'timeout' ? 'timeout' : 'network error, abort or CORS';
+              try {
+                const type = xhr.getResponseHeader('content-type') || '';
+                if ((xhr.responseType === '' || xhr.responseType === 'text') && AGENT_TEXTY.test(type)) {
+                  const t = String(xhr.responseText || '');
+                  entry.responseBody = t.slice(0, MAX_AGENT_BODY);
+                  entry.responseBodyTruncated = t.length > MAX_AGENT_BODY;
+                } else if (xhr.responseType === 'json') {
+                  const t = JSON.stringify(xhr.response);
+                  entry.responseBody = (t || '').slice(0, MAX_AGENT_BODY);
+                  entry.responseBodyTruncated = !!t && t.length > MAX_AGENT_BODY;
+                } else entry.responseBodyNote = 'non-text (' + (type || xhr.responseType || 'unknown').slice(0, 60) + ')';
+              } catch (_) { entry.responseBodyNote = 'unreadable'; }
+              agentRecord(entry);
+            });
+          }
+          return oSend.apply(this, arguments);
+        };
+      } catch (_) {}
+    }
+
     // ── Resource timing ─────────────────────────────────────────────────────
     // PerformanceObserver from this world observes the document's own timeline
     // (measured: see crates/astral-mcp/tests/fixtures/webkit_harness.swift). Entries
@@ -1927,7 +2086,9 @@ if (!globalThis.__astralDev) {
     function drainResources() {
       const out = resources.splice(0, resources.length);
       const dropped = droppedResources; droppedResources = 0;
-      return { resources: out, dropped, lastResourceMsAgo: Date.now() - lastResourceAt, perf: perfDrain() };
+      const agentRequests = agentNet.splice(0, agentNet.length);
+      const droppedAgentRequests = droppedAgentNet; droppedAgentNet = 0; agentBodyBytes = 0;
+      return { resources: out, dropped, agentRequests, droppedAgentRequests, lastResourceMsAgo: Date.now() - lastResourceAt, perf: perfDrain() };
     }
 
     function info() {

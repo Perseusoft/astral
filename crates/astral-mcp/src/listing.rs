@@ -146,6 +146,7 @@ fn kind_str(k: NetKind) -> &'static str {
 fn initiator(e: &NetworkEntry) -> String {
     match e.kind {
         NetKind::Resource => e.timing.as_ref().map(|t| t.initiator_type.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| "resource".into()),
+        k if e.initiated_by.as_deref() == Some("agent") => format!("{} (agent)", kind_str(k)),
         k => kind_str(k).into(),
     }
 }
@@ -306,6 +307,7 @@ mod tests {
             body_truncated: false,
             error: None,
             timing: Some(Timing { initiator_type: "fetch".into(), transfer_size: 1234.0, ..Timing::default() }),
+            initiated_by: None,
             extra: crate::capture::NetExtra::default(),
         }
     }

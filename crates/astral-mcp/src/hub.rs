@@ -235,6 +235,9 @@ impl DevHub {
 
     /// Number a resource drain's entries once (see [`Self::stamp_page`]).
     pub fn stamp_resources(&self, drain: &mut ResourceDrain) {
+        for r in &mut drain.agent_requests {
+            r.seq = self.next_seq();
+        }
         for r in &mut drain.resources {
             r.seq = self.next_seq();
         }
@@ -290,6 +293,14 @@ impl DevHub {
             #[allow(clippy::cast_possible_wrap)]
             let at = now_ms - drain.last_resource_ms_ago.min(86_400_000) as i64;
             log.last_activity_ms = log.last_activity_ms.max(at);
+            // The agent's own requests first, so the resource timing of the
+            // same drain pairs with them like it does with the page's.
+            for mut e in drain.agent_requests {
+                if e.seq == 0 {
+                    e.seq = self.next_seq();
+                }
+                push_bounded(&mut log.network, e, &mut log.dropped_network);
+            }
             for mut r in drain.resources {
                 // The document request is for the user's drawer (`feed.rs`);
                 // the agent's log keeps showing sub-resources only.
@@ -574,6 +585,7 @@ mod tests {
             } else {
                 None
             },
+            initiated_by: None,
             extra: crate::capture::NetExtra::default(),
         }
     }
@@ -616,6 +628,24 @@ mod tests {
         let (all, _) = hub.network("t", &NetworkQuery::default());
         assert_eq!(all.len(), 2, "one row per request: {all:#?}");
         assert!(all.iter().all(|e| e.kind != NetKind::Resource && e.timing.is_some()));
+    }
+
+    #[test]
+    fn an_agent_request_is_logged_beside_the_pages_and_takes_its_timing() {
+        let hub = DevHub::new();
+        hub.ingest_page("t", page(vec![net(NetKind::Fetch, "https://a/page", 5.0, 200)]), 0);
+        let mut agent = net(NetKind::Fetch, "https://a/agent", 40.0, 201);
+        agent.initiated_by = Some("agent".into());
+        let mut timing = net(NetKind::Resource, "https://a/agent", 38.0, 0);
+        timing.timing.as_mut().unwrap().initiator_type = "fetch".into();
+        hub.ingest_resources("t", ResourceDrain { agent_requests: vec![agent], resources: vec![timing], ..Default::default() }, 0);
+        let (all, _) = hub.network("t", &NetworkQuery::default());
+        assert_eq!(all.len(), 2, "one row per request: {all:#?}");
+        let mine = all.iter().find(|e| e.url == "https://a/agent").unwrap();
+        assert_eq!(mine.initiated_by.as_deref(), Some("agent"));
+        assert!(mine.timing.is_some(), "the resource timing of the same request paired with it");
+        assert_eq!(all.iter().find(|e| e.url == "https://a/page").unwrap().initiated_by, None);
+        assert!(crate::listing::net_line(mine, None).ends_with("fetch (agent)"));
     }
 
     #[test]

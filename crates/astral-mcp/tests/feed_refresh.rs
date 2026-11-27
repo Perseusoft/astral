@@ -23,6 +23,7 @@ struct Fake {
     drains: Mutex<Vec<String>>,
     resources: Mutex<Vec<String>>,
     fed: Mutex<Vec<FeedActivity>>,
+    bodies: bool,
 }
 
 impl Host for Fake {
@@ -60,6 +61,9 @@ impl Host for Fake {
     fn feed_full(&self, _tab: &str) -> bool {
         true
     }
+    fn capture_bodies(&self, _tab: &str) -> bool {
+        self.bodies
+    }
     fn on_feed(&self, _tab: &str, activity: FeedActivity) {
         self.fed.lock().unwrap().push(activity);
     }
@@ -94,7 +98,7 @@ fn fake_at(agent: bool, t: i64) -> Fake {
         {"url": "http://localhost:4555/app.js", "initiatorType": "script", "duration": 5, "ts": t - 4990},
     ]}})
     .to_string()];
-    Fake { hub: DevHub::new(), agent, drains: Mutex::new(drains), resources: Mutex::new(resources), fed: Mutex::new(Vec::new()) }
+    Fake { hub: DevHub::new(), agent, drains: Mutex::new(drains), resources: Mutex::new(resources), fed: Mutex::new(Vec::new()), bodies: true }
 }
 
 #[tokio::test]
@@ -197,5 +201,37 @@ async fn page_performance_reaches_the_agent_only_on_a_reachable_tab() {
             assert!(agent_copy.is_empty() && host.hub.perf_history("http://localhost:4555/", 5).is_empty(), "never visible to an agent");
             assert_eq!(host.hub.feed.perf_history("http://localhost:4555/", 5).len(), 1);
         }
+    }
+}
+
+/// #149: a request the agent made from `evaluate` (the isolated world's own
+/// fetch) reaches `network_requests`, marked `agent`, redacted like the page's,
+/// and with its bodies only where the tab keeps bodies.
+#[tokio::test]
+async fn requests_made_from_evaluate_are_logged_as_agent_requests() {
+    let t = now();
+    let drain = |t: i64| {
+        json!({"ok": true, "value": {"resources": [], "agentRequests": [{
+            "kind": "fetch", "method": "POST", "url": "http://localhost:4555/api/tasks?api_key=K1", "ts": t - 100, "status": 201, "duration": 9,
+            "requestHeaders": [["authorization", "Bearer X"]], "requestBody": "{\"title\":\"a\",\"password\":\"pw1\"}",
+            "responseBody": "{\"id\":1,\"token\":\"T1\"}"
+        }]}})
+        .to_string()
+    };
+    for bodies in [true, false] {
+        let mut host = fake_at(true, t);
+        host.bodies = bodies;
+        *host.resources.lock().unwrap() = vec![drain(t)];
+        refresh_capture(&host, "t").await;
+        let (all, _) = host.hub.network("t", &NetworkQuery::default());
+        let mine = all.iter().find(|e| e.url.contains("/api/tasks")).unwrap_or_else(|| panic!("the agent's request is in the log: {all:#?}"));
+        assert_eq!(mine.initiated_by.as_deref(), Some("agent"));
+        let json = serde_json::to_string(mine).unwrap();
+        assert!(json.contains("\"initiator\":\"agent\""), "{json}");
+        for leaked in ["K1", "pw1", "T1", "Bearer"] {
+            assert!(!json.contains(leaked), "{leaked} leaked: {json}");
+        }
+        assert_eq!(mine.request_body.is_some() && mine.response_body.is_some(), bodies, "{json}");
+        assert!(all.iter().filter(|e| e.initiated_by.is_none()).all(|e| e.url != mine.url), "the page's own requests are not marked");
     }
 }

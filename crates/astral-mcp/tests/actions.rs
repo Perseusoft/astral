@@ -601,6 +601,7 @@ fn entry(url: &str, status: u16) -> astral_mcp::capture::NetworkEntry {
         body_truncated: false,
         error: None,
         timing: None,
+        initiated_by: None,
         extra: Default::default(),
     }
 }

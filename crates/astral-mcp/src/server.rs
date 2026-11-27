@@ -334,6 +334,13 @@ pub trait Host: Send + Sync + 'static {
     fn feed_full(&self, tab_id: &str) -> bool {
         self.capture_full(tab_id)
     }
+    /// Whether the tab's capture keeps request and response bodies (the
+    /// `network` group is on). The requests the agent makes from `evaluate`
+    /// are held to the same rule as the page's. Defaults to true.
+    fn capture_bodies(&self, tab_id: &str) -> bool {
+        let _ = tab_id;
+        true
+    }
     /// What a drain added to a tab's devtools feed (never empty).
     fn on_feed(&self, tab_id: &str, activity: crate::feed::Activity) {
         let _ = (tab_id, activity);
@@ -471,6 +478,12 @@ pub async fn refresh_capture<H: Host>(host: &H, tab_id: &str) {
                     activity.merge(host.hub().feed.ingest_resources(tab_id, &res));
                 }
                 if full {
+                    if !host.capture_bodies(tab_id) {
+                        for e in &mut res.agent_requests {
+                            e.request_body = None;
+                            e.response_body = None;
+                        }
+                    }
                     host.hub().ingest_resources(tab_id, res, now);
                 }
             }
