@@ -1,0 +1,470 @@
+//! End-to-end check of the agent-facing MCP behaviour added in the 0.2.x
+//! batch, against real tab webviews and DevLab, over MCP through the real
+//! `astral-mcp` bridge:
+//!
+//! * #151 `upload`: a visible file input and the hidden one behind a label get
+//!   the right name, size and SHA-256 (the page hashes the bytes it received);
+//!   a hidden file, a file outside the project root and the group being off
+//!   are refused; the `devmcp:upload` notice and the audit line exist;
+//! * #143 `type` without a target writes into the focused field;
+//! * #144 a `{css}` locator clicks and types;
+//! * #145 `find` returns `obscuredBy` for a covered element and
+//!   `hiddenByDialog` under an open `<dialog>`;
+//! * #146 Backspace with no editable focus: `auto` does not go back in
+//!   history, `native` refuses, and in a focused input it deletes a character;
+//! * #147 `read_page` returns `readable` text;
+//! * #149 a `fetch` started from `evaluate` is in `network_requests` with
+//!   `initiator` agent;
+//! * #150 `screenshot {devtools: true}` after `devtools_show`. The drawer is a
+//!   part of Astral's own UI, which this example does not load, so the expected
+//!   answer here is the refusal, printed as a NOTE; two images print PASS;
+//! * #152 a page that calls `window.open` gives the popup notice in the next
+//!   result and in `list_tabs`;
+//! * #148 the bridge answers again after its connection to the app drops (the
+//!   bridge talks to the app through a proxy this example can cut).
+//!
+//! The project root the upload reads from is advertised the way an MCP client
+//! does: the example answers the bridge's `roots/list`.
+//!
+//! ```text
+//! node tools/devlab/server.mjs --port 4555 &
+//! cargo build -p astral-mcp && cargo build -p astral-desktop --example agent_tools_e2e
+//! HOME=$(mktemp -d) ASTRAL_DEV_DIR=$(mktemp -d /tmp/ae2e.XXXXXX)/dev \
+//!   AGENT_E2E_URL=http://127.0.0.1:4555 AGENT_E2E_BRIDGE=$PWD/target/debug/astral-mcp \
+//!   target/debug/examples/agent_tools_e2e
+//! ```
+//!
+//! Needs a window server. Prints one line per check; exits 1 on the first
+//! failure.
+
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde_json::{json, Value};
+use tauri::Listener as _;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+struct Mcp {
+    stdin: tokio::process::ChildStdin,
+    lines: tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
+    id: u64,
+    roots: Vec<PathBuf>,
+}
+
+impl Mcp {
+    async fn spawn(bridge: &str, dev_dir: Option<&Path>, roots: Vec<PathBuf>) -> (Self, tokio::process::Child) {
+        let mut cmd = tokio::process::Command::new(bridge);
+        cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).kill_on_drop(true);
+        if let Some(d) = dev_dir {
+            cmd.env("ASTRAL_DEV_DIR", d);
+        }
+        let mut child = cmd.spawn().expect("bridge");
+        let mcp = Self { stdin: child.stdin.take().unwrap(), lines: BufReader::new(child.stdout.take().unwrap()).lines(), id: 0, roots };
+        (mcp, child)
+    }
+
+    async fn request(&mut self, method: &str, params: Value) -> Value {
+        self.id += 1;
+        let msg = json!({"jsonrpc": "2.0", "id": self.id, "method": method, "params": params});
+        self.stdin.write_all(format!("{msg}\n").as_bytes()).await.unwrap();
+        loop {
+            let line = tokio::time::timeout(Duration::from_secs(120), self.lines.next_line()).await.expect("timeout").unwrap().expect("bridge closed");
+            let v: Value = serde_json::from_str(&line).unwrap();
+            // The server asks the client for its roots: answer like a client does.
+            if v["method"] == "roots/list" {
+                let roots: Vec<Value> = self.roots.iter().filter_map(|p| url::Url::from_file_path(p).ok()).map(|u| json!({"uri": u.as_str(), "name": "project"})).collect();
+                let reply = json!({"jsonrpc": "2.0", "id": v["id"], "result": {"roots": roots}});
+                self.stdin.write_all(format!("{reply}\n").as_bytes()).await.unwrap();
+                continue;
+            }
+            if v["id"] == json!(self.id) && v.get("method").is_none() {
+                return v;
+            }
+        }
+    }
+    async fn init(&mut self) -> Value {
+        let init = self.request("initialize", json!({"protocolVersion": "2025-06-18", "capabilities": {"roots": {}}, "clientInfo": {"name": "agent-tools-e2e", "version": "1"}})).await;
+        self.stdin.write_all(b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n").await.unwrap();
+        init
+    }
+    async fn call(&mut self, tool: &str, args: Value) -> Value {
+        self.request("tools/call", json!({"name": tool, "arguments": args})).await["result"].clone()
+    }
+    /// The value of an expression, without the untrusted-content wrapper.
+    async fn eval(&mut self, tab: &str, expression: &str) -> String {
+        let r = self.call("evaluate", json!({"tabId": tab, "expression": expression})).await;
+        let t = text(&r);
+        let start = t.find(">>>\n").map_or(0, |i| i + 4);
+        let end = t.rfind("\n<<<END").unwrap_or(t.len());
+        t[start..end].to_owned()
+    }
+    async fn nav(&mut self, tab: &str, url: &str) {
+        let r = text(&self.call("navigate", json!({"tabId": tab, "url": url})).await);
+        check(&format!("navigate to {url}"), r.contains("\"navigated\":true"), &r);
+    }
+}
+
+fn text(r: &Value) -> String {
+    r["content"].as_array().map(|a| a.iter().filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join("\n")).unwrap_or_default()
+}
+
+/// The JSON inside an untrusted-content wrapper.
+fn body(r: &Value) -> Value {
+    let t = text(r);
+    let start = t.find(">>>\n").map_or(0, |i| i + 4);
+    let end = t.rfind("\n<<<END").unwrap_or(t.len());
+    serde_json::from_str(&t[start..end]).unwrap_or_else(|e| json!({"unparsed": t, "error": e.to_string()}))
+}
+
+fn check(name: &str, ok: bool, detail: &str) {
+    println!("{} {name}{}", if ok { "PASS" } else { "FAIL" }, if ok { String::new() } else { format!(": {detail}") });
+    if !ok {
+        std::process::exit(1);
+    }
+}
+
+fn settings(upload: bool) -> astral_mcp::policy::Settings {
+    serde_json::from_value(json!({
+        "enabled": true, "scope": "browser",
+        "groups": {"evaluate": true, "script": true, "tests": true, "upload": upload}
+    }))
+    .expect("settings")
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    ring::digest::digest(&ring::digest::SHA256, bytes).as_ref().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// What DevLab's /upload page lists as received, once every file is hashed.
+async fn received(mcp: &mut Mcp, tab: &str, files: usize) -> String {
+    let mut last = String::new();
+    for _ in 0..40 {
+        last = mcp.eval(tab, "JSON.stringify([...document.querySelectorAll('[data-testid=received-file]')].map(l => l.textContent))").await;
+        if last.matches("sha256").count() >= files && files > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    last
+}
+
+#[allow(clippy::too_many_lines)] // one scenario, one check per line
+async fn scenario(app: tauri::AppHandle, home: PathBuf) {
+    use tauri::Manager as _;
+    let base = std::env::var("AGENT_E2E_URL").unwrap_or_else(|_| "http://127.0.0.1:4555".into());
+    let bridge = std::env::var("AGENT_E2E_BRIDGE").expect("AGENT_E2E_BRIDGE");
+    let dev_dir = PathBuf::from(std::env::var("ASTRAL_DEV_DIR").expect("ASTRAL_DEV_DIR"));
+    let data = dirs::data_dir().expect("a data directory under HOME").join("astral");
+
+    // A project root with .astral/ and files: the one upload may read from.
+    let root = home.join("upload-project");
+    std::fs::create_dir_all(root.join(".astral")).unwrap();
+    std::fs::write(root.join(".astral/config.json"), json!({"project": "upload-e2e", "envs": {"local": {"baseUrl": base}}, "defaultEnv": "local"}).to_string()).unwrap();
+    let visible = b"hello from the project root\nsecond line\n".to_vec();
+    let second = b"# notes\nanother visible file\n".to_vec();
+    std::fs::write(root.join("visible.txt"), &visible).unwrap();
+    std::fs::write(root.join("notes.md"), &second).unwrap();
+    std::fs::write(root.join(".hidden.txt"), b"never uploaded").unwrap();
+    let outside = home.join("outside.txt");
+    std::fs::write(&outside, b"outside the root").unwrap();
+    let root = std::fs::canonicalize(&root).unwrap();
+
+    let uploads: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let sink = Arc::clone(&uploads);
+    app.listen_any(astral_desktop::devmcp::EVENT_UPLOAD, move |e| {
+        if let Ok(v) = serde_json::from_str::<Value>(e.payload()) {
+            sink.lock().unwrap().push(v);
+        }
+    });
+
+    let (mut mcp, _child) = Mcp::spawn(&bridge, None, vec![root.clone()]).await;
+    let init = mcp.init().await;
+    check("initialize through the real bridge and socket", init["result"]["serverInfo"]["name"] == "astral", &init.to_string());
+
+    // ── #151 upload ──
+    let r = mcp.call("open_tab", json!({"url": format!("{base}/upload")})).await;
+    let tab = text(&r).split('"').find(|s| s.starts_with("panel-mcp-")).unwrap_or_default().to_owned();
+    check("open_tab opens DevLab's /upload", r["isError"] != true && !tab.is_empty(), &text(&r));
+
+    // The group is off by default: refused, with the reason.
+    astral_desktop::devmcp::apply_settings(settings(false)).await.expect("apply_settings");
+    let r = mcp.call("upload", json!({"tabId": tab, "locator": {"css": "#single-input"}, "paths": ["visible.txt"]})).await;
+    check("upload with the group off is refused", r["isError"] == true, &text(&r));
+    println!("      refusal: {}", text(&r).lines().next().unwrap_or_default());
+    let held = mcp.eval(&tab, "document.getElementById('received-count').textContent").await;
+    check("…and nothing reached the page", held.contains("0 files"), &held);
+
+    astral_desktop::devmcp::apply_settings(settings(true)).await.expect("apply_settings");
+    let r = mcp.call("upload", json!({"tabId": tab, "locator": {"css": "#single-input"}, "paths": ["visible.txt"]})).await;
+    check("upload into the visible input", r["isError"] != true && text(&r).contains("visible.txt"), &text(&r));
+    let got = received(&mut mcp, &tab, 1).await;
+    let want_sha = sha256_hex(&visible);
+    check(
+        "the page reports the right name, size and SHA-256 (visible input)",
+        got.contains("visible.txt") && got.contains(&format!("{} bytes", visible.len())) && got.contains(&want_sha),
+        &format!("{got} want {} bytes {want_sha}", visible.len()),
+    );
+    println!("      page: {got}");
+    let events = mcp.eval(&tab, "document.getElementById('events').textContent").await;
+    check("the page saw input and change events", events.contains("input x1") && events.contains("change x1"), &events);
+
+    // The hidden input, by CSS, with two files.
+    let r = mcp.call("upload", json!({"tabId": tab, "locator": {"css": "#attach-input"}, "paths": ["visible.txt", "notes.md"]})).await;
+    check("upload into the hidden input by CSS", r["isError"] != true, &text(&r));
+    let got = received(&mut mcp, &tab, 2).await;
+    check(
+        "the page holds both files with the right size and SHA-256 (hidden input)",
+        got.contains("visible.txt") && got.contains("notes.md") && got.contains(&want_sha) && got.contains(&sha256_hex(&second)) && got.contains(&format!("{} bytes", second.len())),
+        &got,
+    );
+    // The label that points at it.
+    let r = mcp.call("upload", json!({"tabId": tab, "locator": {"css": "label[data-testid=attach-button]"}, "paths": ["notes.md"]})).await;
+    check("upload through the label that points at the hidden input", r["isError"] != true, &text(&r));
+    let got = received(&mut mcp, &tab, 1).await;
+    check("the label's input now holds just that file, replaced", got.contains("notes.md") && !got.contains("visible.txt") && got.contains(&sha256_hex(&second)), &got);
+
+    // Refusals.
+    for (what, path) in [("a hidden file", ".hidden.txt".to_owned()), ("a file outside the root", outside.display().to_string()), ("a path with ..", "../outside.txt".to_owned())] {
+        let r = mcp.call("upload", json!({"tabId": tab, "locator": {"css": "#single-input"}, "paths": [path]})).await;
+        check(&format!("upload refuses {what}"), r["isError"] == true, &text(&r));
+        println!("      refusal ({what}): {}", text(&r).lines().next().unwrap_or_default());
+    }
+    let after = mcp.eval(&tab, "document.querySelector('[data-testid=single-input]').files.length").await;
+    check("a refused upload attached nothing", after.trim() == "1", &after);
+
+    // The notice and the audit line.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let seen = uploads.lock().unwrap().clone();
+    let first = seen.first().cloned().unwrap_or(Value::Null);
+    check(
+        "the devmcp:upload notice exists, with names and sizes and no path",
+        seen.len() >= 3 && first["tabId"] == tab.as_str() && first["origin"] == base.as_str() && first["files"][0]["name"] == "visible.txt" && !first.to_string().contains(&root.display().to_string()),
+        &format!("{seen:?}"),
+    );
+    println!("      notice: {first}");
+    let audit = std::fs::read_to_string(data.join("devmcp-audit.log")).unwrap_or_default();
+    let line = audit.lines().find(|l| l.contains("\"tool\":\"upload\"") && l.contains("\"ok\":true")).unwrap_or_default().to_owned();
+    check("the audit log has a successful upload line", !line.is_empty(), &audit);
+    println!("      audit: {line}");
+
+    // ── Page interaction on DevLab's sign-in page ──
+    mcp.nav(&tab, &format!("{base}/login")).await;
+    let value_of = |sel: &str| format!("document.querySelector('{sel}').value");
+
+    // #144: a {css} locator, click and type.
+    let c = mcp.call("click", json!({"tabId": tab, "locator": {"css": "#login-email"}})).await;
+    check("#144 click with a {css} locator", c["isError"] != true, &text(&c));
+    let focused = mcp.eval(&tab, "document.activeElement && document.activeElement.id").await;
+    check("#144 …and that field has focus", focused.contains("login-email"), &focused);
+    let t = mcp.call("type", json!({"tabId": tab, "locator": {"css": "#login-email"}, "text": "typed-by-css"})).await;
+    check("#144 type with a {css} locator", t["isError"] != true, &text(&t));
+    let v = mcp.eval(&tab, &value_of("#login-email")).await;
+    check("#144 …the text is in that field", v.contains("typed-by-css"), &v);
+
+    // #143: type with no target goes into the focused field.
+    let c = mcp.call("click", json!({"tabId": tab, "locator": {"css": "#login-email"}})).await;
+    check("#143 focus the email field", c["isError"] != true, &text(&c));
+    let t = mcp.call("type", json!({"tabId": tab, "text": "focused@devlab.test"})).await;
+    check("#143 type with no ref or locator succeeds", t["isError"] != true, &text(&t));
+    let v = mcp.eval(&tab, &value_of("#login-email")).await;
+    check("#143 …the text went into the focused field", v.contains("focused@devlab.test"), &v);
+    check("#143 …replacing the earlier text, in that field only", !v.contains("typed-by-css"), &v);
+
+    // #145: obscuredBy for a covered element, hiddenByDialog under a dialog.
+    let cover = "(() => { const d = document.createElement('div'); d.id = 'e2e-cover'; d.setAttribute('role', 'dialog'); d.setAttribute('aria-label', 'Date picker'); d.style.cssText = 'position:fixed;left:0;top:0;width:100vw;height:100vh;background:#fff;z-index:2147483000'; const b = document.createElement('button'); b.textContent = 'Pick'; d.appendChild(b); document.body.appendChild(d); return 'covered'; })()";
+    check("#145 inject an overlay over the page", mcp.eval(&tab, cover).await.contains("covered"), "");
+    let f = body(&mcp.call("find", json!({"tabId": tab, "role": "textbox", "name": "Email"})).await);
+    let m = &f["matches"][0];
+    check("#145 find still lists the covered element and says what covers it", f["count"] == 1 && m["obscuredBy"]["role"] == "dialog" && m["obscuredBy"]["name"] == "Date picker", &f.to_string());
+    println!("      obscuredBy: {}", m["obscuredBy"]);
+    mcp.eval(&tab, "document.getElementById('e2e-cover').remove()").await;
+    let f = body(&mcp.call("find", json!({"tabId": tab, "role": "textbox", "name": "Email"})).await);
+    check("#145 with the overlay gone obscuredBy is null", f["count"] == 1 && f["matches"][0]["obscuredBy"].is_null(), &f.to_string());
+    let modal = "(() => { for (const c of [...document.body.children]) c.setAttribute('aria-hidden', 'true'); const d = document.createElement('dialog'); d.id = 'e2e-dialog'; d.setAttribute('aria-label', 'Confirm'); const b = document.createElement('button'); b.textContent = 'OK'; d.appendChild(b); document.body.appendChild(d); d.showModal(); return d.open ? 'open' : 'closed'; })()";
+    check("#145 open a modal <dialog> over the page", mcp.eval(&tab, modal).await.contains("open"), "");
+    let f = body(&mcp.call("find", json!({"tabId": tab, "role": "textbox", "name": "Email"})).await);
+    let h = &f["hiddenByDialog"][0];
+    check("#145 find with count 0 lists hiddenByDialog", f["count"] == 0 && h["name"].as_str().is_some_and(|n| n.contains("Email")) && !h["obscuredBy"].is_null(), &f.to_string());
+    println!("      hiddenByDialog: {h}");
+    let c = mcp.call("click", json!({"tabId": tab, "locator": {"role": "textbox", "name": "Email"}})).await;
+    check("#145 a locator that finds nothing names the dialog", c["isError"] == true && text(&c).contains("Confirm"), &text(&c));
+    mcp.eval(&tab, "document.getElementById('e2e-dialog').close(); document.getElementById('e2e-dialog').remove(); for (const c of document.body.children) c.removeAttribute('aria-hidden');").await;
+
+    // #146: Backspace.
+    mcp.nav(&tab, &format!("{base}/")).await;
+    mcp.nav(&tab, &format!("{base}/login")).await;
+    mcp.eval(&tab, "document.activeElement && document.activeElement.blur()").await;
+    let url_before = mcp.eval(&tab, "location.href").await;
+    let r = mcp.call("press_key", json!({"tabId": tab, "key": "Backspace"})).await;
+    check("#146 auto: Backspace with no field focused is not an error", r["isError"] != true, &text(&r));
+    println!("      auto result: {}", text(&r).lines().next().unwrap_or_default());
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let url_after = mcp.eval(&tab, "location.href").await;
+    check("#146 auto: the tab did not go back in history", url_after == url_before && url_after.contains("/login"), &format!("{url_before} -> {url_after}"));
+    let r = mcp.call("press_key", json!({"tabId": tab, "key": "Backspace", "input": "native"})).await;
+    check("#146 native: Backspace with no field focused is refused", r["isError"] == true, &text(&r));
+    println!("      native refusal: {}", text(&r).lines().next().unwrap_or_default());
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    let url_native = mcp.eval(&tab, "location.href").await;
+    check("#146 native: the tab did not go back either", url_native == url_before, &url_native);
+    let t = mcp.call("type", json!({"tabId": tab, "locator": {"css": "#login-email"}, "text": "abc"})).await;
+    check("#146 type abc in the email field", t["isError"] != true, &text(&t));
+    let r = mcp.call("press_key", json!({"tabId": tab, "key": "Backspace"})).await;
+    check("#146 Backspace in a focused input", r["isError"] != true, &text(&r));
+    let v = mcp.eval(&tab, &value_of("#login-email")).await;
+    check("#146 …deleted one character (abc -> ab)", v.trim_matches('"') == "ab", &v);
+    let r = mcp.call("press_key", json!({"tabId": tab, "key": "Backspace", "input": "native"})).await;
+    let v = mcp.eval(&tab, &value_of("#login-email")).await;
+    check("#146 native Backspace in a focused input works (ab -> a)", r["isError"] != true && v.trim_matches('"') == "a", &format!("{} / {v}", text(&r)));
+
+    // #147: read_page readable text.
+    mcp.nav(&tab, &format!("{base}/article.html")).await;
+    let rp = mcp.call("read_page", json!({"tabId": tab})).await;
+    let b = body(&rp);
+    let readable_text = b["readable"]["text"].as_str().unwrap_or_default();
+    check("#147 read_page returns readable text", rp["isError"] != true && readable_text.contains("112 steps"), &text(&rp));
+    println!("      readable keys: {:?}, {} chars", b["readable"].as_object().map(|o| o.keys().cloned().collect::<Vec<_>>()), readable_text.len());
+
+    // #149: a fetch from evaluate is in network_requests as agent.
+    let st = mcp.eval(&tab, "fetch('/api/profile?from=agent-e2e').then(r => r.status)").await;
+    check("#149 a fetch from evaluate ran", st.contains("401") || st.contains("200"), &st);
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    let net = text(&mcp.call("network_requests", json!({"tabId": tab, "urlContains": "from=agent-e2e"})).await);
+    check("#149 the compact line says fetch (agent)", net.contains("fetch (agent)"), &net);
+    let full = text(&mcp.call("network_requests", json!({"tabId": tab, "urlContains": "from=agent-e2e", "verbose": true})).await);
+    check("#149 the full entry has \"initiator\":\"agent\"", full.contains("\"initiator\":\"agent\""), &full);
+    println!("      network: {}", net.lines().find(|l| l.contains("agent-e2e")).unwrap_or_default());
+
+    // #150: screenshot devtools:true after devtools_show.
+    let shown = text(&mcp.call("devtools_show", json!({"tabId": tab, "view": "network"})).await);
+    println!("      devtools_show: {shown}");
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    let shot = mcp.call("screenshot", json!({"tabId": tab, "devtools": true})).await;
+    let images = shot["content"].as_array().map_or(0, |a| a.iter().filter(|c| c["mimeType"] == "image/png").count());
+    if shot["isError"] != true && images == 2 {
+        println!("PASS #150 screenshot devtools:true returns two images");
+    } else {
+        println!("NOTE #150 screenshot devtools:true did not return two images (images={images}, isError={}): {}", shot["isError"], text(&shot));
+    }
+    let _ = mcp.call("devtools_show", json!({"tabId": tab, "close": true})).await;
+
+    // #152: a popup is announced once, in the next result and in list_tabs.
+    mcp.nav(&tab, &format!("{base}/popup.html")).await;
+    let c = text(&mcp.call("click", json!({"tabId": tab, "locator": {"role": "button", "name": "Open popup"}})).await);
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    let next = text(&mcp.call("snapshot", json!({"tabId": tab})).await);
+    let status = mcp.eval(&tab, "document.getElementById('popup-status').textContent").await;
+    check("#152 the page's window.open ran", status.contains("opened"), &status);
+    let notice = |t: &str| t.contains("opened a popup window") && t.contains("not a tab");
+    check("#152 the notice reaches the agent in the click or the next result", notice(&c) || notice(&next), &format!("click: {c}\nnext: {next}"));
+    println!("      notice came in the {}", if notice(&c) { "click result" } else { "next result (snapshot)" });
+    let again = text(&mcp.call("snapshot", json!({"tabId": tab})).await);
+    check("#152 it is told once", !notice(&again), &again);
+    // A popup the agent did not cause (the user clicks the button): list_tabs is the next thing it asks.
+    let wv = app.get_webview(&format!("astral-tab-{tab}")).expect("the tab's webview");
+    wv.eval("document.getElementById('open-popup').click()").expect("eval");
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let tabs = text(&mcp.call("list_tabs", json!({})).await);
+    check("#152 list_tabs carries the notice for a popup the user opened", notice(&tabs) && tabs.contains(&tab), &tabs);
+    let tabs = text(&mcp.call("list_tabs", json!({})).await);
+    check("#152 …and list_tabs tells it once", !notice(&tabs), &tabs);
+
+    // #148: the bridge answers again after the app connection drops.
+    reconnect_check(&bridge, &dev_dir).await;
+
+    std::process::exit(0);
+}
+
+/// A proxy the example can cut stands between a second bridge and the app.
+async fn reconnect_check(bridge: &str, dev_dir: &Path) {
+    use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
+    let proxy_dir = dev_dir.parent().expect("dev dir has a parent").join("px");
+    let _ = std::fs::remove_dir_all(&proxy_dir);
+    std::fs::DirBuilder::new().mode(0o700).create(&proxy_dir).unwrap();
+    let token = std::fs::read_to_string(dev_dir.join("token")).unwrap();
+    std::fs::write(proxy_dir.join("token"), &token).unwrap();
+    std::fs::set_permissions(proxy_dir.join("token"), std::fs::Permissions::from_mode(0o600)).unwrap();
+    let listener = tokio::net::UnixListener::bind(proxy_dir.join("mcp.sock")).unwrap();
+    std::fs::set_permissions(proxy_dir.join("mcp.sock"), std::fs::Permissions::from_mode(0o600)).unwrap();
+    let real = dev_dir.join("mcp.sock");
+    let live: Arc<Mutex<Vec<tokio::task::AbortHandle>>> = Arc::default();
+    let live_in = Arc::clone(&live);
+    tokio::spawn(async move {
+        while let Ok((mut down, _)) = listener.accept().await {
+            let real = real.clone();
+            let h = tokio::spawn(async move {
+                if let Ok(mut up) = tokio::net::UnixStream::connect(real).await {
+                    let _ = tokio::io::copy_bidirectional(&mut down, &mut up).await;
+                }
+            });
+            live_in.lock().unwrap().push(h.abort_handle());
+        }
+    });
+
+    let (mut mcp, _child) = Mcp::spawn(bridge, Some(&proxy_dir), vec![]).await;
+    let init = mcp.init().await;
+    check("#148 a second bridge connects to the app through the proxy", init["result"]["serverInfo"]["name"] == "astral", &init.to_string());
+    let tabs = mcp.call("list_tabs", json!({})).await;
+    check("#148 it answers before the drop", tabs["isError"] != true && !text(&tabs).is_empty(), &tabs.to_string());
+    let cut: Vec<_> = live.lock().unwrap().drain(..).collect();
+    for h in &cut {
+        h.abort();
+    }
+    println!("      cut {} app connection(s)", cut.len());
+    let mut answered = false;
+    let mut last = Value::Null;
+    for attempt in 1..=20 {
+        let r = mcp.request("tools/call", json!({"name": "list_tabs", "arguments": {}})).await;
+        if r["error"].is_null() && r["result"]["isError"] != true && !text(&r["result"]).is_empty() {
+            answered = true;
+            println!("      answered again on attempt {attempt}");
+            break;
+        }
+        last = r;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    check("#148 the bridge answers again after the app connection dropped", answered, &last.to_string());
+    println!("      last error while away: {}", if last.is_null() { "none (answered at once)".to_owned() } else { last.to_string() });
+}
+
+fn main() {
+    // No gateway or Sentinel call of an example may leave this machine.
+    astral_desktop::gateway_auth::keep_examples_offline();
+    let home = PathBuf::from(std::env::var("HOME").expect("HOME"));
+    let settings_dir = dirs::data_dir().expect("a data directory under HOME").join("astral");
+    std::fs::create_dir_all(&settings_dir).unwrap();
+    std::fs::write(settings_dir.join("devmcp-settings.json"), r#"{"enabled":true,"scope":"browser","groups":{"evaluate":true,"script":true,"tests":true}}"#).unwrap();
+
+    tauri::Builder::default()
+        .setup(move |app| {
+            astral_desktop::devmcp::init(app.handle());
+            // Stand in for the UI: open the tab an agent asked for.
+            let h = app.handle().clone();
+            app.handle().listen_any(astral_desktop::devmcp::EVENT_OPEN_TAB_REQUEST, move |e| {
+                let Ok(v) = serde_json::from_str::<Value>(e.payload()) else { return };
+                let (Some(tab), Some(url)) = (v["tabId"].as_str().map(str::to_owned), v["url"].as_str().map(str::to_owned)) else { return };
+                let h = h.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(err) = astral_desktop::commands::browser::browser_tab_open(h, tab, Some(url), 0.0, 40.0, 1000.0, 760.0, None).await {
+                        println!("      (tab open failed: {err})");
+                    }
+                });
+            });
+            let (h, home) = (app.handle().clone(), home.clone());
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                scenario(h, home).await;
+            });
+            tauri::async_runtime::spawn(async {
+                tokio::time::sleep(Duration::from_secs(420)).await;
+                println!("FAIL timeout");
+                astral_desktop::devmcp::shutdown();
+                std::process::exit(1);
+            });
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("error running the e2e app");
+}
