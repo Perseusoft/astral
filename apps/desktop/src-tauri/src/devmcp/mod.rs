@@ -300,6 +300,9 @@ const OPEN_TAB_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub const EVENT_CLIENT: &str = "devmcp:client";
 pub const EVENT_ACTIVITY: &str = "devmcp:activity";
+/// Files from this computer are about to go into a tab's page (`upload`, #151):
+/// `{sessionId, client?, tabId, origin, files: [{name, size}], bytes, ts}`.
+pub const EVENT_UPLOAD: &str = "devmcp:upload";
 pub const EVENT_TAB_SHARED: &str = "devmcp:tab-shared";
 pub const EVENT_STATUS: &str = "devmcp:status";
 pub const EVENT_OPEN_TAB_REQUEST: &str = "devmcp:open-tab-request";
@@ -1020,6 +1023,12 @@ impl Host for DevMcp {
 
     fn on_activity(&self, event: Activity) {
         self.emit(EVENT_ACTIVITY, event);
+    }
+
+    /// Shown by the app outside the page (the in-page cue is optional, this is not).
+    fn on_upload(&self, event: astral_mcp::server::UploadNotice) {
+        tracing::info!(session = event.session_id, tab = %event.tab_id, origin = %event.origin, files = event.files.len(), bytes = event.bytes, "devmcp: an upload is going into a page");
+        self.emit(EVENT_UPLOAD, event);
     }
 
     fn on_tool_call(&self, call: astral_mcp::server::ToolCall) {

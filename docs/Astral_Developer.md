@@ -351,29 +351,61 @@ se rechaza **antes** de leer nada del disco.
    Desarrollador (lista aparte de los proyectos: un proyecto sirve para las
    pruebas, esto es lo que sale del disco).
 
-Nada más. En el runner `astral-test` la raíz es la carpeta del proyecto. Para cada
-ruta, en este orden (la lógica está en `crates/astral-mcp/src/upload.rs`):
+Nada más. En el runner `astral-test` la raíz es la carpeta del proyecto.
+
+**Toda raíz pasa las mismas comprobaciones**, venga de donde venga (las raíces del
+cliente MCP, las carpetas de Ajustes, el `upload-folders.json` guardado): nunca la
+carpeta personal ni una carpeta que la contenga, nunca una carpeta que contenga o
+esté dentro de la carpeta de datos de Astral o de `ASTRAL_DEV_DIR`, nunca una que
+esté dentro de un área de datos de aplicaciones del sistema (`~/Library` en macOS,
+`%APPDATA%` y `%LOCALAPPDATA%` en Windows, las carpetas XDG de configuración, datos y
+caché), nunca la raíz del sistema de archivos, y en Windows sólo una unidad local
+(ni UNC ni rutas de dispositivo). Un archivo dentro de una de esas áreas se rechaza
+aunque una raíz lo contenga (por ejemplo, por un enlace). Ajustes aplica la misma
+función al añadir una carpeta (`astral_mcp::upload::check_folder`). No hay excepción
+para `.astral/exports/`: todo lo oculto se rechaza.
+
+Para cada ruta, en este orden (la lógica está en `crates/astral-mcp/src/upload.rs`):
 
 - Una ruta con `..` se rechaza tal como está escrita.
+- **Primero sólo texto, sin tocar el disco.** La ruta tal como está escrita (absoluta,
+  o relativa a la primera raíz) debe empezar por una raíz, en la forma en que se dio
+  o en la canónica; en Windows sólo se acepta el prefijo de una unidad local. Así una
+  ruta UNC no hace que Windows contacte con un servidor SMB remoto (y filtre NTLM) ni
+  `/net/<host>` hace que macOS monte un recurso: nada fuera de una raíz se consulta
+  nunca con `stat`.
+- **Nada oculto**: ningún componente por debajo de la raíz puede empezar por `.`
+  (`.env`, `.git/`, `.astral/secrets.local.json`, `.ssh/`). Se juzga sobre la ruta
+  **tal como está escrita, antes de resolverla** (un `.env` que existe y uno que no
+  reciben la misma respuesta) y otra vez sobre la canónica (un enlace visible a un
+  archivo oculto se rechaza). En Windows cuenta también el atributo «oculto».
+- **Nada que el `.gitignore` cubra**, con las reglas de git, desde la **cima real del
+  repositorio** (la carpeta más cercana con `.git`, sea carpeta o archivo
+  `gitdir:` de un worktree o un submódulo) hasta el archivo: el `.gitignore` de cada
+  carpeta del camino, `info/exclude` del repositorio (del directorio común en un
+  worktree) y el archivo global de exclusiones (`core.excludesFile`, leído de los
+  archivos de configuración de git, nunca ejecutando git; si no, 
+  `$XDG_CONFIG_HOME/git/ignore` o `~/.config/git/ignore`), `!` incluido. Las
+  coincidencias no distinguen mayúsculas en macOS y Windows. **Si un `.gitignore` del
+  camino no se puede leer, supera 1 MB o es un enlace, la subida se rechaza** (falla
+  cerrado). No se juzgan las carpetas que van de la cima del repositorio a la raíz:
+  la raíz la eligió el usuario. Una carpeta añadida por el usuario puede marcarse
+  «permitir ignorados»; una raíz de proyecto no. Lo oculto se rechaza siempre.
 - Se canonicaliza (los enlaces simbólicos se resuelven) y debe quedar dentro de una
   raíz permitida, también canonicalizada: un enlace que sale de la raíz falla aquí.
   «No existe» y «está fuera» dan **el mismo mensaje**, así que una ruta fuera no
   sirve para averiguar qué existe.
-- **Nada oculto**: ningún componente por debajo de la raíz puede empezar por `.`
-  (`.env`, `.git/`, `.astral/secrets.local.json`, `.ssh/`), ni en la ruta canónica
-  ni en la escrita (un enlace visible a un archivo oculto se rechaza). En Windows
-  cuenta también el atributo «oculto».
-- **Nada que el `.gitignore` del proyecto cubra**, con las reglas de git (el de la
-  raíz y los de cada carpeta del camino, más `.git/info/exclude`, `!` incluido). Una
-  carpeta añadida por el usuario puede marcarse «permitir ignorados»; una raíz de
-  proyecto no. Lo oculto se rechaza siempre, también en esas carpetas.
 - Se abre recorriendo desde el descriptor de la raíz, componente a componente, con
   `openat(O_NOFOLLOW)` (Unix; como la exportación de `test_run_export`), así una
   carpeta cambiada por un enlace después de las comprobaciones se rechaza en vez de
   seguirse. Sobre el descriptor abierto: debe ser un **archivo regular** (no FIFO,
-  dispositivo ni carpeta) y respetar el tamaño. En Windows no hay `openat`: se
-  rechazan enlaces en el camino y se vuelve a resolver tras abrir (queda una
-  ventana; sin verificar, ver #34).
+  dispositivo ni carpeta), con **un solo enlace duro** (`nlink == 1`; un enlace duro
+  es el mismo contenido bajo un nombre que las comprobaciones no juzgaron, y se
+  rechaza en cualquier raíz) y respetar el tamaño. En Windows no hay `openat`: se
+  rechazan enlaces en el camino, se abre con `FILE_FLAG_OPEN_REPARSE_POINT` (un punto
+  de reanálisis se rechaza, no se sigue) y la ruta del propio descriptor
+  (`GetFinalPathNameByHandleW`) debe ser la canónica ya juzgada. Sin verificar en
+  Windows (se compila y se prueba en CI, ver #34).
 - **Límites:** 25 MB por archivo, 50 MB y 10 archivos por llamada. Se comprueban en
   el descriptor abierto antes de leer ningún byte; un archivo que crece mientras se
   lee se corta.
@@ -388,14 +420,26 @@ ruta al navegador saltaría el recorrido con `openat` y sacaría la ruta del lí
 Rust. Un motor sin `DataTransfer` (Lightpanda) responde con un error claro.
 
 - **Es una acción.** Se anuncia en la pestaña con una etiqueta `astral.upload` y los
-  nombres y tamaños (nunca rutas), igual que `astral.fetch`; entra en el informe de
-  la prueba como un paso (`upload`, con los nombres de los archivos) y en la lista de
-  actividad como cualquier llamada.
+  nombres y tamaños (nunca rutas), igual que `astral.fetch`, pero **esa marca es una
+  cortesía: la subida no depende de ella** y sigue adelante aunque las marcas estén
+  apagadas. Entra en el informe de la prueba como un paso (`upload`, con los nombres
+  de los archivos).
+- **Qué queda registrado, siempre** (con marcas o sin ellas), justo antes de enviar
+  el primer byte: una línea `upload_files` en el registro de auditoría
+  (`AuditRecord.detail`: `{origin, files: [{name, size}], bytes}`; nombres de archivo
+  y tamaños, **nunca rutas**, y el origen que WebKit informa de la pestaña), la misma
+  información en el evento de actividad (`devmcp:activity`, campo `detail` sólo en
+  `upload_files`) y un evento propio `devmcp:upload` (`UploadNotice`: sesión, cliente,
+  pestaña, origen, archivos, bytes) para que la app lo muestre fuera de la página
+  (por ejemplo en el panel MCP de la pestaña). La llamada `upload` en sí se registra
+  después como cualquier herramienta (`ok` o el error).
 - **Entornos protegidos.** Si el origen de la pestaña está protegido en el
   `.astral/config.json` de un proyecto conocido, `upload` se rechaza **siempre**
   (subir un archivo local a una página de producción nunca es una lectura). Falla
   cerrado: un config ilegible, o una pestaña que no es http(s), también se rechazan.
-  El origen se vuelve a leer justo antes de enviar los bytes.
+  Se consultan **todos los proyectos que la app conoce** (las raíces de todos los
+  clientes conectados, los proyectos añadidos y las carpetas de subida), no sólo los
+  de la sesión que pide. El origen se vuelve a leer justo antes de enviar los bytes.
 - **`astral-test`:** `--allow-upload` (apagado por defecto, como `--allow-fetch`).
 
 Estado de la verificación: las reglas de rutas y la herramienta tienen tests
@@ -412,10 +456,14 @@ Límites que no se pueden hacer cumplir:
 - Una raíz de proyecto que sea muy amplia (un repositorio en `~`) deja subir
   cualquier archivo no oculto ni ignorado de ella. Por eso las carpetas añadidas
   rechazan la carpeta personal entera y la carpeta de datos de Astral.
-- Un enlace duro dentro de la raíz a un archivo de fuera no se detecta.
-- Las repeticiones de una prueba guardada desde el panel de Astral (sesión 0) ven
-  las raíces de todos los clientes conectados, igual que con las demás herramientas
-  de proyecto.
+- Un enlace simbólico **dentro** de una raíz que apunte a una ruta UNC se resuelve en
+  macOS y Linux antes de saber adónde lleva; en Windows se rechaza antes de resolver
+  (sin verificar, #34). El archivo global de exclusiones y los `include` de la
+  configuración de git no se siguen más allá de lo que se describe arriba.
+- Las repeticiones de una prueba guardada desde el panel de Astral (sesión 0) leen
+  **sólo** de la raíz del proyecto al que pertenece la prueba y de las carpetas de
+  Ajustes; nunca de las raíces de otros clientes conectados. (Las demás herramientas
+  de proyecto siguen viendo las raíces de todos los clientes.)
 
 ## 4. Test runs (#31)
 
