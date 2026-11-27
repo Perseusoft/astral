@@ -1004,7 +1004,7 @@ if (!globalThis.__astralDev) {
     }
     function locate(loc) {
       const all = findAll(loc);
-      if (loc.nth != null) {
+      if (loc.nth != null && all.length) {
         const i = Math.floor(Number(loc.nth));
         if (!(i >= 0) || i >= all.length) throw new Error('nth=' + loc.nth + ' but ' + all.length + ' element(s) match ' + locDesc(loc));
         return all[i];
@@ -1016,6 +1016,15 @@ if (!globalThis.__astralDev) {
           const same = findAll({ role: loc.role }).slice(0, 6).map(brief);
           if (same.length) hint = '. Visible ' + loc.role + ' elements: ' + same.join(', ');
         }
+        // Present but under an open dialog or popup (aria-hidden / inert)?
+        const under = hiddenMatches(loc, 6);
+        if (under.length) {
+          const cover = under.find((u) => u.obscuredBy);
+          hint = '. ' + under.length + ' element(s) match but are hidden from the page while something else is open on top: ' +
+            under.map((u) => (u.role || 'element') + (u.name ? ' ' + q(clean(u.name, 60)) : '') + ' [ref=' + u.ref + ']').join(', ') +
+            (cover ? '; covered by ' + (cover.obscuredBy.role || cover.obscuredBy.tag) + (cover.obscuredBy.name ? ' ' + q(clean(cover.obscuredBy.name, 60)) : '') + ' [ref=' + cover.obscuredBy.ref + ']' : '') +
+            '. Close it (Escape or its close button) and retry';
+        }
         throw new Error('no visible element matches ' + locDesc(loc) + hint);
       }
       throw new Error(all.length + ' elements match ' + locDesc(loc) + ': ' + all.slice(0, 6).map(brief).join(', ') +
@@ -1026,12 +1035,26 @@ if (!globalThis.__astralDev) {
       if (args.locator) return locate(args.locator);
       throw new Error('pass ref (from a snapshot or find) or locator {role, name}');
     }
+    // Elements that match but sit under an aria-hidden or inert subtree: what a
+    // modal or popup does to the page below it. Named so the agent can tell
+    // "not there" from "there, but something is open on top".
+    function hiddenMatches(loc, limit) {
+      let alt = [];
+      try { alt = findAll(loc, true); } catch (_) { return []; }
+      return alt.slice(0, limit).map((el) => {
+        const r = effectiveRole(el);
+        return { ref: refFor(el), role: r, name: r ? nameOf(el, r) : '', text: clean(textOf(el, 0), 80), obscuredBy: coverOf(el) };
+      });
+    }
     function find(args) {
       const all = findAll(args);
       const limit = Math.min(Math.max(Number(args.limit) || 20, 1), MAX_FIND);
+      const hidden = all.length ? [] : hiddenMatches(args, Math.min(limit, 6));
       return {
         doc: DOC_ID,
         count: all.length,
+        // Only when count is 0: matches the page hides from the accessibility tree.
+        hiddenByDialog: hidden.length ? hidden : undefined,
         matches: all.slice(0, limit).map((el) => {
           const r = effectiveRole(el);
           const v = valueOf(el);
@@ -1042,6 +1065,8 @@ if (!globalThis.__astralDev) {
             text: clean(textOf(el, 0), 80),
             value: v == null ? null : clean(v, 80),
             states: states(el, r),
+            // What is on top of it right now (a popup, a dialog), or null.
+            obscuredBy: coverOf(el),
           };
         }),
       };
@@ -1201,6 +1226,35 @@ if (!globalThis.__astralDev) {
       } catch (_) {}
       return r;
     }
+    // What a hit-test landed on, as the agent should name it: the nearest
+    // element with a role (a dialog, a popup) or else the element itself.
+    function describeCover(hit, doc) {
+      let o = hit;
+      while (o && o !== doc.body && !effectiveRole(o)) o = o.parentElement;
+      o = o && o !== doc.body ? o : hit;
+      const role = effectiveRole(o);
+      return { role: role || null, name: role ? nameOf(o, role) : clean(textOf(o, 0), 60), tag: o.localName, ref: refFor(o) };
+    }
+    // Is something else on top of this element, at the points a click would
+    // try? Does not scroll. null: nothing covers it, or it is not on screen
+    // (a click scrolls it into view first) or has no box.
+    function coverOf(el) {
+      try {
+        const doc = el.ownerDocument;
+        const win = doc.defaultView;
+        const r = el.getBoundingClientRect();
+        if (!(r.width > 0 || r.height > 0)) return null;
+        if (r.bottom <= 0 || r.right <= 0 || r.top >= win.innerHeight || r.left >= win.innerWidth) return null;
+        const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
+        let first = null;
+        for (const [fx, fy] of [[0.5, 0.5], [0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75], [0.5, 0.15], [0.5, 0.85]]) {
+          const hit = deepHit(doc, clamp(r.left + r.width * fx, 0, win.innerWidth - 1), clamp(r.top + r.height * fy, 0, win.innerHeight - 1));
+          if (hits(el, hit)) return null;
+          if (first === null) first = hit;
+        }
+        return first ? describeCover(first, doc) : null;
+      } catch (_) { return null; }
+    }
     function point(args) {
       const el = target(args);
       if (el.disabled) throw new Error('the element is disabled');
@@ -1223,15 +1277,7 @@ if (!globalThis.__astralDev) {
       let obscuredBy = null;
       if (!chosen) {
         chosen = { x: clamp(r.left + r.width / 2, 0, win.innerWidth - 1), y: clamp(r.top + r.height / 2, 0, win.innerHeight - 1) };
-        if (firstHit) {
-          let o = firstHit;
-          while (o && o !== doc.body && !effectiveRole(o)) o = o.parentElement;
-          o = o && o !== doc.body ? o : firstHit;
-          const role = effectiveRole(o);
-          obscuredBy = { role: role || null, name: role ? nameOf(o, role) : clean(textOf(o, 0), 60), tag: o.localName, ref: refFor(o) };
-        } else {
-          obscuredBy = { role: null, name: '', tag: '(nothing: off-screen)', ref: null };
-        }
+        obscuredBy = firstHit ? describeCover(firstHit, doc) : { role: null, name: '', tag: '(nothing: off-screen)', ref: null };
       }
       const off = frameOffset(doc);
       armProbe(el);

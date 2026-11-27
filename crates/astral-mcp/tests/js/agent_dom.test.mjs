@@ -115,3 +115,60 @@ test('a CSS locator reaches into an open shadow root', opts, async () => {
   const r = await call('find', { css: '.inside' });
   assert.equal(r.value.count, 1, JSON.stringify(r));
 });
+
+// ── #145: find and locator errors name what covers an element ────────────────
+// jsdom has no layout: give boxes and a hit test by hand. The popup covers the
+// whole viewport; the page under it is `under` (a box too).
+function covered(html, { popupSelector }) {
+  const p = page(html);
+  const { w, d } = p;
+  const box = (l, t, wd, h) => ({ left: l, top: t, width: wd, height: h, right: l + wd, bottom: t + h, x: l, y: t });
+  Object.defineProperty(w, 'innerWidth', { value: 1000 });
+  Object.defineProperty(w, 'innerHeight', { value: 800 });
+  const popup = d.querySelector(popupSelector);
+  w.HTMLElement.prototype.getBoundingClientRect = function () { return this === popup ? box(0, 0, 1000, 800) : box(100, 100, 200, 30); };
+  d.elementFromPoint = () => popup;
+  return p;
+}
+
+test('find reports obscuredBy for a visible element that something covers', opts, async () => {
+  const { call } = covered('<input id="end" aria-label="End date"><button id="free" aria-label="Free">x</button><div role="dialog" aria-label="Date picker"><button aria-label="Pick">1</button></div>', { popupSelector: '[role=dialog]' });
+  const r = await call('find', { role: 'textbox', name: 'End date' });
+  assert.equal(r.value.count, 1, 'a covered element is still found');
+  const m = r.value.matches[0];
+  assert.equal(m.obscuredBy.role, 'dialog');
+  assert.equal(m.obscuredBy.name, 'Date picker');
+  assert.match(m.obscuredBy.ref, /^e\d+$/);
+});
+
+test('find reports obscuredBy null when nothing covers the element', opts, async () => {
+  const p = page('<input id="end" aria-label="End date">');
+  p.w.HTMLElement.prototype.getBoundingClientRect = () => ({ left: 100, top: 100, width: 200, height: 30, right: 300, bottom: 130 });
+  p.d.elementFromPoint = () => p.d.getElementById('end');
+  const r = await p.call('find', { role: 'textbox' });
+  assert.equal(r.value.matches[0].obscuredBy, null);
+});
+
+test('a locator that finds nothing names the open popup an aria-hidden page sits under', opts, async () => {
+  const { call } = covered('<div id="app" aria-hidden="true"><input id="end" aria-label="End date"></div><div role="dialog" aria-label="Date picker"><button aria-label="Pick">1</button></div>', { popupSelector: '[role=dialog]' });
+  const f = await call('find', { role: 'textbox', name: 'End date' });
+  assert.equal(f.value.count, 0);
+  assert.equal(f.value.hiddenByDialog.length, 1);
+  assert.equal(f.value.hiddenByDialog[0].name, 'End date');
+  assert.equal(f.value.hiddenByDialog[0].obscuredBy.name, 'Date picker');
+  const a = await call('focusTarget', { locator: { role: 'textbox', name: 'End date' } });
+  assert.equal(a.ok, false);
+  assert.match(a.error, /no visible element matches/);
+  assert.match(a.error, /hidden from the page while something else is open on top: textbox "End date"/);
+  assert.match(a.error, /covered by dialog "Date picker" \[ref=e\d+\]/);
+  const withNth = await call('focusTarget', { locator: { role: 'textbox', name: 'End date', nth: 0 } });
+  assert.match(withNth.error, /covered by dialog "Date picker"/);
+});
+
+test('a locator for something truly absent keeps the plain error', opts, async () => {
+  const { call } = page('<button>Go</button>');
+  const a = await call('focusTarget', { locator: { role: 'textbox', name: 'Nope' } });
+  assert.equal(a.ok, false);
+  assert.doesNotMatch(a.error, /hidden from the page/);
+  assert.equal((await call('find', { role: 'textbox' })).value.hiddenByDialog, undefined);
+});
