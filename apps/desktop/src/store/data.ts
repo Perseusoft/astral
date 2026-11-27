@@ -10,6 +10,7 @@ import {
   occupiedBoxes,
   overlaps,
   placeOne,
+  clampToRegion,
   planArrival,
   type PanelRequest,
   type Rect,
@@ -758,7 +759,7 @@ function createDataStore() {
     // a tidier position elsewhere — you are reading one object out of a list and
     // the list should stay where your eye left it.
     const box = source
-      ? { x: Math.min(source.x + source.width + 16, vw - w - 20), y: source.y, width: w, height: h }
+      ? clampToRegion({ x: source.x + source.width + 16, y: source.y, width: w, height: h }, canvasSize())
       : placePanel({ width: w, height: h, minWidth: 420, minHeight: 420 });
     const title = (item.data.title as string)
       ?? (item.data.label as string)
@@ -921,12 +922,12 @@ function createDataStore() {
    */
   function spawnBrowserPanel(url: string = searchHome(), opts: { id?: string; profile?: TabProfile } = {}): string {
     if (opts.id && state.panels.some((p) => p.id === opts.id)) return opts.id;
-    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
-    const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
-    const w = 900;
-    const h = 650;
-    const x = Math.max(40, Math.round((vw - w) / 2));
-    const y = Math.max(40, Math.round((vh - h) / 2));
+    // Same single placement path as every other spawner. It used to centre a
+    // fixed 900x650 on the *window* (`innerWidth`), but panels live in
+    // `.astral-canvas`, which is shorter (topbar, input bar) and narrower (chat
+    // sidebar): on a ~1200px window the page ended up under the input bar.
+    const box = placePanel({ width: 900, height: 650, minWidth: 480, minHeight: 360 });
+    const { x, y, width: w, height: h } = box;
     const id = opts.id ?? `browser-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
     const panel: FloatingPanel = {
       id,

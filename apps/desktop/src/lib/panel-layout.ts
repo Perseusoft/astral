@@ -481,6 +481,40 @@ function firstFree(region: Rect, obstacles: readonly Rect[], size: Size): { x: n
 }
 
 /**
+ * The top-left for `size` alone in `region`: centred on an axis when the room
+ * left over there cannot hold another panel at the readable minimum (or when
+ * `onlyIfNoRoomLeft` is false), flush with the region's origin otherwise. Never above or left of it.
+ */
+function centreIn(region: Rect, size: Size, onlyIfNoRoomLeft = false): { x: number; y: number } {
+  const spareX = Math.max(0, region.width - size.width);
+  const spareY = Math.max(0, region.height - size.height);
+  const centreX = !onlyIfNoRoomLeft || spareX - GAP < MIN_COLUMN_WIDTH;
+  const centreY = !onlyIfNoRoomLeft || spareY - GAP < MIN_ROW_HEIGHT;
+  return {
+    x: region.x + (centreX ? Math.floor(spareX / 2) : 0),
+    y: region.y + (centreY ? Math.floor(spareY / 2) : 0),
+  };
+}
+
+/**
+ * Force a box fully inside the usable region of a canvas: the size is clamped
+ * to the region first, then the position is pulled in. For spawners that
+ * choose a position of their own (a drill-down beside its source) and must
+ * still never end up under the input bar or past the window edge.
+ */
+export function clampToRegion(box: Rect, canvas: Size): Rect {
+  const region = usableRegion(canvas);
+  const width = Math.min(box.width, region.width);
+  const height = Math.min(box.height, region.height);
+  return {
+    x: Math.min(Math.max(box.x, region.x), region.x + region.width - width),
+    y: Math.min(Math.max(box.y, region.y), region.y + region.height - height),
+    width,
+    height,
+  };
+}
+
+/**
  * Place one panel: exactly, or smaller, or — said plainly — on top.
  *
  * Three tiers, in order:
@@ -507,6 +541,14 @@ export function placeOne(panels: readonly ExistingPanel[], req: PanelRequest, ca
     height: Math.min(req.minHeight, region.height),
   };
 
+  // Nothing on the canvas: centre the panel on each axis where the leftover is
+  // too small to host another readable panel anyway (so centring costs nothing
+  // and a panel that fills the region sits exactly in it). Where a whole column
+  // or row would still fit beside it, it stays flush top-left: a centred lone
+  // panel would split the free space into two slivers and the next answer,
+  // arriving on its own, would have nowhere to go but on top of it.
+  if (obstacles.length === 0) return { ...centreIn(region, requested, true), ...requested, via: 'free' };
+
   const exact = firstFree(region, obstacles, requested);
   if (exact) return { ...exact, ...requested, via: 'free' };
 
@@ -515,10 +557,9 @@ export function placeOne(panels: readonly ExistingPanel[], req: PanelRequest, ca
     if (shrunk) return { ...shrunk, ...smallest, via: 'shrunk' };
   }
 
-  // Unreachable with an empty canvas — the top-left candidate is always free
-  // there — but a placement must always be returned, so it is spelled out.
+  // Reached with an empty canvas only through the branch below.
   const last = obstacles[obstacles.length - 1];
-  if (!last) return { x: region.x, y: region.y, ...requested, via: 'free' };
+  if (!last) return { ...centreIn(region, requested, true), ...requested, via: 'free' };
 
   // Offset, then clamped back inside the canvas — a panel pushed 2px past the
   // bottom edge should lose 2px of offset, not all of it. Only when the clamp
