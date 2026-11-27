@@ -24,6 +24,13 @@ fn agent_js_shots_under_node() {
     run_node_test(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/js/agent_shot.test.mjs"));
 }
 
+/// `js/agent.js` against a real DOM (jsdom, skipped without it): typing into the
+/// focused element (#143), CSS locators (#144), coverage (#145), key focus (#146).
+#[test]
+fn agent_js_dom_under_node() {
+    run_node_test(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/js/agent_dom.test.mjs"));
+}
+
 /// `js/capture.js`'s Error Inbox half: actions, failed/slow/aborted requests,
 /// console errors, exceptions, rejections, resources, redaction, modes.
 #[test]

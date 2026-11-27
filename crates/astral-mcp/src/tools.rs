@@ -1057,7 +1057,8 @@ impl<H: Host> Handler<H> {
     /// characters were typed.
     #[allow(clippy::too_many_lines)] // one flow: focus, type natively or not, verify, submit, settle
     pub(crate) async fn type_text_with(&self, id: &str, args: &Map<String, Value>, settings: &Settings, opts: TypeOpts<'_>) -> ToolOut {
-        let mut a = target(args, true)?;
+        // No ref or locator: type into the element that has focus (#143).
+        let mut a = target(args, false)?;
         let text = require(args, "text")?;
         let chars = text.chars().count();
         if chars > 100_000 {
@@ -1072,7 +1073,7 @@ impl<H: Host> Handler<H> {
         // may sit between those checks and the keystrokes (a page could move
         // focus or navigate during the wait). The ring only: what is typed is
         // never shown, and a sensitive field gets nothing more than any other.
-        let doc = self.cue(id, "type", Value::Object(a.clone())).await;
+        let doc = self.cue(id, if a.is_empty() { "key" } else { "type" }, Value::Object(a.clone())).await;
         guard_doc(&mut a, doc);
         a.insert("text".into(), json!(text));
         a.insert("append".into(), json!(append));

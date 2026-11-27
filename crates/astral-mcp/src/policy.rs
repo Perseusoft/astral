@@ -427,7 +427,7 @@ pub const CATALOG: &[ToolSpec] = &[
         group: ToolGroup::Interact,
         needs_tab: true,
         description: concat!(
-            "Type text into an input/textarea/contenteditable (ref or locator) with real (trusted) key strokes: replaces the content unless append=true; any language, emoji included. submit=true then presses Enter.",
+            "Type text into an input/textarea/contenteditable (ref or locator; with neither, into the element that has focus, an error when nothing editable does) with real (trusted) key strokes: replaces the content unless append=true; any language, emoji included. submit=true then presses Enter.",
             action_result!(),
             " valueMatches=false when the page changed what was typed (masks, maxlength)."
         ),

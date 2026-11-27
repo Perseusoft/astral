@@ -62,6 +62,8 @@ struct Fake {
     tabs_override: Mutex<Option<Vec<TabInfo>>>,
     /// `Settings.scope` is `browser` (every browser tab reachable, shared or not).
     scope_browser: Mutex<bool>,
+    /// The arguments of every `focusField` call.
+    field_asks: Mutex<Vec<Value>>,
 }
 
 const TREE: &str = "- document \"Fake\" [url=https://fake.test/]\n  - button \"Go\" [ref=e1]\n  - link \"Next\" [ref=e2] [url=/next]\n  - text: 3 items";
@@ -90,6 +92,7 @@ impl Fake {
             nav_on_cue: Mutex::new(false),
             tabs_override: Mutex::new(None),
             scope_browser: Mutex::new(false),
+            field_asks: Mutex::new(vec![]),
         }
     }
     /// Advance the simulated navigation; returns `loading`.
@@ -168,7 +171,10 @@ impl Host for Fake {
             "select" => ok(json!({"selected": ["a"], "ref": "e1", "doc": doc, "url": url, "fingerprint": null})),
             "pressKey" => ok(json!({"effect": null})),
             "cueHide" => ok(json!({"hidden": true})),
-            "focusField" => ok(json!({"ref": "e5", "doc": doc, "url": url, "sensitive": true, "multiline": false, "fingerprint": null})),
+            "focusField" => {
+                self.field_asks.lock().unwrap().push(args.clone());
+                ok(json!({"ref": "e5", "doc": doc, "url": url, "sensitive": true, "multiline": false, "fingerprint": null}))
+            }
             "checkField" => ok(json!({"matches": true, "changed": true})),
             "probe" => ok(json!({"doc": doc, "armed": true, "trustedMouseDown": p.trusted_down, "trustedKeyDown": false})),
             "click" => {
@@ -444,6 +450,22 @@ async fn a_type_cues_before_the_field_is_focused_and_never_carries_the_text() {
     assert_ne!(r["isError"], true, "{r}");
     let log = host.log.lock().unwrap().clone();
     assert_eq!(&log[..3], ["cue:type", "focusField", "native"], "the cue comes before the field is focused: {log:?}");
+    server.stop();
+}
+
+/// #143: `type({text})` with no ref or locator types into the focused element.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_type_without_a_target_types_into_the_focused_element() {
+    let (host, server, mut c, _d) = connect().await;
+    *host.cues.lock().unwrap() = Some(CueConfig { move_ms: 0 });
+    let r = c.call("type", json!({"tabId": "p1", "text": "hello"})).await;
+    assert_ne!(r["isError"], true, "{r}");
+    let v = body(&r);
+    assert_eq!(v["typed"], 5, "{v}");
+    let log = host.log.lock().unwrap().clone();
+    assert_eq!(&log[..3], ["cue:key", "focusField", "native"], "no target: the cue follows the focus: {log:?}");
+    let asked = host.field_asks.lock().unwrap().clone();
+    assert!(asked[0].get("ref").is_none() && asked[0].get("locator").is_none(), "{asked:?}");
     server.stop();
 }
 

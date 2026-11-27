@@ -1283,8 +1283,37 @@ if (!globalThis.__astralDev) {
         throw new Error('the element is not a text field (' + el.localName + ')');
       }
     }
+    // The element that has keyboard focus, looking through open shadow roots
+    // and same-origin iframes; null when only the page itself has it.
+    function activeDeep() {
+      let el = document.activeElement;
+      for (let i = 0; el && i < 20; i++) {
+        let next = null;
+        try {
+          if (el.shadowRoot && el.shadowRoot.activeElement) next = el.shadowRoot.activeElement;
+          else if ((el.localName === 'iframe' || el.localName === 'frame') && el.contentDocument && el.contentDocument.activeElement) next = el.contentDocument.activeElement;
+        } catch (_) { next = null; }
+        if (!next || next === el) break;
+        el = next;
+      }
+      if (!el || el === document.body || el === document.documentElement || el.localName === 'body' || el.localName === 'html') return null;
+      return el;
+    }
+    function isEditable(el) {
+      return !!el && !el.disabled && !el.readOnly && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || !!el.isContentEditable);
+    }
+    // The field an action types into: the ref/locator, else whatever has focus.
+    function typeTarget(args) {
+      if (args.ref || args.locator) return target(args);
+      const el = activeDeep();
+      if (!el) throw new Error('no element has focus: pass ref or locator, or click the field first');
+      if (!isEditable(el)) {
+        throw new Error('the focused element is not an editable field (' + el.localName + '): pass ref or locator, or click the field first');
+      }
+      return el;
+    }
     function type(args) {
-      const el = target(args);
+      const el = typeTarget(args);
       const text = String(args.text == null ? '' : args.text);
       checkTypable(el, args.allowPassword);
       bringIntoView(el);
@@ -1313,7 +1342,7 @@ if (!globalThis.__astralDev) {
       return (el.innerText || '').replace(/\n$/, '');
     }
     function focusField(args) {
-      const el = target(args);
+      const el = typeTarget(args);
       const text = String(args.text == null ? '' : args.text);
       checkTypable(el, args.allowPassword);
       bringIntoView(el);
@@ -1468,7 +1497,7 @@ if (!globalThis.__astralDev) {
       if (args.ref || args.locator) {
         try { el = target(args); } catch (_) { return { submits: false, unresolved: true }; }
       } else if (keyed) {
-        el = document.activeElement;
+        el = activeDeep() || document.activeElement;
       }
       return submitCheckEl(el, args, keyed);
     }
