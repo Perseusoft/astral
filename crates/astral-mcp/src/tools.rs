@@ -316,6 +316,9 @@ impl<H: Host> Handler<H> {
                         }
                     }
                     for t in visible.iter().filter(|t| t.shared) {
+                        if let Some(n) = crate::server::popup_notice(&t.id, &host.hub().take_popups(&t.id)) {
+                            let _ = write!(trailer, "{}{}", if trailer.is_empty() { "" } else { " " }, n);
+                        }
                         if let Some(h) = listing::origin_of(&t.url).and_then(|o| host.hub().session_hint(&t.id, &o)) {
                             let _ = write!(trailer, "{}{} [{}]", if trailer.is_empty() { "" } else { " " }, h, t.id);
                         }

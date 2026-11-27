@@ -161,6 +161,9 @@ pub struct DevHub {
     /// Ids of tabs that were shared when they closed (newest last, bounded).
     /// Only ids the agent already saw, so a hint can say "that tab is gone".
     closed_shared: Mutex<VecDeque<String>>,
+    /// Popup windows a tab opened that the agent has not been told about:
+    /// (opener tab id, origin only). Bounded.
+    popups: Mutex<VecDeque<(String, String)>>,
 }
 
 fn push_bounded<T>(q: &mut VecDeque<T>, item: T, dropped: &mut u64) {
@@ -190,6 +193,7 @@ impl Default for DevHub {
             sourcemaps: SourceMapCache::default(),
             perf: Mutex::new(crate::perf::PerfBook::default()),
             closed_shared: Mutex::new(VecDeque::new()),
+            popups: Mutex::new(VecDeque::new()),
         }
     }
 }
@@ -481,8 +485,29 @@ impl DevHub {
         })
     }
 
+    /// A tab opened a popup window (`window.open`, `target=_blank`, a sign-in
+    /// flow). Only the origin is kept: a sign-in URL carries state and tokens.
+    pub fn note_popup(&self, opener: &str, url: &str) {
+        let Some(origin) = crate::listing::origin_of(url) else { return };
+        let mut q = self.popups.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if q.len() >= 8 {
+            q.pop_front();
+        }
+        q.push_back((opener.to_owned(), origin));
+    }
+
+    /// The popup notices for `tab`, each told once.
+    #[must_use]
+    pub fn take_popups(&self, tab: &str) -> Vec<String> {
+        let mut q = self.popups.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (mine, rest): (Vec<_>, Vec<_>) = q.drain(..).partition(|(t, _)| t == tab);
+        *q = rest.into();
+        mine.into_iter().map(|(_, o)| o).collect()
+    }
+
     /// Forget a tab entirely (closed).
     pub fn forget(&self, tab: &str) {
+        self.popups.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|(t, _)| t != tab);
         self.forget_log(tab);
         self.errors.forget(tab);
         self.feed.forget(tab);
@@ -692,6 +717,22 @@ mod tests {
         let only_denied = DevHub::new();
         only_denied.ingest_page("u", page(vec![net(NetKind::Fetch, "https://a/me", 1.0, 403)]), 0);
         assert!(only_denied.session_hint("u", "https://a").is_none(), "never signed in: not an expiry");
+    }
+
+    #[test]
+    fn popup_notes_keep_the_origin_only_and_are_told_once() {
+        let hub = DevHub::new();
+        hub.note_popup("t1", "https://accounts.example/o/auth?state=SECRET&code=1");
+        hub.note_popup("t2", "https://other.example/x");
+        hub.note_popup("t1", "javascript:alert(1)");
+        assert_eq!(hub.take_popups("t1"), ["https://accounts.example"]);
+        assert!(hub.take_popups("t1").is_empty());
+        hub.forget("t2");
+        assert!(hub.take_popups("t2").is_empty());
+        for i in 0..20 {
+            hub.note_popup("t3", &format!("https://h{i}.example/"));
+        }
+        assert_eq!(hub.take_popups("t3").len(), 8);
     }
 
     #[test]

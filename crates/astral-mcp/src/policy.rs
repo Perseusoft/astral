@@ -323,7 +323,7 @@ pub const CATALOG: &[ToolSpec] = &[
         name: "list_tabs",
         group: ToolGroup::Read,
         needs_tab: false,
-        description: "List the Astral tabs you may use: id, title, url, kind (browser|streaming), shared, active, profile (the tab's cookie/storage jar: default, ephemeral, or project with an id). Only tabs the user shared with AI (or that you opened) appear unless the user widened the scope. Ids stay the same while a tab exists (reloads, navigations); a NEW tab is never shared automatically, so ask the user to share it. url: only shared tabs whose URL starts with it, or whose origin equals it when it is a bare origin.",
+        description: "List the Astral tabs you may use: id, title, url, kind (browser|streaming), shared, active, profile (the tab's cookie/storage jar: default, ephemeral, or project with an id). Only tabs the user shared with AI (or that you opened) appear unless the user widened the scope. A tab id is fixed for the life of the tab: reloads, navigations, cross-origin redirects and signing in again keep it. What changes is the document (the page: refs, snapshot and document ids), not the tab. A popup a tab opens (sign-in, window.open) is not a tab: it has no id, and you are told in the next result. A NEW tab is never shared automatically, so ask the user to share it. url: only shared tabs whose URL starts with it, or whose origin equals it when it is a bare origin.",
         args: &[("url", r#"{"type":"string","description":"Optional: find a shared tab by origin (https://app.example) or URL prefix"}"#, false)],
     },
     ToolSpec {
@@ -401,7 +401,7 @@ pub const CATALOG: &[ToolSpec] = &[
         name: "open_tab",
         group: ToolGroup::Navigate,
         needs_tab: false,
-        description: "Open a new browser tab in Astral at an http(s) URL and wait (up to 10 s) for it to load. Returns its tabId. Tabs you open are shared with you automatically.",
+        description: "Open a new browser tab in Astral at an http(s) URL and wait (up to 10 s) for it to load. Returns its tabId, which stays the same for the life of the tab even when the page navigates or the user signs in again. Tabs you open are shared with you automatically.",
         args: &[("url", r#"{"type":"string","description":"Absolute http(s) URL, or a bare host like example.com"}"#, true)],
     },
     ToolSpec {

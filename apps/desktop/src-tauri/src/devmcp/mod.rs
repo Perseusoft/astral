@@ -1304,6 +1304,18 @@ pub fn tab_reachable_by_agent(tab_id: &str) -> bool {
     state().is_ok_and(|st| crate::passwords::agent_reach(st.agent_reachable(tab_id), st.in_process.get().is_some_and(|ip| ip.holds_tab(tab_id))))
 }
 
+/// A page in `tab_id` opened a popup window (`window.open`, a sign-in). The
+/// popup is a native window, not a tab: no id, not drivable. Record it, origin
+/// only, so an agent that reaches the opener is told and does not mistake the
+/// popup or the document change for a new tab id. Nothing is recorded for a
+/// tab no agent reaches.
+pub fn popup_opened(tab_id: &str, url: &str) {
+    let Ok(st) = state() else { return };
+    if st.agent_reachable(tab_id) {
+        st.hub.note_popup(tab_id, url);
+    }
+}
+
 /// A tab is gone: drop its buffers, its share flag and its install record.
 pub fn tab_closed(tab_id: &str) {
     let Ok(st) = state() else { return };

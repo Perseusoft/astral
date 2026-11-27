@@ -528,6 +528,7 @@ pub async fn browser_tab_open(
         .ok_or("Main window not found")?;
 
     let tab_id_for_handler = tab_id.clone();
+    let tab_id_for_popup = tab_id.clone();
     let app_for_handler = app.clone();
 
     let profile = profile.unwrap_or_default();
@@ -540,6 +541,8 @@ pub async fn browser_tab_open(
         // app's load-in-place.
         .on_new_window(move |url, features| {
             if decide_new_window(&url, &features) {
+                // Tell the agent (if it reaches this tab) that a popup, which is not a tab, exists.
+                crate::devmcp::popup_opened(&tab_id_for_popup, url.as_str());
                 NewWindowResponse::Allow
             } else {
                 NewWindowResponse::Deny

@@ -1186,7 +1186,7 @@ impl<H: Host> ServerHandler for Handler<H> {
             Ok(_) => None,
         };
         let detail = (tool == "guide_export").then(|| guide_export_audit(&args, &result));
-        self.record_full(&tool, tab_id, err_text.as_deref(), None, detail.as_ref());
+        self.record_full(&tool, tab_id.clone(), err_text.as_deref(), None, detail.as_ref());
         self.shared.host.on_tool_call(ToolCall {
             session_id: self.session,
             client: self.shared.client_name(self.session),
@@ -1196,10 +1196,12 @@ impl<H: Host> ServerHandler for Handler<H> {
             ms: u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
             ts: now_ms(),
         });
+        // A popup the tab opened since the agent last heard: a notice, once.
+        let notice = tab_id.as_deref().and_then(|t| popup_notice(t, &self.shared.host.hub().take_popups(t)));
         Ok(match result {
-            Ok(out @ (Out::PageError { .. } | Out::Failed { .. })) => CallToolResult::error(out.into_content()),
-            Ok(out) => CallToolResult::success(out.into_content()),
-            Err(e) => CallToolResult::error(vec![text_block(e)]),
+            Ok(out @ (Out::PageError { .. } | Out::Failed { .. })) => CallToolResult::error(with_notice(out.into_content(), notice)),
+            Ok(out) => CallToolResult::success(with_notice(out.into_content(), notice)),
+            Err(e) => CallToolResult::error(with_notice(vec![text_block(e)], notice)),
         }
         .into())
     }
@@ -1340,6 +1342,25 @@ pub(crate) enum Out {
 /// ([`crate::redact::set_literal_secrets`]).
 fn text_block(s: impl AsRef<str>) -> ContentBlock {
     ContentBlock::text(crate::redact::scrub_literals(s.as_ref()))
+}
+
+/// The notice for popups a tab opened. A popup is not a tab (it has no id and
+/// cannot be driven), so say what stays the same and what changes.
+pub(crate) fn popup_notice(tab: &str, origins: &[String]) -> Option<String> {
+    if origins.is_empty() {
+        return None;
+    }
+    let list = origins.iter().map(|o| clean_text(o, 120, false)).collect::<Vec<_>>().join(", ");
+    Some(format!(
+        "Notice: tab {tab} opened a popup window ({list}), for example a sign-in. A popup is not a tab: it has no id and you cannot drive it. Tab {tab} keeps its id; only its page (document) changes, for example after the sign-in completes. Call list_tabs to confirm."
+    ))
+}
+
+fn with_notice(mut content: Vec<ContentBlock>, notice: Option<String>) -> Vec<ContentBlock> {
+    if let Some(n) = notice {
+        content.push(text_block(n));
+    }
+    content
 }
 
 impl Out {
