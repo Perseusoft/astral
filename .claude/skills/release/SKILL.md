@@ -86,9 +86,9 @@ Jobs, in order: `gateway-contract`, `preflight`, `build` (macOS arm64 and x86_64
 ### 7. Verify what was published
 
 ```bash
-curl -s https://downloads.perseusoft.tech/astral-releases/latest.json | jq 'keys, (.platforms | keys)'
-curl -fsS https://downloads.perseusoft.tech/astral-test/latest.json | jq .version
-curl -fsSI https://downloads.perseusoft.tech/astral-test/latest/astral-test-x86_64-unknown-linux-gnu.tar.gz | head -1
+curl -s https://downloads.astrallab.dev/astral-releases/latest.json | jq 'keys, (.platforms | keys)'
+curl -fsS https://downloads.astrallab.dev/astral-test/latest.json | jq .version
+curl -fsSI https://downloads.astrallab.dev/astral-test/latest/astral-test-x86_64-unknown-linux-gnu.tar.gz | head -1
 ```
 
 The first must show `assets` and `platforms` and the new version; the second the new version.

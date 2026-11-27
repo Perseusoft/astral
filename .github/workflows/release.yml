@@ -83,6 +83,13 @@ jobs:
           # range scan below.
           fetch-depth: 0
 
+      - name: Both download hosts serve the release manifest
+        # #154: manifests point at the primary host and installed apps up to
+        # 0.2.11 still poll the legacy one. If the custom domain is missing on
+        # the R2 bucket, or the legacy one was dropped, fail before the builds.
+        shell: bash
+        run: bash scripts/ci/check-release-hosts.sh
+
       - name: The tag, Cargo.toml and tauri.conf.json name one version
         shell: bash
         run: |
@@ -634,8 +641,9 @@ jobs:
           put "${PUB}/latest.json" "astral-test/latest.json" "application/json" "public, max-age=300"
 
           echo "=== astral-test published ==="
-          echo "Manifest:  https://downloads.perseusoft.tech/astral-test/latest.json"
-          echo "Versioned: https://downloads.perseusoft.tech/astral-test/${VERSION}/"
+          source scripts/ci/release-host.sh
+          echo "Manifest:  ${RELEASE_HOST}/astral-test/latest.json"
+          echo "Versioned: ${RELEASE_HOST}/astral-test/${VERSION}/"
 
   upload:
     needs: [gateway-contract, preflight, build]
@@ -838,5 +846,6 @@ jobs:
             --content-type "application/json"
 
           echo "=== Upload complete ==="
-          echo "Downloads at: https://downloads.perseusoft.tech/astral-releases/${VERSION}/"
+          source scripts/ci/release-host.sh
+          echo "Downloads at: ${RELEASE_HOST}/astral-releases/${VERSION}/"
 

@@ -25,8 +25,8 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost https://*.perseusoft.tech https://astrallab.dev https://openrouter.ai; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob: https:; font-src 'self' data:; frame-src http://127.0.0.1:* https://www.youtube-nocookie.com https://w.soundcloud.com https://www.openstreetmap.org; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'",
-      "devCsp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost http://localhost:* ws://localhost:* https://*.perseusoft.tech https://astrallab.dev https://openrouter.ai; style-src 'self' 'unsafe-inline'; script-src 'self' http://localhost:*; img-src 'self' data: blob: https: http://localhost:*; font-src 'self' data:; frame-src http://127.0.0.1:* https://www.youtube-nocookie.com https://w.soundcloud.com https://www.openstreetmap.org http://localhost:*; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'"
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost https://*.perseusoft.tech https://astrallab.dev https://downloads.astrallab.dev https://openrouter.ai; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob: https:; font-src 'self' data:; frame-src http://127.0.0.1:* https://www.youtube-nocookie.com https://w.soundcloud.com https://www.openstreetmap.org; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'",
+      "devCsp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost http://localhost:* ws://localhost:* https://*.perseusoft.tech https://astrallab.dev https://downloads.astrallab.dev https://openrouter.ai; style-src 'self' 'unsafe-inline'; script-src 'self' http://localhost:*; img-src 'self' data: blob: https: http://localhost:*; font-src 'self' data:; frame-src http://127.0.0.1:* https://www.youtube-nocookie.com https://w.soundcloud.com https://www.openstreetmap.org http://localhost:*; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'"
     }
   },
   "bundle": {
@@ -95,6 +95,7 @@
   "plugins": {
     "updater": {
       "endpoints": [
+        "https://downloads.astrallab.dev/astral-releases/latest.json",
         "https://downloads.perseusoft.tech/astral-releases/latest.json"
       ],
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEYzQzU5OTMzMDNGMDc0QzUKUldURmRQQURNNW5GOHllNFZ2czdSdnVTVkNaUkdndUppQjlDczRsVnNJRmh6OFE1Nk9UY2pKcHAK",

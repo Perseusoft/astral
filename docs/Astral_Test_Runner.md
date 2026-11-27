@@ -21,7 +21,7 @@ sin duplicar (ver [Arquitectura](#arquitectura-la-costura)).
 ### Binario publicado (desde 0.2.1)
 
 Cada release sube `astral-test` para macOS (Apple Silicon e Intel), Linux x64
-y Windows x64 a `downloads.perseusoft.tech` (formato y rutas en
+y Windows x64 a `downloads.astrallab.dev` (formato y rutas en
 [RELEASE.md](../RELEASE.md#astral-test-en-r2)). El binario va en la raíz del
 archivo:
 
@@ -38,7 +38,7 @@ archivo estable de Windows no existe (404); compilar desde el repo.
 
 ```bash
 # Linux / macOS
-BASE=https://downloads.perseusoft.tech/astral-test/latest
+BASE=https://downloads.astrallab.dev/astral-test/latest
 curl -fsSLO "$BASE/astral-test-x86_64-unknown-linux-gnu.tar.gz"
 curl -fsSL "$BASE/SHA256SUMS" | grep x86_64-unknown-linux-gnu | sha256sum -c -   # macOS: shasum -a 256 -c -
 tar xzf astral-test-x86_64-unknown-linux-gnu.tar.gz && ./astral-test --version
@@ -46,7 +46,7 @@ tar xzf astral-test-x86_64-unknown-linux-gnu.tar.gz && ./astral-test --version
 
 ```powershell
 # Windows
-$base = "https://downloads.perseusoft.tech/astral-test/latest"
+$base = "https://downloads.astrallab.dev/astral-test/latest"
 Invoke-WebRequest "$base/astral-test-x86_64-pc-windows-msvc.zip" -OutFile astral-test.zip
 Expand-Archive astral-test.zip -DestinationPath . ; .\astral-test.exe --version
 ```
@@ -406,7 +406,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install astral-test
         run: |
-          curl -fsSL https://downloads.perseusoft.tech/astral-test/latest/astral-test-x86_64-unknown-linux-gnu.tar.gz \
+          curl -fsSL https://downloads.astrallab.dev/astral-test/latest/astral-test-x86_64-unknown-linux-gnu.tar.gz \
             | sudo tar xz -C /usr/local/bin astral-test
       - name: Start the app under test
         run: node tools/devlab/server.mjs &

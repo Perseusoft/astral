@@ -27,8 +27,8 @@
 #     "name": "astral-test",
 #     "version": "v0.2.0",
 #     "date": "2026-11-09T12:00:00Z",
-#     "base_url": "https://downloads.perseusoft.tech/astral-test/v0.2.0",
-#     "latest_url": "https://downloads.perseusoft.tech/astral-test/latest",
+#     "base_url": "https://downloads.astrallab.dev/astral-test/v0.2.0",
+#     "latest_url": "https://downloads.astrallab.dev/astral-test/latest",
 #     "checksums": "SHA256SUMS",
 #     "assets": {
 #       "macos_arm":   { "target": "aarch64-apple-darwin",     "file": "astral-test-v0.2.0-aarch64-apple-darwin.tar.gz",
@@ -51,7 +51,10 @@ fi
 VERSION="$1"
 DIST="$2"
 PUB="$3"
-HOST="${RELEASE_HOST:-https://downloads.perseusoft.tech}"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=release-host.sh
+source "${here}/release-host.sh"
+HOST="$RELEASE_HOST"
 
 if [[ ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
   echo "::error::'${VERSION}' is not a release version (vMAJOR.MINOR.PATCH[-pre])." >&2

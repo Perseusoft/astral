@@ -120,9 +120,11 @@ fn both_policies_allow_astrals_own_site() {
             .unwrap_or_else(|| panic!("app.security.{key} must be a string"));
         let connect = directive(csp, "connect-src");
         assert!(
-            connect.contains("https://astrallab.dev"),
-            "app.security.{key} must list `https://astrallab.dev` in connect-src, or the \
-             first-run page cannot load. connect-src is currently: {connect:?}"
+            connect.contains("https://astrallab.dev")
+                && connect.contains("https://downloads.astrallab.dev"),
+            "app.security.{key} must list `https://astrallab.dev` and \
+             `https://downloads.astrallab.dev` in connect-src, or the first-run page and the \
+             release manifest cannot load. connect-src is currently: {connect:?}"
         );
     }
 }
@@ -522,7 +524,13 @@ fn the_pip_capability_grants_nothing_that_does_not_exist() {
 /// anywhere else. If someone adds `latest-updater.json` and repoints the
 /// endpoint, this test fails and says why, so the two-file world cannot be
 /// entered a file at a time.
-const RELEASE_MANIFEST_URL: &str = "https://downloads.perseusoft.tech/astral-releases/latest.json";
+const RELEASE_MANIFEST_URL: &str = "https://downloads.astrallab.dev/astral-releases/latest.json";
+
+/// The host installed apps up to 0.2.11 have baked in as their only updater
+/// endpoint (#154). It stays the second endpoint, as a fallback, until the
+/// owner retires the old custom domain of the bucket. Same bucket, same paths.
+const LEGACY_RELEASE_MANIFEST_URL: &str =
+    "https://downloads.perseusoft.tech/astral-releases/latest.json";
 
 fn repo_root() -> PathBuf {
     src_tauri()
@@ -541,15 +549,10 @@ fn the_updater_reads_the_same_manifest_the_download_page_does() {
         .expect("plugins.updater.endpoints must be an array");
 
     assert_eq!(
-        endpoints.len(),
-        1,
-        "the updater must read exactly one manifest. A second endpoint is a second \
-         description of the same release, and the updater takes whichever answers first"
-    );
-    assert_eq!(
-        endpoints[0].as_str(),
-        Some(RELEASE_MANIFEST_URL),
-        "the updater endpoint must be the manifest the download page already reads"
+        endpoints.iter().map(|e| e.as_str()).collect::<Vec<_>>(),
+        vec![Some(RELEASE_MANIFEST_URL), Some(LEGACY_RELEASE_MANIFEST_URL)],
+        "the updater must try the primary host first and the legacy host second. Both serve \
+         the same bucket, so they describe one release; the second is only a fallback"
     );
 
     // The landing keeps every download URL in one typed module; the download

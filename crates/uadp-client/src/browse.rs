@@ -218,7 +218,7 @@ mod tests {
     #[test]
     fn public_destinations_are_allowed() {
         for s in [
-            "https://downloads.perseusoft.tech/astral-releases/latest.json",
+            "https://downloads.astrallab.dev/astral-releases/latest.json",
             "https://example.com/article",
             "http://93.184.216.34/",
             "https://[2606:2800:220:1:248:1893:25c8:1946]/",

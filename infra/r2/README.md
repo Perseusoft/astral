@@ -1,7 +1,9 @@
 # R2 bucket configuration
 
 The `astral-storage` R2 bucket serves desktop release artifacts at
-`downloads.perseusoft.tech`. The landing page (`astrallab.dev`)
+`downloads.astrallab.dev` (primary) and `downloads.perseusoft.tech` (legacy: the
+updater endpoint of apps up to 0.2.11; keep it as a custom domain of the bucket
+until the owner retires it). The landing page (`astrallab.dev`)
 fetches `astral-releases/latest.json` from JS to render the dynamic
 download CTA, which requires CORS headers that R2 does **not** send by
 default.
@@ -32,7 +34,7 @@ After applying, a quick browser-side test:
 
 ```bash
 curl -sI -H "Origin: https://astrallab.dev" \
-  https://downloads.perseusoft.tech/astral-releases/latest.json \
+  https://downloads.astrallab.dev/astral-releases/latest.json \
   | grep -i access-control
 ```
 
@@ -56,3 +58,12 @@ Add more if you deploy preview environments.
 Un Worker opcional delante de `astral-releases/*` cuenta descargas y actualizaciones por
 sistema operativo, sin guardar IP ni identificadores: `infra/downloads-counter/README.md`.
 Por eso `platforms.*.url` de `latest.json` lleva `?src=update` y la landing añade `?src=web`.
+
+## Custom domains
+
+Both hosts are custom domains of this one bucket, with identical paths (#154).
+To add the primary host: Cloudflare dashboard → R2 → bucket `astral-storage` →
+Settings → Custom Domains → Add `downloads.astrallab.dev`. The `astrallab.dev`
+zone must be on the same Cloudflare account. Do not remove
+`downloads.perseusoft.tech`. CORS rules above belong to the bucket and apply to
+both hosts. `scripts/ci/check-release-hosts.sh` checks that both answer.

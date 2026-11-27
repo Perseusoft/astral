@@ -15,12 +15,12 @@ import {
  * where "a stale version is impossible" is either true or not.
  */
 
-const MANIFEST_URL = 'https://downloads.perseusoft.tech/astral-releases/latest.json';
+const MANIFEST_URL = 'https://downloads.astrallab.dev/astral-releases/latest.json';
 
 const validManifest = {
   version: '0.4.2',
   date: '2026-09-20T10:00:00Z',
-  base_url: 'https://downloads.perseusoft.tech/astral-releases/v0.4.2',
+  base_url: 'https://downloads.astrallab.dev/astral-releases/v0.4.2',
   assets: {
     macos_arm: 'Astral_0.4.2_aarch64.dmg',
     windows: 'Astral_0.4.2_x64_en-US.msi',
@@ -163,7 +163,7 @@ describe('installerUrl', () => {
     mockFetch(() => jsonResponse(validManifest));
     const manifest = await fetchReleaseManifest(MANIFEST_URL);
     expect(installerUrl(manifest, 'macos_arm')).toBe(
-      'https://downloads.perseusoft.tech/astral-releases/v0.4.2/Astral_0.4.2_aarch64.dmg',
+      'https://downloads.astrallab.dev/astral-releases/v0.4.2/Astral_0.4.2_aarch64.dmg',
     );
   });
 
@@ -215,10 +215,10 @@ describe('the shared release manifest', () => {
 
     expect(manifest.version).toBe('v0.9.9');
     expect(installerUrl(manifest, 'macos_arm')).toBe(
-      'https://downloads.perseusoft.tech/astral-releases/v0.9.9/Astral_v0.9.9_aarch64.dmg',
+      'https://downloads.astrallab.dev/astral-releases/v0.9.9/Astral_v0.9.9_aarch64.dmg',
     );
     expect(installerUrl(manifest, 'linux_deb')).toBe(
-      'https://downloads.perseusoft.tech/astral-releases/v0.9.9/Astral_v0.9.9_linux.deb',
+      'https://downloads.astrallab.dev/astral-releases/v0.9.9/Astral_v0.9.9_linux.deb',
     );
   });
 

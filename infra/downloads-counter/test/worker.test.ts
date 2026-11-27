@@ -3,7 +3,9 @@ import worker from "../src/index";
 import { classify } from "../src/classify";
 import type { D1Like, D1Statement, Env } from "../src/env";
 
-const BASE = "https://downloads.perseusoft.tech/astral-releases";
+const HOSTS = ["https://downloads.astrallab.dev", "https://downloads.perseusoft.tech"] as const;
+const BASE = `${HOSTS[0]}/astral-releases`;
+const LEGACY_BASE = `${HOSTS[1]}/astral-releases`;
 const TOKEN = "test-token-not-a-secret-0123456789abcdef";
 
 /** In-memory D1 stand-in: understands the upsert and the three stats selects. */
@@ -172,10 +174,12 @@ describe("classification", () => {
     [`${BASE}/latest.json`, {}, { kind: "manifest", platform: "-", version: "-" }],
     [`${BASE}/v0.2.10/Astral_v0.2.10_linux.deb.sig`, {}, null],
     [`${BASE}/something-else`, {}, null],
-    [`https://downloads.perseusoft.tech/astral-test/latest.json`, {}, null],
+    [`${LEGACY_BASE}/v0.2.10/Astral_v0.2.10_linux.deb`, {}, { kind: "download", platform: "linux-deb", version: "v0.2.10" }],
+    [`${LEGACY_BASE}/latest.json`, { "user-agent": "tauri-plugin-updater/2.14.1" }, { kind: "check", platform: "-", version: "-" }],
+    [`${HOSTS[0]}/astral-test/latest.json`, {}, null],
   ];
   for (const [url, headers, expected] of table) {
-    it(`${url.replace("https://downloads.perseusoft.tech", "")} ${JSON.stringify(headers)}`, () => {
+    it(`${url.replace("https://", "")} ${JSON.stringify(headers)}`, () => {
       expect(classify(new Request(url, { headers }), ok)).toEqual(expected);
     });
   }
@@ -271,10 +275,12 @@ describe("GET /_stats", () => {
   });
 
   it("is never shadowed: encoded and trailing-slash spellings are the stats path too", async () => {
-    for (const path of ["/astral-releases/%5Fstats", "/astral-releases/_stats/", "/astral-releases/%5fstats"]) {
-      const { res, origin } = await call(`https://downloads.perseusoft.tech${path}`, {}, undefined, await seeded());
-      expect(res.status).toBe(404);
-      expect(origin).not.toHaveBeenCalled();
+    for (const host of HOSTS) {
+      for (const path of ["/astral-releases/%5Fstats", "/astral-releases/_stats/", "/astral-releases/%5fstats"]) {
+        const { res, origin } = await call(`${host}${path}`, {}, undefined, await seeded());
+        expect(res.status).toBe(404);
+        expect(origin).not.toHaveBeenCalled();
+      }
     }
   });
 
@@ -287,5 +293,42 @@ describe("GET /_stats", () => {
   it("answers 500 without leaking when D1 fails", async () => {
     const { res } = await call(stats, { headers: auth, env: { STATS_TOKEN: TOKEN } }, undefined, fakeDb({ failAll: true }));
     expect(res.status).toBe(500);
+  });
+});
+
+describe("both download hosts (#154)", () => {
+  for (const host of HOSTS) {
+    it(`${host}: counts a download and passes the origin response through`, async () => {
+      const origin = new Response("installer");
+      const db = fakeDb();
+      const { res } = await call(`${host}/astral-releases/v0.2.10/Astral_v0.2.10_linux.deb`, {}, origin, db);
+      expect(res).toBe(origin);
+      expect([...db.rows.values()]).toEqual([
+        { day: expect.any(String), kind: "download", platform: "linux-deb", version: "v0.2.10", hits: 1 },
+      ]);
+    });
+
+    it(`${host}: counts an updater check`, async () => {
+      const db = fakeDb();
+      await call(`${host}/astral-releases/latest.json`, { headers: { "user-agent": "tauri-plugin-updater/2.14.1" } }, undefined, db);
+      expect([...db.rows.values()].map((r) => r.kind)).toEqual(["check"]);
+    });
+
+    it(`${host}: answers /_stats itself, with the token`, async () => {
+      const { res, origin } = await call(`${host}/astral-releases/_stats`, { headers: { authorization: `Bearer ${TOKEN}` }, env: { STATS_TOKEN: TOKEN } });
+      expect(res.status).toBe(200);
+      expect(origin).not.toHaveBeenCalled();
+    });
+  }
+
+  it("does not answer /_stats on a host that is not a downloads host", async () => {
+    const origin = new Response("elsewhere", { status: 404 });
+    vi.stubGlobal("fetch", vi.fn(async () => origin));
+    const res = await worker.fetch(
+      new Request("https://example.com/astral-releases/_stats", { headers: { authorization: `Bearer ${TOKEN}` } }),
+      { DB: fakeDb().db, STATS_TOKEN: TOKEN },
+      { waitUntil() {}, passThroughOnException() {} },
+    );
+    expect(res).toBe(origin);
   });
 });

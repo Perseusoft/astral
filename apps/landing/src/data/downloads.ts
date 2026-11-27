@@ -5,7 +5,8 @@
  *
  * Not GitHub Releases. The release pipeline (`.github/workflows/release.yml`,
  * `RELEASE.md`, `infra/r2/README.md`) uploads to the `astral-storage` R2
- * bucket behind `downloads.perseusoft.tech`:
+ * bucket behind `downloads.astrallab.dev` (primary; `downloads.perseusoft.tech` is the same bucket,
+ * kept for apps up to 0.2.11 that poll it, #154):
  *
  *   astral-releases/latest.json                 one manifest, read by this page
  *                                               AND by the in-app updater
@@ -53,7 +54,7 @@
  *   repository and never host, bundle or download it.
  */
 
-export const RELEASE_HOST = "https://downloads.perseusoft.tech";
+export const RELEASE_HOST = "https://downloads.astrallab.dev";
 
 /** The single release manifest shared by the download page and the updater. */
 export const DESKTOP_MANIFEST_URL = `${RELEASE_HOST}/astral-releases/latest.json`;

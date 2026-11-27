@@ -261,7 +261,7 @@ fn the_download_pages_keys_do_not_disturb_the_updater() {
 /// name.
 ///
 /// This is the document currently at
-/// `https://downloads.perseusoft.tech/astral-releases/latest.json`, with only
+/// `https://downloads.astrallab.dev/astral-releases/latest.json`, with only
 /// the version changed. It is not that the updater finds no update in it — it
 /// cannot read it at all. Worth knowing precisely, because "no update
 /// available" and "the endpoint is unparseable" look identical from the outside
@@ -272,7 +272,7 @@ fn the_manifest_shipped_before_this_change_does_not_even_parse() {
       "version": "v0.1.5",
       "date": "2026-09-30T10:00:00Z",
       "notes": "a release",
-      "base_url": "https://downloads.perseusoft.tech/astral-releases/v0.1.5",
+      "base_url": "https://downloads.astrallab.dev/astral-releases/v0.1.5",
       "assets": {
         "macos_arm": "Astral_v0.1.5_aarch64.dmg",
         "windows": "Astral_v0.1.5_windows.msi"

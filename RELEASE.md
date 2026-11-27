@@ -27,7 +27,7 @@ positives are listed by fingerprint in `.gitleaksignore`.
 
 The CI workflow (`.github/workflows/release.yml`) detects any `v*` tag, builds `.dmg` / `.msi` / `.AppImage` / `.deb` across macOS (arm64 + x86_64), Ubuntu 22.04, and Windows, and uploads them to Cloudflare R2 under `astral-releases/<version>/`, together with `latest.json` (the updater manifest) at that path and at `astral-releases/latest.json`. It also publishes `astral-test` to R2 under `astral-test/`. The workflow can also be triggered manually via `workflow_dispatch` for testing; it must be dispatched from a tag, not a branch.
 
-The workflow does not create a GitHub Release: `tauri-action` runs without `tagName` or `releaseId`, and no other step publishes one. Downloads come from R2 (`downloads.perseusoft.tech`). If a GitHub Release page is wanted, it is created by hand.
+The workflow does not create a GitHub Release: `tauri-action` runs without `tagName` or `releaseId`, and no other step publishes one. Downloads come from R2 (`downloads.astrallab.dev`). If a GitHub Release page is wanted, it is created by hand.
 
 The workflow does not mark pre-releases. A tag with a hyphen (e.g. `v0.2.0-beta.1`) passes the tag check, but is built and uploaded the same way, and the unconditional upload step overwrites `astral-releases/latest.json`, which is the manifest the updater reads. Do not tag a pre-release unless you want it to become the advertised latest.
 
@@ -234,8 +234,8 @@ estos jobs.
   "name": "astral-test",
   "version": "v0.2.0",
   "date": "2026-11-09T12:00:00Z",
-  "base_url": "https://downloads.perseusoft.tech/astral-test/v0.2.0",
-  "latest_url": "https://downloads.perseusoft.tech/astral-test/latest",
+  "base_url": "https://downloads.astrallab.dev/astral-test/v0.2.0",
+  "latest_url": "https://downloads.astrallab.dev/astral-test/latest",
   "checksums": "SHA256SUMS",
   "assets": {
     "macos_arm":   { "target": "aarch64-apple-darwin", "file": "astral-test-v0.2.0-aarch64-apple-darwin.tar.gz",
@@ -263,8 +263,8 @@ estos jobs.
 **Tras publicar v0.2.1**, comprobar y activar las descargas:
 
 ```bash
-curl -fsS https://downloads.perseusoft.tech/astral-test/latest.json | jq .version
-curl -fsSI https://downloads.perseusoft.tech/astral-test/latest/astral-test-x86_64-unknown-linux-gnu.tar.gz | head -1
+curl -fsS https://downloads.astrallab.dev/astral-test/latest.json | jq .version
+curl -fsSI https://downloads.astrallab.dev/astral-test/latest/astral-test-x86_64-unknown-linux-gnu.tar.gz | head -1
 ```
 
 y poner en `ASTRAL_TEST_PUBLISHED` (`apps/landing/src/data/downloads.ts`) las
@@ -351,10 +351,34 @@ Astral checks for updates by itself and installs them. The user sees a dot on
 the settings button and a **Version** card at the top of Settings → General
 that always says which build is running and whether a newer one exists.
 
+### Download hosts (#154)
+
+Releases are served from `downloads.astrallab.dev`, the primary host. The old
+host, `downloads.perseusoft.tech`, must stay as a second custom domain of the
+same R2 bucket (`astral-storage`, same paths) until the owner retires it, which
+is a matter of months: every installed app up to 0.2.11 has it baked in as its
+only updater endpoint, and those apps cannot learn a new one before they update.
+From the version that ships this change on, `plugins.updater.endpoints` lists
+the new host first and the old one second, as a fallback (Tauri tries them in
+order).
+
+One-time Cloudflare step for the owner, before the next release: R2 → bucket
+`astral-storage` → Settings → Custom Domains → Add `downloads.astrallab.dev`
+(the `astrallab.dev` zone must be on the same account). Bucket CORS rules apply
+to both hosts, so `infra/r2/README.md` needs no second run.
+
+The `preflight` job runs `scripts/ci/check-release-hosts.sh` first: it fails the
+release if either host does not serve `astral-releases/latest.json`, so a missing
+custom domain stops a release before any build starts. The scripts read the
+hosts from `scripts/ci/release-host.sh`; the landing has its own constant
+(`apps/landing/src/data/downloads.ts`), and `shipped_config.rs` keeps the
+updater endpoints in step with it.
+
 ### How the pieces fit
 
 ```
-tauri.conf.json  plugins.updater.endpoints  ──►  https://downloads.perseusoft.tech/astral-releases/latest.json
+tauri.conf.json  plugins.updater.endpoints  ──►  https://downloads.astrallab.dev/astral-releases/latest.json
+                 (second, fallback)         ──►  https://downloads.perseusoft.tech/astral-releases/latest.json  (same bucket)
                  plugins.updater.pubkey          (the one manifest, shared with the download page)
                         │                                   │
                         │                        platforms["darwin-aarch64"].url ──► Astral_vX.Y.Z_aarch64.app.tar.gz
@@ -539,8 +563,10 @@ verification after a full download.
 Only two releases can prove an updater, because an updater can only be proven
 by updating. Say `v0.1.6` then `v0.1.7`:
 
-1. **Before tagging**, confirm `latest.json` is live and well-formed:
-   `curl -s https://downloads.perseusoft.tech/astral-releases/latest.json | jq 'keys, (.platforms | keys)'`
+1. **Before tagging**, confirm `latest.json` is live and well-formed, on the
+   primary host and on the legacy one (`scripts/ci/check-release-hosts.sh` does
+   both reads):
+   `curl -s https://downloads.astrallab.dev/astral-releases/latest.json | jq 'keys, (.platforms | keys)'`
    — expect `assets` *and* `platforms`, the latter with six or seven targets.
 2. Tag `v0.1.6`. In the **build** matrix logs, check *List produced bundles*:
    the "Updater artifacts and signatures" section must be non-empty on all four

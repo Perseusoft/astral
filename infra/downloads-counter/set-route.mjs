@@ -2,7 +2,7 @@
 //
 //   node set-route.mjs narrow|wide
 //
-// narrow  first deploy: only the v0.2.10 folder (and the stats path) go through the Worker.
+// narrow  first deploy: only the v0.2.10 folder (and the stats path) go through the Worker, on both download hosts.
 // wide    final: everything under /astral-releases/*.
 // Both keep astrallab.dev/admin/* (the Access-protected dashboard); nothing else
 // on astrallab.dev matches.
@@ -10,13 +10,16 @@
 // Anything else is refused, so the workflow input can never inject a pattern.
 import { readFileSync, writeFileSync } from "node:fs";
 
-const HOST = "downloads.perseusoft.tech";
-const ZONE = "perseusoft.tech";
+// Both hosts are custom domains of the same R2 bucket (#154).
+const HOSTS = [
+  { host: "downloads.astrallab.dev", zone: "astrallab.dev" },
+  { host: "downloads.perseusoft.tech", zone: "perseusoft.tech" },
+];
 const ADMIN = { pattern: "astrallab.dev/admin/*", zone: "astrallab.dev" };
-const route = (pattern) => ({ pattern, zone: ZONE });
+const routes = (path) => HOSTS.map(({ host, zone }) => ({ pattern: `${host}${path}`, zone }));
 const STAGES = {
-  narrow: [route(`${HOST}/astral-releases/v0.2.10/*`), route(`${HOST}/astral-releases/_stats`), ADMIN],
-  wide: [route(`${HOST}/astral-releases/*`), ADMIN],
+  narrow: [...routes("/astral-releases/v0.2.10/*"), ...routes("/astral-releases/_stats"), ADMIN],
+  wide: [...routes("/astral-releases/*"), ADMIN],
 };
 
 export function routesBlock(stage) {

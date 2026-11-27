@@ -9,7 +9,10 @@ compatibility_date = "2025-01-01"
 workers_dev = false
 
 # Only the release folder. /astral-test/* is not counted and never reaches the Worker.
+# Both download hosts are custom domains of the same R2 bucket (#154): the new one
+# is primary, the old one is the updater endpoint of apps up to 0.2.11.
 routes = [
+  { pattern = "downloads.astrallab.dev/astral-releases/*", zone_name = "astrallab.dev" },
   { pattern = "downloads.perseusoft.tech/astral-releases/*", zone_name = "perseusoft.tech" },
   # The Access-protected dashboard. Matches only /admin/*; the rest of the site is untouched.
   { pattern = "astrallab.dev/admin/*", zone_name = "astrallab.dev" },

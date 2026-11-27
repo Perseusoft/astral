@@ -12,7 +12,7 @@ const r = makeR(locale);
 const d = getDocs(locale).ci;
 
 // Commands and configuration: never translated.
-const installCode = `BASE=https://downloads.perseusoft.tech/astral-test/latest
+const installCode = `BASE=https://downloads.astrallab.dev/astral-test/latest
 curl -fsSLO "$BASE/astral-test-x86_64-unknown-linux-gnu.tar.gz"
 tar xzf astral-test-x86_64-unknown-linux-gnu.tar.gz
 ./astral-test --version`;
@@ -33,7 +33,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install astral-test
         run: |
-          curl -fsSL https://downloads.perseusoft.tech/astral-test/latest/astral-test-x86_64-unknown-linux-gnu.tar.gz \\
+          curl -fsSL https://downloads.astrallab.dev/astral-test/latest/astral-test-x86_64-unknown-linux-gnu.tar.gz \\
             | sudo tar xz -C /usr/local/bin astral-test
       - name: Start the app under test
         run: npm ci && npm start &
