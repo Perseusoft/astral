@@ -64,13 +64,15 @@ ignore = "0.4"
 libc = "0.2"
 
 # Windows transport (`transport/pipe.rs`): the named pipe's and the dev
-# directory's owner-only DACLs, and the peer process's user SID. 0.59 is the
+# directory's owner-only DACLs, and the peer process's user SID; and the upload
+# checks of an opened file handle (upload.rs). 0.59 is the
 # version astral-plugins already pulls in.
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
     "Win32_System_Pipes",
     "Win32_System_Threading",
 ] }
