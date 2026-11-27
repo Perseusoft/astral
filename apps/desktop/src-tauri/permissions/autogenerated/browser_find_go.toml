@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-browser-find-go"
+description = "Enables the browser_find_go command without any pre-configured scope."
+commands.allow = ["browser_find_go"]
+
+[[permission]]
+identifier = "deny-browser-find-go"
+description = "Denies the browser_find_go command without any pre-configured scope."
+commands.deny = ["browser_find_go"]

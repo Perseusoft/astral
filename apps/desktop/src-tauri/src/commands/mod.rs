@@ -5,6 +5,7 @@
 
 pub mod bookmarks;
 pub mod browser;
+pub mod browser_find;
 pub mod browser_profile;
 pub mod browser_site_data;
 pub mod byok;

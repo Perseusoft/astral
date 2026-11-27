@@ -6,6 +6,12 @@
 //! 'reset' }` to the main window; the frontend decides the new factor and calls
 //! `browser_tab_set_zoom`.
 //!
+//! Find in page (#156) rides the same menu: Edit → Find (Cmd+F), Find Next
+//! (Cmd+G) and Find Previous (Shift+Cmd+G) emit `browser:find-shortcut`
+//! `{ action: 'open' | 'next' | 'prev' }`. The app does not know which panel is
+//! focused, so the frontend picks the panel. The default menu has no other
+//! item on those keys (View → Enter Full Screen is Ctrl+Cmd+F).
+//!
 //! Labels are English: the app has no Rust-side locale (the UI language lives in
 //! the frontend).
 //!
@@ -29,6 +35,24 @@ const IN_PLUS: &str = "astral-zoom-in-plus";
 const OUT: &str = "astral-zoom-out";
 #[cfg(target_os = "macos")]
 const RESET: &str = "astral-zoom-reset";
+
+#[cfg(target_os = "macos")]
+const FIND: &str = "astral-find";
+#[cfg(target_os = "macos")]
+const FIND_NEXT: &str = "astral-find-next";
+#[cfg(target_os = "macos")]
+const FIND_PREV: &str = "astral-find-prev";
+
+/// The find action a menu item id stands for.
+#[cfg(target_os = "macos")]
+fn find_action_for(id: &str) -> Option<&'static str> {
+    match id {
+        FIND => Some("open"),
+        FIND_NEXT => Some("next"),
+        FIND_PREV => Some("prev"),
+        _ => None,
+    }
+}
 
 /// The shortcut action a menu item id stands for.
 #[cfg(target_os = "macos")]
@@ -56,7 +80,20 @@ fn try_install(app: &AppHandle) -> tauri::Result<()> {
         MenuItemKind::Submenu(sub) if sub.text().is_ok_and(|t| t == "View") => Some(sub),
         _ => None,
     });
+    let edit = menu.items()?.into_iter().find_map(|item| match item {
+        MenuItemKind::Submenu(sub) if sub.text().is_ok_and(|t| t == "Edit") => Some(sub),
+        _ => None,
+    });
+    if let Some(edit) = edit {
+        edit.append_items(&[
+            &PredefinedMenuItem::separator(app)?,
+            &MenuItem::with_id(app, FIND, "Find in Page", true, Some("CmdOrCtrl+F"))?,
+            &MenuItem::with_id(app, FIND_NEXT, "Find Next", true, Some("CmdOrCtrl+G"))?,
+            &MenuItem::with_id(app, FIND_PREV, "Find Previous", true, Some("CmdOrCtrl+Shift+G"))?,
+        ])?;
+    }
     let Some(view) = view else {
+        app.set_menu(menu)?;
         return Ok(());
     };
     // Cmd+= is what the key produces; Cmd+Plus is the label people expect, so
@@ -72,9 +109,16 @@ fn try_install(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Forward a zoom menu click to the main window.
+/// Forward a zoom or find menu click to the main window.
 #[cfg(target_os = "macos")]
 pub fn on_menu_event(app: &AppHandle, event: &MenuEvent) {
+    if let Some(action) = find_action_for(event.id().as_ref()) {
+        let _ = app.emit_to(
+            tauri::EventTarget::webview(crate::commands::browser::MAIN_WINDOW),
+            "browser:find-shortcut",
+            serde_json::json!({ "action": action }),
+        );
+    }
     if let Some(action) = action_for(event.id().as_ref()) {
         let _ = app.emit_to(
             tauri::EventTarget::webview(crate::commands::browser::MAIN_WINDOW),
@@ -95,5 +139,14 @@ mod tests {
         assert_eq!(action_for(OUT), Some("out"));
         assert_eq!(action_for(RESET), Some("reset"));
         assert_eq!(action_for("something-else"), None);
+    }
+
+    #[test]
+    fn find_items_map_to_open_next_prev() {
+        assert_eq!(find_action_for(FIND), Some("open"));
+        assert_eq!(find_action_for(FIND_NEXT), Some("next"));
+        assert_eq!(find_action_for(FIND_PREV), Some("prev"));
+        assert_eq!(find_action_for(IN), None);
+        assert_eq!(action_for(FIND), None);
     }
 }

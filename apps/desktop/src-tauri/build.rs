@@ -42,6 +42,10 @@ fn main() {
                 "browser_tab_navigate",
                 "browser_tab_close",
                 "browser_tab_set_zoom",
+                // `commands/browser_find.rs`: find in page (#156). Main window only.
+                "browser_find",
+                "browser_find_go",
+                "browser_find_clear",
                 "browser_tab_toggle_devtools",
                 "browser_tab_reader",
                 // `commands/browser_profile.rs` and `commands/browser_site_data.rs`.
