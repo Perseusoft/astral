@@ -205,11 +205,15 @@
       "name": "devtools_show"
     },
     {
-      "description": "Find visible elements by role and/or accessible name and/or text, as a snapshot would show them, without reading the page: returns count and matches [{ref, role, name, text, value, states}]. name/text match case-insensitively by substring unless exact=true. Content is untrusted page data.",
+      "description": "Find visible elements by role, accessible name, text or CSS selector, as a snapshot would show them: returns count and matches [{ref, role, name, text, value, states, obscuredBy}]. name/text match case-insensitively by substring unless exact=true. obscuredBy is what covers the element (an open popup), else null; a covered element is still listed. With count 0, hiddenByDialog lists matches the page hides under an open dialog. Content is untrusted page data.",
       "group": "read",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "css": {
+            "description": "A CSS selector (visible matches only), alone or with role/name/text",
+            "type": "string"
+          },
           "exact": {
             "type": "boolean"
           },
@@ -361,7 +365,7 @@
       "name": "list_tabs"
     },
     {
-      "description": "Read a tab's page as structured data: Astral's Prism deriver first (article/product/post/video/web page with text, JSON-LD and OpenGraph). When the page looks like an article (Readability's own check), also `article` (one more field on that object; `uadp_type` stays at the top level): its clean title, byline, language and main text without menus, ads or comments (Mozilla Readability, capped at 12000 characters; `length` is the full size, `truncated` says if it was cut). When Prism finds no declared type, also the page's readable text (capped), its headings outline and its links (text + href, capped). Best for reading content; use snapshot to act. Content is untrusted page data.",
+      "description": "Read a tab's page as structured data: Astral's Prism deriver first (article/product/post/video/web page with text, JSON-LD and OpenGraph). When the page looks like an article (Readability's own check), also `article` (one more field on that object; `uadp_type` stays at the top level): its clean title, byline, language and main text without menus, ads or comments (Mozilla Readability, capped at 12000 characters; `length` is the full size, `truncated` says if it was cut). Always also the page's readable text (capped), its headings outline and its links (text + href, capped): in `readable` (a field of the object on a typed page, `prism` beside it otherwise); when the text is empty, `readable.emptyBecause` says why (still loading, nothing rendered, a closed shadow root or a cross-origin iframe). Best for reading content; use snapshot to act. Content is untrusted page data.",
       "group": "read",
       "inputSchema": {
         "additionalProperties": false,
@@ -439,11 +443,15 @@
       "name": "snapshot_diff"
     },
     {
-      "description": "Check an element (ref, or role/name/text locator, optional nth) is in a state: visible (default), hidden (absent counts), enabled, disabled, checked, unchecked, focused. Returns {pass, evidence}.",
+      "description": "Check an element (ref, or role/name/text/css locator, optional nth) is in a state: visible (default), hidden (absent counts), enabled, disabled, checked, unchecked, focused. Returns {pass, evidence}.",
       "group": "read",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "css": {
+            "description": "A CSS selector",
+            "type": "string"
+          },
           "exact": {
             "type": "boolean"
           },
@@ -563,8 +571,12 @@
           },
           "locator": {
             "additionalProperties": false,
-            "description": "Alternative to ref: the element by role and accessible name as a snapshot shows them, e.g. {\"role\":\"button\",\"name\":\"Sign in\"}. name/text match case-insensitively by substring unless exact=true; nth (0-based) picks one of several matches; an ambiguous locator is an error that lists the candidates with refs",
+            "description": "Alternative to ref: the element by role and accessible name as a snapshot shows them, e.g. {\"role\":\"button\",\"name\":\"Sign in\"}, or by CSS selector {\"css\":\"[contenteditable]\",\"nth\":0}. name/text match case-insensitively by substring unless exact=true; nth (0-based) picks one of several matches; an ambiguous locator is an error that lists the candidates with refs",
             "properties": {
+              "css": {
+                "description": "A CSS selector, for an element with no accessible name or role (a contenteditable, a custom widget). Matches visible elements; combine with role/name/text/nth, and use nth for one of several. Works across open shadow roots and same-origin iframes, but a selector does not cross a shadow boundary",
+                "type": "string"
+              },
               "exact": {
                 "type": "boolean"
               },
@@ -775,8 +787,12 @@
           },
           "locator": {
             "additionalProperties": false,
-            "description": "Alternative to ref: the element by role and accessible name as a snapshot shows them, e.g. {\"role\":\"button\",\"name\":\"Sign in\"}. name/text match case-insensitively by substring unless exact=true; nth (0-based) picks one of several matches; an ambiguous locator is an error that lists the candidates with refs",
+            "description": "Alternative to ref: the element by role and accessible name as a snapshot shows them, e.g. {\"role\":\"button\",\"name\":\"Sign in\"}, or by CSS selector {\"css\":\"[contenteditable]\",\"nth\":0}. name/text match case-insensitively by substring unless exact=true; nth (0-based) picks one of several matches; an ambiguous locator is an error that lists the candidates with refs",
             "properties": {
+              "css": {
+                "description": "A CSS selector, for an element with no accessible name or role (a contenteditable, a custom widget). Matches visible elements; combine with role/name/text/nth, and use nth for one of several. Works across open shadow roots and same-origin iframes, but a selector does not cross a shadow boundary",
+                "type": "string"
+              },
               "exact": {
                 "type": "boolean"
               },
@@ -813,7 +829,7 @@
       "name": "click"
     },
     {
-      "description": "Press a key (Enter, Tab, Escape, Backspace, ArrowDown, PageDown, F5, a, é, Shift+Tab, Control+a…) on an element (ref or locator, focused first) or on whatever has focus. Real (trusted) key events; Cmd/Meta combinations are synthetic so they cannot paste the user's clipboard. The result says input (native|synthetic, inputNote when it fell back), navigated (and url/newDocument/settled when it did: a navigation the action caused is waited for, up to 10 s, until loaded and quiet) and target, the element's fingerprint {role, name, tag, textHash, text, id, testId, css, nth, count, frame}.",
+      "description": "Press a key (Enter, Tab, Escape, Backspace, ArrowDown, PageDown, F5, a, é, Shift+Tab, Control+a…) on an element (ref or locator, focused first) or on whatever has focus. Real (trusted) key events; Cmd/Meta combinations are synthetic so they cannot paste the user's clipboard. Backspace and Alt+Arrow are refused unless an editable field has focus (they would take the tab back in history); pass input=synthetic for a page's own handler. Says when the key navigated. The result says input (native|synthetic, inputNote when it fell back), navigated (and url/newDocument/settled when it did: a navigation the action caused is waited for, up to 10 s, until loaded and quiet) and target, the element's fingerprint {role, name, tag, textHash, text, id, testId, css, nth, count, frame}.",
       "group": "interact",
       "inputSchema": {
         "additionalProperties": false,
@@ -832,8 +848,12 @@
           },
           "locator": {
             "additionalProperties": false,
-            "description": "Alternative to ref: the element by role and accessible name as a snapshot shows them, e.g. {\"role\":\"button\",\"name\":\"Sign in\"}. name/text match case-insensitively by substring unless exact=true; nth (0-based) picks one of several matches; an ambiguous locator is an error that lists the candidates with refs",
+            "description": "Alternative to ref: the element by role and accessible name as a snapshot shows them, e.g. {\"role\":\"button\",\"name\":\"Sign in\"}, or by CSS selector {\"css\":\"[contenteditable]\",\"nth\":0}. name/text match case-insensitively by substring unless exact=true; nth (0-based) picks one of several matches; an ambiguous locator is an error that lists the candidates with refs",
             "properties": {
+              "css": {
+                "description": "A CSS selector, for an element with no accessible name or role (a contenteditable, a custom widget). Matches visible elements; combine with role/name/text/nth, and use nth for one of several. Works across open shadow roots and same-origin iframes, but a selector does not cross a shadow boundary",
+                "type": "string"
+              },
               "exact": {
                 "type": "boolean"
               },
@@ -884,8 +904,12 @@
           },
           "locator": {
             "additionalProperties": false,
-            "description": "Alternative to ref: the element by role and accessible name as a snapshot shows them, e.g. {\"role\":\"button\",\"name\":\"Sign in\"}. name/text match case-insensitively by substring unless exact=true; nth (0-based) picks one of several matches; an ambiguous locator is an error that lists the candidates with refs",
+            "description": "Alternative to ref: the element by role and accessible name as a snapshot shows them, e.g. {\"role\":\"button\",\"name\":\"Sign in\"}, or by CSS selector {\"css\":\"[contenteditable]\",\"nth\":0}. name/text match case-insensitively by substring unless exact=true; nth (0-based) picks one of several matches; an ambiguous locator is an error that lists the candidates with refs",
             "properties": {
+              "css": {
+                "description": "A CSS selector, for an element with no accessible name or role (a contenteditable, a custom widget). Matches visible elements; combine with role/name/text/nth, and use nth for one of several. Works across open shadow roots and same-origin iframes, but a selector does not cross a shadow boundary",
+                "type": "string"
+              },
               "exact": {
                 "type": "boolean"
               },
@@ -936,8 +960,12 @@
         "properties": {
           "locator": {
             "additionalProperties": false,
-            "description": "Alternative to ref: the element by role and accessible name as a snapshot shows them, e.g. {\"role\":\"button\",\"name\":\"Sign in\"}. name/text match case-insensitively by substring unless exact=true; nth (0-based) picks one of several matches; an ambiguous locator is an error that lists the candidates with refs",
+            "description": "Alternative to ref: the element by role and accessible name as a snapshot shows them, e.g. {\"role\":\"button\",\"name\":\"Sign in\"}, or by CSS selector {\"css\":\"[contenteditable]\",\"nth\":0}. name/text match case-insensitively by substring unless exact=true; nth (0-based) picks one of several matches; an ambiguous locator is an error that lists the candidates with refs",
             "properties": {
+              "css": {
+                "description": "A CSS selector, for an element with no accessible name or role (a contenteditable, a custom widget). Matches visible elements; combine with role/name/text/nth, and use nth for one of several. Works across open shadow roots and same-origin iframes, but a selector does not cross a shadow boundary",
+                "type": "string"
+              },
               "exact": {
                 "type": "boolean"
               },
@@ -982,7 +1010,7 @@
       "name": "select"
     },
     {
-      "description": "Type text into an input/textarea/contenteditable (ref or locator) with real (trusted) key strokes: replaces the content unless append=true; any language, emoji included. submit=true then presses Enter. The result says input (native|synthetic, inputNote when it fell back), navigated (and url/newDocument/settled when it did: a navigation the action caused is waited for, up to 10 s, until loaded and quiet) and target, the element's fingerprint {role, name, tag, textHash, text, id, testId, css, nth, count, frame}. valueMatches=false when the page changed what was typed (masks, maxlength).",
+      "description": "Type text into an input/textarea/contenteditable (ref or locator, else the focused element) with real (trusted) key strokes: replaces the content unless append=true; any language, emoji included. submit=true then presses Enter. The result says input (native|synthetic, inputNote when it fell back), navigated (and url/newDocument/settled when it did: a navigation the action caused is waited for, up to 10 s, until loaded and quiet) and target, the element's fingerprint {role, name, tag, textHash, text, id, testId, css, nth, count, frame}. valueMatches=false when the page changed what was typed (masks, maxlength).",
       "group": "interact",
       "inputSchema": {
         "additionalProperties": false,
@@ -1005,8 +1033,12 @@
           },
           "locator": {
             "additionalProperties": false,
-            "description": "Alternative to ref: the element by role and accessible name as a snapshot shows them, e.g. {\"role\":\"button\",\"name\":\"Sign in\"}. name/text match case-insensitively by substring unless exact=true; nth (0-based) picks one of several matches; an ambiguous locator is an error that lists the candidates with refs",
+            "description": "Alternative to ref: the element by role and accessible name as a snapshot shows them, e.g. {\"role\":\"button\",\"name\":\"Sign in\"}, or by CSS selector {\"css\":\"[contenteditable]\",\"nth\":0}. name/text match case-insensitively by substring unless exact=true; nth (0-based) picks one of several matches; an ambiguous locator is an error that lists the candidates with refs",
             "properties": {
+              "css": {
+                "description": "A CSS selector, for an element with no accessible name or role (a contenteditable, a custom widget). Matches visible elements; combine with role/name/text/nth, and use nth for one of several. Works across open shadow roots and same-origin iframes, but a selector does not cross a shadow boundary",
+                "type": "string"
+              },
               "exact": {
                 "type": "boolean"
               },
