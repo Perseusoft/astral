@@ -62,6 +62,10 @@ struct Fake {
     tabs_override: Mutex<Option<Vec<TabInfo>>>,
     /// `Settings.scope` is `browser` (every browser tab reachable, shared or not).
     scope_browser: Mutex<bool>,
+    /// What `focusTarget` says about focus: an editable field has it.
+    editable: Mutex<bool>,
+    /// Any native key starts a navigation (a page shortcut, Backspace-as-back).
+    key_navigates: Mutex<bool>,
     /// The arguments of every `focusField` call.
     field_asks: Mutex<Vec<Value>>,
 }
@@ -92,6 +96,8 @@ impl Fake {
             nav_on_cue: Mutex::new(false),
             tabs_override: Mutex::new(None),
             scope_browser: Mutex::new(false),
+            editable: Mutex::new(false),
+            key_navigates: Mutex::new(false),
             field_asks: Mutex::new(vec![]),
         }
     }
@@ -167,7 +173,7 @@ impl Host for Fake {
                 }
                 ok(answer)
             }
-            "focusTarget" => ok(json!({"ref": "e1", "doc": doc, "url": url})),
+            "focusTarget" => ok(json!({"ref": "e1", "doc": doc, "url": url, "editable": *self.editable.lock().unwrap(), "activeTag": "body"})),
             "select" => ok(json!({"selected": ["a"], "ref": "e1", "doc": doc, "url": url, "fingerprint": null})),
             "pressKey" => ok(json!({"effect": null})),
             "cueHide" => ok(json!({"hidden": true})),
@@ -228,6 +234,9 @@ impl Host for Fake {
                     p.nav_started = Some(Instant::now());
                 }
             }
+        }
+        if matches!(input, NativeInput::Keys(_)) && *self.key_navigates.lock().unwrap() {
+            p.nav_started = Some(Instant::now());
         }
         p.native.push(input);
         Ok(NativeReport { app_active: false, window_key: false, on_screen: true })
@@ -466,6 +475,43 @@ async fn a_type_without_a_target_types_into_the_focused_element() {
     assert_eq!(&log[..3], ["cue:key", "focusField", "native"], "no target: the cue follows the focus: {log:?}");
     let asked = host.field_asks.lock().unwrap().clone();
     assert!(asked[0].get("ref").is_none() && asked[0].get("locator").is_none(), "{asked:?}");
+    server.stop();
+}
+
+/// #146: Backspace (and Alt/Cmd+Arrow) is the browser's back button when no
+/// text field has focus: a native one is refused, and sends nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn backspace_without_a_focused_field_is_refused_and_sends_nothing() {
+    let (host, server, mut c, _d) = connect().await;
+    for key in ["Backspace", "Alt+ArrowLeft"] {
+        let r = c.call("press_key", json!({"tabId": "p1", "key": key})).await;
+        assert_eq!(r["isError"], true, "{key}: {r}");
+        let t = text(&r);
+        assert!(t.contains(key) && t.contains("no editable element has focus"), "{t}");
+    }
+    assert!(host.page.lock().unwrap().native.is_empty(), "nothing reached the page");
+    // The page's own handler can still get the key, synthetically.
+    let r = c.call("press_key", json!({"tabId": "p1", "key": "Backspace", "input": "synthetic"})).await;
+    assert_ne!(r["isError"], true, "{r}");
+    assert!(host.page.lock().unwrap().native.is_empty());
+    // With an editable field focused it is a plain edit.
+    *host.editable.lock().unwrap() = true;
+    let r = c.call("press_key", json!({"tabId": "p1", "ref": "e1", "key": "Backspace"})).await;
+    assert_ne!(r["isError"], true, "{r}");
+    assert_eq!(host.page.lock().unwrap().native.len(), 1);
+    server.stop();
+}
+
+/// #146: a navigation that any key caused is reported, not only Enter and Space.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_key_that_navigates_the_tab_says_so() {
+    let (host, server, mut c, _d) = connect().await;
+    let v = body(&c.call("press_key", json!({"tabId": "p1", "ref": "e1", "key": "Tab"})).await);
+    assert_eq!(v["navigated"], Value::Null, "a quiet key stays quiet: {v}");
+    *host.key_navigates.lock().unwrap() = true;
+    let v = body(&c.call("press_key", json!({"tabId": "p1", "ref": "e1", "key": "g"})).await);
+    assert_eq!(v["navigated"], true, "{v}");
+    assert_eq!(v["url"], "https://fake.test/next", "{v}");
     server.stop();
 }
 

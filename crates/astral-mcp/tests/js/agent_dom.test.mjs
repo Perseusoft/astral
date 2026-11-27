@@ -172,3 +172,17 @@ test('a locator for something truly absent keeps the plain error', opts, async (
   assert.doesNotMatch(a.error, /hidden from the page/);
   assert.equal((await call('find', { role: 'textbox' })).value.hiddenByDialog, undefined);
 });
+
+// ── #146: does the focused element take Backspace? ───────────────────────────
+test('focusTarget says whether an editable element has focus', opts, async () => {
+  const { d, call } = page('<input id="t"><input id="c" type="checkbox"><button id="b">Go</button><div id="ce" contenteditable="true" tabindex="0"></div>');
+  assert.equal((await call('focusTarget', {})).value.editable, false, 'nothing focused: the body');
+  assert.equal((await call('focusTarget', { ref: undefined, locator: { role: 'textbox' } })).value.editable, true);
+  assert.equal(d.activeElement.id, 't');
+  for (const [id, want] of [['c', false], ['b', false], ['ce', true]]) {
+    d.getElementById(id).focus();
+    const r = await call('focusTarget', {});
+    assert.equal(r.value.editable, want, id);
+    assert.equal(r.value.activeTag, d.getElementById(id).localName);
+  }
+});

@@ -1357,6 +1357,15 @@ if (!globalThis.__astralDev) {
     function isEditable(el) {
       return !!el && !el.disabled && !el.readOnly && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || !!el.isContentEditable);
     }
+    // Focused text input of any kind: not a checkbox, button, range, etc., for
+    // which Backspace is not an edit.
+    const NON_TEXT_INPUTS = ['checkbox', 'radio', 'button', 'submit', 'reset', 'image', 'file', 'range', 'color', 'hidden'];
+    function takesTextKeys(el) {
+      if (!el) return false;
+      if (el instanceof HTMLInputElement) return !el.disabled && !NON_TEXT_INPUTS.includes(String(el.type).toLowerCase());
+      if (el instanceof HTMLTextAreaElement) return !el.disabled;
+      return !!el.isContentEditable;
+    }
     // The field an action types into: the ref/locator, else whatever has focus.
     function typeTarget(args) {
       if (args.ref || args.locator) return target(args);
@@ -1647,6 +1656,10 @@ if (!globalThis.__astralDev) {
         ref: el ? refFor(el) : null,
         fingerprint: el ? fingerprint(el) : null,
         focused: el ? el.ownerDocument.activeElement === el : !!active,
+        // Does the focused element take Backspace as text editing? When not, a
+        // native Backspace or Alt/Cmd+Arrow is the browser's back command.
+        editable: takesTextKeys(activeDeep()),
+        activeTag: (activeDeep() || {}).localName || null,
       };
     }
 
