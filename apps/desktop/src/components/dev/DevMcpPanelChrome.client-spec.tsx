@@ -207,7 +207,7 @@ describe('upload notice (#151)', () => {
     const notice = q(`[data-devmcp-upload="${TAB}"]`)!;
     expect(notice.getAttribute('role')).toBe('status');
     expect(notice.getAttribute('aria-live')).toBe('polite');
-    expect(notice.textContent).toBe('Claude Code attached notes.txt (11 B) to http://fake.test');
+    expect(notice.textContent).toBe('Claude Code is attaching notes.txt (11 B) to http://fake.test');
     expect(q('[data-devmcp-upload="browser-2"]')).toBeNull();
     expect(q('[data-devmcp-banner]')).toBeNull();
     vi.advanceTimersByTime(6_000);

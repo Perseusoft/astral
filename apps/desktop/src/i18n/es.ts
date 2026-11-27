@@ -1782,7 +1782,7 @@ export default {
   'devmcp.tool.upload_files': 'Adjuntando archivos',
   'devmcp.upload.file': '{name} ({size})',
   'devmcp.upload.more': '+{n} más',
-  'devmcp.upload.notice': '{client} adjuntó {files} a {origin}',
+  'devmcp.upload.notice': '{client} está adjuntando {files} a {origin}',
   'devmcp.dot.tip': 'Una IA conectada por el modo desarrollador puede llegar a este panel',
   'devmcp.topbar.connected': 'IA conectada',
   'devmcp.topbar.connected_tip': '{client} está conectado por el modo desarrollador. Haz clic para gestionarlo.',

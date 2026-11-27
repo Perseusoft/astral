@@ -1834,7 +1834,7 @@ export default {
   'devmcp.tool.upload_files': 'Attaching files',
   'devmcp.upload.file': '{name} ({size})',
   'devmcp.upload.more': '+{n} more',
-  'devmcp.upload.notice': '{client} attached {files} to {origin}',
+  'devmcp.upload.notice': '{client} is attaching {files} to {origin}',
   'devmcp.dot.tip': 'An AI connected through Developer mode can reach this panel',
   'devmcp.topbar.connected': 'AI connected',
   'devmcp.topbar.connected_tip': '{client} is connected through Developer mode. Click to manage.',

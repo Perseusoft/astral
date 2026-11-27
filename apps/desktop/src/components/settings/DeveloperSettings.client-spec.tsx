@@ -144,10 +144,10 @@ describe('while the mode is on', () => {
     expect(sent()).toEqual([{ ...s, groups: { ...s.groups, evaluate: true } }]);
   });
 
-  it('shows the upload group, off, not risky, and saves it with the whole settings object', async () => {
+  it('shows the upload group, off, risky, and saves it with the whole settings object', async () => {
     mount(status());
     const row = q('[data-devmcp-group="upload"]')!;
-    expect(row.getAttribute('data-risky')).toBeNull();
+    expect(row.getAttribute('data-risky')).toBe('true');
     expect(q('[data-devmcp-switch="upload"]')!.getAttribute('aria-checked')).toBe('false');
     q('[data-devmcp-switch="upload"]')!.click();
     await settle();
@@ -155,11 +155,11 @@ describe('while the mode is on', () => {
     expect(sent().at(-1)!.groups.read).toBe(true);
   });
 
-  it('marks evaluate, fetch and password fields as risky, and only those', () => {
+  it('marks evaluate, fetch, password fields and upload as risky, and only those', () => {
     mount(status());
     const risky = [...host.querySelectorAll('[data-devmcp-group][data-risky="true"]')].map((el) => el.getAttribute('data-devmcp-group'));
-    expect(risky).toEqual(['evaluate', 'fetch', 'passwordFields']);
-    expect(host.querySelectorAll('[data-devmcp-risky]')).toHaveLength(3);
+    expect(risky).toEqual(['evaluate', 'fetch', 'passwordFields', 'upload']);
+    expect(host.querySelectorAll('[data-devmcp-risky]')).toHaveLength(4);
     expect(q('[data-devmcp-switch="evaluate"]')!.getAttribute('aria-checked')).toBe('false');
     expect(q('[data-devmcp-switch="passwordFields"]')!.getAttribute('aria-checked')).toBe('false');
   });
