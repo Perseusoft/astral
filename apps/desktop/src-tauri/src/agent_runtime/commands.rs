@@ -75,25 +75,15 @@ fn resolve_language(language: Option<&str>) -> ReplyLanguage {
     ReplyLanguage::from_code(raw)
 }
 
-/// Narrow the caller-supplied Demo Mode flag, defaulting to **on**.
-///
-/// The one parameter in this file whose absent value is `true`, so the reason is
-/// written down rather than inferred.
+/// Narrow the caller-supplied Demo Mode flag, defaulting to **off**.
 ///
 /// `None` means a caller that did not send the flag: an older frontend, a test, or
-/// a path that has not been wired yet. Every one of those used to reach a `process`
-/// that routed to the demonstration services unconditionally, because there was no
-/// flag at all — so `true` is "today's behaviour", which is what each of the other
-/// optional parameters here also defaults to.
-///
-/// Defaulting to `false` was the alternative and is worse in the direction that
-/// matters: a frontend that forgot the argument would silently empty the catalog
-/// for every user, and the symptom — "Astral says to connect an account and there
-/// is nothing to connect" — looks like a broken product rather than a missing
-/// argument. Defaulting to `true` fails the other way: a forgotten argument leaves
-/// the product demonstrating itself, which is exactly what the store's own default
-/// (`apps/desktop/src/store/demoMode.ts`, on unless localStorage says otherwise)
-/// already chose for a first run.
+/// a path that has not been wired yet. It reads as "the user never chose", which
+/// is what the frontend's own store means by an absent value
+/// (`apps/desktop/src/store/demoMode.ts`: Demo Mode is off by default, owner
+/// decision of 27 Nov 2026). A fresh install must not show demonstration services
+/// as if they were the user's own data, so a forgotten argument must not turn them
+/// on either; only an explicit `true` does.
 ///
 /// Nothing is validated, because a `bool` has no invalid value. Tauri rejects a
 /// non-boolean for this parameter before the command body runs, which lands as
@@ -101,7 +91,7 @@ fn resolve_language(language: Option<&str>) -> ReplyLanguage {
 const fn resolve_demo_mode(demo_mode: Option<bool>) -> bool {
     match demo_mode {
         Some(explicit) => explicit,
-        None => true,
+        None => false,
     }
 }
 
@@ -391,13 +381,11 @@ mod tests {
         assert!(!resolve_demo_mode(Some(false)));
     }
 
-    /// A caller that does not send the flag gets today's behaviour, not an empty
-    /// catalog. See [`resolve_demo_mode`] — the default is deliberately the
-    /// permissive one, because a forgotten argument must not look to a user like a
-    /// product with nothing in it.
+    /// A caller that does not send the flag gets the same answer as a user who
+    /// never chose: off. See [`resolve_demo_mode`].
     #[test]
-    fn an_absent_demo_flag_keeps_the_demonstration_universe() {
-        assert!(resolve_demo_mode(None));
+    fn an_absent_demo_flag_means_demo_mode_is_off() {
+        assert!(!resolve_demo_mode(None));
     }
 
     #[test]
