@@ -1241,3 +1241,18 @@ button[role="switch"][data-locked][disabled] {
 @media (hover: none) {
   [data-ws-row] [data-ws-actions] { opacity: 1; }
 }
+
+/* Zoom dial (#156): a short ring when a keyboard shortcut zoomed the page.
+   The reduced-motion rule above shortens it to nothing. */
+@keyframes astral-zoom-flash {
+  0%   { box-shadow: 0 0 0 0 var(--accent); }
+  100% { box-shadow: 0 0 0 7px transparent; }
+}
+.astral-zoom-dial[data-flash] {
+  animation: astral-zoom-flash 700ms ease-out;
+}
+.astral-zoom-dial:focus-visible,
+.astral-find-input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}

@@ -10,7 +10,10 @@ import { followPanelMotion, isPanelTransformAnimating, panelFrameOf, type PanelM
 import { DevtoolsButton } from '../dev/DevtoolsButton';
 import { drawerHeight, forgetTab, isDrawerOpen } from '../../store/devtools-activity';
 import { BookmarkStar } from '../bookmarks/BookmarkStar';
-import { ZoomPill } from './ZoomPill';
+import { ZoomDial } from './ZoomDial';
+import { FindStrip } from './FindStrip';
+import { FindRail, FIND_RAIL_WIDTH } from './FindRail';
+import { forgetTabFind, isFindOpen } from '../../store/browser-find';
 import { adoptZoomFocus, forgetTabZoom } from '../../store/browser-zoom';
 import { ReaderButton, ReaderView } from './ReaderView';
 import { isReaderCandidateUrl, readerDetect, readerExtract, readerShowsImages, type ReaderArticle } from '../../lib/reader';
@@ -227,6 +230,7 @@ export const BrowserPanelBody: Component<Props> = (props) => {
       nativeOcclusion.reportSurface(surfaceKey(), null);
       forgetTab(props.panelId);
       forgetTabZoom(props.panelId);
+      forgetTabFind(props.panelId);
       occlusionLog.forget(props.panelId);
       browserStore.close(props.panelId);
     });
@@ -512,9 +516,12 @@ export const BrowserPanelBody: Component<Props> = (props) => {
               when the panel is minimised. */}
           <PasswordSuggest tabId={props.panelId} />
 
-          {/* "110 %" while the page is zoomed (#105); Cmd/Ctrl +/-/0 zoom the
-              page when pressed in this panel (store/browser-zoom.ts). */}
-          <ZoomPill panelId={props.panelId} />
+          {/* Zoom dial (#105, #156): always visible once a page is loaded;
+              Cmd/Ctrl +/-/0 zoom the page when pressed in this panel
+              (store/browser-zoom.ts). */}
+          <Show when={panelState()}>
+            <ZoomDial panelId={props.panelId} />
+          </Show>
 
           {/* Reader (#119): only when the loaded page looks like an article. */}
           <Show when={readable() || readerOpen()}>
@@ -639,7 +646,8 @@ export const BrowserPanelBody: Component<Props> = (props) => {
             position: 'absolute',
             top: '6px',
             left: '6px',
-            right: '6px',
+            // While find is open the rail takes its own strip beside the page.
+            right: isFindOpen(props.panelId) ? `${FIND_RAIL_WIDTH + 6}px` : '6px',
             bottom: '6px',
             background: 'var(--surface-2)',
             'border-radius': '6px',
@@ -702,6 +710,9 @@ export const BrowserPanelBody: Component<Props> = (props) => {
             })()}
           </Show>
         </div>
+        <Show when={isFindOpen(props.panelId)}>
+          <FindRail panelId={props.panelId} />
+        </Show>
         {/* Reader view (#119): Astral's own rendering of the article; the
             native webview is parked while it is open (see syncBounds). */}
         <Show when={article()}>
@@ -733,6 +744,11 @@ export const BrowserPanelBody: Component<Props> = (props) => {
           </svg>
         </div>
       </div>
+
+      {/* Find in page (#156): a flex sibling too, so the webview shrinks for it. */}
+      <Show when={!props.minimized && isFindOpen(props.panelId)}>
+        <FindStrip panelId={props.panelId} />
+      </Show>
 
       {/* DevTools drawer: a flex sibling of the page wrapper, so opening or
           resizing it shrinks the placeholder and the native webview with it. */}

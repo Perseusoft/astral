@@ -274,6 +274,54 @@ export async function browserTabSetZoom(tabId: string, factor: number): Promise<
   return invoke<number>('browser_tab_set_zoom', { tabId, factor });
 }
 
+// ── Find in page (#156) ───────────────────────────────────────────────────────
+// Mirrors `src-tauri/src/commands/browser_find.rs` (camelCase). `y` is 0..1 of
+// the document height.
+
+export interface FindOptions {
+  matchCase?: boolean;
+  wholeWord?: boolean;
+}
+
+export interface FindMatch {
+  index: number;
+  snippet: { before: string; match: string; after: string };
+  y: number;
+}
+
+export interface FindResult {
+  count: number;
+  /** Index of the current match, -1 when there is none. */
+  current: number;
+  /** At most 500. */
+  matches: FindMatch[];
+  truncated: boolean;
+  /** False when only the current match is shown in the page. */
+  highlight: boolean;
+}
+
+export interface FindMove {
+  count: number;
+  current: number;
+  y: number;
+}
+
+export type FindTarget = number | 'next' | 'prev';
+
+/** Searches a tab's page. An empty query clears the highlights. */
+export async function browserFind(tabId: string, query: string, options?: FindOptions): Promise<FindResult> {
+  return invoke<FindResult>('browser_find', { tabId, query, options });
+}
+
+/** Moves to a match (wraps for next/prev) and returns where it landed. */
+export async function browserFindGo(tabId: string, target: FindTarget): Promise<FindMove> {
+  return invoke<FindMove>('browser_find_go', { tabId, target });
+}
+
+export async function browserFindClear(tabId: string): Promise<void> {
+  await invoke('browser_find_clear', { tabId });
+}
+
 export async function browserTabToggleDevtools(tabId: string): Promise<void> {
   await invoke('browser_tab_toggle_devtools', { tabId });
 }
