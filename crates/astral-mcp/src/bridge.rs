@@ -151,9 +151,171 @@ impl Default for Backoff {
 
 const HEAD_BYTES: usize = 256;
 
+/// What was seen of one line without keeping it: the id and whether it has a
+/// `method` (a request or notification), read at the top level of the JSON
+/// wherever they sit, so a line of any length is understood.
+#[derive(Debug, Default, Clone, PartialEq)]
+struct Scan {
+    id: Option<Value>,
+    method: bool,
+}
+
+enum Capture {
+    None,
+    /// A string value, quote to quote.
+    Str,
+    /// A number or literal, up to a delimiter.
+    Lit,
+}
+
+/// A byte-at-a-time reader of the top-level `"id"` and `"method"` keys of one
+/// JSON object. O(1) memory: it never holds the line.
+struct IdScan {
+    depth: u32,
+    in_str: bool,
+    esc: bool,
+    expect_key: bool,
+    key_str: bool,
+    key: Vec<u8>,
+    last_key: u8,
+    want_id: bool,
+    capture: Capture,
+    raw: Vec<u8>,
+    out: Scan,
+}
+
+impl Default for IdScan {
+    fn default() -> Self {
+        Self { depth: 0, in_str: false, esc: false, expect_key: false, key_str: false, key: Vec::new(), last_key: 0, want_id: false, capture: Capture::None, raw: Vec::new(), out: Scan::default() }
+    }
+}
+
+const MAX_ID_BYTES: usize = 512;
+
+impl IdScan {
+    fn feed(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.byte(b);
+        }
+    }
+
+    fn finish_capture(&mut self) {
+        if let Ok(v) = serde_json::from_slice::<Value>(&self.raw) {
+            if v.is_string() || v.is_number() {
+                self.out.id = Some(v);
+            }
+        }
+        self.raw.clear();
+        self.capture = Capture::None;
+    }
+
+    fn byte(&mut self, b: u8) {
+        match self.capture {
+            Capture::Str => {
+                self.raw.push(b);
+                if self.esc {
+                    self.esc = false;
+                } else if b == b'\\' {
+                    self.esc = true;
+                } else if b == b'"' {
+                    self.finish_capture();
+                }
+                if self.raw.len() > MAX_ID_BYTES {
+                    self.raw.clear();
+                    self.capture = Capture::None;
+                    self.esc = false;
+                }
+                return;
+            }
+            Capture::Lit => {
+                if matches!(b, b',' | b'}' | b']' | b' ' | b'\t' | b'\r' | b'\n') {
+                    self.finish_capture();
+                } else {
+                    self.raw.push(b);
+                    if self.raw.len() > MAX_ID_BYTES {
+                        self.raw.clear();
+                        self.capture = Capture::None;
+                    }
+                    return;
+                }
+            }
+            Capture::None => {}
+        }
+        if self.in_str {
+            if self.esc {
+                self.esc = false;
+            } else if b == b'\\' {
+                self.esc = true;
+            } else if b == b'"' {
+                self.in_str = false;
+                if self.key_str {
+                    self.last_key = match self.key.as_slice() {
+                        b"id" => b'i',
+                        b"method" => b'm',
+                        _ => 0,
+                    };
+                }
+            } else if self.key_str && self.key.len() < 8 {
+                self.key.push(b);
+            }
+            return;
+        }
+        match b {
+            b'"' => {
+                if self.want_id && self.depth == 1 {
+                    self.want_id = false;
+                    self.capture = Capture::Str;
+                    self.raw.clear();
+                    self.raw.push(b'"');
+                } else {
+                    self.in_str = true;
+                    self.key.clear();
+                    self.key_str = self.depth == 1 && self.expect_key;
+                }
+            }
+            b'{' | b'[' => {
+                self.want_id = false;
+                self.depth += 1;
+                if self.depth == 1 && b == b'{' {
+                    self.expect_key = true;
+                }
+            }
+            b'}' | b']' => self.depth = self.depth.saturating_sub(1),
+            b',' => self.expect_key = self.depth == 1,
+            b':' if self.depth == 1 => {
+                self.expect_key = false;
+                match self.last_key {
+                    b'i' => self.want_id = true,
+                    b'm' => self.out.method = true,
+                    _ => {}
+                }
+                self.last_key = 0;
+            }
+            b' ' | b'\t' | b'\r' | b'\n' => {}
+            _ if self.want_id && self.depth == 1 => {
+                self.want_id = false;
+                self.capture = Capture::Lit;
+                self.raw.clear();
+                self.raw.push(b);
+            }
+            _ => {}
+        }
+    }
+
+    fn take(&mut self) -> Scan {
+        if matches!(self.capture, Capture::Lit) {
+            self.finish_capture();
+        }
+        let out = std::mem::take(&mut self.out);
+        *self = Self::default();
+        out
+    }
+}
+
 /// One line being assembled from a byte stream that is forwarded as it arrives.
 /// It keeps the line only while it fits in `PEEK_BYTES`; a longer one is
-/// forwarded but never looked at (a screenshot result is megabytes).
+/// forwarded but never looked at beyond its first bytes and its top-level id
+/// (a screenshot result is megabytes).
 #[derive(Default)]
 struct Tap {
     buf: Vec<u8>,
@@ -162,6 +324,34 @@ struct Tap {
     /// The line is to be discarded: part of it already went to a dead connection.
     skip: bool,
     started: bool,
+    scan: IdScan,
+}
+
+/// A finished line: its bytes when they were kept, its first bytes, and what the scan saw.
+struct Finished {
+    line: Option<Vec<u8>>,
+    head: Vec<u8>,
+    scan: Scan,
+}
+
+impl Finished {
+    /// The id to answer when the line is a request that could not be kept.
+    fn request_id(&self) -> Option<Value> {
+        if self.scan.method {
+            self.scan.id.clone()
+        } else {
+            None
+        }
+    }
+
+    /// The key `pending` uses, when the line is a response.
+    fn response_key(&self) -> Option<String> {
+        match &self.line {
+            Some(l) => response_id(l),
+            None if self.scan.method => None,
+            None => self.scan.id.as_ref().map(Value::to_string).or_else(|| response_id_from_head(&self.head)),
+        }
+    }
 }
 
 impl Tap {
@@ -170,6 +360,9 @@ impl Tap {
             return;
         }
         self.started = true;
+        // The id is read even from a line that is being discarded: it still
+        // has to be answered.
+        self.scan.feed(bytes);
         if self.skip {
             return;
         }
@@ -185,16 +378,22 @@ impl Tap {
         }
     }
 
-    /// The finished line (`None` when it was too long or discarded) and its first bytes.
-    fn finish(&mut self) -> (Option<Vec<u8>>, Vec<u8>) {
+    fn finish(&mut self) -> Finished {
         let line = if self.skip || self.overflow { None } else { Some(std::mem::take(&mut self.buf)) };
         let head = std::mem::take(&mut self.head);
+        let scan = self.scan.take();
         *self = Self::default();
-        (line, head)
+        Finished { line, head, scan }
     }
 
     fn mid_line(&self) -> bool {
         self.started
+    }
+
+    /// Part of the line in progress is not kept (too long, or half-sent to a dead
+    /// connection), so it can only be answered with an error once it ends.
+    fn discarding(&self) -> bool {
+        self.started && (self.skip || self.overflow)
     }
 
     /// The app connection died: a half-forwarded line can never be completed.
@@ -206,14 +405,10 @@ impl Tap {
     }
 
     /// A new connection is up: the part of a line the client wrote while
-    /// disconnected, if it was kept, goes first.
+    /// disconnected, if it was kept, goes first. (A line that is being
+    /// discarded has been read to its end by then, see `reconnect`.)
     fn on_reconnect(&mut self) -> Option<Vec<u8>> {
-        if self.overflow {
-            self.skip = true;
-            self.buf.clear();
-            return None;
-        }
-        if !self.skip && !self.buf.is_empty() {
+        if !self.skip && !self.overflow && !self.buf.is_empty() {
             return Some(self.buf.clone());
         }
         None
@@ -278,7 +473,11 @@ fn response_id(line: &[u8]) -> Option<String> {
 /// (the app writes `{"jsonrpc":"2.0","id":..` first). A miss only means a
 /// spurious error for an id that was in fact answered, which a client ignores.
 fn response_id_from_head(head: &[u8]) -> Option<String> {
-    let text = std::str::from_utf8(head).ok().or_else(|| std::str::from_utf8(&head[..head.len().saturating_sub(3)]).ok())?;
+    // The head is cut at a byte count, so it may end inside a character.
+    let text = match std::str::from_utf8(head) {
+        Ok(t) => t,
+        Err(e) => std::str::from_utf8(&head[..e.valid_up_to()]).ok()?,
+    };
     if text.contains("\"method\"") {
         return None;
     }
@@ -321,59 +520,61 @@ where
         tap.push(&chunk[..take]);
         client.consume(take);
         if line_done {
-            if let (Some(line), _) = tap.finish() {
-                if let Some(id) = note_client_line(&line, rp) {
-                    shared.pending().insert(id.to_string());
-                }
+            let done = tap.finish();
+            let id = match &done.line {
+                Some(line) => note_client_line(line, rp),
+                // Too long to keep, but it went to the app whole: it is in flight.
+                None => done.request_id(),
+            };
+            if let Some(id) = id {
+                shared.pending().insert(id.to_string());
             }
         }
     }
 }
 
 enum DownEnd {
-    /// Astral hung up (or the read failed); `partial` is true when a line had been half forwarded.
-    App { partial: bool },
+    /// Astral hung up (or the read failed).
+    App,
     Stdout(String),
 }
 
 /// Astral → client, line-aware only to know which requests are answered.
-async fn pump_down<R, O>(sock_r: &mut BufReader<R>, stdout: &mut O, shared: &Shared) -> DownEnd
+/// `tap` is the caller's, so it can tell afterwards whether a response line was
+/// left half written, whichever side ended the session.
+async fn pump_down<R, O>(sock_r: &mut BufReader<R>, stdout: &mut O, shared: &Shared, tap: &mut Tap) -> DownEnd
 where
     R: AsyncRead + Unpin,
     O: AsyncWrite + Unpin,
 {
-    let mut tap = Tap::default();
     loop {
         let chunk = match sock_r.fill_buf().await {
             Ok([]) => {
                 crate::bridge_log::log("ERROR", "disconnected: Astral closed the socket (Developer mode off, client disconnected, Astral quit or crashed)");
-                return DownEnd::App { partial: tap.mid_line() };
+                return DownEnd::App;
             }
             Ok(c) => c,
             Err(e) => {
                 crate::bridge_log::log("ERROR", &format!("disconnected: reading from Astral failed: {e}"));
-                return DownEnd::App { partial: tap.mid_line() };
+                return DownEnd::App;
             }
         };
         let (take, line_done) = match chunk.iter().position(|b| *b == b'\n') {
             Some(i) => (i + 1, true),
             None => (chunk.len(), false),
         };
+        // Recorded before the write: if this task is cancelled inside it, the
+        // line counts as started and gets its newline.
+        tap.push(&chunk[..take]);
         if let Err(e) = stdout.write_all(&chunk[..take]).await {
             return DownEnd::Stdout(format!("writing to the client failed: {e}"));
         }
         if let Err(e) = stdout.flush().await {
             return DownEnd::Stdout(format!("writing to the client failed: {e}"));
         }
-        tap.push(&chunk[..take]);
         sock_r.consume(take);
         if line_done {
-            let (line, head) = tap.finish();
-            let id = match line {
-                Some(l) => response_id(&l),
-                None => response_id_from_head(&head),
-            };
-            if let Some(id) = id {
+            if let Some(id) = tap.finish().response_key() {
                 shared.pending().remove(&id);
             }
         }
@@ -383,11 +584,11 @@ where
 enum SessionEnd {
     ClientClosed,
     Client,
-    AppDropped { down_partial: bool },
+    AppDropped,
 }
 
 /// One connected stretch: copy both ways until either side ends.
-async fn session<I, O>(link: &mut Link, client: &mut BufReader<I>, tap: &mut Tap, rp: &mut Replay, shared: &Shared, stdout: &mut O) -> SessionEnd
+async fn session<I, O>(link: &mut Link, client: &mut BufReader<I>, tap: &mut Tap, down: &mut Tap, rp: &mut Replay, shared: &Shared, stdout: &mut O) -> SessionEnd
 where
     I: AsyncRead + Unpin,
     O: AsyncWrite + Unpin,
@@ -405,10 +606,10 @@ where
                 crate::bridge_log::log("ERROR", &format!("disconnected: {why}"));
                 SessionEnd::Client
             }
-            UpEnd::App => SessionEnd::AppDropped { down_partial: false },
+            UpEnd::App => SessionEnd::AppDropped,
         },
-        r = pump_down(sock_r, stdout, shared) => match r {
-            DownEnd::App { partial } => SessionEnd::AppDropped { down_partial: partial },
+        r = pump_down(sock_r, stdout, shared, down) => match r {
+            DownEnd::App => SessionEnd::AppDropped,
             DownEnd::Stdout(why) => {
                 crate::bridge_log::log("ERROR", &format!("disconnected: {why}"));
                 SessionEnd::Client
@@ -418,7 +619,7 @@ where
 }
 
 enum Next {
-    Line(Option<Vec<u8>>),
+    Line(Finished),
     Eof,
     Err(String),
 }
@@ -439,7 +640,7 @@ async fn next_line<I: AsyncRead + Unpin>(client: &mut BufReader<I>, tap: &mut Ta
         tap.push(&chunk[..take]);
         client.consume(take);
         if line_done {
-            return Next::Line(tap.finish().0);
+            return Next::Line(tap.finish());
         }
     }
 }
@@ -506,6 +707,7 @@ enum ReconnectEnd {
     Refused(String),
 }
 
+const NOT_HELD: &str = "This request was cut by the connection to Astral dropping, or is too long to hold while astral-mcp reconnects. Retry the call in a few seconds.";
 const RECONNECTING: &str = "Astral is not reachable right now and astral-mcp is reconnecting. Retry in a few seconds.";
 
 /// Retry with backoff until Astral takes the bridge back, while still answering
@@ -537,6 +739,19 @@ where
         };
         match outcome {
             Ok((link, list_changed)) => {
+                // A line that is not being kept (half-sent to the dead socket, or
+                // too long) is read to its end first, so its request gets an answer.
+                while tap.discarding() {
+                    match next_line(client, tap).await {
+                        Next::Eof => return ReconnectEnd::ClientClosed,
+                        Next::Err(e) => return ReconnectEnd::Client(e),
+                        Next::Line(l) => {
+                            if answer(l, rp, stdout).await.is_err() {
+                                return ReconnectEnd::Client("writing to the client failed".into());
+                            }
+                        }
+                    }
+                }
                 crate::bridge_log::log("INFO", &format!("reconnected to Astral (attempt {attempt_no})"));
                 return ReconnectEnd::Up(link, list_changed);
             }
@@ -561,12 +776,19 @@ where
     }
 }
 
-/// A client line seen while disconnected: requests get the "reconnecting" error.
-async fn answer<O: AsyncWrite + Unpin>(line: Option<Vec<u8>>, rp: &mut Replay, stdout: &mut O) -> std::io::Result<()> {
-    let Some(line) = line else { return Ok(()) };
-    match note_client_line(&line, rp) {
-        Some(id) => write_error(stdout, &id, RECONNECTING).await,
-        None => Ok(()),
+/// A client line seen while disconnected: requests get an error. A line that
+/// could not be kept (it was half-sent to the dead connection, or is longer than
+/// `PEEK_BYTES`) gets one too, found by its top-level id.
+async fn answer<O: AsyncWrite + Unpin>(done: Finished, rp: &mut Replay, stdout: &mut O) -> std::io::Result<()> {
+    match &done.line {
+        Some(line) => match note_client_line(line, rp) {
+            Some(id) => write_error(stdout, &id, RECONNECTING).await,
+            None => Ok(()),
+        },
+        None => match done.request_id() {
+            Some(id) => write_error(stdout, &id, NOT_HELD).await,
+            None => Ok(()),
+        },
     }
 }
 
@@ -624,17 +846,21 @@ where
     let (r, w) = tokio::io::split(conn);
     let mut link: Link = (BufReader::new(r), w);
     let mut client = BufReader::new(stdin);
-    let (mut tap, mut rp, shared) = (Tap::default(), Replay::default(), Shared::default());
+    let (mut tap, mut down, mut rp, shared) = (Tap::default(), Tap::default(), Replay::default(), Shared::default());
     loop {
-        match session(&mut link, &mut client, &mut tap, &mut rp, &shared, &mut stdout).await {
+        match session(&mut link, &mut client, &mut tap, &mut down, &mut rp, &shared, &mut stdout).await {
             SessionEnd::ClientClosed => return Ok(()),
             SessionEnd::Client => return Err(BridgeError::Closed),
-            SessionEnd::AppDropped { down_partial } => {
+            SessionEnd::AppDropped => {
                 crate::bridge_log::log("WARN", "lost the connection to Astral; reconnecting");
                 tap.on_drop();
-                // A half-written response line must not run into the next frame.
-                if down_partial && stdout.write_all(b"\n").await.is_err() {
-                    return Err(BridgeError::Closed);
+                // A half-written response line must not run into the error lines
+                // below, whichever side noticed the drop first.
+                if down.mid_line() {
+                    if stdout.write_all(b"\n").await.is_err() || stdout.flush().await.is_err() {
+                        return Err(BridgeError::Closed);
+                    }
+                    down = Tap::default();
                 }
                 let lost: Vec<String> = shared.pending().drain().collect();
                 for key in lost {
@@ -702,5 +928,32 @@ mod client_tests {
         assert_eq!(client_of_initialize(init).as_deref(), Some("claude-code 2.0.1"));
         assert_eq!(client_of_initialize(br#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"click"}}"#), None);
         assert_eq!(client_of_initialize(b"not json"), None);
+    }
+
+    fn scan(line: &str) -> Scan {
+        let mut s = IdScan::default();
+        // Fed in uneven pieces, as the pump does.
+        for piece in line.as_bytes().chunks(7) {
+            s.feed(piece);
+        }
+        s.take()
+    }
+
+    #[test]
+    fn the_scan_finds_the_top_level_id_wherever_it_is() {
+        let id = |n: i64| Scan { id: Some(json!(n)), method: true };
+        assert_eq!(scan(r#"{"jsonrpc":"2.0","id":5,"method":"tools/call"}"#), id(5));
+        assert_eq!(scan(r#"{"method":"tools/call","params":{"id":99,"a":[{"id":98}]},"id":5}"#), id(5), "nested ids are not the request's");
+        assert_eq!(scan(r#"{ "params" : { "s": "a\"id\":3" }, "id" : 12 , "method" : "x" }"#), id(12));
+        assert_eq!(scan(r#"{"id":"abc-1","method":"x"}"#), Scan { id: Some(json!("abc-1")), method: true });
+        assert_eq!(scan(r#"{"id":7}"#), Scan { id: Some(json!(7)), method: false }, "a bare id with no method is not a request");
+        assert_eq!(scan(r#"{"method":"notifications/initialized"}"#), Scan { id: None, method: true });
+    }
+
+    #[test]
+    fn a_response_id_cut_inside_a_character_is_still_read() {
+        let head = "{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":{\"t\":\"é".as_bytes();
+        let cut = &head[..head.len() - 1];
+        assert_eq!(response_id_from_head(cut).as_deref(), Some("4"));
     }
 }

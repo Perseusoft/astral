@@ -163,3 +163,137 @@ async fn a_rotated_token_is_not_picked_up_by_a_reconnect() {
     assert!(why.contains("refused") && why.contains("bad token"), "{why}");
     drop(c);
 }
+
+// ── every client request is answered after a drop ───────────────────────────
+
+/// A bridge with a finished handshake and a live app connection.
+async fn established() -> (tempfile::TempDir, DevPaths, String, tokio::net::UnixListener, Client, tokio::task::JoinHandle<Result<(), String>>, AppConn) {
+    let (dir, paths, token, mut listener) = setup();
+    let (mut c, task) = start(paths.clone());
+    let mut app = accept_app(&mut listener, &token).await;
+    c.send(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"test-client","version":"1"}}})).await;
+    app.answer_initialize().await;
+    assert_eq!(c.recv().await["id"], 1);
+    (dir, paths, token, listener, c, task, app)
+}
+
+fn is_unavailable(v: &Value, id: i64) {
+    assert_eq!(v["id"], id, "{v}");
+    assert_eq!(v["error"]["code"], bridge::UNAVAILABLE_CODE, "{v}");
+}
+
+/// A request line longer than the bridge keeps (64 KB), with `id` after the
+/// bulk, as an SDK that writes `params` first would.
+fn big_request(id: i64, id_first: bool) -> String {
+    let pad = "x".repeat(100 * 1024);
+    if id_first {
+        format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"method\":\"tools/call\",\"params\":{{\"name\":\"run_script\",\"arguments\":{{\"code\":\"{pad}\"}}}}}}\n")
+    } else {
+        format!("{{\"jsonrpc\":\"2.0\",\"params\":{{\"name\":\"run_script\",\"id\":99,\"arguments\":{{\"code\":\"{pad}\"}}}},\"method\":\"tools/call\",\"id\":{id}}}\n")
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_request_over_64kb_in_flight_when_the_app_drops_is_answered() {
+    for id_first in [true, false] {
+        let (_dir, _paths, _token, listener, mut c, _task, mut app) = established().await;
+        c.to_bridge.write_all(big_request(5, id_first).as_bytes()).await.unwrap();
+        let got = app.recv().await;
+        assert_eq!(got["id"], 5, "the whole line reached the app");
+        drop(app);
+        drop(listener);
+        is_unavailable(&c.recv().await, 5);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_request_sent_while_reconnecting_is_answered_even_when_oversized() {
+    let (_dir, paths, token, listener, mut c, _task, app) = established().await;
+    drop(app);
+    drop(listener);
+    // Let the bridge notice the drop, then send a normal and a huge request.
+    c.send(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).await;
+    is_unavailable(&c.recv().await, 2);
+    for (id, id_first) in [(3, true), (4, false)] {
+        c.to_bridge.write_all(big_request(id, id_first).as_bytes()).await.unwrap();
+        let v = c.recv().await;
+        is_unavailable(&v, id);
+        assert!(v["error"]["message"].as_str().unwrap().contains("Retry"), "{v}");
+    }
+    // The app returns and the stream is still in step.
+    let mut listener = transport::bind(&paths).unwrap();
+    let mut app = accept_app(&mut listener, &token).await;
+    app.answer_initialize().await;
+    assert_eq!(c.recv().await["method"], "notifications/tools/list_changed");
+    c.send(json!({"jsonrpc":"2.0","id":6,"method":"tools/list"})).await;
+    // The replayed notifications/initialized is not sent (the client never sent one).
+    assert_eq!(app.recv().await["id"], 6);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_line_half_sent_to_the_dead_socket_is_answered_when_it_ends() {
+    let (_dir, paths, token, listener, mut c, _task, app) = established().await;
+    // Half a request goes out, no newline yet.
+    let head = "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"run_script\",\"arguments\":{\"code\":\"";
+    c.to_bridge.write_all(head.as_bytes()).await.unwrap();
+    c.to_bridge.write_all("y".repeat(10_000).as_bytes()).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    drop(app);
+    drop(listener);
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    // The client finishes the line; it cannot be completed on the old connection.
+    c.to_bridge.write_all(b"\"}}}\n").await.unwrap();
+    is_unavailable(&c.recv().await, 7);
+
+    // After the app is back the next request flows and nothing stale is sent.
+    let mut listener = transport::bind(&paths).unwrap();
+    let mut app = accept_app(&mut listener, &token).await;
+    app.answer_initialize().await;
+    assert_eq!(c.recv().await["method"], "notifications/tools/list_changed");
+    c.send(json!({"jsonrpc":"2.0","id":8,"method":"tools/list"})).await;
+    assert_eq!(app.recv().await["id"], 8, "no remnant of the cut line reached the new connection");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_oversized_request_still_being_written_when_the_app_returns_is_answered() {
+    let (_dir, paths, token, listener, mut c, _task, app) = established().await;
+    drop(app);
+    drop(listener);
+    c.send(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).await;
+    is_unavailable(&c.recv().await, 2);
+    // A huge request begins while Astral is away ...
+    let line = big_request(9, false);
+    let (first, rest) = line.as_bytes().split_at(80 * 1024);
+    c.to_bridge.write_all(first).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    // ... Astral comes back ...
+    let mut listener = transport::bind(&paths).unwrap();
+    let accepting = tokio::spawn(async move {
+        let mut app = accept_app(&mut listener, &token).await;
+        app.answer_initialize().await;
+        app
+    });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    // ... and the client finishes the line.
+    c.to_bridge.write_all(rest).await.unwrap();
+    is_unavailable(&c.recv().await, 9);
+    let mut app = accepting.await.unwrap();
+    assert_eq!(c.recv().await["method"], "notifications/tools/list_changed");
+    c.send(json!({"jsonrpc":"2.0","id":10,"method":"tools/list"})).await;
+    assert_eq!(app.recv().await["id"], 10);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_half_written_response_line_is_ended_before_the_error_lines() {
+    let (_dir, _paths, _token, listener, mut c, _task, mut app) = established().await;
+    c.send(json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"read_page"}})).await;
+    assert_eq!(app.recv().await["id"], 2);
+    // The app writes part of its answer and dies.
+    app.write.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"content\":[{\"type\":\"te").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    drop(app);
+    drop(listener);
+    let broken = tokio::time::timeout(Duration::from_secs(10), c.from_bridge.next_line()).await.unwrap().unwrap().unwrap();
+    assert!(broken.ends_with("\"te") && serde_json::from_str::<Value>(&broken).is_err(), "the partial line stays on its own line: {broken}");
+    is_unavailable(&c.recv().await, 2);
+}
