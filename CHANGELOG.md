@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `upload` and `astral.upload` (#151): an agent can put files into a page's `<input type=file>`, like Playwright's `setInputFiles`, and the page gets `input` and `change`. It only attaches; the agent clicks the page's own button to send. It reads only files inside the MCP client's project root (the one `.astral/` comes from) and folders you add in Settings, never a hidden file or folder (`.env`, `.git`, `.astral/`), never anything the project's `.gitignore` matches (unless you allow ignored files for a folder you added), never through a symlink that leaves those folders, only regular files, at most 25 MB a file, 50 MB and 10 files a call. Astral reads the bytes itself and the page never sees a path. It is refused on a protected env. Each upload shows a label with the file names on the tab and is recorded in test reports. It is off by default: it is its own tool group (`upload`), because with it on the agent can move files from your computer into a web page. `astral-test` needs `--allow-upload`. The DevLab app has an `/upload` page to try it. Covered by unit and integration tests with a scripted page; not yet run end to end in a real webview, and not verified on Windows or Linux.
+
 ## [0.2.11] - 2026-11-26
 
 ### Added

@@ -96,4 +96,5 @@ pub mod tools_export;
 pub mod transport;
 pub mod ui;
 pub mod untrusted;
+pub mod upload;
 pub mod urls;

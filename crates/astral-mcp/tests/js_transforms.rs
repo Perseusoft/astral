@@ -31,6 +31,13 @@ fn agent_js_dom_under_node() {
     run_node_test(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/js/agent_dom.test.mjs"));
 }
 
+/// `upload` (#151) in `js/agent.js` against a real DOM (jsdom, skipped without it):
+/// finding the file input, building the FileList from bytes, input and change.
+#[test]
+fn agent_js_upload_under_node() {
+    run_node_test(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/js/agent_upload.test.mjs"));
+}
+
 /// `js/capture.js`'s Error Inbox half: actions, failed/slow/aborted requests,
 /// console errors, exceptions, rejections, resources, redaction, modes.
 #[test]

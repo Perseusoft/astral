@@ -66,6 +66,7 @@ fn group_name(g: ToolGroup) -> &'static str {
         ToolGroup::Screenshot => "screenshot",
         ToolGroup::Evaluate => "evaluate",
         ToolGroup::Fetch => "fetch",
+        ToolGroup::Upload => "upload",
         ToolGroup::Errors => "console or network",
         ToolGroup::Script => "script",
         ToolGroup::Tests => "tests",
@@ -85,6 +86,7 @@ fn returns(tool: &str) -> &'static str {
         "test_runs_list" => "{runs:[{id, name, status, startedAt, durationMs, totals:{steps,passed,failed,assertions,assertionsFailed,screenshots}, summary (markdown), error?, dir, reportHtml, reportJson}], dir}",
         "test_run_get" => "the run: {id, name, status, totals, summary, reportHtml, reportJson, dir, record, steps:[…], video?}; a screenshot cannot pass through a script (call test_run_get directly with includeScreenshot)",
         "page_fetch" => "{status, ok, method, url, headers, body?, truncated?, bodyNote?, redirected?, statusText?, durationMs?}: a text body, redacted, at most 1 MB",
+        "upload" => "{uploaded:[{name, size, type}], bytes, pageHolds, ref, target, next, navigated, acceptNote?}: the files are attached, not sent; astral.upload({locator:{css:'input[type=file]'}, paths:['shot.png']})",
         "test_run_export" => "{dir, reportHtml, files, bytes, warnings}: the exported folder, its report.html and the copied file names",
         _ => "the same object the tool returns",
     }
@@ -105,14 +107,14 @@ pub fn help(topic: Option<&str>, settings: &Settings) -> String {
             "astral.* — every function is async and takes the same argument object as the MCP tool it mirrors (tabId may be left out when run_script got one; a bare string is taken as tabId). Results are parsed objects. A refused or failed call throws an Error.\n",
         );
         for (name, tool) in &fns {
-            if ALIASES.iter().any(|(a, _)| a == name) || SAVED_TOOLS.contains(&tool.as_str()) || tool == "page_fetch" {
+            if ALIASES.iter().any(|(a, _)| a == name) || SAVED_TOOLS.contains(&tool.as_str()) || tool == "page_fetch" || tool == "upload" {
                 continue;
             }
             if let Some(spec) = policy::spec(tool) {
                 let _ = writeln!(s, "- {name}() → {tool}: {}{}", first_sentence(spec.description), off(spec.group));
             }
         }
-        s.push_str("Aliases: network = networkRequests, console = consoleMessages, verifyText = verifyTextVisible, fill = type, fetch(url, init). Also: astral.call(toolName, args), astral.sleep(ms) (max 10000), console.log(...) (in logs), astral.help('<function>') for arguments and results, astral.help('limits').\n");
+        s.push_str("Aliases: network = networkRequests, console = consoleMessages, verifyText = verifyTextVisible, fill = type, fetch(url, init), upload({locator, paths}). Also: astral.call(toolName, args), astral.sleep(ms) (max 10000), console.log(...) (in logs), astral.help('<function>') for its arguments, astral.help('limits').\n");
         let _ = write!(
             s,
             "Test runs{}: astral.test(name, fn, {{tabId, continueOnFailure, record, guide}}), astral.step(name, fn), astral.expect.visible/hidden/text/url/request/noErrors/layout, astral.screenshot({{name}}) — a report with evidence per step. astral.help('test').\nSaved tests and credentials: astral.env(), astral.url(path), astral.credential(name), astral.fill({{locator, credential, field}}); testSave/testList/testGet/testDelete/testOpenInAstral/astralProjectInfo/collectionsList/testHistory/testRunExport mirror their tools (test_run, collection_run, guide_export: tools only). astral.help('tests').",

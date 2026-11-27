@@ -52,6 +52,9 @@ pub fn headless_settings_with(allow_fetch: bool) -> Settings {
             // Off: a test that sends writes from the page needs `--allow-fetch`
             // (see `headless_settings_with`).
             fetch: allow_fetch,
+            // Off: a test that puts project files into a page needs
+            // `--allow-upload` (`BrowserHost::with_upload` in astral-test).
+            upload: false,
             password_fields: true,
             script: true,
             tests: true,
@@ -193,5 +196,6 @@ mod tests {
         assert_eq!(s.test_runs_keep(), 1000);
         assert!(!s.groups.fetch, "astral.fetch is off unless asked for");
         assert!(headless_settings_with(true).groups.fetch);
+        assert!(!headless_settings_with(true).groups.upload, "astral.upload is off unless asked for");
     }
 }

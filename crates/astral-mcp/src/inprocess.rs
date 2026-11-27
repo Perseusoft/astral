@@ -221,6 +221,7 @@ impl Grant {
                 screenshot: false,
                 evaluate: false,
                 fetch: false,
+                upload: false,
                 password_fields: false,
                 script: false,
                 tests: false,

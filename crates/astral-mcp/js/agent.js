@@ -1627,6 +1627,143 @@ if (!globalThis.__astralDev) {
       return { selected: el.multiple ? picked : [el.value], ref: refFor(el), doc: DOC_ID, url: location.href, fingerprint: fingerprint(el) };
     }
 
+    // ── Upload (#151) ───────────────────────────────────────────────────────
+    // The bytes come from Astral's Rust side, which read them from folders the
+    // user allowed: this world never receives a path or a handle. They arrive
+    // in chunks under a token (`uploadBegin`, `uploadChunk`), and
+    // `uploadApply` builds the FileList with a DataTransfer (there is no
+    // native setInputFiles in a page) and fires input and change.
+    // `uploadTarget` only looks: it finds the <input type=file> and says what
+    // it accepts, so nothing is read from disk for a target that is wrong.
+    // The limits repeat the Rust ones (upload.rs): a second wall, not the first.
+    const UPLOAD_MAX_FILES = 10;
+    const UPLOAD_MAX_FILE = 25 * 1024 * 1024;
+    const UPLOAD_MAX_TOTAL = 50 * 1024 * 1024;
+    const UPLOAD_TTL_MS = 120000;
+    const uploads = new Map();
+    function isFileInput(el) {
+      return !!el && el.nodeType === 1 && el.localName === 'input' && String(el.type).toLowerCase() === 'file';
+    }
+    function uploadSweep() {
+      const now = Date.now();
+      for (const [k, v] of uploads) if (now - v.at > UPLOAD_TTL_MS) uploads.delete(k);
+    }
+    // A file input is usually hidden behind a styled button, so a css-only
+    // locator is matched on the DOM, not on what is visible.
+    function uploadCandidate(args) {
+      if (args.ref) return resolve(args.ref);
+      const loc = args.locator;
+      if (!loc) throw new Error('pass ref (from a snapshot or find) or a locator, e.g. {css: "input[type=file]"}');
+      if (loc.css != null && String(loc.css).trim() !== '' && !loc.role && loc.name == null && loc.text == null) {
+        const css = String(loc.css).trim();
+        let all;
+        try { all = Array.from(document.querySelectorAll(css)); } catch (_) { throw new Error('invalid CSS selector ' + JSON.stringify(css.slice(0, 80))); }
+        const inputs = all.filter(isFileInput);
+        const pool = inputs.length ? inputs : all;
+        if (pool.length) {
+          if (loc.nth != null) {
+            const i = Math.floor(Number(loc.nth));
+            if (!(i >= 0) || i >= pool.length) throw new Error('nth=' + loc.nth + ' but ' + pool.length + ' element(s) match ' + locDesc(loc));
+            return pool[i];
+          }
+          if (pool.length === 1) return pool[0];
+          throw new Error(pool.length + ' elements match ' + locDesc(loc) + ': ' + pool.slice(0, 6).map(brief).join(', ') + '. Pass nth (0-based) or a ref');
+        }
+      }
+      return locate(loc);
+    }
+    function fileInputHint() {
+      const all = Array.from(document.querySelectorAll('input[type=file]')).slice(0, 5);
+      return all.length ? ' File inputs on this page: ' + all.map(brief).join(', ') + '.' : ' This page has no <input type=file> in its main document.';
+    }
+    function uploadTarget(args) {
+      let el = uploadCandidate(args);
+      let via = null;
+      if (!isFileInput(el)) {
+        let inner = null;
+        // Only the two links that are safe to follow: a <label> bound to a
+        // file input, and an element that holds exactly one.
+        if (el.localName === 'label' && isFileInput(el.control)) { inner = el.control; via = 'label'; }
+        else if (typeof el.querySelectorAll === 'function') {
+          const found = Array.from(el.querySelectorAll('input[type=file]'));
+          if (found.length === 1) { inner = found[0]; via = 'descendant'; }
+        }
+        if (!inner) {
+          throw new Error('the target is ' + brief(el) + ', not a file input, and it does not wrap exactly one: target the <input type=file> itself (a hidden one is found by locator {css: "input[type=file]"}).' + fileInputHint());
+        }
+        el = inner;
+      }
+      if (el.disabled) throw new Error('the file input is disabled');
+      if (el.webkitdirectory) throw new Error('this input takes a folder (webkitdirectory), which upload does not support');
+      return {
+        ref: refFor(el), doc: DOC_ID, url: location.href, multiple: !!el.multiple, accept: String(el.accept || '').slice(0, 200), via,
+        fingerprint: fingerprint(el),
+      };
+    }
+    function uploadBegin(args) {
+      uploadSweep();
+      const token = String(args.token || '');
+      if (!/^[a-f0-9]{12,64}$/.test(token)) throw new Error('bad upload token');
+      if (uploads.size >= 4) throw new Error('too many uploads in flight in this page');
+      const el = resolve(args.ref);
+      if (!isFileInput(el)) throw new Error('the element is not a file input');
+      const list = Array.isArray(args.files) ? args.files : [];
+      if (!list.length || list.length > UPLOAD_MAX_FILES) throw new Error('an upload takes 1 to ' + UPLOAD_MAX_FILES + ' files');
+      let total = 0;
+      const files = list.map((f) => {
+        const size = Number(f && f.size);
+        if (!f || typeof f.name !== 'string' || !f.name || f.name.length > 200 || typeof f.type !== 'string' || f.type.length > 100 || !Number.isInteger(size) || size < 0 || size > UPLOAD_MAX_FILE) {
+          throw new Error('a file of the upload is not valid');
+        }
+        total += size;
+        return { name: f.name, type: f.type, size, got: 0, parts: [] };
+      });
+      if (total > UPLOAD_MAX_TOTAL) throw new Error('the upload is larger than ' + (UPLOAD_MAX_TOTAL >> 20) + ' MB');
+      if (files.length > 1 && !el.multiple) throw new Error('the input takes one file (no multiple attribute)');
+      uploads.set(token, { el, files, at: Date.now() });
+      return { staged: files.length };
+    }
+    function uploadChunk(args) {
+      const st = uploads.get(String(args.token || ''));
+      if (!st) throw new Error('the upload was lost (the page changed or took too long): nothing was attached');
+      const f = st.files[Number(args.i)];
+      if (!f) throw new Error('no such file in the upload');
+      const bin = atob(String(args.data || ''));
+      if (f.got + bin.length > f.size) throw new Error('more bytes than the file declared');
+      const bytes = new Uint8Array(bin.length);
+      for (let k = 0; k < bin.length; k++) bytes[k] = bin.charCodeAt(k);
+      f.parts.push(bytes);
+      f.got += bytes.length;
+      st.at = Date.now();
+      return { got: f.got };
+    }
+    function uploadApply(args) {
+      const token = String(args.token || '');
+      const st = uploads.get(token);
+      if (!st) throw new Error('the upload was lost (the page changed or took too long): nothing was attached');
+      uploads.delete(token);
+      const el = st.el;
+      if (!el.isConnected) throw new Error('the file input left the page while the files were being sent: nothing was attached');
+      if (st.files.some((f) => f.got !== f.size)) throw new Error('the upload is incomplete: nothing was attached');
+      if (typeof DataTransfer !== 'function' || typeof File !== 'function') throw new Error('this engine cannot build a FileList (no DataTransfer), so it cannot attach files');
+      const dt = new DataTransfer();
+      const stamp = Date.now();
+      for (const f of st.files) dt.items.add(new File(f.parts, f.name, { type: f.type, lastModified: stamp }));
+      el.files = dt.files;
+      if (!el.files || el.files.length !== st.files.length) throw new Error('the page did not take the files');
+      // What the browser does when a person picks files: input, then change.
+      el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      return {
+        attached: Array.from(el.files).map((f) => ({ name: f.name, size: f.size, type: f.type })),
+        ref: refFor(el), doc: DOC_ID, url: location.href, fingerprint: fingerprint(el),
+      };
+    }
+    function uploadAbort(args) {
+      uploads.delete(String(args.token || ''));
+      return { aborted: true };
+    }
+
     function tabbables() {
       return Array.from(document.querySelectorAll('a[href],button,input,select,textarea,[tabindex],[contenteditable]'))
         .filter((e) => !e.disabled && e.tabIndex >= 0 && !isHidden(e));
@@ -2346,13 +2483,18 @@ if (!globalThis.__astralDev) {
     // `astral.fetch` (#138): no element to point at, so a small label says what
     // is being requested. Method and path only, never the query or a body.
     function cueFetch(args) {
+      return cueLabel(('astral.fetch ' + String(args.method || 'GET') + ' ' + String(args.path || '')).slice(0, 120));
+    }
+    // `astral.upload` (#151) draws the same label: the file names and sizes,
+    // never a path (Astral's Rust side only ever sends names).
+    function cueLabel(text) {
       ensureCueBox();
       cueBox.style.display = '';
       const old = cueBox.querySelector('.cl');
       if (old) old.remove();
       const l = document.createElement('div');
       l.className = 'cl';
-      l.textContent = ('astral.fetch ' + String(args.method || 'GET') + ' ' + String(args.path || '')).slice(0, 120);
+      l.textContent = String(text).slice(0, 120);
       cueBox.appendChild(l);
       clearTimeout(cueTimer);
       cueTimer = setTimeout(cueIdle, CUE_IDLE_MS);
@@ -2363,6 +2505,7 @@ if (!globalThis.__astralDev) {
       if (markHost && markTimer) return { drawn: false };
       const kind = String(args.kind || '');
       if (kind === 'fetch') return cueFetch(args);
+      if (kind === 'upload') return cueLabel('astral.upload ' + String(args.label || ''));
       let el = null;
       if (args.ref || args.locator) { try { el = target(args); } catch (_) {} }
       else if (kind === 'key') { el = document.activeElement; if (el === document.body || el === document.documentElement) el = null; }
@@ -2576,6 +2719,7 @@ if (!globalThis.__astralDev) {
 
     const OPS = {
       snapshot, find, point, click, type, submitCheck, focusField, checkField, select, pressKey, focusTarget, scroll, waitFor,
+      uploadTarget, uploadBegin, uploadChunk, uploadApply, uploadAbort,
       verifyText, verifyElement, verifyValue, readable, html, drainResources, info, evaluate, evalValue, probe: probeResult,
       markAction, clearMarks, cue, cueHide, shotBegin, shotEnd,
       // The responsive layout probe (js/layout.js, appended to this library

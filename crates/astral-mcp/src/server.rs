@@ -380,6 +380,13 @@ pub trait Host: Send + Sync + 'static {
     fn user_projects(&self) -> Vec<std::path::PathBuf> {
         Vec::new()
     }
+    /// Folders the user allowed for uploads (`upload`, #151), besides the
+    /// MCP client's project roots. The app returns the list from Settings →
+    /// Developer; the headless runner returns its project folder. The
+    /// default allows nothing.
+    fn upload_folders(&self) -> Vec<crate::upload::AllowedRoot> {
+        Vec::new()
+    }
     /// Read a keychain entry of scope [`crate::project::KEYCHAIN_SCOPE`]
     /// (`Ok(None)`: not set). Only ever called to type a credential or to
     /// tell whether one is set; the value never leaves Rust. Nothing here

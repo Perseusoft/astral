@@ -37,6 +37,10 @@ pub struct Groups {
     /// `page_fetch` and `astral.fetch`: the agent sends requests, any method,
     /// with the shared tab's session to that tab's own site. Off by default.
     pub fetch: bool,
+    /// `upload` and `astral.upload`: the agent puts files from the project
+    /// root (and folders the user added) into a page's `<input type=file>`.
+    /// Off by default: it moves data from this computer into a web page.
+    pub upload: bool,
     /// Not a tool group: lets `type` write into `input[type=password]`.
     pub password_fields: bool,
     /// `run_script`: agent-written JavaScript in Astral's sandbox, calling
@@ -61,6 +65,7 @@ impl Default for Groups {
             screenshot: true,
             evaluate: false,
             fetch: false,
+            upload: false,
             password_fields: false,
             script: false,
             tests: true,
@@ -173,6 +178,8 @@ pub enum ToolGroup {
     Evaluate,
     /// `page_fetch` (and `astral.fetch` in a script).
     Fetch,
+    /// `upload` (and `astral.upload` in a script).
+    Upload,
     /// The Error Inbox tools: visible when `console` or `network` is on; each
     /// error kind is then filtered by its own group (`errors::ErrorKind::group`).
     Errors,
@@ -195,6 +202,7 @@ impl Groups {
             ToolGroup::Screenshot => self.screenshot,
             ToolGroup::Evaluate => self.evaluate,
             ToolGroup::Fetch => self.fetch,
+            ToolGroup::Upload => self.upload,
             ToolGroup::Errors => self.console || self.network,
             ToolGroup::Script => self.script,
             ToolGroup::Tests => self.tests && self.script,
@@ -661,6 +669,22 @@ pub const CATALOG: &[ToolSpec] = &[
         ],
     },
     ToolSpec {
+        name: "upload",
+        group: ToolGroup::Upload,
+        needs_tab: true,
+        description: concat!(
+            "Put files from this computer into a page's <input type=file> (like Playwright's setInputFiles), replacing what it held, then fire input and change. Target the input by ref or locator (a hidden input is found by {css:\"input[type=file]\"}); a label or a button that wraps or points at exactly one file input is followed to it, anything else is an error that says to target the input. ",
+            "paths are files inside your project root (the root your client advertises, where .astral/ or the git repo is) or inside a folder the user added in Astral → Settings → Developer; relative paths start at the project root. Refused, always: a path with .., hidden files and folders (.env, .git, .astral/), anything the project's .gitignore matches, symlinks that leave the allowed folders, anything that is not a regular file, a file over 25 MB, more than 50 MB or 10 files in one call. ",
+            "Astral reads the bytes itself and hands them to the page: the page never sees a path. On a protected env (.astral/config.json) it is refused. Returns uploaded [{name, size, type}], and navigated like every action. It only attaches the files: click the page's own button to send the form."
+        ),
+        args: &[
+            TAB,
+            REF,
+            LOCATOR,
+            ("paths", r#"{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":10,"description":"Files to attach, absolute or relative to the project root"}"#, true),
+        ],
+    },
+    ToolSpec {
         name: "run_script",
         group: ToolGroup::Script,
         needs_tab: false,
@@ -946,6 +970,8 @@ pub enum Denied {
 fn off_hint(tool: &str) -> &'static str {
     if tool == "page_fetch" {
         ". It is the opt-in Send requests group: the agent could send requests with the user's session to the shared tab's site"
+    } else if tool == "upload" {
+        ". It is the opt-in Upload files group: the agent could put files from the project folder into a page"
     } else {
         ""
     }
@@ -1123,6 +1149,29 @@ mod tests {
     }
 
     #[test]
+    fn upload_is_in_its_own_group_that_is_off_by_default() {
+        assert_eq!(spec("upload").unwrap().group, ToolGroup::Upload);
+        let mut s = on(Scope::Shared);
+        assert!(!s.groups.upload && !Groups::default().upload);
+        assert!(!visible_tools(&s).iter().any(|t| t.name == "upload"));
+        let tab = Some(TabFacts { kind: TabKind::Browser, shared: true });
+        assert!(matches!(authorize(&s, "upload", Some("p1"), tab), Err(Denied::GroupOff("upload"))));
+        // Interact and fetch on are not enough.
+        s.groups.interact = true;
+        s.groups.fetch = true;
+        assert!(authorize(&s, "upload", Some("p1"), tab).is_err());
+        s.groups.upload = true;
+        assert!(authorize(&s, "upload", Some("p1"), tab).is_ok());
+        // An unshared tab is refused like any other tool's.
+        assert!(matches!(authorize(&s, "upload", Some("p1"), Some(TabFacts { kind: TabKind::Browser, shared: false })), Err(Denied::TabUnreachable(_))));
+        // An old settings file without the key keeps it off.
+        let old: Settings = serde_json::from_str(r#"{"enabled":true,"groups":{"interact":true}}"#).unwrap();
+        assert!(!old.groups.upload);
+        // The tool is never part of a batch or code mode's short list.
+        assert!(!COMPACT_TOOLS.contains(&"upload") && !crate::tools::BATCH_TOOLS.contains(&"upload"));
+    }
+
+    #[test]
     fn scope_matrix() {
         use TabKind::{Browser, Streaming};
         let cases = [
@@ -1164,6 +1213,7 @@ mod tests {
             let mut s = on(Scope::Shared);
             s.groups.evaluate = true;
             s.groups.fetch = true;
+            s.groups.upload = true;
             s.groups.script = true;
             assert!(authorize(&s, t.name, Some("p1"), tab).is_ok(), "{} should pass", t.name);
             match t.group {
@@ -1175,6 +1225,7 @@ mod tests {
                 ToolGroup::Screenshot => s.groups.screenshot = false,
                 ToolGroup::Evaluate => s.groups.evaluate = false,
                 ToolGroup::Fetch => s.groups.fetch = false,
+                ToolGroup::Upload => s.groups.upload = false,
                 ToolGroup::Errors => {
                     s.groups.console = false;
                     s.groups.network = false;

@@ -241,6 +241,34 @@ pub fn step_failed(v: &Value) -> bool {
     ["ok", "pass", "met"].iter().any(|k| v.get(*k) == Some(&Value::Bool(false)))
 }
 
+/// `1.2 MB`, for the cue's label.
+fn human_size(n: u64) -> String {
+    const KB: u64 = 1024;
+    const MB: u64 = 1024 * 1024;
+    if n >= MB {
+        format!("{}.{} MB", n / MB, (n % MB) * 10 / MB)
+    } else if n >= KB {
+        format!("{} KB", n / KB)
+    } else {
+        format!("{n} B")
+    }
+}
+
+/// Would an `<input accept>` take this file? A hint for the result's note,
+/// never a gate: `.png`, `image/*` and `image/png` entries, as a browser reads them.
+fn accept_allows(accept: &str, name: &str, mime: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    accept.split(',').map(|t| t.trim().to_ascii_lowercase()).filter(|t| !t.is_empty()).any(|t| {
+        if let Some(ext) = t.strip_prefix('.') {
+            lower.ends_with(&format!(".{ext}"))
+        } else if let Some(kind) = t.strip_suffix("/*") {
+            mime.starts_with(&format!("{kind}/"))
+        } else {
+            mime == t
+        }
+    })
+}
+
 fn ms(d: Duration) -> u64 {
     u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
 }
@@ -332,6 +360,7 @@ impl<H: Host> Handler<H> {
                 "click" => self.click(id, args).await,
                 "type" => self.type_text(id, args, settings).await,
                 "page_fetch" => self.page_fetch(id, tab, args).await,
+                "upload" => self.upload(id, args).await,
                 "select" => {
                     let mut a = target(args, true)?;
                     let values: Vec<String> = args
@@ -1043,6 +1072,154 @@ impl<H: Host> Handler<H> {
         let raw = self.shared.host.page_fetch(id, req.page_json(), Duration::from_secs(30)).await.map_err(|e| crate::capture::clean_text(&e, 500, false))?;
         let v = crate::pagefetch::finish(&raw, &req)?;
         Ok(Out::Page(format!("the response to {} {} from tab {id}", req.method, req.shown_url()), v))
+    }
+
+    /// `upload` / `astral.upload` (#151). The order matters:
+    /// 1. the arguments, and the tab: an http(s) page that is not on a
+    ///    protected env (checked on every project this session knows, failing
+    ///    closed);
+    /// 2. the page says what the target is (a file input, whether it takes
+    ///    several files), so nothing is read from disk for a wrong target;
+    /// 3. Rust reads the files (`upload.rs`: allowed folders only, every
+    ///    check) in one blocking step, before any byte reaches the page;
+    /// 4. the cue names the files in the tab, the tab's origin is read once
+    ///    more, and the bytes go to the page in chunks, to attach in one go.
+    ///
+    /// The page gets names, MIME types and bytes, never a path.
+    #[allow(clippy::too_many_lines)] // one flow: check, find, read, show, send, settle
+    async fn upload(&self, id: &str, args: &Map<String, Value>) -> ToolOut {
+        let paths: Vec<String> = match args.get("paths") {
+            Some(Value::Array(a)) if !a.is_empty() && a.len() <= crate::upload::MAX_FILES => {
+                a.iter().map(|v| v.as_str().map(str::to_owned).ok_or("paths must be an array of strings")).collect::<Result<_, _>>()?
+            }
+            Some(Value::Array(a)) if !a.is_empty() => return Err(format!("at most {} files per upload, got {}", crate::upload::MAX_FILES, a.len())),
+            _ => return Err("pass paths: a non-empty array of file paths (absolute, or relative to the project root)".into()),
+        };
+        let want = target(args, true)?;
+        let url = self.tab_url_now(id).await?;
+        let origin = Url::parse(&url).ok().filter(|u| u.origin().is_tuple() && matches!(u.scheme(), "http" | "https")).map(|u| u.origin().ascii_serialization()).ok_or("refused: upload needs a tab on an http(s) page")?;
+        self.upload_protected(&url, &origin).await?;
+        let probe = self.page(id, "uploadTarget", Value::Object(want), PAGE_CALL_TIMEOUT).await?;
+        if paths.len() > 1 && probe.get("multiple").and_then(Value::as_bool) != Some(true) {
+            return Err("the file input takes one file (it has no multiple attribute): pass one path".into());
+        }
+        let roots = self.upload_roots().await;
+        let files = tokio::task::spawn_blocking(move || crate::upload::load_files(&paths, &roots, crate::upload::Limits::DEFAULT)).await.map_err(|e| e.to_string())??;
+        let total: u64 = files.iter().map(|f| f.bytes.len() as u64).sum();
+        let shown: Vec<Value> = files.iter().map(|f| json!({ "name": f.name, "size": f.bytes.len(), "type": f.mime })).collect();
+        let rf = str_of(&probe, "ref").to_owned();
+        let label = crate::capture::clean_text(&files.iter().map(|f| format!("{} ({})", f.name, human_size(f.bytes.len() as u64))).collect::<Vec<_>>().join(", "), 100, false);
+        let cue_doc = self.cue(id, "upload", json!({ "ref": rf, "label": label })).await;
+        // Same document as the probe, or nothing is sent.
+        let doc = cue_doc.or_else(|| probe.get("doc").and_then(Value::as_str).map(str::to_owned));
+        // WebKit's URL, not the page's claim, right before the bytes go out.
+        let now = self.tab_url_now(id).await.ok().and_then(|u| Url::parse(&u).ok()).map(|u| u.origin().ascii_serialization());
+        if now.as_deref() != Some(origin.as_str()) {
+            return Err(format!("refused: the tab left {origin} before the files were sent"));
+        }
+        let before = before_of(&probe);
+        self.remember(id, &before);
+        let token = {
+            use ring::rand::SecureRandom as _;
+            let mut b = [0u8; 12];
+            let _ = ring::rand::SystemRandom::new().fill(&mut b);
+            crate::transport::hex(&b)
+        };
+        let sent = self.upload_send(id, &token, &rf, doc.as_deref(), &files).await;
+        if sent.is_err() {
+            let _ = self.page(id, "uploadAbort", json!({ "token": token }), Duration::from_millis(1500)).await;
+        }
+        let v = sent?;
+        let landed = self.settle(id, before, nav::SELECT_SETTLE_MS, nav::SETTLE_TIMEOUT_MS, nav::SETTLE_QUIET_MS).await;
+        let mut out = Map::new();
+        out.insert("uploaded".into(), Value::Array(shown));
+        out.insert("bytes".into(), json!(total));
+        if let Some(x) = v.get("ref") {
+            out.insert("ref".into(), x.clone());
+        }
+        if let Some(fp) = v.get("fingerprint") {
+            out.insert("target".into(), fp.clone());
+        }
+        // The page's own count is the check that it took them.
+        out.insert("pageHolds".into(), json!(v.get("attached").and_then(Value::as_array).map_or(0, Vec::len)));
+        let accept = str_of(&probe, "accept");
+        if !accept.is_empty() {
+            out.insert("accept".into(), json!(accept));
+            let bad: Vec<&str> = files.iter().filter(|f| !accept_allows(accept, &f.name, f.mime)).map(|f| f.name.as_str()).collect();
+            if !bad.is_empty() {
+                out.insert("acceptNote".into(), json!(format!("the input's accept is {accept:?}; the page may reject: {}", bad.join(", "))));
+            }
+        }
+        if let Some(via) = probe.get("via").filter(|v| !v.is_null()) {
+            out.insert("foundVia".into(), via.clone());
+        }
+        out.insert("next".into(), json!("the files are attached to the input and the page was told (input, change); click the page's own button to send the form"));
+        put_landed(&mut out, &landed);
+        Ok(Out::Page(format!("the result of upload in tab {id}"), Value::Object(out)))
+    }
+
+    /// Stage, send and attach: `uploadBegin`, `uploadChunk`s, `uploadApply`.
+    async fn upload_send(&self, id: &str, token: &str, rf: &str, doc: Option<&str>, files: &[crate::upload::UploadFile]) -> Result<Value, String> {
+        use base64::Engine as _;
+        /// Raw bytes per call (about 4 MB once encoded).
+        const CHUNK: usize = 3 * 1024 * 1024;
+        let t = Duration::from_secs(20);
+        let guard = |mut a: Map<String, Value>| {
+            guard_doc(&mut a, doc.map(str::to_owned));
+            Value::Object(a)
+        };
+        let decl: Vec<Value> = files.iter().map(|f| json!({ "name": f.name, "type": f.mime, "size": f.bytes.len() })).collect();
+        let begin = json!({ "token": token, "ref": rf, "files": decl });
+        self.page(id, "uploadBegin", guard(begin.as_object().cloned().unwrap_or_default()), t).await?;
+        for (i, f) in files.iter().enumerate() {
+            for piece in f.bytes.chunks(CHUNK) {
+                let data = base64::engine::general_purpose::STANDARD.encode(piece);
+                self.page(id, "uploadChunk", guard(json!({ "token": token, "i": i, "data": data }).as_object().cloned().unwrap_or_default()), t).await?;
+            }
+        }
+        self.page(id, "uploadApply", guard(json!({ "token": token }).as_object().cloned().unwrap_or_default()), t).await
+    }
+
+    /// The folders `upload` may read from for this session: its client's
+    /// project roots (the roots `.astral/` is read from; the app's own
+    /// replays, session 0, see every connected client's), then the folders
+    /// the host says the user allowed.
+    async fn upload_roots(&self) -> Vec<crate::upload::AllowedRoot> {
+        let roots = if self.session == 0 { self.shared.all_client_roots() } else { self.shared.session_roots(self.session).await };
+        let mut v: Vec<crate::upload::AllowedRoot> = roots.into_iter().map(|path| crate::upload::AllowedRoot { path, allow_ignored: false }).collect();
+        v.extend(self.shared.host.upload_folders());
+        v
+    }
+
+    /// `upload` on a protected env is refused, whatever the group says: it
+    /// puts files from this machine into a production page. Same sources as
+    /// [`Self::fetch_protected`] (every project this session knows) and the
+    /// same fail-closed rule: a config that cannot be read could be hiding a
+    /// protected env.
+    async fn upload_protected(&self, url: &str, origin: &str) -> Result<(), String> {
+        let projects = self.projects().await;
+        let url = url.to_owned();
+        let (protected, unreadable) = tokio::task::spawn_blocking(move || {
+            let mut protected = false;
+            let mut unreadable = false;
+            for (root, _) in &projects {
+                match crate::project::load_config(root) {
+                    Ok(Some(cfg)) => protected |= crate::savedexec::url_is_protected(&cfg, &url),
+                    Ok(None) => {}
+                    Err(_) => unreadable = true,
+                }
+            }
+            (protected, unreadable)
+        })
+        .await
+        .unwrap_or((true, true));
+        if protected {
+            return Err(format!("refused: {origin} is a protected env in a project's .astral/config.json, and upload never puts files from this computer into a protected env's pages"));
+        }
+        if unreadable {
+            return Err("refused: the .astral/config.json of a project this session knows could not be read, so a protected env cannot be ruled out; upload is refused until it is fixed".into());
+        }
+        Ok(())
     }
 
     /// The protected-env rule for the direct tool (#138): when the tab's origin

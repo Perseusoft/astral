@@ -58,6 +58,7 @@ rquickjs = { version = "0.14", default-features = false, features = ["std"] }
 indexmap = { version = "2", features = ["serde"] }
 toml_edit = "0.25"
 similar = "2"
+ignore = "0.4"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

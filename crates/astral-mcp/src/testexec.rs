@@ -33,7 +33,7 @@ use crate::testrun::{
 };
 
 /// Tools whose calls a run records as actions (and marks on the page).
-const ACTING: &[&str] = &["navigate", "back", "forward", "reload", "hard_reload", "open_tab", "click", "type", "select", "press_key", "scroll", "wait_for", "batch", "evaluate", "page_fetch"];
+const ACTING: &[&str] = &["navigate", "back", "forward", "reload", "hard_reload", "open_tab", "click", "type", "select", "press_key", "scroll", "wait_for", "batch", "evaluate", "page_fetch", "upload"];
 /// …and of those, the ones marked on the page and photographed in `actions` mode.
 const MARKED: &[&str] = &["navigate", "back", "forward", "reload", "hard_reload", "click", "type", "select", "press_key"];
 /// Runs per `run_script` call.
@@ -223,6 +223,11 @@ fn caption_with(tool: &str, args: &Value, lang: Lang, result: Option<&Value>) ->
             let method = args.get("method").and_then(Value::as_str).map_or_else(|| "GET".to_owned(), |m| clean_text(&m.to_ascii_uppercase(), 10, false));
             let url = args.get("url").and_then(Value::as_str).map(crate::pagefetch::shown_arg).map(|u| clean_text(&u, 100, false)).unwrap_or_default();
             format!("fetch {method} {url}")
+        }
+        // Not localised, like fetch: names and sizes only, never a path.
+        "upload" => {
+            let n = args.get("paths").and_then(Value::as_array).map_or(0, Vec::len);
+            format!("upload {n} file{}", if n == 1 { "" } else { "s" })
         }
         "back" => t.back.into(),
         "forward" => t.forward.into(),
@@ -1206,6 +1211,18 @@ impl<H: Host> Handler<H> {
                 }
             }
             detail = Some(if secret { MASK.to_owned() } else { clean_text(shown, 200, false) });
+        } else if tool_name == "upload" {
+            // The names and sizes the page took, never the paths asked for.
+            let names: Vec<String> = result
+                .as_ref()
+                .ok()
+                .and_then(|v| v.get("uploaded"))
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(|f| f.get("name").and_then(Value::as_str)).map(str::to_owned).collect())
+                .unwrap_or_default();
+            if !names.is_empty() {
+                detail = Some(clean_text(&names.join(", "), 200, false));
+            }
         } else if tool_name == "type" {
             let text = args.get("text").and_then(Value::as_str).unwrap_or_default().to_owned();
             secret = typed_secret(&args, &orig, &result, sensitive);

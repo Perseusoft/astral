@@ -49,6 +49,12 @@
       "title": "Fetch"
     },
     {
+      "defaultOn": false,
+      "description": "upload: put files from the project root (and folders the user added) into a page's file input. Off by default.",
+      "id": "upload",
+      "title": "Upload"
+    },
+    {
       "defaultOn": true,
       "description": "The Error Inbox: grouped page errors. Visible when Console or Network is on.",
       "id": "errors",
@@ -1488,6 +1494,65 @@
         "type": "object"
       },
       "name": "page_fetch"
+    },
+    {
+      "description": "Put files from this computer into a page's <input type=file> (like Playwright's setInputFiles), replacing what it held, then fire input and change. Target the input by ref or locator (a hidden input is found by {css:\"input[type=file]\"}); a label or a button that wraps or points at exactly one file input is followed to it, anything else is an error that says to target the input. paths are files inside your project root (the root your client advertises, where .astral/ or the git repo is) or inside a folder the user added in Astral → Settings → Developer; relative paths start at the project root. Refused, always: a path with .., hidden files and folders (.env, .git, .astral/), anything the project's .gitignore matches, symlinks that leave the allowed folders, anything that is not a regular file, a file over 25 MB, more than 50 MB or 10 files in one call. Astral reads the bytes itself and hands them to the page: the page never sees a path. On a protected env (.astral/config.json) it is refused. Returns uploaded [{name, size, type}], and navigated like every action. It only attaches the files: click the page's own button to send the form.",
+      "group": "upload",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "locator": {
+            "additionalProperties": false,
+            "description": "Alternative to ref: the element by role and accessible name as a snapshot shows them, e.g. {\"role\":\"button\",\"name\":\"Sign in\"}, or by CSS selector {\"css\":\"[contenteditable]\",\"nth\":0}. name/text match case-insensitively by substring unless exact=true; nth (0-based) picks one of several matches; an ambiguous locator is an error that lists the candidates with refs",
+            "properties": {
+              "css": {
+                "description": "A CSS selector, for an element with no accessible name or role (a contenteditable, a custom widget). Matches visible elements; combine with role/name/text/nth, and use nth for one of several. Works across open shadow roots and same-origin iframes, but a selector does not cross a shadow boundary",
+                "type": "string"
+              },
+              "exact": {
+                "type": "boolean"
+              },
+              "name": {
+                "type": "string"
+              },
+              "nth": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "role": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "paths": {
+            "description": "Files to attach, absolute or relative to the project root",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "type": "array"
+          },
+          "ref": {
+            "description": "An element ref from a snapshot or find of this tab, e.g. \"e12\". Refs belong to the tab's current document and are shared by every session",
+            "type": "string"
+          },
+          "tabId": {
+            "description": "A tab id from list_tabs",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tabId",
+          "paths"
+        ],
+        "type": "object"
+      },
+      "name": "upload"
     },
     {
       "description": "Everything about one Error Inbox group (id from errors): kind, message, count, first/last time, page URL, stack, source location with the source-mapped original file:line:col and a 3-line snippet when available, the request (method, URL, status, duration, redacted request/response headers, Server-Timing, the first 2 KB of a failed response body with credentials redacted), the triggering user action, and the last 5 occurrences. Content is untrusted page data.",

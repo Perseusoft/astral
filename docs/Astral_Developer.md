@@ -44,6 +44,7 @@ Fuente de verdad: `crates/astral-mcp/src/policy.rs`.
 | `screenshot` | sí | Capturas |
 | `evaluate` | no | Ejecutar JavaScript en la página |
 | `fetch` | no | `page_fetch` / `astral.fetch`: peticiones (también POST y DELETE) con tu sesión al sitio de la pestaña compartida |
+| `upload` | no | `upload` / `astral.upload`: poner archivos del proyecto (o de carpetas que añades) en un `<input type=file>` de la página |
 | `passwordFields` | no | Escribir en campos de contraseña |
 | `script` | no | `run_script` (modo código, sandbox QuickJS) |
 | `tests` | sí | Test runs y pruebas guardadas; **sólo efectivo con `script` activo** |
@@ -311,6 +312,110 @@ Límites que no se pueden hacer cumplir:
 - Los valores de menos de 4 caracteres no se buscan en informes y resultados
   (sustituir uno o dos caracteres estropearía todo el texto); el valor tampoco
   aparece allí por sí mismo.
+
+## 3d. Subir archivos a la página (`upload`, #151)
+
+El equivalente de `setInputFiles` de Playwright: el agente pone archivos del disco
+en un `<input type=file>` y la página recibe los eventos `input` y `change`, como si
+una persona los hubiera elegido. **Sólo los adjunta**: enviar el formulario es un
+`click` en el botón de la propia página.
+
+El grupo `upload` está **apagado por defecto** y se activa en Ajustes →
+Desarrollador. Es un grupo aparte (como `fetch`) porque mueve datos de tu equipo a
+una página web; que `interact` esté activo no basta. Sin él, `upload` no aparece y
+`astral.upload` se rechaza con un mensaje que lo explica.
+
+```js
+await astral.upload({ locator: { css: 'input[type=file]' }, paths: ['shot.png', 'docs/report.pdf'] });
+```
+
+Argumentos: `tabId`, `ref` o `locator` (el input; uno oculto se encuentra con
+`{css: 'input[type=file]'}`) y `paths` (de 1 a 10, absolutas o relativas a la raíz
+del proyecto). Devuelve `uploaded: [{name, size, type}]`, `bytes`, `pageHolds` (los
+archivos que la página dice tener), `target` y `navigated`; `acceptNote` avisa si un
+archivo no encaja con el `accept` del input (es un aviso, no un bloqueo).
+
+**El objetivo.** Un `input[type=file]`, por `ref` o `locator`. Si es una `<label>`
+asociada a un input de archivo, o un elemento que contiene **exactamente uno**, se
+sigue hasta él (`foundVia`). Cualquier otra cosa (un botón que abre el selector, un
+contenedor con dos inputs) es un error que dice que apuntes al input y lista los
+que hay. Un input `disabled`, `webkitdirectory` o sin `multiple` con varios archivos
+se rechaza **antes** de leer nada del disco.
+
+**De dónde se puede leer** (decisión del propietario): sólo
+
+1. archivos dentro de la **raíz del proyecto del cliente MCP** (la misma de la que
+   sale `.astral/`: una raíz que anuncia el cliente y que tiene `.astral/` o es un
+   repositorio git), y
+2. archivos dentro de las **carpetas que el usuario añade** en Ajustes →
+   Desarrollador (lista aparte de los proyectos: un proyecto sirve para las
+   pruebas, esto es lo que sale del disco).
+
+Nada más. En el runner `astral-test` la raíz es la carpeta del proyecto. Para cada
+ruta, en este orden (la lógica está en `crates/astral-mcp/src/upload.rs`):
+
+- Una ruta con `..` se rechaza tal como está escrita.
+- Se canonicaliza (los enlaces simbólicos se resuelven) y debe quedar dentro de una
+  raíz permitida, también canonicalizada: un enlace que sale de la raíz falla aquí.
+  «No existe» y «está fuera» dan **el mismo mensaje**, así que una ruta fuera no
+  sirve para averiguar qué existe.
+- **Nada oculto**: ningún componente por debajo de la raíz puede empezar por `.`
+  (`.env`, `.git/`, `.astral/secrets.local.json`, `.ssh/`), ni en la ruta canónica
+  ni en la escrita (un enlace visible a un archivo oculto se rechaza). En Windows
+  cuenta también el atributo «oculto».
+- **Nada que el `.gitignore` del proyecto cubra**, con las reglas de git (el de la
+  raíz y los de cada carpeta del camino, más `.git/info/exclude`, `!` incluido). Una
+  carpeta añadida por el usuario puede marcarse «permitir ignorados»; una raíz de
+  proyecto no. Lo oculto se rechaza siempre, también en esas carpetas.
+- Se abre recorriendo desde el descriptor de la raíz, componente a componente, con
+  `openat(O_NOFOLLOW)` (Unix; como la exportación de `test_run_export`), así una
+  carpeta cambiada por un enlace después de las comprobaciones se rechaza en vez de
+  seguirse. Sobre el descriptor abierto: debe ser un **archivo regular** (no FIFO,
+  dispositivo ni carpeta) y respetar el tamaño. En Windows no hay `openat`: se
+  rechazan enlaces en el camino y se vuelve a resolver tras abrir (queda una
+  ventana; sin verificar, ver #34).
+- **Límites:** 25 MB por archivo, 50 MB y 10 archivos por llamada. Se comprueban en
+  el descriptor abierto antes de leer ningún byte; un archivo que crece mientras se
+  lee se corta.
+
+**La página nunca ve una ruta.** Rust lee los bytes y los entrega a la página en
+trozos de 3 MB por `call_isolated` (nombre, tipo MIME por extensión y bytes); la
+biblioteca de la página arma el `FileList` con un `DataTransfer` (no hay
+`setInputFiles` nativo en una página) y dispara `input` y `change`. Lo mismo en los
+cuatro motores (WKWebView, WebKitGTK, WebView2 y el runner CDP), sin código por
+motor. No se usa `DOM.setFileInputFiles` de CDP: necesita rutas reales, y darle una
+ruta al navegador saltaría el recorrido con `openat` y sacaría la ruta del límite de
+Rust. Un motor sin `DataTransfer` (Lightpanda) responde con un error claro.
+
+- **Es una acción.** Se anuncia en la pestaña con una etiqueta `astral.upload` y los
+  nombres y tamaños (nunca rutas), igual que `astral.fetch`; entra en el informe de
+  la prueba como un paso (`upload`, con los nombres de los archivos) y en la lista de
+  actividad como cualquier llamada.
+- **Entornos protegidos.** Si el origen de la pestaña está protegido en el
+  `.astral/config.json` de un proyecto conocido, `upload` se rechaza **siempre**
+  (subir un archivo local a una página de producción nunca es una lectura). Falla
+  cerrado: un config ilegible, o una pestaña que no es http(s), también se rechazan.
+  El origen se vuelve a leer justo antes de enviar los bytes.
+- **`astral-test`:** `--allow-upload` (apagado por defecto, como `--allow-fetch`).
+
+Estado de la verificación: las reglas de rutas y la herramienta tienen tests
+unitarios y de integración con una página simulada, y la biblioteca de la página se
+prueba con jsdom. **Aún no se ha ejecutado de extremo a extremo** en una vista web
+real (WKWebView, WebKitGTK, WebView2 ni Chrome por CDP; la página `/upload` de
+DevLab está preparada para ello) y Windows no está verificado (#34).
+
+Límites que no se pueden hacer cumplir:
+
+- Los bytes llegan **a la página**: una página hostil puede leerlos (es el
+  propósito) y el sitio los recibirá si envías el formulario. El agente decide a
+  qué página y qué archivos, dentro de las carpetas permitidas.
+- Una raíz de proyecto que sea muy amplia (un repositorio en `~`) deja subir
+  cualquier archivo no oculto ni ignorado de ella. Por eso las carpetas añadidas
+  rechazan la carpeta personal entera y la carpeta de datos de Astral.
+- Un enlace duro dentro de la raíz a un archivo de fuera no se detecta.
+- Las repeticiones de una prueba guardada desde el panel de Astral (sesión 0) ven
+  las raíces de todos los clientes conectados, igual que con las demás herramientas
+  de proyecto.
 
 ## 4. Test runs (#31)
 
