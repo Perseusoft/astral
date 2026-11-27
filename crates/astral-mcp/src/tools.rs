@@ -1399,13 +1399,30 @@ impl<H: Host> Handler<H> {
         let mut note = None;
         let mut used = None;
         // #146: with no text field focused, Backspace and Alt/Cmd+Arrow are the
-        // browser's back/forward. A native one would take the tab off the page.
+        // browser's back/forward. A native one would take the tab off the page:
+        // `auto` sends it to the page's own handlers instead, `native` refuses.
+        // When focus is inside a frame or shadow root Astral cannot look into,
+        // the state is unknown and the native key goes through, with a note.
         let editable = f.get("editable").and_then(Value::as_bool).unwrap_or(false);
+        let unknown = f.get("focusUnknown").and_then(Value::as_bool).unwrap_or(false);
+        let mut mode = mode;
         if combo.leaves_page_unfocused() && !combo.stroke.modifiers.command && mode != InputMode::Synthetic && !editable {
-            let on = f.get("activeTag").and_then(Value::as_str).map_or_else(|| "nothing".to_owned(), |t| format!("a <{}>", crate::capture::clean_text(t, 20, false)));
-            return Err(format!(
-                "refused: {key} would take the tab back in its history because no editable element has focus (focus is on {on}). Pass a ref or locator of the field, or click it first; input=synthetic sends the key to the page only"
-            ));
+            if unknown {
+                note = Some(format!(
+                    "focus is inside a frame or shadow root Astral cannot inspect, so it could not tell whether a text field has it; {key} was sent natively and takes the tab back in its history if none does"
+                ));
+            } else {
+                let on = f.get("activeTag").and_then(Value::as_str).map_or_else(|| "nothing".to_owned(), |t| format!("a <{}>", crate::capture::clean_text(t, 20, false)));
+                if mode == InputMode::Native {
+                    return Err(format!(
+                        "refused: {key} would take the tab back in its history because no editable element has focus (focus is on {on}). Pass a ref or locator of the field, or click it first; input=auto sends the key to the page only"
+                    ));
+                }
+                note = Some(format!(
+                    "no editable element has focus (focus is on {on}), so {key} was sent to the page only, as a synthetic event: a native one would take the tab back in its history. Pass input=native to refuse instead"
+                ));
+                mode = InputMode::Synthetic;
+            }
         }
         if combo.stroke.modifiers.command {
             if mode == InputMode::Native {
@@ -1420,7 +1437,8 @@ impl<H: Host> Handler<H> {
                     } else if mode == InputMode::Native {
                         return Err("the native key was sent but the page saw no trusted keydown".into());
                     } else {
-                        note = Some("the page saw no native keydown; sent a synthetic one".to_owned());
+                        let n = "the page saw no native keydown; sent a synthetic one";
+                        note = Some(note.take().map_or_else(|| n.to_owned(), |prev| format!("{prev}. {n}")));
                     }
                 }
                 Err(e) if mode == InputMode::Native => return Err(e),

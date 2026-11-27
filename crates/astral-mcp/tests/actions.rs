@@ -64,6 +64,8 @@ struct Fake {
     scope_browser: Mutex<bool>,
     /// What `focusTarget` says about focus: an editable field has it.
     editable: Mutex<bool>,
+    /// What `focusTarget` says about focus: it is on a frame or closed root Astral cannot look into.
+    focus_unknown: Mutex<bool>,
     /// Any native key starts a navigation (a page shortcut, Backspace-as-back).
     key_navigates: Mutex<bool>,
     /// The arguments of every `focusField` call.
@@ -97,6 +99,7 @@ impl Fake {
             tabs_override: Mutex::new(None),
             scope_browser: Mutex::new(false),
             editable: Mutex::new(false),
+            focus_unknown: Mutex::new(false),
             key_navigates: Mutex::new(false),
             field_asks: Mutex::new(vec![]),
         }
@@ -173,7 +176,7 @@ impl Host for Fake {
                 }
                 ok(answer)
             }
-            "focusTarget" => ok(json!({"ref": "e1", "doc": doc, "url": url, "editable": *self.editable.lock().unwrap(), "activeTag": "body"})),
+            "focusTarget" => ok(json!({"ref": "e1", "doc": doc, "url": url, "editable": *self.editable.lock().unwrap(), "focusUnknown": *self.focus_unknown.lock().unwrap(), "activeTag": "body"})),
             "select" => ok(json!({"selected": ["a"], "ref": "e1", "doc": doc, "url": url, "fingerprint": null})),
             "pressKey" => ok(json!({"effect": null})),
             "cueHide" => ok(json!({"hidden": true})),
@@ -479,26 +482,40 @@ async fn a_type_without_a_target_types_into_the_focused_element() {
 }
 
 /// #146: Backspace (and Alt/Cmd+Arrow) is the browser's back button when no
-/// text field has focus: a native one is refused, and sends nothing.
+/// text field has focus: `auto` sends it to the page only (with a note),
+/// `native` refuses, and neither takes the tab off the page.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn backspace_without_a_focused_field_is_refused_and_sends_nothing() {
+async fn backspace_without_a_focused_field_goes_to_the_page_only_in_auto_and_is_refused_in_native() {
     let (host, server, mut c, _d) = connect().await;
     for key in ["Backspace", "Alt+ArrowLeft"] {
         let r = c.call("press_key", json!({"tabId": "p1", "key": key})).await;
+        assert_ne!(r["isError"], true, "{key}: {r}");
+        let v = body(&r);
+        assert_eq!(v["input"], "synthetic", "{v}");
+        let note = v["inputNote"].as_str().unwrap_or_default();
+        assert!(note.contains(key) && note.contains("no editable element has focus"), "{v}");
+        let r = c.call("press_key", json!({"tabId": "p1", "key": key, "input": "native"})).await;
         assert_eq!(r["isError"], true, "{key}: {r}");
         let t = text(&r);
         assert!(t.contains(key) && t.contains("no editable element has focus"), "{t}");
     }
-    assert!(host.page.lock().unwrap().native.is_empty(), "nothing reached the page");
-    // The page's own handler can still get the key, synthetically.
-    let r = c.call("press_key", json!({"tabId": "p1", "key": "Backspace", "input": "synthetic"})).await;
-    assert_ne!(r["isError"], true, "{r}");
+    assert!(host.page.lock().unwrap().native.is_empty(), "nothing reached the page natively");
+    // Asking for synthetic is plain: no note.
+    let v = body(&c.call("press_key", json!({"tabId": "p1", "key": "Backspace", "input": "synthetic"})).await);
+    assert_eq!(v["input"], "synthetic");
+    assert!(v.get("inputNote").is_none(), "{v}");
     assert!(host.page.lock().unwrap().native.is_empty());
+    // Focus inside a frame or closed root Astral cannot see: unknown, so the native key goes, with a note.
+    *host.focus_unknown.lock().unwrap() = true;
+    let v = body(&c.call("press_key", json!({"tabId": "p1", "ref": "e1", "key": "Backspace"})).await);
+    assert!(v["inputNote"].as_str().unwrap_or_default().contains("cannot inspect"), "{v}");
+    assert_eq!(host.page.lock().unwrap().native.len(), 1);
+    *host.focus_unknown.lock().unwrap() = false;
     // With an editable field focused it is a plain edit.
     *host.editable.lock().unwrap() = true;
     let r = c.call("press_key", json!({"tabId": "p1", "ref": "e1", "key": "Backspace"})).await;
     assert_ne!(r["isError"], true, "{r}");
-    assert_eq!(host.page.lock().unwrap().native.len(), 1);
+    assert_eq!(host.page.lock().unwrap().native.len(), 2);
     server.stop();
 }
 

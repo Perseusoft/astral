@@ -463,7 +463,7 @@ pub const CATALOG: &[ToolSpec] = &[
         group: ToolGroup::Interact,
         needs_tab: true,
         description: concat!(
-            "Press a key (Enter, Tab, Escape, Backspace, ArrowDown, PageDown, F5, a, é, Shift+Tab, Control+a…) on an element (ref or locator, focused first) or on whatever has focus. Real (trusted) key events; Cmd/Meta combinations are synthetic so they cannot paste the user's clipboard. Backspace and Alt+Arrow are refused unless an editable field has focus (they would take the tab back in history); pass input=synthetic for a page's own handler. Says when the key navigated.",
+            "Press a key (Enter, Tab, Escape, Backspace, ArrowDown, PageDown, F5, a, é, Shift+Tab, Control+a…) on an element (ref or locator, focused first) or on whatever has focus. Real (trusted) key events; Cmd/Meta combinations are synthetic so they cannot paste the user's clipboard. Backspace and Alt+Arrow with no editable field focused would take the tab back in history, so input=auto sends them to the page only (synthetic, with a note) and input=native refuses; when focus is inside a cross-origin frame or closed shadow root Astral cannot tell, and the native key is sent with a note. Says when the key navigated.",
             action_result!()
         ),
         args: &[TAB, ("key", r#"{"type":"string"}"#, true), REF, LOCATOR, INPUT],

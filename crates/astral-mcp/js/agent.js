@@ -1513,6 +1513,25 @@ if (!globalThis.__astralDev) {
       if (!el || el === document.body || el === document.documentElement || el.localName === 'body' || el.localName === 'html') return null;
       return el;
     }
+    // True when keyboard focus sits on something this page library cannot look
+    // inside: a cross-origin iframe, or a custom element whose shadow root is
+    // closed. Then "is an editable field focused?" has no answer here.
+    function focusOpaque() {
+      let el = document.activeElement;
+      for (let i = 0; el && i < 20; i++) {
+        let next = null;
+        try {
+          if (el.shadowRoot && el.shadowRoot.activeElement) next = el.shadowRoot.activeElement;
+          else if (el.localName === 'iframe' || el.localName === 'frame') {
+            if (!el.contentDocument) return true;
+            next = el.contentDocument.activeElement;
+          } else if (!el.shadowRoot && el.localName.includes('-')) return true;
+        } catch (_) { return true; }
+        if (!next || next === el) break;
+        el = next;
+      }
+      return false;
+    }
     function isEditable(el) {
       return !!el && !el.disabled && !el.readOnly && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || !!el.isContentEditable);
     }
@@ -1956,6 +1975,9 @@ if (!globalThis.__astralDev) {
         // native Backspace or Alt/Cmd+Arrow is the browser's back command.
         editable: takesTextKeys(activeDeep()),
         activeTag: (activeDeep() || {}).localName || null,
+        // Focus is on a cross-origin frame or a closed shadow root: the page
+        // library cannot tell whether a text field has it.
+        focusUnknown: focusOpaque(),
       };
     }
 

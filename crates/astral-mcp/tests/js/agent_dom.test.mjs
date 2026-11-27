@@ -189,6 +189,19 @@ test('focusTarget says whether an editable element has focus', opts, async () =>
   }
 });
 
+test('focusTarget flags focus it cannot look into: a cross-origin frame, a closed shadow root', opts, async () => {
+  const { d, call } = page('<iframe id="f"></iframe><x-closed id="x" tabindex="0"></x-closed><button id="b">Go</button>');
+  assert.equal((await call('focusTarget', {})).value.focusUnknown, false, 'nothing focused');
+  d.getElementById('b').focus();
+  assert.equal((await call('focusTarget', {})).value.focusUnknown, false, 'a plain button is known');
+  d.getElementById('x').focus();
+  assert.equal((await call('focusTarget', {})).value.focusUnknown, true, 'a custom element with no visible root');
+  const f = d.getElementById('f');
+  Object.defineProperty(f, 'contentDocument', { value: null });
+  Object.defineProperty(d, 'activeElement', { value: f, configurable: true });
+  assert.equal((await call('focusTarget', {})).value.focusUnknown, true, 'a frame that cannot be read');
+});
+
 // ── #147: readable text, and why it is empty ─────────────────────────────────
 test('readable returns the page text, with no emptyBecause', opts, async () => {
   const { call } = page('<main><p>' + 'Quarterly numbers are in and they look healthy. '.repeat(6) + '</p></main>');
