@@ -33,7 +33,7 @@ If the file is missing, the range starts at the latest release tag: `git describ
 
 ### 1. Range (`runner`)
 
-Brief `runner` to run, in the worktree, and return the output:
+Brief `runner` to run, in the main checkout, and return the output:
 
 ```bash
 git fetch origin
@@ -43,10 +43,10 @@ git log --oneline "$BASE..origin/main" | wc -l
 git diff --stat "$BASE..origin/main" | tail -1
 git diff --name-only "$BASE..origin/main" | cut -d/ -f1-2 | sort | uniq -c | sort -rn | head -20
 git rev-parse origin/main                                   # HEAD_SHA
-git worktree add --detach .claude/worktrees/fable-sweep-<date> origin/main
+git switch -c chore/fable-sweep-<date> origin/main          # after git status shows a clean tree
 ```
 
-The agents review that detached worktree, never the main checkout.
+The agents review this checkout on that branch (never a worktree; CLAUDE.md → Working Rules). If the owner has uncommitted changes, ask before switching.
 
 If the range is empty, report "nothing to sweep" and stop. Otherwise tell the owner the range (`BASE..HEAD_SHA`, commits, files, top areas) and apply the cost gate above.
 
@@ -55,7 +55,7 @@ If the range is empty, report "nothing to sweep" and stop. Otherwise tell the ow
 The two are independent: launch them in one message. Brief each with:
 
 - **Goal**: deep review of the commits in `BASE..HEAD_SHA` (exact shas), plus anything outside the range those changes depend on or put at risk; flag pre-existing problems found on the way, marked "outside range".
-- **Where**: the sweep worktree from step 1, at `HEAD_SHA` (read-only).
+- **Where**: the main checkout on the sweep branch from step 1, at `HEAD_SHA` (read-only).
 - **Known**: the open issues in their area, from `gh issue list -R Perseusoft/astral --state open --label "area: seguridad"` (security) or the full open list (code), so they do not re-report a tracked problem; they reference its number instead.
 - **Report**: their agent file's report format, every finding with `path:line`, confirmed or suspected.
 
@@ -83,7 +83,7 @@ The repository is private, but issue text still never contains a secret.
 
 ### 5. Move the marker (`runner`)
 
-In the sweep worktree, `git switch -c chore/fable-sweep-YYYY-MM-DD`, then write `.claude/fable-sweep.json` with `HEAD_SHA`, today's date and the report issue number, and commit locally: `chore(sweep): Fable sweep up to <HEAD_SHORT> (#<report issue>)`. Do not push; report the branch head. The marker counts once that commit is merged to `main`. If it is never merged, the next sweep re-covers the same range, which wastes tokens but loses nothing.
+On the sweep branch from step 1, write `.claude/fable-sweep.json` with `HEAD_SHA`, today's date and the report issue number, and commit locally: `chore(sweep): Fable sweep up to <HEAD_SHORT> (#<report issue>)`. Do not push; report the branch head. The marker counts once that commit is merged to `main`. If it is never merged, the next sweep re-covers the same range, which wastes tokens but loses nothing.
 
 ### 6. Report to the owner
 

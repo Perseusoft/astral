@@ -10,7 +10,11 @@ Astral is an AI-agent-driven browser — not a traditional web browser. It uses 
 
 ## Working Rules (MANDATORY, every session and every subagent)
 
-- **Work in a git worktree, never in the main checkout.** The owner's dev app runs from the main checkout; switching branches or editing files there breaks it.
+- **Work in this checkout, on a branch. Never create git worktrees** (no `git worktree add`, no `isolation: "worktree"` for agents). The owner decided this on 26 Nov 2026: each worktree carried its own 15–50 GB build cache and kept filling the disk. How to work here:
+  - One branch per batch, from `origin/main` (`git switch -c batch/... origin/main`). Commit there; never commit work on `main`.
+  - Before switching branches, run `git status`. If the owner has uncommitted changes, ask before switching; never `git stash` them.
+  - The owner's dev app (`cargo tauri dev`, port 1420) runs from this checkout. A branch switch makes it recompile, so tell the owner before switching.
+  - Only one branch is checked out at a time, so builders run one after another, not in parallel on different branches.
 - **Never push, tag, merge or publish without the owner's explicit approval** in the current conversation. Commit locally and report the branch head.
 - **Language**: docs in Spanish. Code, commits, test names, test steps, reports, results and MCP output in English.
 - **Track work in GitHub Issues** on `Perseusoft/astral` (no Jira/Asana). State labels: `estado: propuesto` → `estado: en rama` → `estado: hecho`. Area labels: `area: developer`, `area: release`, `area: seguridad`, `area: streaming`, `area: plugins`.
@@ -36,11 +40,11 @@ Astral is an AI-agent-driven browser — not a traditional web browser. It uses 
 A cheaper model succeeds only with a precise brief. Every delegation states:
 
 1. **Goal**: one sentence, the outcome, not the steps.
-2. **Where**: the worktree and the files or paths involved.
+2. **Where**: the branch and the files or paths involved.
 3. **Known / ruled out**: what is already established, so it is not rediscovered.
 4. **Verify with**: the exact commands, copied from this file or the skill.
 5. **Done when**: the acceptance check, as observable output.
-6. **Do not touch**: files, branches and actions out of scope (push, tag, version bumps, the main checkout).
+6. **Do not touch**: files, branches and actions out of scope (push, tag, version bumps, switching branches, creating worktrees).
 7. **Report**: what to return: changed paths, the branch head, the verify commands with their output, what was not verified.
 
 ### Rules

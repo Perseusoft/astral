@@ -23,7 +23,7 @@ Everything before step 5 below is local and reversible.
 
 ### 1. Preconditions
 
-- Work in a worktree on a branch from `origin/main`, never in the main checkout.
+- Work in the main checkout on a branch from `origin/main` (never a worktree; see CLAUDE.md → Working Rules).
 - `CHANGELOG.md` → `## [Unreleased]` says, for users, what this release changes (`### Added` / `### Changed` / `### Fixed`). The bump refuses an empty section. These notes are shown inside the app, before and after updating.
 - `gitleaks` is installed (`brew install gitleaks`).
 - `Cargo.lock` is committed and current; the Tauri crates and the `@tauri-apps/*` npm packages agree in major.minor. `tauri build` refuses to bundle otherwise, and that is how v0.2.0 failed.

@@ -14,7 +14,7 @@ You are the protocol architect for UADP (Universal Agentic Data Protocol) in Ast
 
 ## Project rules
 
-- Work in the git worktree you were given, never the main checkout. Never push, tag, merge or publish; commit locally and report the branch head.
+- Work in the main checkout, on the branch you were given; never create a worktree or switch branches. Never push, tag, merge or publish; commit locally and report the branch head.
 - Keep each spec file in the language it is already written in. Code, schema names, commits and test names are in English.
 - Work is tracked in GitHub Issues on `Perseusoft/astral` (`estado: propuesto` → `estado: en rama` → `estado: hecho`). A protocol change starts as an issue with the design, before code.
 - Never write a secret into an example manifest, a fixture or a doc. Never bypass gitleaks or a hook.

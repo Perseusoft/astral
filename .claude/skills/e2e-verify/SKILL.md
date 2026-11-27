@@ -14,7 +14,7 @@ Sources: `RELEASE.md` → "Lo que CI comprueba en cada PR", `docs/Astral_Tests.m
 1. **Temporary `HOME`, always.** The desktop examples write `devmcp-settings.json`, `projects.json`, the audit log and test runs to `dirs::data_dir()/astral`. Run bare, that is the owner's real `~/Library/Application Support/astral` (or `~/.local/share/astral`), and the run overwrites their Developer-mode settings.
 2. **Short `ASTRAL_DEV_DIR`.** The bridge talks to the app over `<dir>/mcp.sock`, and a Unix socket path is capped near 104 bytes. Use `/tmp`, not `$TMPDIR` (already about 50 bytes deep on macOS).
 3. **Build with your normal `HOME`, run under the temporary one.** A toolchain manager's `cargo` shim (rustup, mise) does not find its configuration under a scratch `HOME`. So: `cargo build` first, then run the binary from `target/debug/examples/`.
-4. **Run from a worktree**, never the main checkout. A debug build there fights the owner's `cargo tauri dev` for `target/`.
+4. **Run in the main checkout, on the work branch** (never a worktree; CLAUDE.md → Working Rules). The build shares `target/` with the owner's `cargo tauri dev`: tell the owner before a long build, and do not run it while they are recompiling.
 5. **`HOME` does not isolate the OS keychain.** `engine_e2e` stores one entry in the real keychain (scope `astral-test`, id `devlab.kc.password`) and deletes it at the end. If the run is killed halfway, say so in the report.
 6. **Do not run `scripts/ci/desktop-e2e.sh` on a Windows machine whose Astral data matters**: there the scratch folder is a junction to the real `%APPDATA%` (see the script's header). Windows is CI-only (#34).
 7. The examples open a real window. On macOS it appears on the owner's screen; say so before starting a long run.
