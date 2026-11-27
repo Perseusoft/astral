@@ -408,6 +408,7 @@ export const BrowserPanelBody: Component<Props> = (props) => {
 
   function onUrlFocus() {
     if (urlInputRef) {
+      suggest.onFocus(urlInputRef.value);
       setTimeout(() => urlInputRef!.select(), 0);
     }
   }
@@ -485,6 +486,7 @@ export const BrowserPanelBody: Component<Props> = (props) => {
             aria-controls={suggest.count() > 0 ? `suggest-${props.panelId}` : undefined}
             aria-activedescendant={suggest.active() >= 0 ? `suggest-${props.panelId}-${suggest.active()}` : undefined}
             onFocus={onUrlFocus}
+            onClick={() => urlInputRef && suggest.onFocus(urlInputRef.value)}
             placeholder={t('browser.url_placeholder')}
             spellcheck={false}
             style={{

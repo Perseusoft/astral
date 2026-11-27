@@ -12,12 +12,13 @@
  *
  * The field keeps focus (combobox pattern): Down/Up move the highlight across
  * both kinds, Enter on a highlighted entry opens it, Escape closes the list,
+ * On focus or click the field shows recent and most visited pages (#155).
  * Shift+Delete (Shift+Backspace on a Mac laptop) on a history row removes it from the history. In a panel the
  * list is a strip in the panel's own layout, not a popup over the webview.
  */
 
 import { type Accessor, type Component, For, Show, createSignal, onCleanup } from 'solid-js';
-import { type HistorySuggestion, historyQuery, historyRemove, searchSuggest } from '../../lib/commands';
+import { type HistorySuggestion, historyQuery, historyRecent, historyRemove, searchSuggest } from '../../lib/commands';
 import { hostOf, splitMatch } from '../../lib/history-suggest';
 import { SEARCH_ENGINES } from '../../lib/search-engines';
 import { moveActive, worthSuggesting } from '../../lib/search-suggest-nav';
@@ -27,6 +28,10 @@ import { t } from '../../i18n';
 
 export const SUGGEST_DEBOUNCE_MS = 250;
 export const HISTORY_ROWS = 6;
+export const RECENT_ROWS = 8;
+const RECENT_ASK = 10;
+
+const sameUrl = (a: string, b: string) => a.trim().replace(/\/+$/, '') === b.trim().replace(/\/+$/, '');
 
 export interface SearchSuggestController {
   /** Engine suggestions (strings), shown after the history rows. */
@@ -39,6 +44,10 @@ export interface SearchSuggestController {
   active: Accessor<number>;
   /** Rows of both kinds. */
   count: Accessor<number>;
+  /** True while the rows are the recent pages shown on focus, not a match for typed text. */
+  recent: Accessor<boolean>;
+  /** Call when the user focuses or clicks the field (never for a programmatic change). */
+  onFocus(currentUrl: string): void;
   /** Call on every edit of the field. */
   onInput(text: string): void;
   /** Call from the field's keydown; true when the key was used. */
@@ -62,6 +71,9 @@ export function createSearchSuggest(
   const [history, setHistory] = createSignal<HistorySuggestion[]>([]);
   const [query, setQuery] = createSignal('');
   const [active, setActive] = createSignal(-1);
+  const [recent, setRecent] = createSignal(false);
+  // The page URL the field showed on focus; typing it back keeps the recent rows.
+  let recentFor: string | null = null;
   const count = () => history().length + items().length;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let seq = 0;
@@ -74,6 +86,8 @@ export function createSearchSuggest(
     seq++;
     historySeq++;
     keepUrl = null;
+    recentFor = null;
+    setRecent(false);
     setItems([]);
     setHistory([]);
     setActive(-1);
@@ -103,7 +117,33 @@ export function createSearchSuggest(
       });
   }
 
+  function onFocus(currentUrl: string) {
+    // Already showing rows (a click inside a focused field): leave them.
+    if (count() > 0) return;
+    clearTimeout(timer);
+    seq++;
+    const mine = ++historySeq;
+    if (isPrivate()) return;
+    historyRecent(RECENT_ASK)
+      .then((rows) => {
+        if (mine !== historySeq || isPrivate()) return;
+        const next = (Array.isArray(rows) ? rows : []).filter((r) => !sameUrl(r.url, currentUrl)).slice(0, RECENT_ROWS);
+        if (next.length === 0) return;
+        recentFor = currentUrl;
+        setQuery('');
+        setRecent(true);
+        setHistory(next);
+        setActive(-1);
+      })
+      .catch(() => {
+        // A convenience: a failure shows nothing.
+      });
+  }
+
   function onInput(text: string) {
+    if (recent() && recentFor !== null && sameUrl(text, recentFor)) return;
+    setRecent(false);
+    recentFor = null;
     clearTimeout(timer);
     seq++;
     setItems([]);
@@ -168,7 +208,7 @@ export function createSearchSuggest(
     return false;
   }
 
-  return { items, history, query, active, count, onInput, onKeyDown, removeHistory, close };
+  return { items, history, query, active, count, recent, onFocus, onInput, onKeyDown, removeHistory, close };
 }
 
 const ClockIcon: Component = () => (
@@ -236,6 +276,11 @@ export const SearchSuggestList: Component<{
             : {}),
         }}
       >
+        <Show when={c().recent()}>
+          <div data-recent-header style={{ padding: '5px 10px 2px', 'font-size': '10px', 'font-weight': '600', 'text-transform': 'uppercase', 'letter-spacing': '0.04em', color: 'var(--text-muted)' }}>
+            {t('search.suggest.recent')}
+          </div>
+        </Show>
         <For each={c().history()}>
           {(row, i) => (
             <div

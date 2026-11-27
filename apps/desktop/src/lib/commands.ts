@@ -239,6 +239,11 @@ export async function historyQuery(text: string, limit?: number): Promise<Histor
   return invoke<HistorySuggestion[]>('history_query', { text, limit });
 }
 
+/** The most visited and recent pages (frecency, each URL once). Empty when "Save history" is off. */
+export async function historyRecent(limit?: number): Promise<HistorySuggestion[]> {
+  return invoke<HistorySuggestion[]>('history_recent', { limit });
+}
+
 /** The user typed and submitted this address by hand (weighs more in the ranking). */
 export async function historyNoteTyped(url: string): Promise<void> {
   await invoke('history_note_typed', { url });

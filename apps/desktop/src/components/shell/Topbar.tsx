@@ -817,6 +817,8 @@ const UrlPill: Component = () => {
             setValue(e.currentTarget.value);
             suggest.onInput(e.currentTarget.value);
           }}
+          onFocus={(e) => suggest.onFocus(e.currentTarget.value)}
+          onClick={(e) => suggest.onFocus(e.currentTarget.value)}
           role="combobox"
           aria-expanded={suggest.count() > 0}
           aria-autocomplete="list"

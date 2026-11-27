@@ -1247,6 +1247,7 @@ export default {
   'settings.search_suggestions.hint': 'Off by default. When on, the text you type is sent to the chosen engine (DuckDuckGo or Wikipedia), from Astral and without cookies, after a short pause. Never in private tabs, and never for text that looks like an address.',
   'settings.search_suggestions.unavailable': '{engine} has no suggestions in Astral; searching still works.',
   'search.suggest.label': 'Search suggestions',
+  'search.suggest.recent': 'Recent',
   'settings.history.group': 'History',
   'settings.history.enabled': 'Save history',
   'settings.history.enabled.hint': 'Pages you visit are suggested when you type in an address bar. It stays on this computer and is never saved for private tabs.',

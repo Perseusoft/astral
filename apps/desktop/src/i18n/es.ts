@@ -1206,6 +1206,7 @@ export default {
   'settings.search_suggestions.hint': 'Desactivado por defecto. Si lo activas, el texto que escribes se envía al buscador elegido (DuckDuckGo o Wikipedia), desde Astral y sin cookies, tras una breve pausa. Nunca en pestañas privadas, ni para texto que parezca una dirección.',
   'settings.search_suggestions.unavailable': '{engine} no tiene sugerencias en Astral; la búsqueda funciona igual.',
   'search.suggest.label': 'Sugerencias de búsqueda',
+  'search.suggest.recent': 'Recientes',
   'settings.history.group': 'Historial',
   'settings.history.enabled': 'Guardar historial',
   'settings.history.enabled.hint': 'Las páginas que visitas se sugieren al escribir en una barra de direcciones. Se queda en este equipo y nunca se guarda en pestañas privadas.',
