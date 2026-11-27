@@ -167,6 +167,14 @@ test('a locator that finds nothing names the open popup an aria-hidden page sits
   assert.match(withNth.error, /covered by dialog "Date picker"/);
 });
 
+test('a locator hidden by aria-hidden with no open dialog does not say to close anything', opts, async () => {
+  const { call } = page('<div aria-hidden="true"><input aria-label="End date"></div><button>Go</button>');
+  const a = await call('focusTarget', { locator: { role: 'textbox', name: 'End date' } });
+  assert.equal(a.ok, false);
+  assert.match(a.error, /hidden by aria-hidden or inert/);
+  assert.doesNotMatch(a.error, /Close it|Escape/);
+});
+
 test('a locator for something truly absent keeps the plain error', opts, async () => {
   const { call } = page('<button>Go</button>');
   const a = await call('focusTarget', { locator: { role: 'textbox', name: 'Nope' } });

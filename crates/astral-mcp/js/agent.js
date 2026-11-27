@@ -136,7 +136,7 @@ if (!globalThis.__astralDev) {
       for (const f of ['requestBody', 'responseBody']) {
         const b = entry[f];
         if (typeof b !== 'string') continue;
-        if (agentBodyBytes + b.length > AGENT_BODY_BUDGET) { entry[f] = null; entry.responseBodyNote = 'body budget exhausted until the next drain'; }
+        if (agentBodyBytes + b.length > AGENT_BODY_BUDGET) { entry[f] = null; entry[f === 'requestBody' ? 'requestBodyNote' : 'responseBodyNote'] = 'body budget exhausted until the next drain'; }
         else agentBodyBytes += b.length;
       }
       if (agentNet.length >= MAX_AGENT_NET) { agentNet.shift(); droppedAgentNet++; }
@@ -1179,10 +1179,15 @@ if (!globalThis.__astralDev) {
         const under = hiddenMatches(loc, 6);
         if (under.length) {
           const cover = under.find((u) => u.obscuredBy);
-          hint = '. ' + under.length + ' element(s) match but are hidden from the page while something else is open on top: ' +
-            under.map((u) => (u.role || 'element') + (u.name ? ' ' + q(clean(u.name, 60)) : '') + ' [ref=' + u.ref + ']').join(', ') +
-            (cover ? '; covered by ' + (cover.obscuredBy.role || cover.obscuredBy.tag) + (cover.obscuredBy.name ? ' ' + q(clean(cover.obscuredBy.name, 60)) : '') + ' [ref=' + cover.obscuredBy.ref + ']' : '') +
-            '. Close it (Escape or its close button) and retry';
+          const list = under.map((u) => (u.role || 'element') + (u.name ? ' ' + q(clean(u.name, 60)) : '') + ' [ref=' + u.ref + ']').join(', ');
+          if (openLayer()) {
+            hint = '. ' + under.length + ' element(s) match but are hidden from the page while something else is open on top: ' + list +
+              (cover ? '; covered by ' + (cover.obscuredBy.role || cover.obscuredBy.tag) + (cover.obscuredBy.name ? ' ' + q(clean(cover.obscuredBy.name, 60)) : '') + ' [ref=' + cover.obscuredBy.ref + ']' : '') +
+              '. Close it (Escape or its close button) and retry';
+          } else {
+            // No dialog or popover is open: something else set aria-hidden or inert.
+            hint = '. ' + under.length + ' element(s) match but are hidden by aria-hidden or inert on the page itself (no open dialog or popover was found): ' + list;
+          }
         }
         throw new Error('no visible element matches ' + locDesc(loc) + hint);
       }
@@ -1197,6 +1202,13 @@ if (!globalThis.__astralDev) {
     // Elements that match but sit under an aria-hidden or inert subtree: what a
     // modal or popup does to the page below it. Named so the agent can tell
     // "not there" from "there, but something is open on top".
+    // Is a dialog or popover actually open? Only then is "close it" advice.
+    function openLayer() {
+      for (const sel of ['dialog[open]', '[aria-modal="true"]', '[role="dialog"]', '[role="alertdialog"]', ':popover-open']) {
+        try { if (document.querySelector(sel)) return true; } catch (_) { /* selector not supported here */ }
+      }
+      return false;
+    }
     function hiddenMatches(loc, limit) {
       let alt = [];
       try { alt = findAll(loc, true); } catch (_) { return []; }

@@ -450,7 +450,10 @@ fn parse_net(v: &Value, now_ms: i64) -> Option<NetworkEntry> {
         response_headers: headers(v, "responseHeaders"),
         request_body,
         response_body,
-        body_note: string(v, "responseBodyNote", 120, false),
+        // One note field: a dropped request body is named as such, so it is
+        // not read as a problem with the response.
+        body_note: string(v, "responseBodyNote", 120, false)
+            .or_else(|| string(v, "requestBodyNote", 100, false).map(|n| format!("request body: {n}"))),
         body_truncated,
         error: string(v, "error", 300, false),
         timing: None,
@@ -603,6 +606,17 @@ mod tests {
     use serde_json::json;
 
     const NOW: i64 = 1_800_000_000_000;
+
+    #[test]
+    fn a_dropped_request_body_is_named_as_the_request_body() {
+        let raw = json!({"net": [
+            {"kind": "fetch", "url": "https://api.example/a", "ts": NOW, "status": 200, "requestBody": null, "requestBodyNote": "body budget exhausted until the next drain"},
+            {"kind": "fetch", "url": "https://api.example/b", "ts": NOW, "status": 200, "responseBody": null, "responseBodyNote": "unreadable"}
+        ]}).to_string();
+        let d = parse_page_drain(&raw, NOW).unwrap();
+        assert_eq!(d.network[0].body_note.as_deref(), Some("request body: body budget exhausted until the next drain"));
+        assert_eq!(d.network[1].body_note.as_deref(), Some("unreadable"));
+    }
 
     #[test]
     fn credential_headers_are_redacted_whatever_the_page_says() {
