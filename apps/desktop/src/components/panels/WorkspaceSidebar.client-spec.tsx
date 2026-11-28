@@ -19,7 +19,9 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => invoke(
 const { default: WorkspaceSidebar } = await import('./WorkspaceSidebar');
 const { dataStore } = await import('../../store/data');
 const { applyStreamingNowPlaying, resetStreamingMediaForTests } = await import('../../store/streaming-media');
-import type { StreamingNowPlaying } from '../../lib/commands';
+const dev = await import('../../store/devmcp');
+const savedTestsStore = await import('../../store/saved-tests');
+import type { DevMcpSettings, DevMcpStatus, StreamingNowPlaying } from '../../lib/commands';
 
 const np = (over: Partial<StreamingNowPlaying> = {}): StreamingNowPlaying => ({
   serviceId: 'crunchyroll',
@@ -265,5 +267,42 @@ describe('keyboard and screen readers', () => {
     expect(host.querySelector(`[data-workspace-panel="${a}"]`)).toBeNull();
     expect(host.querySelector(`[data-workspace-panel="${b}"]`)).toBeNull();
     expect(host.querySelector('[role="status"]')!.textContent).toContain('zzzz-no-match');
+  });
+});
+
+describe('the TESTS row (#158)', () => {
+  const devStatus = (enabled: boolean): DevMcpStatus => ({
+    settings: { enabled, scope: 'shared', groups: {} } as unknown as DevMcpSettings,
+    listening: enabled,
+    platformSupported: true,
+    connectCommand: 'astral-mcp',
+    clients: [],
+    sharedTabs: [],
+  });
+
+  beforeEach(() => {
+    invoke.mockResolvedValue([]);
+  });
+
+  it('is hidden with Developer mode off even with a tests panel and saved tests, and returns when it turns on', () => {
+    dev.applyDevMcpStatus(devStatus(true));
+    const id = savedTestsStore.openTestsPanel();
+    expect(id).not.toBe('');
+    dev.applyDevMcpStatus(devStatus(false));
+    mount();
+    expect(group('tests')).toBeNull();
+    expect(dataStore.panels.some((p) => p.kind === 'tests')).toBe(true);
+    // Entry points do nothing while off, and do not create a second panel.
+    expect(savedTestsStore.openTestsPanel()).toBe('');
+    expect(dataStore.panels.filter((p) => p.kind === 'tests')).toHaveLength(1);
+    dev.applyDevMcpStatus(devStatus(true));
+    expect(group('tests')).not.toBeNull();
+    expect(dataStore.panels.some((p) => p.id === id)).toBe(true);
+  });
+
+  it('does not open a panel while Developer mode is off', () => {
+    dev.applyDevMcpStatus(devStatus(false));
+    expect(savedTestsStore.openTestsPanel()).toBe('');
+    expect(dataStore.panels.some((p) => p.kind === 'tests')).toBe(false);
   });
 });

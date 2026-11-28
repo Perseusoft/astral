@@ -435,13 +435,13 @@ const TESTS_ICON = 'M9 3h6M10 3v6L4.5 18.5A2 2 0 006.2 21.5h11.6a2 2 0 001.7-3L1
 
 /**
  * TESTS: one row that opens (or brings forward) the saved-tests panel
- * (issue #32). Shown in Developer mode, while the panel exists, or once the
- * list has tests, never as noise for someone who has none.
+ * (issue #32). A developer feature (#158): shown only while Developer mode is
+ * on, whether or not the panel exists or saved tests are listed.
  */
 const testsPanel = () => dataStore.panels.find((p) => p.kind === 'tests') ?? null;
 /** Whether the Tests row is drawn (and so counts as a filter result). */
 const testsRowVisible = () =>
-  (devmcpEnabled() || testsPanel() !== null || savedTests.list().length > 0) && matches(t('tests.title'));
+  devmcpEnabled() && matches(t('tests.title'));
 const TestsSection: Component = () => {
   const panel = testsPanel;
   const visible = testsRowVisible;
@@ -556,7 +556,7 @@ const WorkspaceSidebar: Component<Props> = (props) => {
             {t('topbar.workspace')}
           </h2>
           <span style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-muted)', flex: '1', 'font-variant-numeric': 'tabular-nums' }}>
-            {dataStore.panels.length}
+            {dataStore.panels.filter((p) => p.kind !== 'tests' || devmcpEnabled()).length}
           </span>
           <button
             type="button"
@@ -603,7 +603,7 @@ const WorkspaceSidebar: Component<Props> = (props) => {
 
         {/* Panel groups */}
         <div style={{ flex: '1', overflow: 'auto', padding: 'var(--space-1) 0 var(--space-2)' }}>
-          <Show when={dataStore.panels.length === 0 && needle() === ''}>
+          <Show when={dataStore.panels.filter((p) => p.kind !== 'tests' || devmcpEnabled()).length === 0 && needle() === ''}>
             <div style={{
               padding: 'var(--space-5) var(--space-4)', 'text-align': 'center',
               color: 'var(--text-muted)', 'font-size': 'var(--font-small)', 'line-height': '1.5',

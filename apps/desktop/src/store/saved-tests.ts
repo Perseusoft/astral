@@ -105,6 +105,7 @@ interface RecentHistory {
 const NO_PROJECT = '';
 import { t } from '../i18n';
 import { dataStore } from './data';
+import { devmcpEnabled } from './devmcp';
 
 export interface RunOptions {
   /** `''` = the test's/project's default. */
@@ -852,6 +853,7 @@ function readPlay(p: unknown): TestsOpenPlay | null {
  */
 export async function applyTestsOpen(e: TestsOpenEvent): Promise<void> {
   if (!e || typeof e.testId !== 'string' || !e.testId) return;
+  if (!devmcpEnabled()) return;
   openTestsPanel();
   const opts: { env?: string; projectRoot?: string } = {};
   if (typeof e.env === 'string' && e.env) opts.env = e.env;
@@ -872,8 +874,13 @@ export async function applyTestsOpen(e: TestsOpenEvent): Promise<void> {
   putRun({ ...mergeEarly(current, fresh), startedBy: play.startedBy });
 }
 
-/** Open (or bring forward) the Tests panel; loads the list the first time. */
+/**
+ * Open (or bring forward) the Tests panel; loads the list the first time.
+ * A developer feature (#158): with Developer mode off it does nothing and
+ * returns ''.
+ */
 export function openTestsPanel(): string {
+  if (!devmcpEnabled()) return '';
   const id = dataStore.openTestsPanel(t('tests.title'));
   if (!loaded()) void refreshTests();
   return id;

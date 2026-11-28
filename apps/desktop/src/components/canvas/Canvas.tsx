@@ -8,6 +8,7 @@ import SelectionToolbar from './SelectionToolbar';
 import SynthesisActionBar from './SynthesisActionBar';
 import { AgenticRenderCard, AgenticTurnFailure } from './AgenticRender';
 import { t } from '../../i18n';
+import { devmcpEnabled } from '../../store/devmcp';
 import { demoMode } from '../../store/demoMode';
 import { agentStatus } from '../../store/agent-status';
 import { createDeferredVisibility } from '../../lib/deferred-visibility';
@@ -19,7 +20,7 @@ import { undoLayout } from '../../lib/arrange-actions';
 import { installTextDragSource } from '../../lib/text-drag';
 
 const Canvas: Component = () => {
-  const visiblePanels = () => dataStore.panels.filter(p => !p.hidden);
+  const visiblePanels = () => dataStore.panels.filter(p => !p.hidden && (p.kind !== 'tests' || devmcpEnabled()));
   const hasPanels = () => visiblePanels().length > 0;
 
   /* ── The agentic render state (canvas register) ──────────────────────────
