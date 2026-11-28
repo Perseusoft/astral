@@ -19,6 +19,7 @@ import { SearchSuggestList, createSearchSuggest } from '../browser/SearchSuggest
 import { splitStatusText } from '../../lib/status-text';
 import { projectDisplayName } from '../../lib/browser-profile';
 import { browserProfiles, refreshBrowserProfiles } from '../../store/browser-profiles';
+import { devmcpEnabled } from '../../store/devmcp';
 import { closeResourcesView, openResourcesView, resourcesViewOpen } from '../../store/resources';
 import {
   CLOSE_SETTINGS_EVENT,
@@ -429,6 +430,7 @@ const Topbar: Component<Props> = (props) => {
         <DevMcpTopbarIndicator onOpen={() => { setSettingsTab('developer'); setSettingsOpen(true); }} />
 
         {/* Resources: memory and CPU of Astral, its panels and pages. */}
+        <Show when={devmcpEnabled()}>
         <button
           class="icon-btn"
           data-resources-open
@@ -443,6 +445,7 @@ const Topbar: Component<Props> = (props) => {
             <path d="M8 10v4M12 10v4M16 10v4M4 18v2M20 18v2M4 4v2M20 4v2" />
           </svg>
         </button>
+        </Show>
 
         {/* Cart button */}
         <button class="icon-btn" data-tour="cart" onClick={() => cartStore.toggleCart()} title={t('topbar.cart', { count: String(cartStore.count) })} aria-label={t('topbar.cart', { count: String(cartStore.count) })}

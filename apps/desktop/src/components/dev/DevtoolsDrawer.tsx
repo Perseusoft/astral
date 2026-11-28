@@ -63,8 +63,9 @@ import {
 import { buildPerfPrompt, latestRecord, poorVitalCount } from '../../lib/devtools-perf';
 import { buildAskPrompt, buildReportForAll } from '../../lib/error-inbox';
 import { isMac } from '../../lib/platform';
+import { OPEN_SETTINGS_EVENT } from '../../lib/tour-steps';
 import { browserStore } from '../../store/browser';
-import { devmcpSettings } from '../../store/devmcp';
+import { devmcpEnabled, devmcpSettings } from '../../store/devmcp';
 import {
   DRAWER_MIN_HEIGHT,
   activityLoading,
@@ -383,14 +384,20 @@ export const DevtoolsDrawer: Component<{ tabId: string }> = (props) => {
         <button
           type="button"
           data-devtools-tests
-          title={t('tests.open_panel')}
-          onClick={() => openTestsPanel()}
+          data-devtools-tests-mode={devmcpEnabled() ? 'on' : 'off'}
+          title={devmcpEnabled() ? t('tests.open_panel') : t('tests.enable_devmode')}
+          onClick={() => {
+            // Tests are a Developer-mode feature: with it off this opens the
+            // Developer tab, where the mode is switched on.
+            if (devmcpEnabled()) openTestsPanel();
+            else window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_EVENT, { detail: { tab: 'developer' } }));
+          }}
           style={{ ...SMALL_BTN, border: '1px solid transparent', color: 'var(--text-muted)' }}
         >
           <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M9 3h6M10 3v6L4.5 18.5A2 2 0 006.2 21.5h11.6a2 2 0 001.7-3L14 9V3" />
           </svg>
-          {t('tests.title')}
+          {devmcpEnabled() ? t('tests.title') : t('tests.enable_devmode')}
         </button>
         <button
           type="button"

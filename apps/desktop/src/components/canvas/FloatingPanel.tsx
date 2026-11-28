@@ -72,6 +72,7 @@ import { PluginPanelBody } from '../plugins/PluginPanelBody';
 // Loaded when first shown, so they stay out of the startup bundle (as the dialogs in App.tsx).
 const TestsPanelBody = lazy(() => import('../tests/TestsPanelBody'));
 import { DevActivityBanner, DevAgentDot, DevShareToggle, DevUploadNotice } from '../dev/DevMcpPanelChrome';
+import { devmcpEnabled } from '../../store/devmcp';
 import { ProfileBadge, ResourceChip } from '../dev/PanelResourceChrome';
 import BrowserDevMenu from '../dev/BrowserDevMenu';
 const ErrorBadge = lazy(() => import('../dev/ErrorInbox').then((m) => ({ default: m.ErrorBadge })));
@@ -845,17 +846,17 @@ const FloatingPanel: Component<Props> = (props) => {
           </Show>
           {/* Error Inbox: unseen errors on this tab (store/devtools-errors.ts).
               Hidden at zero and while Developer mode is off. */}
-          <Show when={props.panel.kind === 'browser' && !props.panel.minimized}>
+          <Show when={devmcpEnabled() && props.panel.kind === 'browser' && !props.panel.minimized}>
             <Suspense>
               <ErrorBadge tabId={devTabId()} />
             </Suspense>
           </Show>
           {/* The tab's memory, live (store/resources.ts); opens Resources. */}
-          <Show when={(props.panel.kind === 'browser' || props.panel.kind === 'streaming') && !props.panel.minimized}>
+          <Show when={devmcpEnabled() && (props.panel.kind === 'browser' || props.panel.kind === 'streaming') && !props.panel.minimized}>
             <ResourceChip tabId={devTabId()} />
           </Show>
           {/* Profile, clear site data, hard reload, resources. */}
-          <Show when={props.panel.kind === 'browser' && !props.panel.minimized}>
+          <Show when={devmcpEnabled() && props.panel.kind === 'browser' && !props.panel.minimized}>
             <BrowserDevMenu panelId={props.panel.id} accent={color()} />
           </Show>
           {/* Service indicator */}

@@ -2313,6 +2313,7 @@ export default {
   'devtools.perf.summary.history': "LCP de las últimas cargas de esta página (la más reciente primero): {values}",
   // ── Saved tests and projects (issue #32) ──
   'tests.title': 'Pruebas',
+  'tests.enable_devmode': 'Activa el modo Desarrollador para usar las pruebas',
   'tests.open_panel': 'Abrir el panel de Pruebas: pruebas guardadas, ▶ Reproducir e historial de corridas',
   'tests.count': '{n} pruebas guardadas',
   'tests.refresh': 'Actualizar',

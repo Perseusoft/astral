@@ -173,6 +173,37 @@ describe('entry points', () => {
     expect(calls('browser_tab_toggle_devtools')).toHaveLength(0);
   });
 
+  it('the drawer Tests button opens Settings on the Developer tab when the mode is off', async () => {
+    const { OPEN_SETTINGS_EVENT } = await import('../../lib/tour-steps');
+    await (await import('../../i18n')).loadLocale('en');
+    setLanguage('en');
+    dev.applyDevMcpStatus(status(false));
+    mount();
+    await openDrawer();
+    const events: unknown[] = [];
+    const onSettings = (e: Event) => events.push((e as CustomEvent).detail);
+    window.addEventListener(OPEN_SETTINGS_EVENT, onSettings);
+    const btn = q<HTMLButtonElement>('[data-devtools-tests]')!;
+    expect(btn.title).toBe('Turn on Developer mode to use tests');
+    expect(btn.textContent).toContain('Turn on Developer mode to use tests');
+    btn.click();
+    window.removeEventListener(OPEN_SETTINGS_EVENT, onSettings);
+    expect(events).toEqual([{ tab: 'developer' }]);
+  });
+
+  it('the drawer Tests button keeps its Tests label and tooltip when the mode is on', async () => {
+    await (await import('../../i18n')).loadLocale('en');
+    setLanguage('en');
+    dev.applyDevMcpStatus(status(true));
+    mount();
+    await openDrawer();
+    const btn = q<HTMLButtonElement>('[data-devtools-tests]')!;
+    expect(btn.dataset.devtoolsTestsMode).toBe('on');
+    expect(btn.title).toBe(t('tests.open_panel'));
+    expect(btn.textContent).toContain(t('tests.title'));
+    expect(btn.textContent).not.toContain('Developer mode');
+  });
+
   it('opens a drawer that sits under the page, in the flow, and watches the tab', async () => {
     mount();
     expect(q('[data-devtools-drawer]')).toBeNull();

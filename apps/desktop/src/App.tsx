@@ -7,7 +7,7 @@ import Canvas from './components/canvas/Canvas';
 import MiniTv from './components/canvas/MiniTv';
 import { installMiniTvPopoutBridge } from './lib/minitv-popout';
 import { installStreamingMediaBridge } from './store/streaming-media';
-import { installDevMcpBridge } from './store/devmcp';
+import { devmcpEnabled, installDevMcpBridge } from './store/devmcp';
 import { installDefaultBrowserBridge } from './store/default-browser';
 import { SHOW_CHAT_EVENT, installBrowserAgentBridge } from './store/browser-agent';
 import { installChatConfirmBridge } from './store/chat-confirm';
@@ -562,7 +562,7 @@ const App: Component = () => {
       <TooltipLayer />
 
       {/* Resources (RAM/CPU) — opened from a panel's chip, its Dev menu or the top bar. */}
-      <Suspense><ResourcesView /></Suspense>
+      <Show when={devmcpEnabled()}><Suspense><ResourcesView /></Suspense></Show>
 
       {/* Single unified top bar — logo + presence + controls */}
       <Topbar chatHidden={chatMode() === 'hidden'} onShowChat={() => setChatMode('sidebar')} />

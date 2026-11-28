@@ -2365,6 +2365,7 @@ export default {
   'devtools.perf.summary.history': "LCP of the latest loads of this page (newest first): {values}",
   // ── Saved tests and projects (issue #32) ──
   'tests.title': 'Tests',
+  'tests.enable_devmode': 'Turn on Developer mode to use tests',
   'tests.open_panel': 'Open the Tests panel: saved tests, ▶ Play and run history',
   'tests.count': '{n} saved tests',
   'tests.refresh': 'Refresh',
