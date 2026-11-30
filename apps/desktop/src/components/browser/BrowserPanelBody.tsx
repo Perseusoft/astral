@@ -5,6 +5,7 @@ import { isDetached } from '../../store/tabwin-state';
 import { draggingPanelId, resizingPanelId } from '../../store/selection';
 import { dataStore } from '../../store/data';
 import { nativeOcclusion } from '../../store/native-occlusion';
+import { nativeLayers } from '../../store/native-layers';
 import { occlusionLog, occluderKind, type HideReason } from '../../store/occlusion-log';
 import { type TabProfile } from '../../lib/commands';
 import { followPanelMotion, isPanelTransformAnimating, panelFrameOf, type PanelMotion } from '../../lib/panel-motion';
@@ -84,6 +85,7 @@ export const BrowserPanelBody: Component<Props> = (props) => {
     occlusionLog.recordHide(props.panelId, reason, occluder);
     setIsHidden(true);
     nativeOcclusion.reportSurface(surfaceKey(), null);
+    nativeLayers.report(props.panelId, null);
     browserStore.hide(props.panelId);
   }
 
@@ -91,6 +93,7 @@ export const BrowserPanelBody: Component<Props> = (props) => {
   function hideUnderPopup(popupId: string) {
     occlusionLog.recordHide(props.panelId, 'popup', occluderKind(popupId));
     setIsHidden(true);
+    nativeLayers.report(props.panelId, null);
     browserStore.hide(props.panelId);
   }
 
@@ -160,7 +163,11 @@ export const BrowserPanelBody: Component<Props> = (props) => {
       return;
     }
     const phRect = placeholderRef.getBoundingClientRect();
-    if (isOccludedBySiblingPanel(phRect)) {
+    // Where covered webviews stay live (#166, `store/native-layers.ts`), a
+    // panel in front or a popup does not hide this one: Rust stacks the
+    // webviews in canvas order and masks this one where that HTML must show.
+    const live = nativeLayers.masks();
+    if (!live && isOccludedBySiblingPanel(phRect)) {
       hideWebview('sibling', 'panel');
       return;
     }
@@ -206,12 +213,14 @@ export const BrowserPanelBody: Component<Props> = (props) => {
       return;
     }
     nativeOcclusion.reportSurface(surfaceKey(), bounds);
-    // A popup crossing this rect would be drawn under the webview.
-    const popupId = nativeOcclusion.overlappingPopupId(bounds);
+    // A popup crossing this rect would be drawn under the webview (unless it
+    // is masked out of it, see above).
+    const popupId = live ? null : nativeOcclusion.overlappingPopupId(bounds);
     if (popupId !== null) {
       hideUnderPopup(popupId);
       return;
     }
+    nativeLayers.report(props.panelId, bounds);
     occlusionLog.recordShow(props.panelId);
     setIsHidden(false);
     if (!mounted) {
@@ -241,6 +250,7 @@ export const BrowserPanelBody: Component<Props> = (props) => {
       observer?.disconnect();
       motion?.dispose();
       nativeOcclusion.reportSurface(surfaceKey(), null);
+      nativeLayers.report(props.panelId, null);
       forgetTab(props.panelId);
       forgetTabZoom(props.panelId);
       forgetTabFind(props.panelId);
@@ -265,8 +275,10 @@ export const BrowserPanelBody: Component<Props> = (props) => {
   // Native webviews always render above HTML in the OS layer, so without this
   // they'd cover dialogs and dropdowns.
   createEffect(() => {
-    // Popups opening/closing re-run this too (hide under one, restore after).
+    // Popups opening/closing re-run this too (hide under one, restore after),
+    // and so does the platform's answer about masks (#166).
     void nativeOcclusion.popupRects();
+    void nativeLayers.masks();
     const shouldHide = props.minimized || browserOverlays.isBlocked();
     if (shouldHide) {
       hideWebview(props.minimized ? 'minimized' : 'global');

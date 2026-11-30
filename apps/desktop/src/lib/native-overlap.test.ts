@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { intersects, placePopup, type Rect } from './native-overlap';
+import { clipRect, computeLayers, intersects, placePopup, type LayerPanel, type Rect } from './native-overlap';
 
 describe('intersects', () => {
   it('is true for shared area and false for touching edges or empty rects', () => {
@@ -65,5 +65,47 @@ describe('placePopup', () => {
     const other: Rect = { x: 0, y: 300, w: 300, h: 300 };
     const p = placePopup({ anchor: button, size: menu, viewport, obstacles: [other], frame: panel });
     expect(p).toMatchObject({ side: 'below-end', overlaps: false });
+  });
+});
+
+describe('computeLayers (#166)', () => {
+  const panel = (id: string, z: number, rect: Rect, surface: Rect | null): LayerPanel => ({ id, z, rect, surface });
+
+  it('orders the webviews back to front and masks the back one with the whole panel in front', () => {
+    const back = panel('a', 1, { x: 0, y: 0, w: 700, h: 540 }, { x: 0, y: 40, w: 700, h: 500 });
+    const front = panel('b', 2, { x: 300, y: 160, w: 700, h: 540 }, { x: 300, y: 200, w: 700, h: 500 });
+    const got = computeLayers([front, back], []);
+    expect(got.order).toEqual(['a', 'b']);
+    // Clipped to the back webview: from (300,160) to its right/bottom edge.
+    expect(got.masks.a).toEqual([{ x: 300, y: 160, w: 400, h: 380 }]);
+    expect(got.masks.b).toEqual([]);
+  });
+
+  it('masks with a panel in front that has no webview (HTML only) and leaves it out of the order', () => {
+    const browser = panel('a', 1, { x: 0, y: 0, w: 500, h: 400 }, { x: 0, y: 40, w: 500, h: 360 });
+    const notes = panel('n', 5, { x: 100, y: 100, w: 100, h: 100 }, null);
+    const got = computeLayers([browser, notes], []);
+    expect(got.order).toEqual(['a']);
+    expect(got.masks.a).toEqual([{ x: 100, y: 100, w: 100, h: 100 }]);
+  });
+
+  it('cuts open popups out of every webview they cross, and only those', () => {
+    const a = panel('a', 1, { x: 0, y: 0, w: 300, h: 300 }, { x: 0, y: 40, w: 300, h: 260 });
+    const b = panel('b', 2, { x: 400, y: 0, w: 300, h: 300 }, { x: 400, y: 40, w: 300, h: 260 });
+    const menu = { x: 250, y: 50, w: 100, h: 100 };
+    const got = computeLayers([a, b], [menu]);
+    expect(got.masks.a).toEqual([{ x: 250, y: 50, w: 50, h: 100 }]);
+    expect(got.masks.b).toEqual([]);
+  });
+
+  it('a panel behind does not mask the one in front, and a panel with no surface is skipped', () => {
+    const front = panel('f', 9, { x: 0, y: 0, w: 300, h: 300 }, { x: 0, y: 40, w: 300, h: 260 });
+    const back = panel('k', 1, { x: 0, y: 0, w: 300, h: 300 }, null);
+    expect(computeLayers([front, back], [])).toEqual({ order: ['f'], masks: { f: [] } });
+  });
+
+  it('grows fractional holes to whole pixels so no hairline of page remains', () => {
+    expect(clipRect({ x: 10.4, y: 10.6, w: 5.2, h: 5.2 }, { x: 0, y: 0, w: 100, h: 100 })).toEqual({ x: 10, y: 10, w: 6, h: 6 });
+    expect(clipRect({ x: 0, y: 0, w: 10, h: 10 }, { x: 10, y: 0, w: 10, h: 10 })).toBeNull();
   });
 });

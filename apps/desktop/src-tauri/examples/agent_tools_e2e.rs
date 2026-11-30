@@ -36,6 +36,16 @@
 //!   parallel, `window: "new" | "main" | <id>` and `profile: "ephemeral"` are
 //!   honoured, `activate_tab` raises a window, and closing a window's last tab
 //!   closes the window.
+//! * #166 two overlapping browser panels stay live: the webviews are stacked
+//!   in canvas order, the back one is masked where the front panel's header
+//!   and a menu are (read back from the layer, and clicks there reach the main
+//!   webview), its `requestAnimationFrame` keeps advancing with
+//!   `visibilityState` visible, an agent's screenshot of it is the whole page,
+//!   the mask follows a move, and bringing it to front reorders. Prints a rough
+//!   CPU figure for four overlapping animated panels, live vs three parked.
+//!   `AGENT_E2E_CAPTURE=1` also captures the window (raises it; needs
+//!   screen-recording permission) and checks what is on screen;
+//!   `AGENT_E2E_ONLY=166` runs only this section.
 //! * #148 the bridge answers again after its connection to the app drops (the
 //!   bridge talks to the app through a proxy this example can cut).
 //!
@@ -201,6 +211,11 @@ async fn scenario(app: tauri::AppHandle, home: PathBuf) {
     let (mut mcp, _child) = Mcp::spawn(&bridge, None, vec![root.clone()]).await;
     let init = mcp.init().await;
     check("initialize through the real bridge and socket", init["result"]["serverInfo"]["name"] == "astral", &init.to_string());
+    // AGENT_E2E_ONLY=166: just the live-layers section (#166).
+    if std::env::var("AGENT_E2E_ONLY").is_ok_and(|v| v == "166") {
+        live_layers(&mut mcp, &app, &base).await;
+        std::process::exit(0);
+    }
 
     // ── #151 upload ──
     let r = mcp.call("open_tab", json!({"url": format!("{base}/upload")})).await;
@@ -392,6 +407,8 @@ async fn scenario(app: tauri::AppHandle, home: PathBuf) {
 
     tab_control(&mut mcp, &app, &base).await;
 
+    live_layers(&mut mcp, &app, &base).await;
+
     tab_windows(&mut mcp, &app, &base, &bridge, &home).await;
 
     // #148: the bridge answers again after the app connection drops.
@@ -574,6 +591,204 @@ fn tab_id_of(r: &Value) -> String {
 fn png_len(r: &Value) -> usize {
     r["content"].as_array().and_then(|a| a.iter().find(|c| c["mimeType"] == "image/png")).and_then(|c| c["data"].as_str()).map_or(0, str::len)
 }
+
+/// Decode a PNG to (width, height, RGB triples).
+fn decode_png(bytes: &[u8]) -> Option<(u32, u32, Vec<[u8; 3]>)> {
+    let mut reader = png::Decoder::new(std::io::Cursor::new(bytes)).read_info().ok()?;
+    let mut buf = vec![0; reader.output_buffer_size()?];
+    let info = reader.next_frame(&mut buf).ok()?;
+    let n = info.color_type.samples();
+    if n < 3 || info.bit_depth != png::BitDepth::Eight {
+        return None;
+    }
+    let px = buf[..info.buffer_size()].chunks(n).map(|c| [c[0], c[1], c[2]]).collect();
+    Some((info.width, info.height, px))
+}
+
+fn is_magenta(p: [u8; 3]) -> bool {
+    p[0] > 200 && p[1] < 60 && p[2] > 200
+}
+
+/// #166: two overlapping browser panels stay live; native order and masks.
+#[allow(clippy::too_many_lines)] // one scenario, one check per line
+async fn live_layers(mcp: &mut Mcp, app: &tauri::AppHandle, base: &str) {
+    use astral_desktop::commands::browser::{browser_tab_close, browser_tab_hide, browser_tab_open, browser_tab_set_bounds};
+    use astral_desktop::commands::browser_layers::{browser_layer_caps, browser_layer_sync, probe, LayerRect};
+    use std::collections::HashMap;
+    use tauri::Manager as _;
+
+    for (label, _) in app.webviews() {
+        if let Some(id) = label.strip_prefix("astral-tab-") {
+            let _ = browser_tab_close(app.clone(), id.to_owned()).await;
+        }
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    astral_desktop::devmcp::apply_settings(tab_settings(false)).await.expect("apply_settings");
+    check("#166 browser_layer_caps says masks on macOS", browser_layer_caps().masks, "");
+
+    // The person's two panels: the back one animates, the front one overlaps it.
+    let (back, front) = ("panel-user-layer-back".to_owned(), "panel-user-layer-front".to_owned());
+    browser_tab_open(app.clone(), back.clone(), Some(format!("{base}/raf.html")), 0.0, 40.0, 700.0, 500.0, None).await.expect("back tab");
+    browser_tab_open(app.clone(), front.clone(), Some(format!("{base}/")), 300.0, 200.0, 700.0, 500.0, None).await.expect("front tab");
+    for id in [&back, &front] {
+        astral_desktop::devmcp::set_shared_for_test(id, true).expect("share");
+    }
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+
+    // What the canvas sends: the front panel's whole rect (header 40 px above
+    // its webview) and an open menu over the back panel.
+    let front_panel = LayerRect::new(300.0, 160.0, 700.0, 540.0);
+    let menu = LayerRect::new(40.0, 80.0, 160.0, 120.0);
+    let sync = |order: Vec<&String>, masks: Vec<(&String, Vec<LayerRect>)>| {
+        let order: Vec<String> = order.into_iter().cloned().collect();
+        let masks: HashMap<String, Vec<LayerRect>> = masks.into_iter().map(|(k, v)| (k.clone(), v)).collect();
+        browser_layer_sync(app.clone(), order, masks)
+    };
+    let r = sync(vec![&back, &front], vec![(&back, vec![front_panel, menu]), (&front, vec![])]).await;
+    check("#166 browser_layer_sync applies order and masks", r.is_ok(), &format!("{r:?}"));
+
+    // Points (viewport): in the menu, in the front panel's header, where both
+    // webviews are, and where only the back one is.
+    let (p_menu, p_header, p_both, p_back) = ((100.0, 140.0), (500.0, 180.0), (500.0, 300.0), (100.0, 400.0));
+    let pr = probe(app, vec![p_menu, p_header, p_both, p_back]).await.expect("probe");
+    println!("      probe: {}", serde_json::to_string(&pr).unwrap_or_default());
+    let view = |pr: &astral_desktop::commands::browser_layers::Probe, id: &str| pr.views.iter().find(|v| v.label == format!("astral-tab-{id}")).cloned();
+    let (b, f) = (view(&pr, &back).expect("back view"), view(&pr, &front).expect("front view"));
+    check("#166 the back webview is stacked below the front one", b.index < f.index, &format!("{} / {}", b.index, f.index));
+    check("#166 …and so are their layers", matches!((b.layer_index, f.layer_index), (Some(x), Some(y)) if x < y), &format!("{:?} / {:?}", b.layer_index, f.layer_index));
+    check("#166 the back webview is masked and not hidden; the front one has no mask", b.masked && !b.hidden && !f.masked && !f.hidden, &format!("{b:?} {f:?}"));
+    check("#166 the mask cuts the menu and the front panel's header out of the back page", b.paints == vec![false, false, false, true], &format!("{:?}", b.paints));
+    let main_or_none = |h: &Option<String>| h.as_deref().is_none_or(|l| l == "main");
+    check("#166 a click in the menu or the header reaches the HTML below, not the back page", main_or_none(&pr.hits[0]) && main_or_none(&pr.hits[1]), &format!("{:?}", pr.hits));
+    check("#166 a click where both overlap reaches the front page, and the back page where only it is", pr.hits[2].as_deref() == Some(&*format!("astral-tab-{front}")) && pr.hits[3].as_deref() == Some(&*format!("astral-tab-{back}")), &format!("{:?}", pr.hits));
+
+    // The covered page keeps running. While a client is connected a shared tab
+    // is kept un-throttled (#162), so the tab is unshared while it is measured:
+    // what runs then runs on its own, not because an agent holds it. A window
+    // that other apps' windows cover entirely is occluded for macOS, and WebKit
+    // then pauses every page in it, covered panel or not: the window is kept
+    // above others (without taking focus) for the measurement.
+    let main_window = app.get_window("main");
+    if let Some(w) = &main_window {
+        let _ = w.set_always_on_top(true);
+    }
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    let (f0, t0, vis0) = animation(mcp, &back).await;
+    astral_desktop::devmcp::set_shared_for_test(&back, false).expect("unshare");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    check("#166 the back tab is not one kept running for an agent (#162) while measured", !astral_desktop::devmcp::kept_active_tabs().contains(&back), &format!("{:?}", astral_desktop::devmcp::kept_active_tabs()));
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    astral_desktop::devmcp::set_shared_for_test(&back, true).expect("share");
+    let (f1, t1, vis1) = animation(mcp, &back).await;
+    if let Some(w) = &main_window {
+        let _ = w.set_always_on_top(false);
+    }
+    println!("      covered tab: frames {f0} -> {f1}, ticks {t0} -> {t1}, document.visibilityState = {vis0}/{vis1}");
+    check("#166 requestAnimationFrame and timers keep advancing in the covered panel", f1 > f0 + 30 && t1 > t0 + 5, &format!("frames {f0}->{f1}, ticks {t0}->{t1}"));
+    check("#166 …and the covered page reads document.visibilityState visible", vis0 == "visible" && vis1 == "visible", &format!("{vis0}/{vis1}"));
+
+    // An agent's screenshot of the covered panel is the whole page.
+    mcp.eval(&back, "document.documentElement.style.background = 'rgb(255,0,255)'; document.body.style.background = 'rgb(255,0,255)'; 'ok'").await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let shot = mcp.call("screenshot", json!({"tabId": back})).await;
+    let png_bytes = shot["content"].as_array().and_then(|a| a.iter().find(|c| c["mimeType"] == "image/png")).and_then(|c| c["data"].as_str()).and_then(|d| {
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD.decode(d).ok()
+    });
+    let decoded = png_bytes.as_deref().and_then(decode_png);
+    let (sw, sh, share) = decoded.as_ref().map_or((0, 0, 0.0), |(w, h, px)| (*w, *h, px.iter().filter(|p| is_magenta(**p)).count() as f64 / px.len().max(1) as f64));
+    println!("      screenshot of the covered panel: {sw}x{sh}, {:.0}% page background", share * 100.0);
+    let ratio = f64::from(sw) / f64::from(sh.max(1));
+    check("#166 the agent's screenshot of the covered panel is the whole page, not a placeholder", shot["isError"] != true && (ratio - 1.4).abs() < 0.05 && share > 0.5, &format!("{sw}x{sh} share={share:.2} {}", text(&shot)));
+
+    // Optional: what is on screen (AGENT_E2E_CAPTURE=1; needs screen-recording permission, raises the window).
+    if std::env::var("AGENT_E2E_CAPTURE").is_ok_and(|v| v == "1") {
+        visual_check(app, &[(p_menu, false), (p_header, false), (p_back, true), ((100.0, 440.0), true), ((150.0, 300.0), true)]).await;
+    }
+
+    // A move re-derives the mask from the new frame: the menu hole stays where the menu is.
+    browser_tab_set_bounds(app.clone(), back.clone(), 20.0, 40.0, 700.0, 500.0).await.expect("move");
+    // A stale mask would sit 20 px to the right: (215, 140) cut, (50, 140) painted.
+    let pr = probe(app, vec![p_menu, (215.0, 140.0), (50.0, 140.0)]).await.expect("probe");
+    let b = view(&pr, &back).expect("back view");
+    check("#166 after the back panel moves, its hole is still under the menu", b.frame.x == 20.0 && b.paints == vec![false, true, false], &format!("{:?} {:?}", b.frame, b.paints));
+
+    // Bring the back panel to the front: the order flips and the masks follow.
+    let back_panel = LayerRect::new(20.0, 0.0, 700.0, 540.0);
+    sync(vec![&front, &back], vec![(&front, vec![back_panel]), (&back, vec![])]).await.expect("sync");
+    let pr = probe(app, vec![p_both]).await.expect("probe");
+    let (b, f) = (view(&pr, &back).expect("back view"), view(&pr, &front).expect("front view"));
+    check("#166 bringing it to front reorders the webviews and moves the mask", b.index > f.index && !b.masked && f.masked, &format!("{b:?} {f:?}"));
+    check("#166 …and a click where they overlap now reaches it", pr.hits[0].as_deref() == Some(&*format!("astral-tab-{back}")), &format!("{:?}", pr.hits));
+    sync(vec![&front, &back], vec![]).await.expect("sync");
+    let pr = probe(app, vec![]).await.expect("probe");
+    check("#166 an empty mask list removes the masks", pr.views.iter().all(|v| !v.masked), &format!("{:?}", pr.views));
+
+    // Rough cost: four overlapping animated panels, all live and masked, against
+    // the same four with three parked (hidden, as the old path did).
+    let ids: Vec<String> = (0..4).map(|i| format!("panel-user-layer-{i}")).collect();
+    let _ = browser_tab_close(app.clone(), back.clone()).await;
+    let _ = browser_tab_close(app.clone(), front.clone()).await;
+    for (i, id) in ids.iter().enumerate() {
+        let o = 60.0 * i as f64;
+        browser_tab_open(app.clone(), id.clone(), Some(format!("{base}/raf.html")), o, 40.0 + o, 600.0, 450.0, None).await.expect("tab");
+    }
+    let masks: Vec<(&String, Vec<LayerRect>)> = ids.iter().enumerate().map(|(i, id)| (id, ((i + 1)..4).map(|j| { let o = 60.0 * j as f64; LayerRect::new(o, o, 600.0, 490.0) }).collect())).collect();
+    sync(ids.iter().collect(), masks).await.expect("sync");
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let cpu = || async {
+        let _ = astral_desktop::commands::resources::sample(app).await;
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        astral_desktop::commands::resources::sample(app).await.totals.cpu_percent.unwrap_or(-1.0)
+    };
+    let live = cpu().await;
+    for id in &ids[..3] {
+        browser_tab_hide(app.clone(), id.clone()).await.expect("hide");
+    }
+    sync(vec![&ids[3]], vec![]).await.expect("sync");
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    let parked = cpu().await;
+    println!("NOTE #166 CPU (Astral + its WebKit processes, 4 animated panels): all four live and masked {live:.1}%, three parked {parked:.1}%");
+    for id in &ids {
+        let _ = browser_tab_close(app.clone(), id.clone()).await;
+    }
+    sync(vec![], vec![]).await.expect("sync");
+}
+
+/// Capture the window and check, at viewport points, whether the back page's
+/// magenta is what shows.
+async fn visual_check(app: &tauri::AppHandle, points: &[((f64, f64), bool)]) {
+    use tauri::Manager as _;
+    let Some(win) = app.get_window("main") else { return };
+    let _ = win.set_always_on_top(true);
+    let _ = win.set_focus();
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    let scale = win.scale_factor().unwrap_or(1.0);
+    let pos = win.inner_position().map(|p| p.to_logical::<f64>(scale)).unwrap_or_default();
+    let size = win.inner_size().map(|s| s.to_logical::<f64>(scale)).unwrap_or_default();
+    let out = std::env::temp_dir().join(format!("astral-166-{}.png", std::process::id()));
+    let status = std::process::Command::new("screencapture")
+        .args(["-x", &format!("-R{},{},{},{}", pos.x, pos.y, size.width, size.height)])
+        .arg(&out)
+        .status();
+    let _ = win.set_always_on_top(false);
+    let bytes = std::fs::read(&out).unwrap_or_default();
+    let _ = std::fs::remove_file(&out);
+    let Some((w, _h, px)) = (status.is_ok_and(|s| s.success())).then(|| decode_png(&bytes)).flatten() else {
+        println!("NOTE #166 screen capture unavailable; the visual check was skipped");
+        return;
+    };
+    let k = f64::from(w) / size.width;
+    let at = |(x, y): (f64, f64)| px.get((y * k) as usize * w as usize + (x * k) as usize).copied().unwrap_or([0, 0, 0]);
+    let seen: Vec<String> = points.iter().map(|&(p, _)| format!("{p:?}={:?}", at(p))).collect();
+    if !points.iter().any(|&(p, want)| want && is_magenta(at(p))) {
+        println!("NOTE #166 the capture shows no page (no screen-recording permission?): {seen:?}");
+        return;
+    }
+    println!("      on screen: {seen:?}");
+    check("#166 on screen, the page shows where it is not covered and the HTML shows in its holes", points.iter().all(|&(p, want)| is_magenta(at(p)) == want), &format!("{seen:?}"));
+}
+
 
 /// #165: detach and attach without a reload, a restored window, one window per agent.
 #[allow(clippy::too_many_lines)] // one scenario, one check per line

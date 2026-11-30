@@ -39,6 +39,8 @@
     "allow-browser-tab-navigate",
     "allow-browser-tab-close",
     "allow-browser-tab-set-zoom",
+    "allow-browser-layer-caps",
+    "allow-browser-layer-sync",
     "allow-browser-find",
     "allow-browser-find-go",
     "allow-browser-find-clear",

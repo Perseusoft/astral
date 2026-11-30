@@ -42,6 +42,10 @@ fn main() {
                 "browser_tab_navigate",
                 "browser_tab_close",
                 "browser_tab_set_zoom",
+                // `commands/browser_layers.rs` (#166): native order and masks of
+                // the canvas's browser panels. Main window only.
+                "browser_layer_caps",
+                "browser_layer_sync",
                 // `commands/browser_find.rs`: find in page (#156). Main window only.
                 "browser_find",
                 "browser_find_go",

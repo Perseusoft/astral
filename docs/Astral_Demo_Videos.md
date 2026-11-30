@@ -705,7 +705,9 @@ que un navegador de verdad es una ventana más dentro del lienzo.**
 Pulsa `⌘T` dos veces y el segundo panel cae píxel a píxel encima del primero.
 Hay que arrastrar uno **antes** de abrir el segundo.
 
-**(b) Un panel de navegador tapado se queda en blanco.** Como los webviews
+**(b) Un panel de navegador tapado se queda en blanco** (hasta #166; en macOS
+desde #166 el panel tapado sigue vivo y solo se recorta donde está el de
+delante, así que esta trampa ya no aplica allí). Como los webviews
 nativos se pintan siempre por encima del HTML, `isOccludedBySiblingPanel()`
 esconde el webview de cualquier panel que esté solapado por otro de Z mayor. El
 tapado muestra entonces una tarjeta con la inicial del dominio y el texto

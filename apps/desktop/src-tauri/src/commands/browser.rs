@@ -544,6 +544,7 @@ pub(crate) async fn browser_tab_open_in(
             // Tauri cannot move a Linux child webview (`crate::linux_panels`).
             #[cfg(target_os = "linux")]
             crate::linux_panels::set_bounds(&webview, x, y, w.max(1.0), h.max(1.0));
+            super::browser_layers::follow_frame(&webview);
         }
         if url.is_some() {
             webview
@@ -637,6 +638,8 @@ pub(crate) async fn browser_tab_open_in(
     if in_main {
         crate::linux_panels::adopt(&webview, x, y, w.max(1.0), h.max(1.0));
     }
+    // So `browser_layer_sync` can find this view among the window's (#166).
+    super::browser_layers::tag(&webview);
 
     // Read the playback knobs back off the live webview and say what they are.
     // `with_webview` lives on the built `Webview`, not on the builder, so this
@@ -927,6 +930,8 @@ pub async fn browser_tab_set_bounds(
         #[cfg(target_os = "linux")]
         crate::linux_panels::set_bounds(&webview, x, y, w.max(1.0), h.max(1.0));
         unpark_webview(&webview);
+        // A masked panel (#166): cut its holes again at the new frame.
+        super::browser_layers::follow_frame(&webview);
     }
     Ok(())
 }

@@ -371,6 +371,8 @@ fn main() {
             commands::browser::browser_tab_navigate,
             commands::browser::browser_tab_close,
             commands::browser::browser_tab_set_zoom,
+            commands::browser_layers::browser_layer_caps,
+            commands::browser_layers::browser_layer_sync,
             commands::browser_find::browser_find,
             commands::browser_find::browser_find_go,
             commands::browser_find::browser_find_clear,

@@ -1,0 +1,892 @@
+//! Live overlapping browser panels (#166): native z-order and masks.
+//!
+//! Each browser panel is a native child webview (a `WKWebView` on macOS) laid
+//! over the main webview, which draws the canvas, the panel headers and every
+//! menu in HTML. A native view paints above all of that HTML, so `z-index`
+//! cannot put the header of the panel in front over the page of the panel
+//! behind. Until #166 the canvas parked the covered webview and drew "Preview
+//! paused" instead, which also stopped the page (WebKit throttles a hidden view).
+//!
+//! What this module does instead, on the canvas's request
+//! (`browser_layer_sync`):
+//!
+//! * **Order.** The panel webviews are stacked among themselves in the canvas
+//!   order (back to front). Only the listed views move, and only within the
+//!   slots they already hold among their siblings, so the main webview and any
+//!   view the canvas does not list (a streaming panel, its mini popover) keep
+//!   their place. `sortSubviewsUsingFunction:context:` reorders without
+//!   removing a view from its superview, so the first responder (the page the
+//!   person is typing into) is not lost.
+//! * **Masks.** Each webview's backing layer gets a `CAShapeLayer` mask whose
+//!   even-odd path is a rectangle far larger than the view minus the
+//!   rectangles Astral's HTML must show through: the panels in front of it
+//!   (their header and chrome) and open menus, popovers and dialogs. The page
+//!   behind keeps running and painting in what is left of it.
+//!   `document.visibilityState` stays `visible`, `requestAnimationFrame` keeps
+//!   firing, and an agent's screenshot (a `WKWebView` snapshot, which ignores
+//!   the layer mask) shows the whole page.
+//! * **Hit testing.** A layer mask does not change where AppKit delivers a
+//!   click: `-[NSView hitTest:]` still answers the whole frame. `hitTest:` is
+//!   therefore added to wry's webview class (it does not implement it, so
+//!   this overrides `WKWebView`'s): a point the view's own mask hides answers
+//!   `nil`, and AppKit carries on to the view below (the main webview, whose
+//!   HTML is what is drawn there). A view without a mask behaves exactly as
+//!   before.
+//!
+//! # Coordinates
+//!
+//! Rectangles arrive in CSS pixels of the main window's viewport, the space
+//! `browser_tab_set_bounds` takes (logical points, top-down from the content
+//! view's top-left). At apply time each view's real frame is read back and
+//! expressed in that same space through the window's content view (honouring
+//! whether the content view is flipped), so a hole is `rect - origin`, clipped
+//! to the view. Overlapping holes are merged into disjoint rectangles first: an
+//! even-odd path would show the page again where two holes overlap. The result
+//! is then expressed in the layer's own space: the backing layer of a flipped
+//! view (a `WKWebView`) is drawn top-down when `contentsAreFlipped` says so,
+//! bottom-up otherwise. Points, not pixels: Core Animation applies the backing
+//! scale itself, so no `devicePixelRatio` appears anywhere.
+//!
+//! # When it runs
+//!
+//! The canvas sends one `browser_layer_sync` per animation frame at most, and
+//! only when the order or a rectangle changed; Rust also drops a call identical
+//! to the last one. The whole batch is applied in one main-thread hop inside a
+//! `CATransaction` with actions disabled (no implicit 0.25 s animation of the
+//! path). A view whose frame and holes did not change since the last apply is
+//! not touched. When `browser_tab_set_bounds` moves a webview that has holes,
+//! its mask is re-derived right after the move (the move and the re-derivation
+//! go through the same event-loop queue, in that order), so a mask never lags a
+//! frame change by more than that.
+//!
+//! # Platforms
+//!
+//! macOS: implemented and checked by `examples/agent_tools_e2e.rs` (#166).
+//! Windows and Linux: `browser_layer_caps` answers `masks: false` and the
+//! canvas keeps the old hide-and-placeholder path. WebView2 hosted in a child
+//! HWND could be clipped with `SetWindowRgn`, and a WebKitGTK child with an
+//! input/shape region on its `GdkWindow`, but neither has been tried, and there
+//! is no Windows machine to verify the first (#34). Not verified on Windows.
+
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+use serde::{Deserialize, Serialize};
+use tauri::AppHandle;
+#[cfg(target_os = "macos")]
+use tauri::Manager as _;
+
+use super::browser::label_for;
+
+/// A rectangle in CSS pixels of the main window's viewport (`x`/`y` top-left).
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
+pub struct LayerRect {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+impl LayerRect {
+    #[must_use]
+    pub const fn new(x: f64, y: f64, w: f64, h: f64) -> Self {
+        Self { x, y, w, h }
+    }
+
+    fn is_empty(&self) -> bool {
+        !(self.w > 0.0 && self.h > 0.0)
+    }
+
+    fn right(&self) -> f64 {
+        self.x + self.w
+    }
+
+    fn bottom(&self) -> f64 {
+        self.y + self.h
+    }
+
+    /// The part of `self` inside `other`, or `None` when they share no area.
+    fn intersect(&self, other: &Self) -> Option<Self> {
+        let x0 = self.x.max(other.x);
+        let y0 = self.y.max(other.y);
+        let x1 = self.right().min(other.right());
+        let y1 = self.bottom().min(other.bottom());
+        (x1 > x0 && y1 > y0).then(|| Self::new(x0, y0, x1 - x0, y1 - y0))
+    }
+}
+
+/// What the platform can do. The canvas keeps its hide-and-placeholder path
+/// for overlapping panels where `masks` is `false`.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LayerCaps {
+    pub masks: bool,
+}
+
+/// More panels than this in one call is not a canvas; refused.
+pub const MAX_TABS: usize = 64;
+/// Holes per panel: the panels in front plus open popups. Refused beyond.
+pub const MAX_RECTS: usize = 64;
+
+/// One validated request, by webview label.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct LayerPlan {
+    /// Back to front.
+    pub order: Vec<String>,
+    /// Holes in viewport coordinates. A label with no entry has no mask.
+    pub masks: HashMap<String, Vec<LayerRect>>,
+}
+
+fn finite(r: &LayerRect) -> bool {
+    r.x.is_finite() && r.y.is_finite() && r.w.is_finite() && r.h.is_finite()
+}
+
+/// Check and translate the IPC arguments: tab ids to webview labels, tabs that
+/// live in a window of their own (#165) left out, empty rectangles dropped.
+///
+/// # Errors
+///
+/// Too many tabs or rectangles, a duplicate tab in `order`, an empty tab id, or
+/// a rectangle with a non-finite number.
+pub fn plan(order: &[String], masks: &HashMap<String, Vec<LayerRect>>, in_own_window: impl Fn(&str) -> bool) -> Result<LayerPlan, String> {
+    if order.len() > MAX_TABS || masks.len() > MAX_TABS {
+        return Err(format!("browser_layer_sync: at most {MAX_TABS} tabs"));
+    }
+    let mut out = LayerPlan::default();
+    for id in order {
+        if id.is_empty() {
+            return Err("browser_layer_sync: empty tab id".into());
+        }
+        let label = label_for(id);
+        if out.order.contains(&label) {
+            return Err(format!("browser_layer_sync: tab {id} is listed twice"));
+        }
+        if !in_own_window(id) {
+            out.order.push(label);
+        }
+    }
+    for (id, rects) in masks {
+        if rects.len() > MAX_RECTS {
+            return Err(format!("browser_layer_sync: at most {MAX_RECTS} rectangles per tab"));
+        }
+        if rects.iter().any(|r| !finite(r)) {
+            return Err("browser_layer_sync: a rectangle is not finite".into());
+        }
+        if id.is_empty() || in_own_window(id) {
+            continue;
+        }
+        let kept: Vec<LayerRect> = rects.iter().copied().filter(|r| !r.is_empty()).collect();
+        if !kept.is_empty() {
+            out.masks.insert(label_for(id), kept);
+        }
+    }
+    Ok(out)
+}
+
+/// `holes` (viewport) as seen from a view whose frame is `frame` (viewport):
+/// moved to the view's own top-down coordinates, clipped to it, and merged into
+/// disjoint rectangles. Empty when nothing of the view is covered.
+#[must_use]
+pub fn local_holes(frame: LayerRect, holes: &[LayerRect]) -> Vec<LayerRect> {
+    let bounds = LayerRect::new(0.0, 0.0, frame.w, frame.h);
+    let local: Vec<LayerRect> = holes
+        .iter()
+        .filter_map(|h| LayerRect::new(h.x - frame.x, h.y - frame.y, h.w, h.h).intersect(&bounds))
+        .collect();
+    disjoint_union(&local)
+}
+
+/// The union of `rects` as rectangles that do not overlap. Vertical slabs
+/// between consecutive x edges, each with its merged y intervals; neighbouring
+/// slabs with the same intervals are joined. An even-odd path needs this: two
+/// overlapping holes would otherwise cancel out where they overlap.
+#[must_use]
+pub fn disjoint_union(rects: &[LayerRect]) -> Vec<LayerRect> {
+    let rects: Vec<&LayerRect> = rects.iter().filter(|r| !r.is_empty()).collect();
+    if rects.len() <= 1 {
+        return rects.into_iter().copied().collect();
+    }
+    let mut xs: Vec<f64> = rects.iter().flat_map(|r| [r.x, r.right()]).collect();
+    xs.sort_by(f64::total_cmp);
+    xs.dedup();
+    // (x0, x1, merged y spans) per vertical slab.
+    type Slab = (f64, f64, Vec<(f64, f64)>);
+    let mut slabs: Vec<Slab> = Vec::new();
+    for pair in xs.windows(2) {
+        let (x0, x1) = (pair[0], pair[1]);
+        let mut spans: Vec<(f64, f64)> = rects.iter().filter(|r| r.x <= x0 && r.right() >= x1).map(|r| (r.y, r.bottom())).collect();
+        if spans.is_empty() {
+            continue;
+        }
+        spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut merged: Vec<(f64, f64)> = Vec::with_capacity(spans.len());
+        for (a, b) in spans {
+            match merged.last_mut() {
+                Some(last) if a <= last.1 => last.1 = last.1.max(b),
+                _ => merged.push((a, b)),
+            }
+        }
+        match slabs.last_mut() {
+            Some(prev) if prev.1 == x0 && prev.2 == merged => prev.1 = x1,
+            _ => slabs.push((x0, x1, merged)),
+        }
+    }
+    slabs
+        .into_iter()
+        .flat_map(|(x0, x1, spans)| spans.into_iter().map(move |(a, b)| LayerRect::new(x0, a, x1 - x0, b - a)))
+        .collect()
+}
+
+/// `r` (top-down in a box `height` tall) in a bottom-up space, or back.
+#[must_use]
+pub fn flip_y(r: LayerRect, height: f64) -> LayerRect {
+    LayerRect::new(r.x, height - r.y - r.h, r.w, r.h)
+}
+
+/// How far the mask's outer rectangle reaches beyond the view on every side, so
+/// a view that grows before its mask is re-derived shows its new area instead
+/// of hiding it.
+pub const OUTER_MARGIN: f64 = 8192.0;
+
+/// The last plan applied, to drop an identical call without a main-thread hop.
+fn last_plan() -> &'static Mutex<Option<LayerPlan>> {
+    static LAST: Mutex<Option<LayerPlan>> = Mutex::new(None);
+    &LAST
+}
+
+/// The holes of a label, for re-deriving its mask after a move.
+#[must_use]
+pub fn holes_of(label: &str) -> Vec<LayerRect> {
+    last_plan()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+        .and_then(|p| p.masks.get(label).cloned())
+        .unwrap_or_default()
+}
+
+/// Whether overlapping panels can stay live on this platform.
+#[tauri::command]
+#[must_use]
+pub fn browser_layer_caps() -> LayerCaps {
+    LayerCaps { masks: cfg!(target_os = "macos") }
+}
+
+/// Stack the panel webviews in `order` (back to front) and mask each one where
+/// `masks[tabId]` (viewport CSS pixels) says Astral's HTML must show above it.
+/// A tab with no entry, or an empty one, has its mask removed. Tabs in a window
+/// of their own (#165) are ignored. A no-op where `browser_layer_caps` says
+/// `masks: false`.
+///
+/// # Errors
+///
+/// An invalid request (see [`plan`]), or the main window's webview not being
+/// reachable.
+#[tauri::command]
+pub async fn browser_layer_sync(app: AppHandle, order: Vec<String>, masks: HashMap<String, Vec<LayerRect>>) -> Result<(), String> {
+    let plan = plan(&order, &masks, crate::tabwin::in_own_window)?;
+    {
+        let mut last = last_plan().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if last.as_ref() == Some(&plan) {
+            return Ok(());
+        }
+        *last = Some(plan.clone());
+    }
+    let applied = apply(&app, plan).await;
+    if applied.is_err() {
+        // Send it again next time rather than believe it is in place.
+        *last_plan().lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
+    applied
+}
+
+#[cfg(target_os = "macos")]
+async fn apply(app: &AppHandle, plan: LayerPlan) -> Result<(), String> {
+    let main = app.get_webview(super::browser::MAIN_WINDOW).ok_or("the main webview is not available")?;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    main.with_webview(move |pv| {
+        let _ = tx.send(mac::apply_plan(pv.ns_window(), &plan));
+    })
+    .map_err(|e| format!("browser_layer_sync: {e}"))?;
+    match tokio::time::timeout(std::time::Duration::from_secs(2), rx).await {
+        Ok(Ok(r)) => r,
+        Ok(Err(_)) => Err("browser_layer_sync: the main webview went away".into()),
+        Err(_) => Err("browser_layer_sync: the main thread did not answer within 2 s".into()),
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+#[allow(clippy::unused_async)]
+async fn apply(_app: &AppHandle, _plan: LayerPlan) -> Result<(), String> {
+    Ok(())
+}
+
+/// Tag a new panel webview with its label, so a batch can find it among the
+/// window's views. When the last plan already names it (the canvas reports a
+/// panel's place before its webview exists), that plan is applied again now:
+/// the canvas sends nothing new for a payload that did not change. macOS
+/// only; a no-op elsewhere.
+pub fn tag(webview: &tauri::Webview<tauri::Wry>) {
+    #[cfg(target_os = "macos")]
+    {
+        let label = webview.label().to_owned();
+        let pending = last_plan()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+            .filter(|p| p.order.contains(&label) || p.masks.contains_key(&label));
+        if let Err(e) = webview.with_webview(move |pv| {
+            mac::tag(pv.inner(), &label);
+            if let Some(plan) = pending {
+                if let Err(e) = mac::apply_plan(pv.ns_window(), &plan) {
+                    tracing::debug!("browser layers: {e}");
+                }
+            }
+        }) {
+            tracing::debug!("browser layers: could not tag the webview: {e}");
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = webview;
+}
+
+/// After `browser_tab_set_bounds` moved `webview`: re-derive its mask from the
+/// new frame, when it has one.
+pub fn follow_frame(webview: &tauri::Webview<tauri::Wry>) {
+    #[cfg(target_os = "macos")]
+    {
+        let holes = holes_of(webview.label());
+        if holes.is_empty() {
+            return;
+        }
+        let label = webview.label().to_owned();
+        if let Err(e) = webview.with_webview(move |pv| mac::reapply(pv.inner(), &label, &holes)) {
+            tracing::debug!("browser layers: could not follow the frame: {e}");
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = webview;
+}
+
+/// One panel webview as the window has it now (`probe`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProbeView {
+    pub label: String,
+    /// Index among its superview's subviews (higher is in front).
+    pub index: usize,
+    /// Index of its layer among its superlayer's sublayers, when it has one.
+    pub layer_index: Option<usize>,
+    pub hidden: bool,
+    /// Its frame in viewport coordinates.
+    pub frame: LayerRect,
+    /// Whether its layer has a mask.
+    pub masked: bool,
+    /// For each probed point (viewport): whether this view paints there (inside
+    /// its frame and not cut out by its mask).
+    pub paints: Vec<bool>,
+}
+
+/// What a probe saw: the panel views and, for each probed point, the label of
+/// the view a click there reaches (`"main"` for the main webview, `null` for
+/// anything else).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Probe {
+    pub views: Vec<ProbeView>,
+    pub hits: Vec<Option<String>>,
+    /// Whether clicks follow the masks (`hitTest:` was added), and the class
+    /// of the panel views.
+    pub hit_test_masked: bool,
+    pub view_class: Option<String>,
+}
+
+/// Read back the stacking, the masks and hit testing of the main window's panel
+/// webviews at `points` (viewport). Not a command: for the e2e examples.
+///
+/// # Errors
+///
+/// No main webview, or not macOS.
+pub async fn probe(app: &AppHandle, points: Vec<(f64, f64)>) -> Result<Probe, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let main = app.get_webview(super::browser::MAIN_WINDOW).ok_or("the main webview is not available")?;
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        main.with_webview(move |pv| {
+            let _ = tx.send(mac::probe(pv.ns_window(), pv.inner(), &points));
+        })
+        .map_err(|e| e.to_string())?;
+        rx.await.map_err(|e| e.to_string())?
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, points);
+        Err("layer masks exist on macOS only".into())
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    use std::ffi::c_void;
+    use std::ptr::NonNull;
+    use std::sync::OnceLock;
+
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyClass, Imp, Sel};
+    use objc2::{msg_send, sel, ClassType as _, MainThreadMarker, Message as _};
+    use objc2_app_kit::{NSUserInterfaceItemIdentification as _, NSView, NSWindow};
+    use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+    use objc2_core_graphics::{CGMutablePath, CGPath};
+    use objc2_foundation::{NSComparisonResult, NSPoint, NSString};
+    use objc2_quartz_core::{kCAFillRuleEvenOdd, CALayer, CAShapeLayer, CATransaction};
+
+    use super::{flip_y, local_holes, LayerPlan, LayerRect, Probe, ProbeView, OUTER_MARGIN};
+
+    const TAB_PREFIX: &str = "astral-tab-";
+
+    thread_local! {
+        /// What was last applied to each label's view: its frame and its local
+        /// holes. Main thread only (every caller runs in a `with_webview`).
+        static APPLIED: RefCell<HashMap<String, (LayerRect, Vec<LayerRect>)>> = RefCell::new(HashMap::new());
+    }
+
+    pub(super) fn tag(view: *mut c_void, label: &str) {
+        if view.is_null() || MainThreadMarker::new().is_none() {
+            return;
+        }
+        // SAFETY: `PlatformWebview::inner()` is the tab's `WKWebView` (an
+        // `NSView`), non-null (checked), alive for the duration of this
+        // `with_webview` callback, which runs on the main thread (checked).
+        let view: &NSView = unsafe { &*view.cast::<NSView>() };
+        view.setIdentifier(Some(&NSString::from_str(label)));
+    }
+
+    fn identifier(view: &NSView) -> Option<String> {
+        view.identifier().map(|s| s.to_string())
+    }
+
+    /// The window's panel views by label (searched two levels below the content
+    /// view: wry adds a child webview straight to it).
+    fn panel_views(content: &NSView) -> HashMap<String, Retained<NSView>> {
+        let mut out = HashMap::new();
+        let mut stack: Vec<(Retained<NSView>, u8)> = vec![(content.retain(), 0)];
+        while let Some((v, depth)) = stack.pop() {
+            for sub in v.subviews() {
+                match identifier(&sub) {
+                    Some(id) if id.starts_with(TAB_PREFIX) => {
+                        out.insert(id, sub);
+                    }
+                    _ if depth < 2 => stack.push((sub, depth + 1)),
+                    _ => {}
+                }
+            }
+        }
+        out
+    }
+
+    /// `view`'s frame in viewport coordinates (top-down from the content view).
+    fn viewport_frame(view: &NSView) -> Option<LayerRect> {
+        let window = view.window()?;
+        let content = window.contentView()?;
+        let r = view.convertRect_toView(view.bounds(), Some(&content));
+        let rect = LayerRect::new(r.origin.x, r.origin.y, r.size.width, r.size.height);
+        Some(if content.isFlipped() { rect } else { flip_y(rect, content.bounds().size.height) })
+    }
+
+    fn to_cg(r: LayerRect) -> CGRect {
+        CGRect::new(CGPoint::new(r.x, r.y), CGSize::new(r.w, r.h))
+    }
+
+    /// Is the backing layer drawn top-down? Then local (top-down) holes go in
+    /// as they are; otherwise they are flipped.
+    fn layer_top_down(layer: &CALayer) -> bool {
+        layer.contentsAreFlipped()
+    }
+
+    /// Set (or remove) `view`'s mask so `holes` (viewport) are cut out of it.
+    /// Skipped when the frame and the holes are what was applied last.
+    fn mask_view(label: &str, view: &NSView, holes: &[LayerRect]) {
+        let Some(frame) = viewport_frame(view) else { return };
+        let Some(layer) = view.layer() else {
+            tracing::debug!(label, "browser layers: the webview has no layer to mask");
+            return;
+        };
+        let local = local_holes(frame, holes);
+        let unchanged = APPLIED.with(|a| a.borrow().get(label).is_some_and(|(f, h)| *f == frame && *h == local));
+        if unchanged && layer.mask().is_some() == !local.is_empty() {
+            return;
+        }
+        APPLIED.with(|a| a.borrow_mut().insert(label.to_owned(), (frame, local.clone())));
+        if local.is_empty() {
+            if layer.mask().is_some() {
+                // SAFETY: removing a mask is always valid; main thread (caller).
+                unsafe { layer.setMask(None) };
+            }
+            return;
+        }
+        let top_down = layer_top_down(&layer);
+        let path = CGMutablePath::new();
+        let outer = LayerRect::new(-OUTER_MARGIN, -OUTER_MARGIN, frame.w + 2.0 * OUTER_MARGIN, frame.h + 2.0 * OUTER_MARGIN);
+        // SAFETY: `path` is a live mutable path; a null transform is allowed.
+        unsafe { CGMutablePath::add_rect(Some(&path), std::ptr::null(), to_cg(outer)) };
+        for h in &local {
+            let r = if top_down { *h } else { flip_y(*h, frame.h) };
+            // SAFETY: as above.
+            unsafe { CGMutablePath::add_rect(Some(&path), std::ptr::null(), to_cg(r)) };
+        }
+        let shape = match layer.mask().map(Retained::downcast::<CAShapeLayer>) {
+            Some(Ok(existing)) => existing,
+            _ => {
+                let s = CAShapeLayer::new();
+                // SAFETY: `kCAFillRuleEvenOdd` is a Core Animation constant.
+                s.setFillRule(unsafe { kCAFillRuleEvenOdd });
+                // SAFETY: a fresh layer that is no other layer's mask or sublayer.
+                unsafe { layer.setMask(Some(&s)) };
+                s
+            }
+        };
+        shape.setFrame(layer.bounds());
+        shape.setPath(Some(&path));
+    }
+
+    /// The order the views in `parent` should have: the listed ones fill the
+    /// slots they already hold, in `order`; the others stay where they are.
+    /// `None` when that is the current order.
+    fn target_ranks(parent: &NSView, order: &[*const NSView]) -> Option<HashMap<usize, usize>> {
+        let subs: Vec<*const NSView> = parent.subviews().iter().map(|v| Retained::as_ptr(&v)).collect();
+        let slots: Vec<usize> = subs.iter().enumerate().filter(|(_, v)| order.contains(v)).map(|(i, _)| i).collect();
+        let listed: Vec<*const NSView> = order.iter().copied().filter(|v| subs.contains(v)).collect();
+        let mut target = subs.clone();
+        for (slot, v) in slots.iter().zip(&listed) {
+            target[*slot] = *v;
+        }
+        if target == subs {
+            return None;
+        }
+        Some(target.iter().enumerate().map(|(i, v)| (*v as usize, i)).collect())
+    }
+
+    unsafe extern "C-unwind" fn by_rank(a: NonNull<NSView>, b: NonNull<NSView>, ctx: *mut c_void) -> NSComparisonResult {
+        // SAFETY: `ctx` is the `HashMap` `order_views` passes, alive for the
+        // whole (synchronous) sort.
+        let ranks = unsafe { &*ctx.cast::<HashMap<usize, usize>>() };
+        let ra = ranks.get(&(a.as_ptr() as usize)).copied().unwrap_or(usize::MAX);
+        let rb = ranks.get(&(b.as_ptr() as usize)).copied().unwrap_or(usize::MAX);
+        match ra.cmp(&rb) {
+            std::cmp::Ordering::Less => NSComparisonResult::Ascending,
+            std::cmp::Ordering::Equal => NSComparisonResult::Same,
+            std::cmp::Ordering::Greater => NSComparisonResult::Descending,
+        }
+    }
+
+    fn order_views(order: &[Retained<NSView>]) {
+        let mut by_parent: Vec<(Retained<NSView>, Vec<*const NSView>)> = Vec::new();
+        for v in order {
+            let Some(parent) = (unsafe { v.superview() }) else { continue };
+            let ptr = Retained::as_ptr(v);
+            match by_parent.iter_mut().find(|(p, _)| Retained::as_ptr(p) == Retained::as_ptr(&parent)) {
+                Some((_, list)) => list.push(ptr),
+                None => by_parent.push((parent, vec![ptr])),
+            }
+        }
+        for (parent, list) in by_parent {
+            if let Some(mut ranks) = target_ranks(&parent, &list) {
+                // SAFETY: `by_rank` is a total order over the parent's current
+                // subviews (every one has a rank) and reads only `ranks`,
+                // which outlives the call. Main thread (caller).
+                unsafe { parent.sortSubviewsUsingFunction_context(by_rank, std::ptr::from_mut(&mut ranks).cast()) };
+            }
+        }
+    }
+
+    pub(super) fn apply_plan(ns_window: *mut c_void, plan: &LayerPlan) -> Result<(), String> {
+        if ns_window.is_null() {
+            return Err("browser_layer_sync: no window".into());
+        }
+        let Some(_mtm) = MainThreadMarker::new() else {
+            return Err("browser_layer_sync: not on the main thread".into());
+        };
+        // SAFETY: `PlatformWebview::ns_window()` is the main window's
+        // `NSWindow`, non-null (checked), alive for this callback, which runs
+        // on the main thread (checked).
+        let window: &NSWindow = unsafe { &*ns_window.cast::<NSWindow>() };
+        let content = window.contentView().ok_or("browser_layer_sync: no content view")?;
+        let views = panel_views(&content);
+        if let Some(sample) = views.values().next() {
+            install_hit_test(sample);
+        }
+        let ordered: Vec<Retained<NSView>> = plan.order.iter().filter_map(|l| views.get(l).cloned()).collect();
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
+        order_views(&ordered);
+        for (label, view) in &views {
+            let holes = plan.masks.get(label).map_or(&[][..], Vec::as_slice);
+            mask_view(label, view, holes);
+        }
+        CATransaction::commit();
+        Ok(())
+    }
+
+    /// Re-derive one view's mask after it moved (`follow_frame`).
+    pub(super) fn reapply(view: *mut c_void, label: &str, holes: &[LayerRect]) {
+        if view.is_null() || MainThreadMarker::new().is_none() {
+            return;
+        }
+        // SAFETY: as in `tag`.
+        let view: &NSView = unsafe { &*view.cast::<NSView>() };
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
+        mask_view(label, view, holes);
+        CATransaction::commit();
+    }
+
+    /* ── Hit testing that follows the mask ─────────────────────────────── */
+
+    /// The class `hitTest:` was added to (wry's webview class).
+    static HIT_CLASS: OnceLock<Option<&'static AnyClass>> = OnceLock::new();
+
+    /// Does `view`'s own mask hide `local` (a point in its own coordinates)?
+    fn masked_out(view: &NSView, local: NSPoint) -> bool {
+        let Some(layer) = view.layer() else { return false };
+        let Some(mask) = layer.mask() else { return false };
+        let Ok(shape) = mask.downcast::<CAShapeLayer>() else { return false };
+        let Some(path) = shape.path() else { return false };
+        let height = view.bounds().size.height;
+        // Local view coordinates to the layer's: the view is top-down when
+        // flipped, the layer when its contents are.
+        let y = if view.isFlipped() == layer_top_down(&layer) { local.y } else { height - local.y };
+        // SAFETY: a live path; null transform allowed.
+        !unsafe { CGPath::contains_point(Some(&path), std::ptr::null(), CGPoint::new(local.x, y), true) }
+    }
+
+    unsafe extern "C-unwind" fn masked_hit_test(this: &NSView, _cmd: Sel, point: NSPoint) -> *mut NSView {
+        // `point` is in the superview's coordinates.
+        // SAFETY: AppKit calls `hitTest:` on the main thread on a live view.
+        let local = this.convertPoint_fromView(point, unsafe { this.superview() }.as_deref());
+        if masked_out(this, local) {
+            return std::ptr::null_mut();
+        }
+        let Some(Some(cls)) = HIT_CLASS.get() else { return std::ptr::null_mut() };
+        let Some(sup) = cls.superclass() else { return std::ptr::null_mut() };
+        // SAFETY: `sup` is `WKWebView` (an `NSView`), which answers `hitTest:`
+        // with an unretained view or nil.
+        unsafe { msg_send![super(this, sup), hitTest: point] }
+    }
+
+    /// wry's webview class, found from a live panel view: the direct
+    /// subclass of `WKWebView` in its class chain. Walking up skips the
+    /// `NSKVONotifying_` subclass KVO swaps in, and does not depend on the
+    /// name objc2 gives wry's class (it carries wry's module path and version).
+    fn wry_class(view: &NSView) -> Option<&'static AnyClass> {
+        let wk = AnyClass::get(c"WKWebView")?;
+        let mut cls: &'static AnyClass = view.class();
+        loop {
+            let sup = cls.superclass()?;
+            if std::ptr::eq(sup, wk) {
+                let kvo = cls.name().to_bytes().starts_with(b"NSKVONotifying_");
+                return (!kvo).then_some(cls);
+            }
+            cls = sup;
+        }
+    }
+
+    /// Add `hitTest:` to wry's webview class, once. When the class is not
+    /// found or already has its own `hitTest:`, clicks keep AppKit's default
+    /// (the mask is then only visual) and that is logged.
+    fn install_hit_test(sample: &NSView) {
+        HIT_CLASS.get_or_init(|| {
+            let Some(cls) = wry_class(sample) else {
+                tracing::warn!("browser layers: wry's webview class not found; clicks are not masked");
+                return None;
+            };
+            let method = NSView::class().instance_method(sel!(hitTest:))?;
+            // SAFETY: a live method of a registered class; the runtime returns
+            // its NUL-terminated encoding, copied before anything else runs.
+            let types = unsafe {
+                let raw = objc2::ffi::method_getTypeEncoding(method);
+                if raw.is_null() {
+                    return None;
+                }
+                std::ffi::CStr::from_ptr(raw).to_owned()
+            };
+            let f: unsafe extern "C-unwind" fn(&NSView, Sel, NSPoint) -> *mut NSView = masked_hit_test;
+            // SAFETY: `f` has the C ABI and signature of `-[NSView hitTest:]`
+            // (receiver, selector, `NSPoint`, returns an object pointer), and
+            // `types` is that method's own encoding. `class_addMethod` only
+            // adds: it fails, changing nothing, if the class defines
+            // `hitTest:` itself.
+            let added = unsafe {
+                let imp: Imp = std::mem::transmute::<unsafe extern "C-unwind" fn(&NSView, Sel, NSPoint) -> *mut NSView, Imp>(f);
+                objc2::ffi::class_addMethod(std::ptr::from_ref(cls).cast_mut(), sel!(hitTest:), imp, types.as_ptr())
+            };
+            if added.as_bool() {
+                Some(cls)
+            } else {
+                tracing::warn!("browser layers: wry's webview class already has hitTest:; clicks are not masked");
+                None
+            }
+        });
+    }
+
+    /* ── Probe (examples) ──────────────────────────────────────────────── */
+
+    fn index_in<T: objc2::Message>(list: &[Retained<T>], item: *const T) -> Option<usize> {
+        list.iter().position(|v| Retained::as_ptr(v) == item)
+    }
+
+    pub(super) fn probe(ns_window: *mut c_void, main_view: *mut c_void, points: &[(f64, f64)]) -> Result<Probe, String> {
+        if ns_window.is_null() || main_view.is_null() || MainThreadMarker::new().is_none() {
+            return Err("no window".into());
+        }
+        // SAFETY: as in `apply_plan`; `main_view` is the main `WKWebView`.
+        let window: &NSWindow = unsafe { &*ns_window.cast::<NSWindow>() };
+        let main: &NSView = unsafe { &*main_view.cast::<NSView>() };
+        let content = window.contentView().ok_or("no content view")?;
+        let to_content = |x: f64, y: f64| -> NSPoint {
+            if content.isFlipped() {
+                NSPoint::new(x, y)
+            } else {
+                NSPoint::new(x, content.bounds().size.height - y)
+            }
+        };
+        let mut views = Vec::new();
+        for (label, view) in panel_views(&content) {
+            let Some(parent) = (unsafe { view.superview() }) else { continue };
+            let siblings: Vec<Retained<NSView>> = parent.subviews().to_vec();
+            let index = index_in(&siblings, Retained::as_ptr(&view)).unwrap_or(usize::MAX);
+            let layer = view.layer();
+            let layer_index = layer.as_ref().and_then(|l| {
+                let sup = l.superlayer()?;
+                // SAFETY: reading `sublayers` on the main thread.
+                let subs: Vec<Retained<CALayer>> = unsafe { sup.sublayers() }?.to_vec();
+                index_in(&subs, Retained::as_ptr(l))
+            });
+            let masked = layer.as_ref().is_some_and(|l| l.mask().is_some());
+            let frame = viewport_frame(&view).unwrap_or(LayerRect::new(0.0, 0.0, 0.0, 0.0));
+            let paints = points
+                .iter()
+                .map(|&(x, y)| {
+                    let inside = x >= frame.x && x < frame.x + frame.w && y >= frame.y && y < frame.y + frame.h;
+                    let local = view.convertPoint_fromView(to_content(x, y), Some(&content));
+                    inside && !masked_out(&view, local)
+                })
+                .collect();
+            views.push(ProbeView { label, index, layer_index, hidden: view.isHidden(), frame, masked, paints });
+        }
+        views.sort_by_key(|v| v.index);
+        let hits = points
+            .iter()
+            .map(|&(x, y)| {
+                let p = content.convertPoint_toView(to_content(x, y), unsafe { content.superview() }.as_deref());
+                let mut hit = content.hitTest(p);
+                while let Some(v) = hit {
+                    if std::ptr::eq(Retained::as_ptr(&v), main) {
+                        return Some("main".to_owned());
+                    }
+                    if let Some(id) = identifier(&v).filter(|i| i.starts_with(TAB_PREFIX)) {
+                        return Some(id);
+                    }
+                    hit = unsafe { v.superview() };
+                }
+                None
+            })
+            .collect();
+        let view_class = panel_views(&content).values().next().map(|v| v.class().name().to_string_lossy().into_owned());
+        Ok(Probe { views, hits, hit_test_masked: matches!(HIT_CLASS.get(), Some(Some(_))), view_class })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn r(x: f64, y: f64, w: f64, h: f64) -> LayerRect {
+        LayerRect::new(x, y, w, h)
+    }
+
+    fn area(rects: &[LayerRect]) -> f64 {
+        rects.iter().map(|r| r.w * r.h).sum()
+    }
+
+    #[test]
+    fn holes_are_moved_into_the_view_and_clipped_to_it() {
+        // A view at (100, 50) 400×300; a panel in front from (300, 200) on.
+        let got = local_holes(r(100.0, 50.0, 400.0, 300.0), &[r(300.0, 200.0, 500.0, 500.0)]);
+        assert_eq!(got, vec![r(200.0, 150.0, 200.0, 150.0)]);
+    }
+
+    #[test]
+    fn a_hole_outside_the_view_is_dropped() {
+        assert!(local_holes(r(0.0, 0.0, 100.0, 100.0), &[r(200.0, 0.0, 50.0, 50.0)]).is_empty());
+        // Touching edges share no area.
+        assert!(local_holes(r(0.0, 0.0, 100.0, 100.0), &[r(100.0, 0.0, 50.0, 50.0)]).is_empty());
+    }
+
+    #[test]
+    fn overlapping_holes_become_disjoint_with_the_same_union() {
+        // Two 100×100 squares overlapping by 50×50: union area 17_500.
+        let got = disjoint_union(&[r(0.0, 0.0, 100.0, 100.0), r(50.0, 50.0, 100.0, 100.0)]);
+        assert!((area(&got) - 17_500.0).abs() < 1e-9, "{got:?}");
+        for (i, a) in got.iter().enumerate() {
+            for b in &got[i + 1..] {
+                assert!(a.intersect(b).is_none(), "{a:?} overlaps {b:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_hole_inside_another_disappears_into_it() {
+        let got = disjoint_union(&[r(0.0, 0.0, 100.0, 100.0), r(10.0, 10.0, 20.0, 20.0)]);
+        assert_eq!(got, vec![r(0.0, 0.0, 100.0, 100.0)]);
+    }
+
+    #[test]
+    fn side_by_side_slabs_with_the_same_span_are_joined() {
+        let got = disjoint_union(&[r(0.0, 0.0, 50.0, 10.0), r(50.0, 0.0, 50.0, 10.0)]);
+        assert_eq!(got, vec![r(0.0, 0.0, 100.0, 10.0)]);
+    }
+
+    #[test]
+    fn flip_maps_top_down_to_bottom_up_and_back() {
+        let a = r(10.0, 20.0, 30.0, 40.0);
+        assert_eq!(flip_y(a, 100.0), r(10.0, 40.0, 30.0, 40.0));
+        assert_eq!(flip_y(flip_y(a, 100.0), 100.0), a);
+    }
+
+    #[test]
+    fn plan_maps_ids_to_labels_and_drops_empty_rects() {
+        let masks = HashMap::from([("a".to_owned(), vec![r(0.0, 0.0, 0.0, 10.0), r(1.0, 2.0, 3.0, 4.0)]), ("b".to_owned(), vec![])]);
+        let p = plan(&["a".into(), "b".into()], &masks, |_| false).expect("plan");
+        assert_eq!(p.order, vec![label_for("a"), label_for("b")]);
+        assert_eq!(p.masks.get(&label_for("a")), Some(&vec![r(1.0, 2.0, 3.0, 4.0)]));
+        assert!(!p.masks.contains_key(&label_for("b")), "an empty list removes the mask");
+    }
+
+    #[test]
+    fn plan_leaves_out_tabs_in_their_own_window() {
+        let masks = HashMap::from([("w".to_owned(), vec![r(0.0, 0.0, 5.0, 5.0)])]);
+        let p = plan(&["a".into(), "w".into()], &masks, |id| id == "w").expect("plan");
+        assert_eq!(p.order, vec![label_for("a")]);
+        assert!(p.masks.is_empty());
+    }
+
+    #[test]
+    fn plan_refuses_bad_input() {
+        let none = HashMap::new();
+        assert!(plan(&["a".into(), "a".into()], &none, |_| false).is_err(), "duplicate");
+        assert!(plan(&[String::new()], &none, |_| false).is_err(), "empty id");
+        let too_many: Vec<String> = (0..=MAX_TABS).map(|i| format!("t{i}")).collect();
+        assert!(plan(&too_many, &none, |_| false).is_err(), "too many tabs");
+        let nan = HashMap::from([("a".to_owned(), vec![r(f64::NAN, 0.0, 1.0, 1.0)])]);
+        assert!(plan(&[], &nan, |_| false).is_err(), "not finite");
+        let many = HashMap::from([("a".to_owned(), vec![r(0.0, 0.0, 1.0, 1.0); MAX_RECTS + 1])]);
+        assert!(plan(&[], &many, |_| false).is_err(), "too many rects");
+    }
+
+    #[test]
+    fn caps_say_masks_on_macos_only() {
+        assert_eq!(browser_layer_caps().masks, cfg!(target_os = "macos"));
+    }
+}
