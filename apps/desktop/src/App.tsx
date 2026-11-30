@@ -30,6 +30,7 @@ import { isBookmarkShortcut, toggleStarForPanel } from './components/bookmarks/B
 import { installBookmarksBridge } from './store/bookmarks';
 import { installBrowserZoomBridge } from './store/browser-zoom';
 import { installBrowserFindBridge } from './store/browser-find';
+import { installTabwinBridge } from './store/tabwin';
 const TourGuide = lazy(() => import('./components/shell/TourGuide'));
 import { cartStore } from './store/cart';
 import { chatStore } from './store/chat';
@@ -478,6 +479,9 @@ const App: Component = () => {
 
     // Find in page (#156): the native menu's Cmd/Ctrl+F/G and the page-loaded re-run.
     onCleanup(installBrowserFindBridge());
+
+    // Panels pulled out into their own windows (#165): the events, and one sync at startup.
+    onCleanup(installTabwinBridge());
 
     // Cmd+D / Ctrl+D — the frontmost browser panel's ☆/★: bookmark the page
     // (Bookmarks bar) and open the edit popover, or open it on the existing

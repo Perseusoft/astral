@@ -1,6 +1,7 @@
-import { type Component, Show, Suspense, lazy, onMount, onCleanup, createEffect, createSignal } from 'solid-js';
+import { type Component, Show, Suspense, lazy, onMount, onCleanup, createEffect, createSignal, on } from 'solid-js';
 import { t } from '../../i18n';
 import { browserStore, browserOverlays } from '../../store/browser';
+import { isDetached } from '../../store/tabwin-state';
 import { draggingPanelId, resizingPanelId } from '../../store/selection';
 import { dataStore } from '../../store/data';
 import { nativeOcclusion } from '../../store/native-occlusion';
@@ -111,7 +112,7 @@ export const BrowserPanelBody: Component<Props> = (props) => {
     const own = dataStore.panels.find(p => p.id === props.panelId);
     if (!own) return false;
     for (const p of dataStore.panels) {
-      if (p.id === props.panelId || p.hidden || p.minimized || p.zIndex <= own.zIndex) continue;
+      if (p.id === props.panelId || p.hidden || p.minimized || p.zIndex <= own.zIndex || isDetached(p.id)) continue;
       const el = document.querySelector(`[data-panel-id="${p.id}"]`) as HTMLElement | null;
       if (!el) continue;
       const other = el.getBoundingClientRect();
@@ -123,6 +124,18 @@ export const BrowserPanelBody: Component<Props> = (props) => {
 
   function syncBounds() {
     if (!placeholderRef) return;
+    // The page is in a window of its own (#165): nothing of it is on this canvas,
+    // and the panel is not drawn. No bounds, no hide: Rust leaves it alone.
+    if (isDetached(props.panelId)) {
+      nativeOcclusion.reportSurface(surfaceKey(), null);
+      // Restored after a restart: Rust redirects the open to the panel's window
+      // (`browser_tab_open`), so the tab is registered without a canvas frame.
+      if (!mounted) {
+        mounted = true;
+        if (!browserStore.isOpen(props.panelId)) void browserStore.mountHidden(props.panelId, props.initialUrl, undefined, props.profile);
+      }
+      return;
+    }
     // Minimized, or a full-screen sheet is up: stay hidden. Every caller —
     // the ResizeObserver, the panels effect, the first frame — goes through
     // here, and without this a panel created while the Settings sheet was
@@ -235,6 +248,17 @@ export const BrowserPanelBody: Component<Props> = (props) => {
       browserStore.close(props.panelId);
     });
   });
+
+  // The page came back from its own window (#165): it is parked, so place it
+  // again whatever frame was sent last.
+  createEffect(on(() => isDetached(props.panelId), (now, was) => {
+    if (was === true && !now) {
+      browserStore.forgetBounds(props.panelId);
+      requestAnimationFrame(() => syncBounds());
+    } else if (now) {
+      nativeOcclusion.reportSurface(surfaceKey(), null);
+    }
+  }));
 
   // React to minimize/restore AND to overlay blockers: hide the webview when
   // minimized OR when any modal/sheet/dropdown is open elsewhere in the UI.

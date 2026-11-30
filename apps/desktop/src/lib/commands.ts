@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { language } from '../store/language';
+import type { TabWinSummary } from '../tabwin/types';
 
 /**
  * Ping the Tauri backend. Returns a greeting string.
@@ -322,6 +323,24 @@ export async function browserFindClear(tabId: string): Promise<void> {
   await invoke('browser_find_clear', { tabId });
 }
 
+// ── Tab windows (#165) ────────────────────────────────────────────────────────
+// Mirrors `src-tauri/src/tabwin/mod.rs`; the wire types are `src/tabwin/types.ts`.
+
+/** Moves a canvas panel's page into a window of its own, without reloading it. */
+export async function browserDetach(tabId: string): Promise<{ windowLabel: string }> {
+  return invoke<{ windowLabel: string }>('browser_detach', { tabId });
+}
+
+/** Puts a detached tab back on the canvas (closes its window). */
+export async function browserAttach(tabId: string): Promise<void> {
+  await invoke('browser_attach', { tabId });
+}
+
+/** Every open tab window; the way to ask after a restart or a missed event. */
+export async function tabwinList(): Promise<TabWinSummary[]> {
+  return invoke<TabWinSummary[]>('tabwin_list');
+}
+
 export async function browserTabToggleDevtools(tabId: string): Promise<void> {
   await invoke('browser_tab_toggle_devtools', { tabId });
 }
@@ -632,7 +651,17 @@ export interface DevMcpSettings {
    * backend omits it; read it through {@link DEFAULT_ACTION_CUES}.
    */
   actionCues?: ActionCuesSettings;
+  /**
+   * Open the tabs each MCP agent opens in a window of that agent's own (#165),
+   * so several agents can test in parallel. Rust defaults it to on. Optional
+   * because an older settings file or backend omits it; read it through
+   * {@link DEFAULT_AGENT_WINDOWS}.
+   */
+  agentWindows?: boolean;
 }
+
+/** `agentWindows` when Rust did not say. */
+export const DEFAULT_AGENT_WINDOWS = true;
 
 /** `devmcp/policy.rs` action cues. Rust clamps `moveMs` to 0–1000. */
 export interface ActionCuesSettings {

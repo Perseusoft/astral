@@ -583,3 +583,34 @@ describe('action cues (#112)', () => {
     expect(sent()).toEqual([]);
   });
 });
+
+describe('agent windows (#165)', () => {
+  const sw = () => q<HTMLButtonElement>('[data-devmcp-switch="agentWindows"]')!;
+
+  it('renders on for a settings object that does not carry it, with its explanation', () => {
+    mount(status());
+    expect(sw().getAttribute('aria-checked')).toBe('true');
+    expect(q('[data-devmcp-agent-windows]')!.textContent).toContain("Open each agent's tabs in its own window");
+    expect(q('#devmcp-agent-windows-desc')!.textContent).toContain('test in parallel');
+  });
+
+  it('renders off when Rust says so', () => {
+    mount(status({ settings: settings({ agentWindows: false }) }));
+    expect(sw().getAttribute('aria-checked')).toBe('false');
+  });
+
+  it('turning it off sends agentWindows=false with the whole settings', async () => {
+    mount(status());
+    sw().click();
+    await settle();
+    expect(sent()).toEqual([{ ...settings(), agentWindows: false }]);
+    expect(sw().getAttribute('aria-checked')).toBe('false');
+  });
+
+  it('turning it back on sends agentWindows=true', async () => {
+    mount(status({ settings: settings({ agentWindows: false }) }));
+    sw().click();
+    await settle();
+    expect(sent()).toEqual([{ ...settings(), agentWindows: true }]);
+  });
+});

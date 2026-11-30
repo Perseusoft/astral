@@ -1,5 +1,6 @@
 import { type Component, type JSX, Show, For, createSignal, createMemo, createUniqueId, createEffect, onCleanup } from 'solid-js';
 import { dataStore, type FloatingPanel } from '../../store/data';
+import { attachPanel, isDetached } from '../../store/tabwin';
 import { notesStore, type NoteItem } from '../../store/notes';
 import { SERVICE_COLORS } from '@astral/uadp-core';
 import { t } from '../../i18n';
@@ -164,7 +165,7 @@ const PanelRow: Component<{
 }> = (props) => {
   const panel = props.panel;
   const color = SERVICE_COLORS[panel.serviceId] || 'var(--accent)';
-  const off = () => !!(panel.hidden || panel.minimized);
+  const off = () => !!(panel.hidden || panel.minimized || isDetached(panel.id));
   const activate = () => {
     if (panel.hidden) {
       dataStore.showPanel(panel.id);
@@ -209,12 +210,40 @@ const PanelRow: Component<{
             {panel.title}
           </span>
           {props.secondary}
+          <Show when={isDetached(panel.id)}>
+            <span
+              data-ws-detached={panel.id}
+              style={{
+                display: 'flex', 'align-items': 'center', gap: '4px', 'font-size': 'var(--font-caption)',
+                'font-weight': '400', color: 'var(--text-muted)',
+              }}
+            >
+              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+              </svg>
+              {t('workspace.detached')}
+            </span>
+          </Show>
         </span>
         <Show when={panel.hidden}>
           <span style={{ 'font-size': 'var(--font-caption)', 'font-weight': '400', color: 'var(--text-muted)' }}>{t('workspace.hidden')}</span>
         </Show>
       </button>
       {props.trailing}
+      <Show when={isDetached(panel.id)}>
+        <button
+          type="button"
+          data-ws-return={panel.id}
+          onClick={() => void attachPanel(panel.id).catch((e) => console.warn('[tabwin] attach failed:', e))}
+          title={t('workspace.return_to_canvas')}
+          aria-label={t('workspace.return_to_canvas')}
+          style={{ ...rowIconButton, color: 'var(--accent-text)' }}
+        >
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 21 14 10M3 15v6h6M21 3v6a2 2 0 0 1-2 2h-6" />
+          </svg>
+        </button>
+      </Show>
       <span data-ws-actions style={{ display: 'inline-flex', 'padding-right': 'var(--space-1)' }}>
         {/* Hide / restore */}
         <button

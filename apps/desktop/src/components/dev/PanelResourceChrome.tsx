@@ -1,3 +1,4 @@
+import { windowOfTab } from '../../store/tabwin-state';
 import { type Component, Show } from 'solid-js';
 
 import { t } from '../../i18n';
@@ -98,6 +99,9 @@ export function tabLabelName(label: string): string {
   const id = label.startsWith('astral-tab-') ? label.slice('astral-tab-'.length) : label;
   const panel = dataStore.panels.find((p) => p.id === id || (p.kind === 'streaming' && streamingStore.tabId(p.id) === id));
   if (panel) return panel.title;
+  // An agent's tab lives in its window and has no canvas panel (#165): name the window.
+  const win = windowOfTab(id);
+  if (win?.kind === 'agent') return win.title;
   if (label === 'main') return t('resources.label.main');
   return id;
 }

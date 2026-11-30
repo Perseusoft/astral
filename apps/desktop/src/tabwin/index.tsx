@@ -8,6 +8,8 @@
 import { render } from 'solid-js/web';
 import TabwinApp from './TabwinApp';
 import { installContextMenuGuard } from '../lib/context-menu';
+import '../store/theme';
+import '../index.css';
 
 installContextMenuGuard();
 

@@ -56,6 +56,7 @@ import { devmcpEnabled } from '../../store/devmcp';
 import { browserProfiles, openPanelInProfile, refreshBrowserProfiles } from '../../store/browser-profiles';
 import { dataStore } from '../../store/data';
 import { nativeOcclusion } from '../../store/native-occlusion';
+import { detachPanel } from '../../store/tabwin';
 import { openResourcesView } from '../../store/resources';
 import { profileName } from './PanelResourceChrome';
 
@@ -246,6 +247,16 @@ export const BrowserDevMenu: Component<{
       setStatus({ tone: 'error', text: t('devmenu.clear.failed', { error: String(error) }) });
     } finally {
       setBusy(false);
+    }
+  }
+
+  /** "Open in new window" (#165): the page moves to a window of its own, not reloaded. */
+  async function openInWindow() {
+    try {
+      await detachPanel(props.panelId);
+      closeMenu(false);
+    } catch (error) {
+      setStatus({ tone: 'error', text: t('devmenu.new_window_failed', { error: String(error) }) });
     }
   }
 
@@ -469,6 +480,13 @@ export const BrowserDevMenu: Component<{
                   </Show>
                 </Show>
                 <Show when={siteActions()}>
+                <Item
+                  id="new-window"
+                  label={t('devmenu.new_window')}
+                  tip={t('devmenu.new_window_tip')}
+                  onSelect={() => void openInWindow()}
+                />
+                <Separator />
                 <div
                   data-devmenu-profile={profile()?.kind ?? 'default'}
                   style={{ padding: '6px 8px', 'font-size': '11px', color: 'var(--text-secondary)', 'font-weight': '600' }}

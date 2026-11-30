@@ -64,7 +64,9 @@ import { speak as speakAloud, stopSpeaking } from '../../store/voice';
 import { SourceBadge, sourceBadgeTitle } from './SourceBadge';
 import { UadpInspector, InspectorDemoBar } from './UadpInspector';
 import { demoMode } from '../../store/demoMode';
-import { useBrowserBlocker } from '../../store/browser';
+import { browserStore, useBrowserBlocker } from '../../store/browser';
+import { detachPanel, isDetached } from '../../store/tabwin';
+import { releasedOutside } from '../../lib/panel-detach';
 import { ComparisonTableView } from './ComparisonTableView';
 import { parseComparisonTable } from '../../lib/comparison-table';
 import { BrowserPanelBody } from '../browser/BrowserPanelBody';
@@ -714,6 +716,9 @@ const FloatingPanel: Component<Props> = (props) => {
     setDragging(true);
     setDraggingPanelId(props.panel.id);
     dragStart = { x: e.clientX, y: e.clientY, px: props.panel.x, py: props.panel.y };
+    // Where the drag began, for the drag-out gesture (#165): `dragStart` moves
+    // when a snapped panel is pulled free.
+    const grabbed = { x: e.clientX, y: e.clientY, px: props.panel.x, py: props.panel.y };
     const canvas = canvasSize();
     const origin = canvasOrigin();
     // A snapped panel stays in its slot (and linked) until the pointer has
@@ -747,7 +752,7 @@ const FloatingPanel: Component<Props> = (props) => {
       lastEv = ev;
       if (!frame) frame = requestAnimationFrame(updatePreview);
     };
-    const onUp = () => {
+    const onUp = (ev: MouseEvent) => {
       // The last move may still be waiting for its frame: settle it so the drop
       // applies what the user last saw.
       if (frame) {
@@ -761,6 +766,21 @@ const FloatingPanel: Component<Props> = (props) => {
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
       cleanupDrag = null;
+      // Released outside Astral's window: the page moves to a window of its own
+      // (#165). The panel goes back to where it was grabbed, so "Return to
+      // canvas" finds it there. Only a live browser panel, and only a real drag.
+      if (
+        isBrowser() && !props.panel.minimized && browserStore.isOpen(props.panel.id) &&
+        releasedOutside({
+          x: ev.clientX, y: ev.clientY,
+          viewport: { width: window.innerWidth, height: window.innerHeight },
+          travelled: Math.hypot(ev.clientX - grabbed.x, ev.clientY - grabbed.y),
+        })
+      ) {
+        dataStore.movePanel(props.panel.id, grabbed.px, grabbed.py);
+        void detachPanel(props.panel.id).catch((err) => console.warn('[tabwin] detach failed:', err));
+        return;
+      }
       // After the drag flags are cleared, so the move animates into place rather
       // than teleporting — `panelTransitionStyles` suppresses transitions while
       // `dragging` is true.
@@ -839,7 +859,7 @@ const FloatingPanel: Component<Props> = (props) => {
       "-webkit-backdrop-filter": 'var(--panel-blur)',
       border: `1px solid ${maximized() ? color() + '40' : 'var(--border-default)'}`,
       "border-radius": maximized() ? '0' : '10px',
-      overflow: 'hidden', display: 'flex', "flex-direction": 'column',
+      overflow: 'hidden', display: isDetached(props.panel.id) ? 'none' : 'flex', "flex-direction": 'column',
       "box-shadow": maximized() ? 'none' : '0 8px 32px rgba(0,0,0,0.5)',
       "transform-origin": exitAnim() === 'hide' ? 'top left' : 'center center',
       // During entrance animation (!hasMounted), suppress inline transform so CSS

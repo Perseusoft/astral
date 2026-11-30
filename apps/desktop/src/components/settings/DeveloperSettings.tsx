@@ -2,7 +2,7 @@ import { type Component, For, Show, createSignal, onCleanup, onMount } from 'sol
 import { Switch } from '@astral/astral-ui';
 
 import { t } from '../../i18n';
-import { DEFAULT_ACTION_CUES, DEFAULT_SLOW_API_MS, type DevMcpGroups, type DevMcpScope, type DevMcpSettings } from '../../lib/commands';
+import { DEFAULT_ACTION_CUES, DEFAULT_AGENT_WINDOWS, DEFAULT_SLOW_API_MS, type DevMcpGroups, type DevMcpScope, type DevMcpSettings } from '../../lib/commands';
 import { formatDateTime } from '../../lib/format-locale';
 import ProjectsCard from './ProjectsCard';
 import UploadFoldersCard from './UploadFoldersCard';
@@ -318,6 +318,10 @@ const DeveloperSettings: Component = () => {
     const d = cueDraft();
     return d !== null && parseCueMoveMs(d) === null;
   };
+  // Each agent's tabs in a window of its own (#165). On unless Rust says otherwise.
+  const agentWindowsOn = () => settings()?.agentWindows ?? DEFAULT_AGENT_WINDOWS;
+  const setAgentWindows = (value: boolean) => save((s) => ({ ...s, agentWindows: value }));
+
   const setCuesEnabled = (value: boolean) =>
     save((s) => ({ ...s, actionCues: { ...(s.actionCues ?? DEFAULT_ACTION_CUES), enabled: value } }));
   function commitCue() {
@@ -715,6 +719,21 @@ const DeveloperSettings: Component = () => {
                 />
               </SettingsRow>
             </Show>
+
+            <SettingsRow
+              data-devmcp-agent-windows
+              label={t('devmcp.agent_windows.title')}
+              description={<span id="devmcp-agent-windows-desc">{t('devmcp.agent_windows.desc')}</span>}
+            >
+              <ToggleSwitch
+                testId="agentWindows"
+                checked={agentWindowsOn()}
+                label={t('devmcp.agent_windows.title')}
+                describedBy="devmcp-agent-windows-desc"
+                disabled={!enabled()}
+                onToggle={() => void setAgentWindows(!agentWindowsOn())}
+              />
+            </SettingsRow>
           </SettingsGroup>
 
           {/* Connection */}
