@@ -1475,6 +1475,70 @@ export interface PerfPage {
 export const devtoolsPerfList = (tabId: string, sinceSeq?: number): Promise<PerfPage> =>
   invoke<PerfPage>('devtools_perf_list', pageArgs(tabId, sinceSeq));
 
+/** One stream connection of a page (#161), as `streams_list` shapes it. URLs and close reasons are redacted. */
+export interface StreamInfo {
+  id: string;
+  kind: 'websocket' | 'eventsource' | 'fetch';
+  url: string;
+  state: 'connecting' | 'open' | 'reconnecting' | 'closed';
+  openedAt?: number;
+  closedAt?: number;
+  lastTs?: number;
+  protocol?: string;
+  method?: string;
+  status?: number;
+  contentType?: string;
+  closeCode?: number;
+  closeReason?: string;
+  error?: boolean;
+  reconnects?: number;
+  messages: number;
+  sent: number;
+  received: number;
+  bytes: number;
+  buffered: number;
+  dropped: number;
+  /** The cursor to pass as `since` for only newer messages. */
+  next: number;
+  canSend: boolean;
+}
+
+/** One message of a stream, as `stream_messages` shapes it (`data` is redacted and capped). */
+export interface StreamMessage {
+  stream: string;
+  /** Per-stream sequence number: the cursor. */
+  n: number;
+  ts: number;
+  dir: 'in' | 'out' | 'meta';
+  type: 'text' | 'binary' | 'chunk' | 'event' | 'open' | 'close' | 'error';
+  size: number;
+  /** Only for `dir: 'out'`: `agent` when an MCP agent sent it with `stream_send`. */
+  initiator?: 'page' | 'agent';
+  event?: string;
+  id?: string;
+  code?: number;
+  reason?: string;
+  reconnecting?: boolean;
+  truncated?: boolean;
+  data?: string;
+  hex?: string;
+  note?: string;
+}
+
+export interface StreamMessagesPage {
+  messages: StreamMessage[];
+  nextSince: number;
+  more: boolean;
+}
+
+/** A tab's stream connections (main window only; the person's view, no agent policy). */
+export function devtoolsStreams(tabId: string): Promise<{ streams: StreamInfo[] }>;
+/** One stream's messages after `since` (oldest first, at most `limit`, default 100, max 500). */
+export function devtoolsStreams(tabId: string, streamId: string, since?: number, limit?: number): Promise<StreamMessagesPage>;
+export function devtoolsStreams(tabId: string, streamId?: string, since?: number, limit?: number): Promise<unknown> {
+  return invoke('devtools_streams', streamId == null ? { tabId } : { tabId, streamId, since, limit });
+}
+
 /** The last loads of the page `url` is on (origin + path, any tab, this session), newest first. `limit` ≤ 20. */
 export const devtoolsPerfHistory = (url: string, limit?: number): Promise<PerfSample[]> =>
   invoke<PerfSample[]>('devtools_perf_history', limit == null ? { url } : { url, limit });

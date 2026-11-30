@@ -679,6 +679,45 @@ fn pick(s: &NativeSock, req: &Value, from: u64) -> (Vec<Value>, u64, bool) {
     (shown, cursor, all.len() > limit)
 }
 
+// ── The person's DevTools drawer ─────────────────────────────────────────────
+
+/// The page-capture request the drawer's Streams tab sends: the list of
+/// streams, or the messages of `stream_id` after `since`.
+///
+/// # Errors
+///
+/// `stream_id` is not a stream id.
+pub fn ui_request(stream_id: Option<&str>, since: Option<u64>, limit: Option<u64>) -> Result<Value, String> {
+    match stream_id {
+        None => Ok(json!({ "op": "list" })),
+        Some(id) if valid_id(id) => Ok(json!({ "op": "messages", "id": id, "since": since.unwrap_or(0), "dir": "any", "limit": limit.unwrap_or(100).clamp(1, 500) })),
+        Some(_) => Err("not a stream id".into()),
+    }
+}
+
+/// The page's answer to [`ui_request`], validated and redacted exactly as the
+/// agent's `streams_list` / `stream_messages` are (the page owns that code and
+/// is untrusted), in the same shapes: `{streams}` or `{messages, nextSince, more}`.
+/// Message data is kept: the person is looking at their own page.
+///
+/// # Errors
+///
+/// The answer is too large or is not the capture's JSON.
+pub fn ui_answer(raw: &str, stream_id: Option<&str>, since: Option<u64>) -> Result<Value, String> {
+    if raw.len() > MAX_RAW {
+        return Err("the page returned more stream data than Astral accepts".into());
+    }
+    let v: Value = serde_json::from_str(raw).map_err(|_| "the page returned a malformed stream answer".to_owned())?;
+    let Some(sid) = stream_id else {
+        let streams: Vec<Value> = v.get("streams").and_then(Value::as_array).map(|a| a.iter().filter_map(shape_stream).take(200).collect()).unwrap_or_default();
+        return Ok(json!({ "streams": streams }));
+    };
+    let messages: Vec<Value> = v.get("messages").and_then(Value::as_array).map(|a| a.iter().filter_map(|m| shape_message(m, true)).take(500).collect()).unwrap_or_default();
+    let next = v.pointer(&format!("/cursors/{sid}")).and_then(Value::as_u64).unwrap_or_else(|| since.unwrap_or(0));
+    let more = v.get("more").and_then(Value::as_bool).unwrap_or(false);
+    Ok(json!({ "messages": messages, "nextSince": next, "more": more }))
+}
+
 // ── The tools ───────────────────────────────────────────────────────────────
 
 fn friendly(e: &str) -> String {
@@ -1007,6 +1046,24 @@ mod tests {
         }
         let s: Value = serde_json::from_str(&n.merge_list(r#"{"streams":[]}"#).unwrap()).unwrap();
         assert_eq!(s["streams"].as_array().unwrap().len(), NATIVE_MAX_SOCKETS);
+    }
+
+    #[test]
+    fn the_drawer_gets_the_agents_shapes_with_the_same_redaction() {
+        assert_eq!(ui_request(None, None, None).unwrap(), json!({ "op": "list" }));
+        assert_eq!(ui_request(Some("ws1-ab12"), Some(4), Some(9999)).unwrap()["limit"], 500);
+        assert!(ui_request(Some("../x"), None, None).is_err());
+        let list = r#"{"streams":[{"id":"ws1-ab12","kind":"websocket","state":"open","url":"wss://x.test/s?token=abcdefghijklmnop1234567890","evil":1},{"id":"BAD ID","kind":"websocket"}]}"#;
+        let v = ui_answer(list, None, None).unwrap();
+        assert_eq!(v["streams"].as_array().unwrap().len(), 1, "an invalid stream is dropped");
+        assert!(!v.to_string().contains("abcdefghijklmnop1234567890") && v["streams"][0].get("evil").is_none(), "{v}");
+        let msgs = r#"{"messages":[{"stream":"ws1-ab12","n":7,"ts":9,"dir":"in","type":"text","size":60,"data":"{\"token\":\"abcdefghijklmnop1234567890\",\"password\":\"hunter2\"}"}],"cursors":{"ws1-ab12":7},"more":true}"#;
+        let v = ui_answer(msgs, Some("ws1-ab12"), Some(3)).unwrap();
+        assert_eq!((v["nextSince"].clone(), v["more"].clone()), (json!(7), json!(true)));
+        let data = v["messages"][0]["data"].as_str().unwrap();
+        assert!(!data.contains("abcdefghijklmnop1234567890") && !data.contains("hunter2"), "{data}");
+        assert_eq!(ui_answer(r#"{"messages":[]}"#, Some("ws1-ab12"), Some(3)).unwrap()["nextSince"], 3, "no cursor keeps since");
+        assert!(ui_answer("not json", None, None).is_err());
     }
 
     #[test]

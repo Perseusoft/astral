@@ -348,6 +348,9 @@ pub struct DevMcp {
     /// Tabs an agent opened with `open_tab` (#162): `close_tab` closes these
     /// without the Manage tabs group.
     agent_tabs: Mutex<HashSet<String>>,
+    /// Agent tabs the person turned sharing on for (the share toggle) after the
+    /// agent opened them: other agents may read these, never drive them (#165).
+    person_shared: Mutex<HashSet<String>>,
     /// Tabs whose webview is told not to throttle itself while hidden (#162).
     kept_active: Mutex<HashSet<String>>,
     /// Auto-share by exact origin (#162); persisted in `auto_share_path`.
@@ -1125,6 +1128,10 @@ impl Host for DevMcp {
         lock(&self.agent_tabs).contains(tab_id)
     }
 
+    fn shared_by_person(&self, tab_id: &str) -> bool {
+        self.is_shared(tab_id) && lock(&self.person_shared).contains(tab_id)
+    }
+
     async fn screenshot(&self, tab_id: &str, full_page: bool) -> Result<Vec<u8>, String> {
         let wv = self.webview(tab_id)?;
         let height = if full_page {
@@ -1442,6 +1449,7 @@ pub fn init(app: &AppHandle) {
         errors_throttle: Mutex::new(HashMap::new()),
         pending_opens: Mutex::new(HashMap::new()),
         agent_tabs: Mutex::new(HashSet::new()),
+        person_shared: Mutex::new(HashSet::new()),
         kept_active: Mutex::new(HashSet::new()),
         auto_share: RwLock::new(load_auto_share(auto_share_path.as_ref())),
         auto_share_path,
@@ -1622,6 +1630,7 @@ pub fn tab_closed(tab_id: &str) {
     }
     lock(&st.watched).remove(tab_id);
     lock(&st.agent_tabs).remove(tab_id);
+    lock(&st.person_shared).remove(tab_id);
     lock(&st.kept_active).remove(tab_id);
     if st.is_shared(tab_id) {
         // So list_tabs can say a shared tab is gone and a new one is not shared.
@@ -1757,10 +1766,14 @@ pub fn set_tab_shared(tab_id: &str, shared: bool) -> Result<(), String> {
     }
     {
         let mut set = lock(&st.shared_tabs);
+        // The person's own toggle is what lets another agent read a tab an agent opened (#165).
+        let mut by_person = lock(&st.person_shared);
         if shared {
             set.insert(tab_id.clone());
+            by_person.insert(tab_id.clone());
         } else {
             set.remove(&tab_id);
+            by_person.remove(&tab_id);
         }
     }
     st.sync_capture();
@@ -2028,6 +2041,44 @@ pub fn devtools_console_list(webview: tauri::Webview, tab_id: String, since_seq:
 pub fn devtools_navigations_list(webview: tauri::Webview, tab_id: String, since_seq: Option<u64>) -> Result<Vec<astral_mcp::feed::NavMark>, String> {
     main_only(&webview)?;
     Ok(state()?.hub.feed.navigations(&tab_id, since_seq.unwrap_or(0)))
+}
+
+/// A tab's WebSocket / EventSource / streamed-fetch connections, or, with
+/// `streamId`, that stream's messages after `since` (#161), for the DevTools
+/// drawer's Streams tab. The same shapes and the same redaction as the agent's
+/// `streams_list` / `stream_messages`. It is the person asking, so no agent
+/// policy applies; only a tab that exists.
+///
+/// Returns `{ streams }` without `streamId`, `{ messages, nextSince, more }` with it.
+///
+/// # Errors
+///
+/// When called from anything but the main window, for a tab that does not
+/// exist, a malformed `streamId`, or a page whose capture is not running.
+#[tauri::command]
+pub async fn devtools_streams(webview: tauri::Webview, tab_id: String, stream_id: Option<String>, since: Option<u64>, limit: Option<u64>) -> Result<serde_json::Value, String> {
+    main_only(&webview)?;
+    streams_for_ui(&tab_id, stream_id.as_deref(), since, limit).await
+}
+
+/// What [`devtools_streams`] does, without the caller check (used by the e2e example).
+///
+/// # Errors
+///
+/// As [`devtools_streams`].
+pub async fn streams_for_ui(tab_id: &str, stream_id: Option<&str>, since: Option<u64>, limit: Option<u64>) -> Result<serde_json::Value, String> {
+    let st = state()?;
+    let req = astral_mcp::streams::ui_request(stream_id, since, limit)?;
+    // Not `webview()`: its error says "not shared with AI", which is not the question here.
+    label_of_tab(tab_id).and_then(|l| st.app.get_webview(&l)).ok_or_else(|| format!("tab {tab_id} does not exist"))?;
+    let raw = Host::page_streams(&**st, tab_id, req.to_string(), Duration::from_secs(8)).await.map_err(|e| {
+        if e.contains("capture is not installed") {
+            "stream capture is not running in this page: reload the tab".to_owned()
+        } else {
+            astral_mcp::capture::clean_text(&e, 300, false)
+        }
+    })?;
+    astral_mcp::streams::ui_answer(&raw, stream_id, since)
 }
 
 /// A tab's page-performance records changed after `sinceSeq` (one per

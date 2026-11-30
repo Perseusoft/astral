@@ -491,6 +491,7 @@ fn main() {
             devmcp::devtools_activity_clear,
             // Page performance (#33). Main window only.
             devmcp::devtools_perf_list,
+            devmcp::devtools_streams,
             devmcp::devtools_perf_history,
             // Test runs (#31): list them and open a report. Main window only.
             devmcp::devtools_test_runs_list,
