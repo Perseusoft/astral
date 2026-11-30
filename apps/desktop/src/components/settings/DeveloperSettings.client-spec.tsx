@@ -636,3 +636,84 @@ describe('auto-update of agent files (#167)', () => {
     expect(sw().getAttribute('aria-checked')).toBe('false');
   });
 });
+
+describe('background service (#160)', () => {
+  const sw = () => q<HTMLButtonElement>('[data-devmcp-switch="backgroundService"]')!;
+  const restartBtn = () => q<HTMLButtonElement>('[data-devmcp-background-restart]')!;
+  const stateText = () => q('[data-devmcp-background-state]')!.textContent ?? '';
+  type Bg = import('../../lib/commands').BackgroundStatus;
+  const bg = (over: Partial<Bg> = {}): Bg => ({ installed: true, state: 'idle', gaveUp: false, versionMismatch: false, ...over });
+
+  function withBackground(first: Bg, afterRestart?: Bg) {
+    const base = invoke.getMockImplementation()!;
+    invoke.mockImplementation((cmd: string, args?: unknown) => {
+      if (cmd === 'devmcp_background_status') return Promise.resolve(first);
+      if (cmd === 'devmcp_background_restart') return Promise.resolve(afterRestart ?? bg());
+      return base(cmd, args);
+    });
+  }
+
+  it('renders on by default for a settings object that does not carry it, with its state', async () => {
+    withBackground(bg({ state: 'running' }));
+    mount(status());
+    await settle();
+    expect(sw().getAttribute('aria-checked')).toBe('true');
+    expect(q('[data-devmcp-background-service]')!.textContent).toContain('Keep agents available in the background');
+    expect(stateText()).toContain('Running');
+  });
+
+  it('turning it off sends backgroundService=false with the whole settings and asks for the status again', async () => {
+    withBackground(bg());
+    mount(status());
+    await settle();
+    sw().click();
+    await settle();
+    expect(sent()).toEqual([{ ...settings(), backgroundService: false }]);
+    expect(calls('devmcp_background_status').length).toBeGreaterThanOrEqual(2);
+    expect(stateText()).toContain('Off');
+  });
+
+  it('says it stopped after repeated crashes, with the last error, and Restart asks Rust', async () => {
+    withBackground(bg({ state: 'crashed', gaveUp: true, lastError: 'panic: boom' }), bg({ state: 'idle' }));
+    mount(status());
+    await settle();
+    expect(stateText()).toContain('Background service stopped after repeated crashes');
+    expect(q('[data-devmcp-background-error]')!.textContent).toContain('panic: boom');
+    expect(restartBtn().disabled).toBe(false);
+    restartBtn().click();
+    await settle();
+    expect(calls('devmcp_background_restart')).toHaveLength(1);
+    expect(stateText()).toContain('Stopped until an agent needs it');
+    expect(q('[data-devmcp-background-error]')).toBeNull();
+  });
+
+  it('shows why it is not installed (a development build) and a version mismatch', async () => {
+    withBackground(bg({ installed: false, state: 'off', note: 'Development build: not installed.' }));
+    mount(status());
+    await settle();
+    expect(stateText()).toContain('Development build');
+    dispose?.();
+    host.innerHTML = '';
+    withBackground(bg({ state: 'running', versionMismatch: true }));
+    mount(status());
+    await settle();
+    expect(q('[data-devmcp-background-version]')).not.toBeNull();
+  });
+
+  it('is locked while Developer mode is off', async () => {
+    withBackground(bg());
+    mount(status({ settings: settings({ enabled: false }), listening: false }));
+    await settle();
+    expect(stateText()).toContain('Off');
+    expect(restartBtn().disabled).toBe(true);
+  });
+
+  it('speaks Spanish', async () => {
+    setLanguage('es');
+    withBackground(bg({ state: 'crashed', gaveUp: true }));
+    mount(status());
+    await settle();
+    expect(q('[data-devmcp-background-service]')!.textContent).toContain('Mantener los agentes disponibles en segundo plano');
+    expect(stateText()).toContain('se detuvo tras caerse varias veces');
+  });
+});

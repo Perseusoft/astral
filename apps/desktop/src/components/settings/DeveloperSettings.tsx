@@ -2,7 +2,19 @@ import { type Component, For, Show, createSignal, onCleanup, onMount } from 'sol
 import { Switch } from '@astral/astral-ui';
 
 import { t } from '../../i18n';
-import { DEFAULT_ACTION_CUES, DEFAULT_AGENT_WINDOWS, DEFAULT_AUTO_UPDATE_AGENT_FILES, DEFAULT_SLOW_API_MS, type DevMcpGroups, type DevMcpScope, type DevMcpSettings } from '../../lib/commands';
+import {
+  DEFAULT_ACTION_CUES,
+  DEFAULT_AGENT_WINDOWS,
+  DEFAULT_AUTO_UPDATE_AGENT_FILES,
+  DEFAULT_BACKGROUND_SERVICE,
+  DEFAULT_SLOW_API_MS,
+  devmcpBackgroundRestart,
+  devmcpBackgroundStatus,
+  type BackgroundStatus,
+  type DevMcpGroups,
+  type DevMcpScope,
+  type DevMcpSettings,
+} from '../../lib/commands';
 import { formatDateTime } from '../../lib/format-locale';
 import ProjectsCard from './ProjectsCard';
 import UploadFoldersCard from './UploadFoldersCard';
@@ -232,6 +244,101 @@ function CopyButton(props: CopyButtonProps) {
     </button>
   );
 }
+/** What the background service's status line says. */
+export function backgroundStateText(st: BackgroundStatus | null, on: boolean): string {
+  if (!on) return t('devmcp.background.state.off');
+  if (!st) return t('devmcp.background.state.unknown');
+  if (st.note) return st.note;
+  if (st.gaveUp) return t('devmcp.background.state.gave_up');
+  switch (st.state) {
+    case 'running':
+      return t('devmcp.background.state.running');
+    case 'idle':
+      return t('devmcp.background.state.idle');
+    case 'crashed':
+      return t('devmcp.background.state.crashed');
+    default:
+      return t('devmcp.background.state.not_installed');
+  }
+}
+
+/** Settings → Developer → "Keep agents available in the background" (#160). */
+function BackgroundServiceRow(props: { on: boolean; disabled: boolean; onToggle: () => Promise<void> }) {
+  const [st, setSt] = createSignal<BackgroundStatus | null>(null);
+  const [busy, setBusy] = createSignal(false);
+  const [error, setError] = createSignal<string | null>(null);
+  async function refresh() {
+    try {
+      setSt((await devmcpBackgroundStatus()) ?? null);
+    } catch {
+      setSt(null);
+    }
+  }
+  onMount(() => void refresh());
+  async function toggle() {
+    setError(null);
+    await props.onToggle();
+    await refresh();
+  }
+  async function restart() {
+    setBusy(true);
+    setError(null);
+    try {
+      setSt((await devmcpBackgroundRestart()) ?? null);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const crashed = () => props.on && st()?.state === 'crashed';
+  return (
+    <SettingsRow
+      data-devmcp-background-service
+      label={t('devmcp.background.title')}
+      description={
+        <span id="devmcp-background-desc">
+          {t('devmcp.background.desc')}
+          <span data-devmcp-background-state role="status" style={{ display: 'block', 'margin-top': '4px', color: crashed() ? RISK : 'var(--text-secondary)' }}>
+            {backgroundStateText(st(), props.on)}
+            <Show when={crashed() && st()?.lastError}>
+              {(why) => <span data-devmcp-background-error style={{ display: 'block' }}>{t('devmcp.background.last_error', { error: why() })}</span>}
+            </Show>
+            <Show when={props.on && st()?.versionMismatch}>
+              <span data-devmcp-background-version style={{ display: 'block' }}>{t('devmcp.background.version_mismatch')}</span>
+            </Show>
+            <Show when={error()}>{(e) => <span data-devmcp-background-restart-error style={{ display: 'block', color: RISK }}>{e()}</span>}</Show>
+          </span>
+        </span>
+      }
+    >
+      <div style={{ display: 'flex', 'align-items': 'center', gap: '8px' }}>
+        <button
+          type="button"
+          data-devmcp-background-restart
+          disabled={props.disabled || !props.on || busy()}
+          onClick={() => void restart()}
+          title={t('devmcp.background.restart_tip')}
+          style={{
+            height: '28px',
+            padding: '0 10px',
+            'border-radius': 'var(--radius-md)',
+            border: '1px solid var(--border-default)',
+            background: 'transparent',
+            color: props.disabled || !props.on ? 'var(--text-muted)' : 'var(--text-primary)',
+            cursor: props.disabled || !props.on || busy() ? 'not-allowed' : 'pointer',
+            'font-size': 'var(--font-small)',
+            'font-family': 'inherit',
+          }}
+        >
+          {t('devmcp.background.restart')}
+        </button>
+        <ToggleSwitch testId="backgroundService" checked={props.on} label={t('devmcp.background.title')} describedBy="devmcp-background-desc" disabled={props.disabled} onToggle={() => void toggle()} />
+      </div>
+    </SettingsRow>
+  );
+}
+
 const DeveloperSettings: Component = () => {
   const [saveError, setSaveError] = createSignal<string | null>(null);
 
@@ -325,6 +432,11 @@ const DeveloperSettings: Component = () => {
   // Refresh the skill, subagent and AGENTS.md section Astral installed, when it updates (#167).
   const autoUpdateAgentFilesOn = () => settings()?.autoUpdateAgentFiles ?? DEFAULT_AUTO_UPDATE_AGENT_FILES;
   const setAutoUpdateAgentFiles = (value: boolean) => save((s) => ({ ...s, autoUpdateAgentFiles: value }));
+  // Saved tests while Astral is closed: the background service (#160). On unless Rust says otherwise.
+  const backgroundOn = () => settings()?.backgroundService ?? DEFAULT_BACKGROUND_SERVICE;
+  const setBackground = (value: boolean) => save((s) => ({ ...s, backgroundService: value }));
+  // A plain accessor: `on={a() && b()}` would compile to a memo, read from the switch's click handler.
+  const backgroundRowOn = () => enabled() && backgroundOn();
 
   const setCuesEnabled = (value: boolean) =>
     save((s) => ({ ...s, actionCues: { ...(s.actionCues ?? DEFAULT_ACTION_CUES), enabled: value } }));
@@ -752,6 +864,8 @@ const DeveloperSettings: Component = () => {
                 onToggle={() => void setAutoUpdateAgentFiles(!autoUpdateAgentFilesOn())}
               />
             </SettingsRow>
+
+            <BackgroundServiceRow on={backgroundRowOn()} disabled={!enabled()} onToggle={() => setBackground(!backgroundOn())} />
           </SettingsGroup>
 
           {/* Connection */}

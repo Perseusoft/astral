@@ -179,6 +179,8 @@ fn main() {
                 "devmcp_set_auto_share",
                 "devmcp_disconnect",
                 "devmcp_status",
+                "devmcp_background_status",
+                "devmcp_background_restart",
                 "devmcp_client_targets",
                 "devmcp_client_install",
                 "devmcp_client_uninstall",

@@ -670,7 +670,17 @@ export interface DevMcpSettings {
    * {@link DEFAULT_AUTO_UPDATE_AGENT_FILES}.
    */
   autoUpdateAgentFiles?: boolean;
+  /**
+   * Keep saved tests and collections available to agents while Astral is
+   * closed: the background service `astrald` is installed while this and
+   * `enabled` are on (#160). Rust defaults it to on; read it through
+   * {@link DEFAULT_BACKGROUND_SERVICE}.
+   */
+  backgroundService?: boolean;
 }
+
+/** `backgroundService` when Rust did not say. */
+export const DEFAULT_BACKGROUND_SERVICE = true;
 
 /** `agentWindows` when Rust did not say. */
 export const DEFAULT_AGENT_WINDOWS = true;
@@ -897,6 +907,27 @@ export const devmcpSetTabShared = (tabId: string, shared: boolean): Promise<void
 export const devmcpDisconnect = (): Promise<void> => invoke('devmcp_disconnect');
 
 export const devmcpStatus = (): Promise<DevMcpStatus> => invoke<DevMcpStatus>('devmcp_status');
+
+/** `astral_mcp::daemon::Status`: the background service `astrald` (#160). */
+export interface BackgroundStatus {
+  /** The OS supervisor's unit is installed. */
+  installed: boolean;
+  /** `idle`: stopped, starts when an agent needs it. `crashed`: see `gaveUp`. */
+  state: 'off' | 'running' | 'idle' | 'crashed';
+  /** Stopped after repeated crashes; waits for Restart. */
+  gaveUp: boolean;
+  lastError?: string;
+  version?: string;
+  /** The running service is not this app's version. */
+  versionMismatch: boolean;
+  /** Why it is not installed although it is on (development build, binary missing). */
+  note?: string;
+}
+
+export const devmcpBackgroundStatus = (): Promise<BackgroundStatus> => invoke<BackgroundStatus>('devmcp_background_status');
+
+/** Forget the crashes and install the service again (user button only). */
+export const devmcpBackgroundRestart = (): Promise<BackgroundStatus> => invoke<BackgroundStatus>('devmcp_background_restart');
 
 
 /* ── One-click MCP client setup (`devmcp/clients.rs`) ───────────────────── */

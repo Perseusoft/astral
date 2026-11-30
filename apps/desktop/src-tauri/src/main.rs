@@ -478,6 +478,8 @@ fn main() {
             devmcp::devmcp_set_auto_share,
             devmcp::devmcp_disconnect,
             devmcp::devmcp_status,
+            devmcp::background::devmcp_background_status,
+            devmcp::background::devmcp_background_restart,
             // One-click MCP client setup: only ever run from a user button.
             devmcp::clients::devmcp_client_targets,
             devmcp::clients::devmcp_client_install,

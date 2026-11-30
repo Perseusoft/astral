@@ -271,6 +271,7 @@
 
 pub mod agent_files;
 pub mod autoshare;
+pub mod background;
 pub mod clients;
 pub mod saved_tests;
 pub mod video;
@@ -669,6 +670,18 @@ impl DevMcp {
 
     /// Start or stop the socket to match `enabled`, and tell connected clients
     /// their tool list may have changed.
+    /// Install or remove the background service to match the settings (#160),
+    /// off the async runtime (it may run `launchctl` / `systemctl`).
+    fn sync_background(&self) {
+        let settings = *self.settings.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let paths = self.paths.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            if let Err(e) = background::sync(&settings, paths.as_ref()) {
+                tracing::warn!(error = %e, "devmcp: background service");
+            }
+        });
+    }
+
     async fn apply_server(self: &Arc<Self>) {
         let enabled = self.settings.read().is_ok_and(|s| s.enabled);
         if enabled && self.paths.is_some() {
@@ -1476,6 +1489,9 @@ pub fn init(app: &AppHandle) {
         return;
     }
     saved_tests::prune_on_startup();
+    // The background service follows the settings: installed (once; a running
+    // service is left alone) or removed after a change made while Astral was closed.
+    st.sync_background();
     if settings.enabled {
         let s = Arc::clone(&st);
         tauri::async_runtime::spawn(async move { s.apply_server().await });
@@ -1693,6 +1709,12 @@ pub fn chat_turn_ended(session: u64) {
 
 // ── Commands (main window only) ──────────────────────────────────────────────
 
+/// What the background-service commands read: the settings and the dev paths.
+pub(crate) fn background_inputs() -> Result<(Settings, Option<DevPaths>), String> {
+    let st = state()?;
+    Ok((*st.settings.read().unwrap_or_else(std::sync::PoisonError::into_inner), st.paths.clone()))
+}
+
 pub(crate) fn main_only(webview: &tauri::Webview) -> Result<(), String> {
     if webview.label() == MAIN_WINDOW {
         Ok(())
@@ -1740,6 +1762,7 @@ pub async fn apply_settings(settings: Settings) -> Result<DevMcpStatus, String> 
     st.sync_capture();
     st.sync_keep_active();
     st.notify_resources_changed();
+    st.sync_background();
     tracing::info!(enabled = settings.enabled, scope = ?settings.scope, "devmcp: settings changed");
     st.emit_status();
     Ok(st.status())

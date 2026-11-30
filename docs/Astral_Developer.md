@@ -123,6 +123,122 @@ nada; si Astral está cerrado, se abre solo.
   `bridge_reconnect.rs`, `session.rs` y los tests de `transport.rs`. No verificado
   en Windows.
 
+### Servicio en segundo plano `astrald` (#160)
+
+Fase 2 de #159. Con Astral cerrado, un agente emparejado puede listar y ejecutar
+tests guardados y colecciones sin abrir la app: los ejecuta `astrald`, un binario
+Rust pequeño (`crates/astrald`) que el sistema operativo levanta bajo demanda y
+relanza si se cae.
+
+**Qué hace y qué no.** Solo atiende estas herramientas (`daemon::HEADLESS_TOOLS`
+en `crates/astral-mcp/src/daemon/mod.rs`): `test_list`, `test_get`, `test_run`,
+`collections_list`, `collection_run`, `test_runs_list`, `test_run_get` y
+`test_history`. Las ejecuta con el mismo código que la app y `astral-test`
+(`savedexec`, sandbox QuickJS, evidencias, redacción, envs protegidos y
+aprobaciones `readOnly` del almacén de Astral), sobre un Chrome/Chromium sin
+interfaz que encuentra en el sistema (Lightpanda solo si `ASTRAL_LIGHTPANDA`
+está definido). El navegador se lanza al abrir la primera pestaña de una
+ejecución y se cierra al terminar la llamada. Las credenciales `keychain` se leen
+del llavero dentro de `astrald` y nunca vuelven al agente; `env` y `local`
+funcionan igual que en `astral-test`. Los informes van a la misma carpeta
+`test-runs` que la app, así que Astral los ve al abrirse. Nunca ve pestañas ni la
+sesión del usuario. Cualquier otra herramienta sigue el camino de #159 (abrir la
+app). Sin navegador, la respuesta dice que se instale Chrome o se abra Astral.
+Cada resultado lleva `ranBy: "background service"` (bloque de texto y `_meta`).
+
+**Enrutado en el puente** (`daemon::route`, tabla probada en
+`daemon/mod.rs`): si el modo Desarrollador estaba apagado, error como antes. Si
+la app responde en su socket, todo va a la app. Si no, una llamada a una
+herramienta de la lista va a `astrald` cuando su socket acepta la conexión y el
+token; si no (servicio desactivado, no instalado, caído o rendido), el puente abre
+Astral como en #159. La llamada a `astrald` corre en una tarea aparte: el puente
+sigue respondiendo al cliente mientras dura el test. Si `astrald` pide `roots/list`
+(la carpeta del proyecto), el puente se lo reenvía al cliente. Si `astrald` muere
+a mitad de una llamada, esa llamada recibe un error que pide repetirla; la
+siguiente conecta con el proceso que el supervisor relanzó.
+
+**Transporte y autenticación.** Socket Unix `astrald.sock` (0600) en el mismo
+directorio `dev` (0700) que `mcp.sock`; en Windows, tubería con nombre derivada
+del directorio (`\\.\pipe\astral-astrald-…`) con la misma comprobación de
+usuario. Sin puerto TCP. Mismo saludo y mismo token que la app (#159): `astrald`
+relee `token` en cada conexión, así que **Stop** (token y epoch nuevos) y apagar el
+modo Desarrollador (sin token) cortan también el servicio. Comprueba además el uid
+del otro extremo, como la app.
+
+**Coste en reposo.** Runtime tokio de un solo hilo, sin sondeos. Sin conexiones,
+un único temporizador: a los 5 minutos sin trabajo (`IDLE_EXIT`) el proceso sale
+con código 0. Con activación por socket (launchd `Sockets`, systemd `.socket`) el
+proceso no existe hasta que un agente conecta; el sistema mantiene el socket y lo
+arranca de nuevo. En Windows no hay activación por socket: el proceso arranca al
+iniciar sesión y no sale por inactividad.
+
+**Supervisor** (`daemon/supervisor.rs`), instalado solo si el modo Desarrollador
+está activado y el ajuste `backgroundService` (por defecto activado) también;
+apagar cualquiera de los dos lo detiene y borra sus archivos:
+
+- macOS: LaunchAgent `~/Library/LaunchAgents/tech.perseusoft.astrald.plist` con
+  `Sockets` (activación por socket, `SockPathMode` 0600),
+  `KeepAlive {SuccessfulExit: false}` (relanza si sale con error),
+  `ThrottleInterval` 10 y `ProcessType Standard`; se carga con
+  `launchctl bootstrap gui/$UID` y se quita con `launchctl bootout`. No se usa
+  `Background`: launchd frena también al Chrome que lanza el servicio y, en una
+  prueba en macOS, no llegó a abrir su puerto DevTools en 20 s.
+- Linux: unidades de usuario `astrald.socket` y `astrald.service`
+  (`Restart=on-failure`, `RestartSec=2`, `StartLimitBurst=5`,
+  `StartLimitIntervalSec=60`), con `systemctl --user enable --now astrald.socket`.
+- Windows: tarea del Programador de tareas al iniciar sesión con reinicio en fallo
+  (`schtasks /Create /XML`). Solo compilado en CI, **no verificado en Windows**.
+
+`ASTRALD_SUPERVISOR_DIR` cambia la carpeta de las unidades y
+`ASTRALD_SUPERVISOR_DRY_RUN=1` escribe los archivos sin llamar a
+`launchctl`/`systemctl`/`schtasks`: así lo prueban los tests y los e2e, siempre
+bajo un `HOME` temporal. En una compilación de depuración (`cargo tauri dev`) la
+app no instala nada salvo que se defina `ASTRALD_SUPERVISOR_DIR` o
+`ASTRAL_DEV_BACKGROUND_SERVICE=1`, para no dejar un LaunchAgent que apunte a
+`target/debug`.
+
+**Caídas repetidas.** `astrald` guarda su estado en `astrald-state.json` (pid,
+versión, arranques sin cierre limpio) y su último error en `astrald-last-error`,
+los dos en el directorio `dev`. Un arranque que encuentra el anterior sin cierre
+limpio lo cuenta como caída; con 5 caídas en 5 minutos (`CRASH_LIMIT`,
+`CRASH_WINDOW`) deja de intentarlo: marca `gaveUp`, rechaza al momento las
+conexiones que esperaban en el socket (así el puente abre Astral sin esperar y
+launchd no vuelve a arrancarlo por ellas) y sale con código 0, lo que también
+detiene el `KeepAlive` de launchd (launchd nunca se rinde solo; systemd sí, con
+`StartLimitBurst`). Un `kill -9` no deja navegadores huérfanos: el servicio anota
+en `astrald-browsers` el pid de cada navegador que lanza y el siguiente arranque
+termina los que sigan vivos (solo si su línea de órdenes sigue siendo la de un
+navegador sin interfaz con puerto DevTools, o Lightpanda). Ajustes → Desarrollador muestra entonces «Background
+service stopped after repeated crashes» con el último error, y el botón
+**Restart** borra la cuenta y reinstala el servicio. Mientras está rendido, el
+puente abre la app como en #159.
+
+**Interfaz.** Ajustes → Desarrollador: interruptor «Keep agents available in the
+background», estado (en marcha / parado hasta que un agente lo necesite / caído,
+con la causa) y botón Restart. Comandos Tauri `devmcp_background_status` y
+`devmcp_background_restart`; el interruptor es el ajuste `backgroundService` y se
+guarda con `devmcp_set_settings`, que instala o desinstala.
+
+**Distribución.** `astrald` viaja dentro del instalador junto a `astral-mcp`
+(`externalBin` en `tauri.sidecar.conf.json`, compilado por
+`scripts/ci/build-sidecar.sh`). Las unidades apuntan al binario de la app
+instalada, así que el updater lo actualiza con ella; la app reinstala el servicio
+al arrancar y avisa si la versión del servicio en marcha no coincide.
+
+**Verificado** (macOS, 30 nov 2026): `crates/astrald/tests/devlab_e2e.rs` con el
+binario real, el puente real sin la app, Chrome y DevLab (`login-demo` pasa, 3/3
+pasos; `kill -9`, relanzado y la siguiente llamada llega al proceso nuevo); y
+contra el launchd real, con una etiqueta de prueba y el plist en una carpeta
+temporal: activación por socket, relanzado tras `kill -9`, arranque bajo demanda
+tras la salida por inactividad y rendición a la quinta caída. Reposo medido con el
+binario release: 6,9 MB de RSS al arrancar, 11,1 MB tras ejecutar un test (6,7 MB
+de huella física), un hilo y 0 % de CPU. Linux y Windows: solo compilados y con
+tests unitarios; **no verificado en Windows** ni con systemd real.
+
+**Pendiente.** Requests y monitores de DevOps (#160 los cita) no están en esta
+versión. En macOS, la primera lectura de un secreto `keychain` desde `astrald`
+puede mostrar el aviso del llavero (otro binario que el de la app).
+
 ## 2. Grupos de herramientas y permisos
 
 Cada herramienta pertenece a un grupo que se activa en Ajustes → Desarrollador.

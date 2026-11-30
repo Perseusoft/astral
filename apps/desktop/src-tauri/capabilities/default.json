@@ -115,6 +115,8 @@
     "allow-devmcp-set-auto-share",
     "allow-devmcp-disconnect",
     "allow-devmcp-status",
+    "allow-devmcp-background-status",
+    "allow-devmcp-background-restart",
     "allow-devmcp-client-targets",
     "allow-devmcp-client-install",
     "allow-devmcp-client-uninstall",
