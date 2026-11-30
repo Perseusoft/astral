@@ -107,14 +107,14 @@ pub struct Settings {
     /// agent's own (#165), so several agents can test side by side. On by
     /// default; `open_tab`'s `window` overrides it per call.
     pub agent_windows: bool,
-}
-
-/// The `actionCues` setting: `{ "enabled": true, "moveMs": 180 }`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
     /// When Astral starts on a new version, refresh the skill, subagent and
     /// `AGENTS.md` section it installed earlier (only files that carry its
     /// marker, each backed up first; #167). On by default.
     pub auto_update_agent_files: bool,
+}
+
+/// The `actionCues` setting: `{ "enabled": true, "moveMs": 180 }`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ActionCues {
     pub enabled: bool,
@@ -159,12 +159,12 @@ impl Default for Settings {
             test_runs_keep: DEFAULT_TEST_RUNS_KEEP,
             action_cues: ActionCues::default(),
             agent_windows: AGENT_WINDOWS_DEFAULT,
+            auto_update_agent_files: true,
         }
     }
 }
 
 /// Whether `Settings::agent_windows` is on for a user who never chose.
-            auto_update_agent_files: true,
 pub const AGENT_WINDOWS_DEFAULT: bool = true;
 
 /// Test-run folders kept by default.
