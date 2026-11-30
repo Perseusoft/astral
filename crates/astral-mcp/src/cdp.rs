@@ -821,6 +821,23 @@ impl<C: Channel> Session<C> {
         Ok(())
     }
 
+    /// Keep the page running as if it were visible and focused (`on`), or give
+    /// it back the browser's own scheduling: `Emulation.setFocusEmulationEnabled`
+    /// so it reports `visible`/focused, and `Page.setWebLifecycleState active`
+    /// so it is not frozen. The lifecycle call is best effort (it is
+    /// experimental in the protocol); the focus emulation is the one that counts.
+    ///
+    /// # Errors
+    ///
+    /// The protocol error of the focus emulation call.
+    pub async fn keep_active(&self, on: bool) -> Result<(), String> {
+        self.send(Command::new("Emulation.setFocusEmulationEnabled", json!({ "enabled": on }))).await?;
+        if on {
+            let _ = self.send(Command::new("Page.setWebLifecycleState", json!({ "state": "active" }))).await;
+        }
+        Ok(())
+    }
+
     /// Clear `types` of storage for `origin`.
     ///
     /// # Errors
@@ -1098,6 +1115,23 @@ mod tests {
         let s = session(&f);
         assert_eq!(s.page_state().await.unwrap(), ("https://x.test/a".into(), true));
         assert_eq!(s.title().await.unwrap(), "X");
+    }
+
+    #[tokio::test]
+    async fn keep_active_emulates_focus_and_wakes_the_page() {
+        let f = Fake::new(|m, p, _| match m {
+            "Emulation.setFocusEmulationEnabled" => {
+                assert!(p["enabled"].is_boolean());
+                Ok(json!({}))
+            }
+            "Page.setWebLifecycleState" => Err("not supported".into()),
+            _ => Err(format!("unexpected {m}")),
+        });
+        let s = session(&f);
+        s.keep_active(true).await.unwrap();
+        s.keep_active(false).await.unwrap();
+        let calls: Vec<String> = f.calls.lock().unwrap().iter().map(|(m, _)| m.clone()).collect();
+        assert_eq!(calls, ["Emulation.setFocusEmulationEnabled", "Page.setWebLifecycleState", "Emulation.setFocusEmulationEnabled"]);
     }
 
     #[tokio::test]

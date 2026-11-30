@@ -106,6 +106,8 @@
     "allow-devmcp-get-settings",
     "allow-devmcp-set-settings",
     "allow-devmcp-set-tab-shared",
+    "allow-devmcp-get-auto-share",
+    "allow-devmcp-set-auto-share",
     "allow-devmcp-disconnect",
     "allow-devmcp-status",
     "allow-devmcp-client-targets",

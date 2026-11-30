@@ -89,9 +89,9 @@ describe('boot', () => {
     });
     const stop = dev.installDevMcpBridge();
     await vi.waitFor(() => expect(dev.devmcpStatusSignal()).not.toBeNull());
-    expect(listenersAtAsk).toBe(6);
+    expect(listenersAtAsk).toBe(8);
     expect(new Set(listenOrder)).toEqual(
-      new Set(['devmcp:status', 'devmcp:client', 'devmcp:activity', 'devmcp:upload', 'devmcp:tab-shared', 'devmcp:open-tab-request']),
+      new Set(['devmcp:status', 'devmcp:client', 'devmcp:activity', 'devmcp:upload', 'devmcp:tab-shared', 'devmcp:open-tab-request', 'devmcp:activate-tab', 'devmcp:close-tab']),
     );
     expect(dev.isTabShared('browser-1')).toBe(true);
     stop();
@@ -407,5 +407,51 @@ describe('devmcp:open-tab-request', () => {
     expect(calls('browser_tab_open')).toHaveLength(1);
     expect((calls('browser_tab_open')[0][1] as { x: number }).x).toBe(10);
     await browserStore.close(req.tabId);
+  });
+});
+
+describe('devmcp:activate-tab and devmcp:close-tab (#162)', () => {
+  const open = (tabId: string) => dataStore.spawnBrowserPanel('https://example.com/', { id: tabId });
+
+  it('brings a panel to the front, restoring it when it was minimized or hidden', () => {
+    const a = open('panel-mcp-aaaaaaaaaa');
+    const b = open('panel-mcp-bbbbbbbbbb');
+    const z = (id: string) => dataStore.panels.find((p) => p.id === id)!.zIndex;
+    expect(z(b)).toBeGreaterThan(z(a));
+    dataStore.toggleMinimize(a);
+    dataStore.hidePanel(b);
+    expect(dev.handleActivateTab({ tabId: a })).toBe(true);
+    expect(dataStore.panels.find((p) => p.id === a)!.minimized).toBe(false);
+    expect(z(a)).toBeGreaterThan(z(b));
+    expect(dev.handleActivateTab({ tabId: b })).toBe(true);
+    expect(dataStore.panels.find((p) => p.id === b)!.hidden).toBeFalsy();
+    expect(z(b)).toBeGreaterThan(z(a));
+  });
+
+  it('ignores an id that is not a browser panel here', () => {
+    expect(dev.handleActivateTab({ tabId: 'nope' })).toBe(false);
+    expect(dev.handleActivateTab({ tabId: 'a b' })).toBe(false);
+    expect(dev.handleActivateTab(undefined as unknown as { tabId: string })).toBe(false);
+    expect(dev.handleCloseTab({ tabId: 'nope' })).toBe(false);
+  });
+
+  it('closes the panel and its webview', async () => {
+    const a = open('panel-mcp-cccccccccc');
+    expect(dev.handleCloseTab({ tabId: a })).toBe(true);
+    expect(dataStore.panels.some((p) => p.id === a)).toBe(false);
+    await vi.waitFor(() => expect(calls('browser_tab_close').some((c) => (c[1] as { tabId: string }).tabId === a)).toBe(true));
+  });
+
+  it('listens to both events', async () => {
+    const stop = dev.installDevMcpBridge();
+    await vi.waitFor(() => expect(handlers.has('devmcp:close-tab')).toBe(true));
+    const a = open('panel-mcp-dddddddddd');
+    const b = open('panel-mcp-eeeeeeeeee');
+    emit('devmcp:activate-tab', { tabId: a });
+    const z = (id: string) => dataStore.panels.find((p) => p.id === id)!.zIndex;
+    expect(z(a)).toBeGreaterThan(z(b));
+    emit('devmcp:close-tab', { tabId: b });
+    expect(dataStore.panels.some((p) => p.id === b)).toBe(false);
+    stop();
   });
 });

@@ -155,11 +155,11 @@ describe('while the mode is on', () => {
     expect(sent().at(-1)!.groups.read).toBe(true);
   });
 
-  it('marks evaluate, fetch, password fields and upload as risky, and only those', () => {
+  it('marks evaluate, fetch, password fields, upload and manage tabs as risky, and only those', () => {
     mount(status());
     const risky = [...host.querySelectorAll('[data-devmcp-group][data-risky="true"]')].map((el) => el.getAttribute('data-devmcp-group'));
-    expect(risky).toEqual(['evaluate', 'fetch', 'passwordFields', 'upload']);
-    expect(host.querySelectorAll('[data-devmcp-risky]')).toHaveLength(4);
+    expect(risky).toEqual(['evaluate', 'fetch', 'passwordFields', 'upload', 'tabsManage']);
+    expect(host.querySelectorAll('[data-devmcp-risky]')).toHaveLength(5);
     expect(q('[data-devmcp-switch="evaluate"]')!.getAttribute('aria-checked')).toBe('false');
     expect(q('[data-devmcp-switch="passwordFields"]')!.getAttribute('aria-checked')).toBe('false');
   });

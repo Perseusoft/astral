@@ -57,4 +57,8 @@ impl super::Engine for Stub {
     async fn clear_site_data(_: &tauri::Webview, _: String, _: Vec<SiteDataKind>) -> Result<Vec<String>, String> {
         Err("Clearing site data is not supported on this platform (macOS, Windows and Linux only)".into())
     }
+
+    async fn keep_active(_: &tauri::Webview, _: bool) -> Result<(), String> {
+        Err(UNSUPPORTED.into())
+    }
 }

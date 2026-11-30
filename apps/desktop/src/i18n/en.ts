@@ -1785,6 +1785,8 @@ export default {
   'devmcp.group.passwordFields_desc': 'Let the AI write into password inputs. Their values are never shown to it either way.',
   'devmcp.group.upload': 'Upload files',
   'devmcp.group.upload_desc': 'Let the AI attach files from your computer to a web page. Astral reads the files itself, only from your project folder and the folders below.',
+  'devmcp.group.tabsManage': 'Manage tabs',
+  'devmcp.group.tabsManage_desc': 'Let the AI close tabs you opened. Tabs the AI opened itself it can always close. Astral never closes the last tab.',
   'uploadfolders.title': 'Upload folders',
   'uploadfolders.desc': 'Besides your project folder, an AI can attach files from these folders. Nothing else on your computer is reachable.',
   'uploadfolders.hidden_note': 'Hidden files (.env, .git, …) are never uploaded.',

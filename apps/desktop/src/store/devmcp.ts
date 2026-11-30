@@ -20,6 +20,10 @@
  *    `BANNER_IDLE_MS`, then it fades to the panel's dot.
  *  • **Uploads** (#151). `devmcp:upload` shows a notice on that tab's panel for
  *    `UPLOAD_NOTICE_MS`, whatever the in-page cue setting says.
+ *  • **Activate and close** (#162). `devmcp:activate-tab` brings a panel to the
+ *    front of the canvas (restoring it) without touching the OS window focus;
+ *    `devmcp:close-tab` closes it like the user's own close. Rust has already
+ *    decided the agent may.
  *  • **Agent tabs.** `devmcp:open-tab-request` creates a browser panel whose
  *    id is exactly the requested tab id, through the same `spawnBrowserPanel`
  *    every other browser panel uses.
@@ -38,7 +42,9 @@ import { createSignal } from 'solid-js';
 import { formatBytes } from '../lib/devtools-format';
 
 import {
+  DEVMCP_ACTIVATE_TAB_EVENT,
   DEVMCP_ACTIVITY_EVENT,
+  DEVMCP_CLOSE_TAB_EVENT,
   DEVMCP_CLIENT_EVENT,
   DEVMCP_OPEN_TAB_REQUEST_EVENT,
   DEVMCP_STATUS_EVENT,
@@ -54,6 +60,7 @@ import {
   type DevMcpOpenTabRequest,
   type DevMcpSettings,
   type DevMcpStatus,
+  type DevMcpTabEvent,
   type DevMcpTabSharedEvent,
   type DevMcpUploadDetail,
   type DevMcpUploadEvent,
@@ -417,6 +424,39 @@ export function handleOpenTabRequest(req: DevMcpOpenTabRequest): string | null {
   return id;
 }
 
+/**
+ * `devmcp:activate-tab` (an agent's `activate_tab`): bring that browser panel
+ * to the front of the canvas, restoring it when it was hidden or minimized.
+ * Canvas state only: it never asks the OS to raise or focus Astral's window,
+ * so the app the user is working in keeps the focus. Rust already checked the
+ * tab is a shared one. Returns whether a panel was found.
+ */
+export function handleActivateTab(e: DevMcpTabEvent): boolean {
+  if (!e || typeof e.tabId !== 'string' || !TAB_ID.test(e.tabId)) return false;
+  const panel = dataStore.panels.find((p) => p.id === e.tabId && p.kind === 'browser');
+  if (!panel) return false;
+  if (panel.hidden) dataStore.showPanel(panel.id);
+  if (panel.minimized) dataStore.toggleMinimize(panel.id);
+  dataStore.bringToFront(panel.id);
+  return true;
+}
+
+/**
+ * `devmcp:close-tab` (an agent's `close_tab`): close that browser panel the
+ * way the user's own close does. Rust already decided the agent may (its own
+ * tab, or Manage tabs is on, and not the last tab). Returns whether a panel
+ * was found.
+ */
+export function handleCloseTab(e: DevMcpTabEvent): boolean {
+  if (!e || typeof e.tabId !== 'string' || !TAB_ID.test(e.tabId)) return false;
+  const panel = dataStore.panels.find((p) => p.id === e.tabId && p.kind === 'browser');
+  if (!panel) return false;
+  dataStore.closePanel(panel.id);
+  // The panel's own cleanup closes the webview; this covers a panel whose body was not mounted.
+  void browserStore.close(panel.id);
+  return true;
+}
+
 /* ── Commands ─────────────────────────────────────────────────────────────── */
 
 /** Ask Rust for the status and apply it. Resolves `null` when it failed. */
@@ -500,6 +540,12 @@ export function installDevMcpBridge(): () => void {
         listen<DevMcpTabSharedEvent>(DEVMCP_TAB_SHARED_EVENT, (e) => applyTabShared(e.payload)),
         listen<DevMcpOpenTabRequest>(DEVMCP_OPEN_TAB_REQUEST_EVENT, (e) => {
           handleOpenTabRequest(e.payload);
+        }),
+        listen<DevMcpTabEvent>(DEVMCP_ACTIVATE_TAB_EVENT, (e) => {
+          handleActivateTab(e.payload);
+        }),
+        listen<DevMcpTabEvent>(DEVMCP_CLOSE_TAB_EVENT, (e) => {
+          handleCloseTab(e.payload);
         }),
       ]);
       if (disposed) {

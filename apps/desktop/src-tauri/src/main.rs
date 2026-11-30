@@ -457,6 +457,8 @@ fn main() {
             devmcp::devmcp_get_settings,
             devmcp::devmcp_set_settings,
             devmcp::devmcp_set_tab_shared,
+            devmcp::devmcp_get_auto_share,
+            devmcp::devmcp_set_auto_share,
             devmcp::devmcp_disconnect,
             devmcp::devmcp_status,
             // One-click MCP client setup: only ever run from a user button.

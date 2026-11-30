@@ -11,6 +11,12 @@
 //! function reaches the platform view through `with_webview` (the UI thread)
 //! and answers through a oneshot, so async callers never block the UI.
 //!
+//! Hidden-tab scheduling (`keep_active`, #162): WebKit pauses or slows timers,
+//! `requestAnimationFrame` and animations of a view it thinks nobody sees.
+//! macOS sets `WKPreferences.inactiveSchedulingPolicy = .none` (macOS 14+);
+//! WebView2 sends `Emulation.setFocusEmulationEnabled` and
+//! `Page.setWebLifecycleState active`; WebKitGTK has no such API, and says so.
+//!
 //! Video recording is not part of the engine: `video.rs` encodes MP4 on macOS
 //! and every other OS keeps the animated-PNG fallback.
 
@@ -127,6 +133,13 @@ pub trait Engine {
 
     /// Reload bypassing the cache.
     fn hard_reload(webview: &tauri::Webview) -> impl Future<Output = Result<(), String>> + Send;
+
+    /// Keep the tab rendering as if it were visible while an agent drives it
+    /// (`on`), or give it back its normal scheduling (`!on`): timers,
+    /// `requestAnimationFrame` and animations of a tab nobody looks at are not
+    /// throttled or paused. Best effort: a backend or OS version that cannot
+    /// says so and the caller carries on.
+    fn keep_active(webview: &tauri::Webview, on: bool) -> impl Future<Output = Result<(), String>> + Send;
 
     /// Remove `kinds` of site data for `host` from the tab's own store;
     /// returns what was cleared (records, origins or cookie domains).
@@ -248,6 +261,15 @@ pub async fn hard_reload(webview: &tauri::Webview) -> Result<(), String> {
 /// The engine not answering, or an unsupported platform.
 pub async fn clear_site_data(webview: &tauri::Webview, host: String, kinds: Vec<SiteDataKind>) -> Result<Vec<String>, String> {
     Current::clear_site_data(webview, host, kinds).await
+}
+
+/// See [`Engine::keep_active`].
+///
+/// # Errors
+///
+/// When this OS or engine cannot, or the webview cannot be reached.
+pub async fn keep_active(webview: &tauri::Webview, on: bool) -> Result<(), String> {
+    Current::keep_active(webview, on).await
 }
 
 /// Drop the engine's per-tab bookkeeping for a closed webview. Only the

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-devmcp-set-auto-share"
+description = "Enables the devmcp_set_auto_share command without any pre-configured scope."
+commands.allow = ["devmcp_set_auto_share"]
+
+[[permission]]
+identifier = "deny-devmcp-set-auto-share"
+description = "Denies the devmcp_set_auto_share command without any pre-configured scope."
+commands.deny = ["devmcp_set_auto_share"]

@@ -158,6 +158,8 @@ fn main() {
                 "devmcp_get_settings",
                 "devmcp_set_settings",
                 "devmcp_set_tab_shared",
+                "devmcp_get_auto_share",
+                "devmcp_set_auto_share",
                 "devmcp_disconnect",
                 "devmcp_status",
                 "devmcp_client_targets",

@@ -584,6 +584,12 @@ export interface DevMcpGroups {
    */
   upload?: boolean;
   /**
+   * `close_tab` on a tab the user opened (#162). A tab the agent opened itself closes without it. Off by default and
+   * risky like `upload`: it ends something the user may still be using. Optional for old backends; read it through
+   * `?? false`.
+   */
+  tabsManage?: boolean;
+  /**
    * Code mode (issue #26): agents may call `run_script`, sandboxed JavaScript
    * that calls Astral's tools and returns only what the script returns. Off by
    * default. Optional only because a backend built before code mode does not
@@ -712,6 +718,8 @@ export interface DevMcpUploadEvent extends DevMcpUploadDetail {
 export interface DevMcpTabSharedEvent {
   tabId: string;
   shared: boolean;
+  /** Shared by an auto-share origin rule (#162), not by the user's toggle or an agent's `open_tab`. */
+  auto?: boolean;
 }
 
 /**
@@ -742,6 +750,12 @@ export const DEVMCP_UPLOAD_EVENT = 'devmcp:upload';
 export const DEVMCP_TAB_SHARED_EVENT = 'devmcp:tab-shared';
 export const DEVMCP_STATUS_EVENT = 'devmcp:status';
 export const DEVMCP_OPEN_TAB_REQUEST_EVENT = 'devmcp:open-tab-request';
+/** `devmcp:activate-tab` / `devmcp:close-tab` (#162): an agent's `activate_tab` / `close_tab`. Rust already checked the call. */
+export const DEVMCP_ACTIVATE_TAB_EVENT = 'devmcp:activate-tab';
+export const DEVMCP_CLOSE_TAB_EVENT = 'devmcp:close-tab';
+export interface DevMcpTabEvent {
+  tabId: string;
+}
 
 /** A DevTools drawer view, as `devtools_show` names it. */
 export type DevtoolsShowView = 'issues' | 'network' | 'console' | 'performance';
@@ -788,6 +802,28 @@ export const uploadFoldersAdd = (path: string, allowIgnored = false): Promise<vo
   invoke('upload_folders_add', { path, allowIgnored });
 
 export const uploadFoldersRemove = (path: string): Promise<void> => invoke('upload_folders_remove', { path });
+
+/**
+ * `autoshare.rs` `AutoShareRule` (camelCase): one exact origin (`http://localhost:8013`: scheme, host, port; no
+ * wildcard, no path). A local origin (`localhost`, `127.0.0.1`, `*.localhost`) is allowed as it is; a public one needs
+ * `confirmedPublic: true`, which the UI sets only after showing a warning.
+ */
+export interface DevMcpAutoShareRule {
+  origin: string;
+  confirmedPublic: boolean;
+}
+
+/** `autoshare.rs` `AutoShare` (#162): off by default; a new tab on a listed origin is shared with AI from the start. */
+export interface DevMcpAutoShare {
+  enabled: boolean;
+  rules: DevMcpAutoShareRule[];
+}
+
+export const devmcpGetAutoShare = (): Promise<DevMcpAutoShare> => invoke<DevMcpAutoShare>('devmcp_get_auto_share');
+
+/** Rejects with Rust's message for a rule it will not take. Resolves with what was saved (origins normalised). */
+export const devmcpSetAutoShare = (autoShare: DevMcpAutoShare): Promise<DevMcpAutoShare> =>
+  invoke<DevMcpAutoShare>('devmcp_set_auto_share', { autoShare });
 
 /** Rejects for an id that is not a tab. */
 export const devmcpSetTabShared = (tabId: string, shared: boolean): Promise<void> =>

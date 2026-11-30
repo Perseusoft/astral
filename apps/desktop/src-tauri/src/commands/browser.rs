@@ -675,7 +675,8 @@ fn chat_profile_for(tab_id: &str) -> Option<astral_mcp::server::TabProfile> {
 }
 
 /// Move a panel off-screen AND hide it, so WebKit/WebView2 stop rendering and
-/// throttle timers instead of running the page at full speed out of sight.
+/// throttle timers instead of running the page at full speed out of sight
+/// (except for a tab an agent drives: see below).
 ///
 /// Linux keeps the off-screen move only: its panels live in a GtkOverlay whose
 /// placement `linux_panels` owns, and `linux_panels_probe` has not been run
@@ -688,8 +689,12 @@ fn park_webview(webview: &tauri::Webview<tauri::Wry>) -> Result<(), String> {
     crate::linux_panels::set_position(webview, HIDDEN_X, HIDDEN_Y);
     // A mounted streaming surface keeps playing audio out of sight (Mini TV),
     // so it is only moved, never hidden.
+    //
+    // A tab an agent drives is only moved too (#162): hidden, WebKit reports
+    // `document.visibilityState === 'hidden'` and stops `requestAnimationFrame`
+    // and throttles timers, which breaks a test of an animated page.
     #[cfg(not(target_os = "linux"))]
-    if !webview.label().starts_with("astral-tab-streaming-app-") {
+    if !webview.label().starts_with("astral-tab-streaming-app-") && !crate::devmcp::keeps_running(webview.label()) {
         if let Err(e) = webview.hide() {
             tracing::debug!("browser: webview.hide failed: {e}");
         }

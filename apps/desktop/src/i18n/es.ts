@@ -1733,6 +1733,8 @@ export default {
   'devmcp.group.passwordFields_desc': 'Deja que la IA escriba en campos de contraseña. Nunca ve su valor, esté activado o no.',
   'devmcp.group.upload': 'Subir archivos',
   'devmcp.group.upload_desc': 'Deja que la IA adjunte archivos de tu equipo a una página web. Astral lee los archivos por su cuenta, solo de la carpeta de tu proyecto y de las carpetas de abajo.',
+  'devmcp.group.tabsManage': 'Gestionar pestañas',
+  'devmcp.group.tabsManage_desc': 'Deja que la IA cierre pestañas que abriste tú. Las que abre ella misma puede cerrarlas siempre. Astral nunca cierra la última pestaña.',
   'uploadfolders.title': 'Carpetas de subida',
   'uploadfolders.desc': 'Además de la carpeta de tu proyecto, una IA puede adjuntar archivos de estas carpetas. Nada más de tu equipo está al alcance.',
   'uploadfolders.hidden_note': 'Los archivos ocultos (.env, .git, …) nunca se suben.',

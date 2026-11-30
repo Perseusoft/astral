@@ -71,7 +71,7 @@ export function parseCueMoveMs(raw: string): number | null {
 
 const SCOPES: readonly DevMcpScope[] = ['shared', 'browser', 'browser_and_streaming'];
 
-/** In the order the pane lists them. The last four are off by default and marked risky. */
+/** In the order the pane lists them. The last five are off by default and marked risky. */
 const GROUPS: ReadonlyArray<{ key: keyof DevMcpGroups; risky: boolean }> = [
   { key: 'read', risky: false },
   { key: 'navigate', risky: false },
@@ -83,6 +83,7 @@ const GROUPS: ReadonlyArray<{ key: keyof DevMcpGroups; risky: boolean }> = [
   { key: 'fetch', risky: true },
   { key: 'passwordFields', risky: true },
   { key: 'upload', risky: true },
+  { key: 'tabsManage', risky: true },
 ];
 
 const HINT = { 'font-size': 'var(--font-caption)', color: 'var(--text-muted)', 'line-height': '1.5' } as const;
