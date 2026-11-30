@@ -436,7 +436,9 @@ export function snapTargetAt(
   else if ((nearRight && inBottomBand) || (nearBottom && inRightBand)) target = 'bottom-right';
   else if (nearLeft) target = 'left';
   else if (nearRight) target = 'right';
-  else if (nearTop) target = 'top';
+  // The top edge maximizes inside the canvas, as on the Windows desktop; the
+  // top *half* is still one menu pick away.
+  else if (nearTop) target = 'fill';
   else if (nearBottom) target = 'bottom';
 
   if (!target) return null;

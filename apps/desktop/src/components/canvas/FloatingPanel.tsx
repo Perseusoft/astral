@@ -11,6 +11,7 @@ import { runAgentAction } from '../../lib/agent-action';
 import { setSnapPreview, snapArmed, snapPreview } from '../../store/arrangement';
 import { snapPanelTo } from '../../lib/arrange-actions';
 import { snapRect, snapTargetAt } from '../../lib/panel-arrangement';
+import { unsnapGeometry } from '../../lib/panel-snap';
 import { canvasOrigin, canvasSize } from '../../lib/canvas-bounds';
 import { interceptEmbeddedLinks, routeLink } from '../../lib/link-router';
 import { sanitizeArticleHtml } from '../../lib/article-html';
@@ -70,6 +71,9 @@ import { BrowserPanelBody } from '../browser/BrowserPanelBody';
 import { StreamingPanelBody } from '../streaming/StreamingPanelBody';
 import { PluginPanelBody } from '../plugins/PluginPanelBody';
 // Loaded when first shown, so they stay out of the startup bundle (as the dialogs in App.tsx).
+/** How far (px) a snapped panel must be dragged before it leaves its slot and its group. */
+const SNAP_UNLINK_DISTANCE = 8;
+
 const TestsPanelBody = lazy(() => import('../tests/TestsPanelBody'));
 import { DevActivityBanner, DevAgentDot, DevShareToggle, DevUploadNotice } from '../dev/DevMcpPanelChrome';
 import { devmcpEnabled } from '../../store/devmcp';
@@ -712,14 +716,44 @@ const FloatingPanel: Component<Props> = (props) => {
     dragStart = { x: e.clientX, y: e.clientY, px: props.panel.x, py: props.panel.y };
     const canvas = canvasSize();
     const origin = canvasOrigin();
-    const onMove = (ev: MouseEvent) => {
-      dataStore.movePanel(props.panel.id, dragStart.px + ev.clientX - dragStart.x, dragStart.py + ev.clientY - dragStart.y);
+    // A snapped panel stays in its slot (and linked) until the pointer has
+    // clearly gone somewhere else; a click on the header must not unsnap it.
+    let leftSlot = !props.panel.snap;
+    let lastEv: MouseEvent | null = null;
+    let frame = 0;
+    // Zones are recomputed once per frame, not once per mousemove: the panel
+    // follows the pointer every event, only the preview is throttled.
+    const updatePreview = () => {
+      frame = 0;
+      const ev = lastEv;
+      if (!ev || !leftSlot) return;
       const point = { x: ev.clientX - origin.x, y: ev.clientY - origin.y };
       const target = snapTargetAt(point, canvas, { enabled: !ev.altKey });
       const rect = target ? snapRect(target, canvas) : null;
       setSnapPreview(target && rect ? { target, rect, panelId: props.panel.id } : null);
     };
+    const onMove = (ev: MouseEvent) => {
+      if (!leftSlot) {
+        if (Math.hypot(ev.clientX - dragStart.x, ev.clientY - dragStart.y) < SNAP_UNLINK_DISTANCE) return;
+        leftSlot = true;
+        const pre = dataStore.preSnapSize(props.panel.id) ?? { width: props.panel.width, height: props.panel.height };
+        const pointer = { x: ev.clientX - origin.x, y: ev.clientY - origin.y };
+        const box = unsnapGeometry(pointer, props.panel, pre, canvas);
+        dataStore.clearSnap(props.panel.id);
+        dataStore.resizePanel(props.panel.id, box.width, box.height);
+        dragStart = { x: ev.clientX, y: ev.clientY, px: box.x, py: box.y };
+      }
+      dataStore.movePanel(props.panel.id, dragStart.px + ev.clientX - dragStart.x, dragStart.py + ev.clientY - dragStart.y);
+      lastEv = ev;
+      if (!frame) frame = requestAnimationFrame(updatePreview);
+    };
     const onUp = () => {
+      // The last move may still be waiting for its frame: settle it so the drop
+      // applies what the user last saw.
+      if (frame) {
+        cancelAnimationFrame(frame);
+        updatePreview();
+      }
       const armed = snapPreview();
       setSnapPreview(null);
       setDragging(false);
@@ -735,6 +769,7 @@ const FloatingPanel: Component<Props> = (props) => {
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
     cleanupDrag = () => {
+      if (frame) cancelAnimationFrame(frame);
       setSnapPreview(null);
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
@@ -743,6 +778,8 @@ const FloatingPanel: Component<Props> = (props) => {
 
   function onResizeStart(e: MouseEvent) {
     e.preventDefault(); e.stopPropagation(); setResizing(true);
+    // Resizing by the corner grip is a hand-resize: the panel leaves its group.
+    dataStore.clearSnap(props.panel.id);
     setResizingPanelId(props.panel.id);
     resizeStart = { x: e.clientX, y: e.clientY, w: props.panel.width, h: props.panel.height };
     const onMove = (ev: MouseEvent) => dataStore.resizePanel(props.panel.id, resizeStart.w + ev.clientX - resizeStart.x, resizeStart.h + ev.clientY - resizeStart.y);
@@ -781,6 +818,7 @@ const FloatingPanel: Component<Props> = (props) => {
       setMaximized(false);
     } else {
       savedPos = { x: props.panel.x, y: props.panel.y, w: props.panel.width, h: props.panel.height };
+      dataStore.clearSnap(props.panel.id);
       const canvas = canvasSize();
       dataStore.movePanel(props.panel.id, 0, 0);
       dataStore.resizePanel(props.panel.id, canvas.width, canvas.height);

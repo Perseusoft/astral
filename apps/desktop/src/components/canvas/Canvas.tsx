@@ -16,7 +16,9 @@ import { parseAgentError } from '../../lib/agent-error';
 import { isTauri } from '../../lib/platform';
 import { TALK_MODE_ENABLED } from '../../lib/features';
 import { snapPreview } from '../../store/arrangement';
-import { undoLayout } from '../../lib/arrange-actions';
+import { restorePanelFromSnap, snapPanelTo, undoLayout } from '../../lib/arrange-actions';
+import { canvasOrigin, canvasSize } from '../../lib/canvas-bounds';
+import { dividerHandles, ratioFromPointer, snapShortcut, type Axis } from '../../lib/panel-snap';
 import { installTextDragSource } from '../../lib/text-drag';
 
 const Canvas: Component = () => {
@@ -123,6 +125,83 @@ const Canvas: Component = () => {
      The guard on the event target is not optional. Cmd-Z inside the chat input
      is the user asking to undo their typing, and stealing it to rearrange the
      canvas would be the single most annoying thing in this changeset. */
+  /* ── Snap layouts (#164): keyboard, window resize, shared dividers ─────────
+     Ctrl+Option (Ctrl+Alt) with an arrow or U/I/J/K snaps the focused panel;
+     see `snapShortcut`. The focused panel is the one the key event came from,
+     else the frontmost visible one. Letter keys are ignored while typing: on
+     Windows and Linux Ctrl+Alt is AltGr, which composes characters. */
+  const [canvasBox, setCanvasBox] = createSignal(canvasSize());
+  const handleList = () => {
+    canvasBox(); // re-read when the canvas is resized
+    return dividerHandles(visiblePanels(), canvasSize());
+  };
+
+  onMount(() => {
+    const onSnapKey = (e: KeyboardEvent) => {
+      if (e.getModifierState?.('AltGraph')) return;
+      const action = snapShortcut(e);
+      if (!action) return;
+      const el = e.target as HTMLElement | null;
+      if (e.code.startsWith('Key') && el?.closest('input, textarea, [contenteditable="true"]')) return;
+      const fromTarget = el?.closest<HTMLElement>('[data-panel-id]')?.dataset.panelId;
+      const front = visiblePanels().slice().sort((a, b) => b.zIndex - a.zIndex)[0]?.id;
+      const id = fromTarget ?? front;
+      if (!id) return;
+      const handled = 'snap' in action ? snapPanelTo(id, action.snap) : restorePanelFromSnap(id);
+      if (handled) e.preventDefault();
+    };
+    document.addEventListener('keydown', onSnapKey);
+
+    // A window (or sidebar) resize changes the canvas; snapped panels follow it
+    // proportionally. One recompute per frame.
+    let frame = 0;
+    const relayout = () => {
+      frame = 0;
+      const size = canvasSize();
+      setCanvasBox(size);
+      dataStore.relayoutSnapped(size);
+    };
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(relayout);
+    };
+    const el = document.querySelector('.astral-canvas');
+    const observer = typeof ResizeObserver !== 'undefined' && el ? new ResizeObserver(schedule) : null;
+    if (el) observer?.observe(el);
+    schedule();
+    onCleanup(() => {
+      document.removeEventListener('keydown', onSnapKey);
+      observer?.disconnect();
+      if (frame) cancelAnimationFrame(frame);
+    });
+  });
+
+  function startDividerDrag(axis: Axis, e: MouseEvent) {
+    e.preventDefault();
+    e.stopPropagation();
+    const canvas = canvasSize();
+    const origin = canvasOrigin();
+    let lastPoint = axis === 'x' ? e.clientX - origin.x : e.clientY - origin.y;
+    let frame = 0;
+    const apply = () => {
+      frame = 0;
+      dataStore.setSnapDivider(axis, ratioFromPointer(axis, lastPoint, canvas), canvas);
+    };
+    const onMove = (ev: MouseEvent) => {
+      lastPoint = axis === 'x' ? ev.clientX - origin.x : ev.clientY - origin.y;
+      if (!frame) frame = requestAnimationFrame(apply);
+    };
+    const onUp = () => {
+      if (frame) {
+        cancelAnimationFrame(frame);
+        apply();
+      }
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  }
+
   onMount(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey) return;
@@ -183,6 +262,25 @@ const Canvas: Component = () => {
           />
         )}
       </Show>
+      {/* Shared dividers: the gap between two snapped neighbours. Dragging it
+          resizes both sides at once. */}
+      <For each={handleList()}>
+        {(h) => (
+          <div
+            data-snap-divider={h.axis}
+            onMouseDown={(e) => startDividerDrag(h.axis, e)}
+            style={{
+              position: 'absolute',
+              left: `${h.rect.x}px`,
+              top: `${h.rect.y}px`,
+              width: `${h.rect.width}px`,
+              height: `${h.rect.height}px`,
+              cursor: h.axis === 'x' ? 'col-resize' : 'row-resize',
+              "z-index": '100000',
+            }}
+          />
+        )}
+      </For>
       <Show when={hasPanels()} fallback={demoMode() ? <EmptyCanvas /> : <EmptyCanvasNonDemo />}>
         <For each={visiblePanels()}>
           {(panel) => <FloatingPanel panel={panel} />}

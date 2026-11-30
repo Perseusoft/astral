@@ -38,6 +38,7 @@ import {
   type SnapTarget,
 } from './panel-arrangement';
 import type { Rect } from './panel-layout';
+import { slotOf, unsnapGeometry } from './panel-snap';
 
 /** Every panel on the canvas, frontmost first — the order arrangements fill slots in. */
 function frontToBack(): string[] {
@@ -55,6 +56,8 @@ function visibleBoxes(): PanelBox[] {
 }
 
 function place(panelId: string, rect: Rect): void {
+  // Hand-placing a panel takes it out of any snap group it was linked in.
+  dataStore.clearSnap(panelId);
   dataStore.movePanel(panelId, rect.x, rect.y);
   dataStore.resizePanel(panelId, rect.width, rect.height);
 }
@@ -70,10 +73,14 @@ function place(panelId: string, rect: Rect): void {
  * they never asked for.
  */
 export function snapPanelTo(panelId: string, target: SnapTarget): boolean {
-  const rect = snapRect(target, canvasSize());
+  const canvas = canvasSize();
+  const rect = snapRect(target, canvas);
   if (!rect) return false;
   captureLayout(visibleBoxes());
-  place(panelId, rect);
+  const slot = slotOf(target);
+  // Halves, quarters and fill are slots that stay linked; thirds are one-off placements.
+  if (slot) dataStore.snapPanel(panelId, slot, canvas);
+  else place(panelId, rect);
   dataStore.bringToFront(panelId);
   return true;
 }
@@ -120,4 +127,21 @@ export function undoLayout(): boolean {
 /** Whether this arrangement is the one currently in force, for the menu's tick. */
 export function isActiveArrangement(id: ArrangementId): boolean {
   return activeArrangement()?.id === id;
+}
+
+/**
+ * Leave the snap slot and get the pre-snap size back (Ctrl+Option+Down).
+ * Returns false for a panel that is not snapped.
+ */
+export function restorePanelFromSnap(panelId: string): boolean {
+  const panel = dataStore.panels.find((p) => p.id === panelId);
+  if (!panel?.snap) return false;
+  const pre = dataStore.preSnapSize(panelId) ?? { width: panel.width, height: panel.height };
+  const canvas = canvasSize();
+  captureLayout(visibleBoxes());
+  const rect = unsnapGeometry({ x: panel.x + panel.width / 2, y: panel.y }, panel, pre, canvas);
+  dataStore.clearSnap(panelId);
+  dataStore.movePanel(panelId, rect.x, rect.y);
+  dataStore.resizePanel(panelId, rect.width, rect.height);
+  return true;
 }
