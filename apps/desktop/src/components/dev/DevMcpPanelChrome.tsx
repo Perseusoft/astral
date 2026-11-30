@@ -11,6 +11,7 @@ import {
   showsAgentDot,
   toolLabel,
   uploadFilesText,
+  streamSendNoticesFor,
   uploadNoticesFor,
 } from '../../store/devmcp';
 import { stopAllBrowserTurns } from '../../store/browser-agent';
@@ -182,8 +183,9 @@ export const DevActivityBanner: Component<{ tabId: string | null }> = (props) =>
  */
 export const DevUploadNotice: Component<{ tabId: string | null }> = (props) => {
   const notices = () => (props.tabId ? uploadNoticesFor(props.tabId) : []);
+  const sends = () => (props.tabId ? streamSendNoticesFor(props.tabId) : []);
   return (
-    <Show when={notices().length > 0}>
+    <Show when={notices().length > 0 || sends().length > 0}>
       <div
         role="status"
         aria-live="polite"
@@ -207,6 +209,13 @@ export const DevUploadNotice: Component<{ tabId: string | null }> = (props) => {
                 files: uploadFilesText(n.files),
                 origin: n.origin,
               })}
+            </span>
+          )}
+        </For>
+        <For each={sends()}>
+          {(n) => (
+            <span data-devmcp-stream-send-row style={{ 'font-size': '11px', 'font-weight': '600', color: AGENT, 'overflow-wrap': 'anywhere' }}>
+              {t('devmcp.streamsend.notice', { client: n.client ?? t('devmcp.banner.someone'), host: n.host, size: n.size })}
             </span>
           )}
         </For>

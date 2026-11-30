@@ -609,6 +609,11 @@ export interface DevMcpGroups {
    */
   tabsManage?: boolean;
   /**
+   * `send_stream_message` (#161): the agent sends a message on a WebSocket the page opened. Off by default, risky,
+   * refused on protected environments. Optional for old backends; read it through `?? false`.
+   */
+  streamSend?: boolean;
+  /**
    * Code mode (issue #26): agents may call `run_script`, sandboxed JavaScript
    * that calls Astral's tools and returns only what the script returns. Off by
    * default. Optional only because a backend built before code mode does not
@@ -732,6 +737,20 @@ export interface DevMcpUploadDetail {
   bytes: number;
 }
 
+/** `devmcp:stream-send` (#161): an agent sent a message on a page's WebSocket. Never carries the whole payload. */
+export interface DevMcpStreamSendEvent {
+  sessionId: number;
+  client?: string;
+  tabId: string;
+  origin: string;
+  streamId: string;
+  url: string;
+  kind: 'text' | 'binary';
+  size: number;
+  preview?: string;
+  ts: number;
+}
+
 /**
  * `devmcp:upload` — `server.rs` `UploadNotice` (camelCase). Sent before the
  * bytes go into the page, always, even with in-page cues off. No paths.
@@ -781,6 +800,7 @@ export interface DevMcpTabOwner {
 export const DEVMCP_CLIENT_EVENT = 'devmcp:client';
 export const DEVMCP_ACTIVITY_EVENT = 'devmcp:activity';
 export const DEVMCP_UPLOAD_EVENT = 'devmcp:upload';
+export const DEVMCP_STREAM_SEND_EVENT = 'devmcp:stream-send';
 export const DEVMCP_TAB_SHARED_EVENT = 'devmcp:tab-shared';
 export const DEVMCP_STATUS_EVENT = 'devmcp:status';
 export const DEVMCP_OPEN_TAB_REQUEST_EVENT = 'devmcp:open-tab-request';

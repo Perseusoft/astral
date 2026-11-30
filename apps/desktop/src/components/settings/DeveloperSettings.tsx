@@ -85,6 +85,7 @@ const GROUPS: ReadonlyArray<{ key: keyof DevMcpGroups; risky: boolean }> = [
   { key: 'passwordFields', risky: true },
   { key: 'upload', risky: true },
   { key: 'tabsManage', risky: true },
+  { key: 'streamSend', risky: true },
 ];
 
 const HINT = { 'font-size': 'var(--font-caption)', color: 'var(--text-muted)', 'line-height': '1.5' } as const;

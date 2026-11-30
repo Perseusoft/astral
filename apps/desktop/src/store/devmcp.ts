@@ -49,6 +49,7 @@ import {
   DEVMCP_OPEN_TAB_REQUEST_EVENT,
   DEVMCP_STATUS_EVENT,
   DEVMCP_TAB_SHARED_EVENT,
+  DEVMCP_STREAM_SEND_EVENT,
   DEVMCP_UPLOAD_EVENT,
   devmcpDisconnect,
   devmcpSetSettings,
@@ -62,6 +63,7 @@ import {
   type DevMcpStatus,
   type DevMcpTabEvent,
   type DevMcpTabSharedEvent,
+  type DevMcpStreamSendEvent,
   type DevMcpUploadDetail,
   type DevMcpUploadEvent,
 } from '../lib/commands';
@@ -121,6 +123,18 @@ const [status, setStatus] = createSignal<DevMcpStatus | null>(null);
 const [shared, setShared] = createSignal<ReadonlySet<string>>(new Set());
 const [clients, setClients] = createSignal<readonly DevMcpClient[]>([]);
 const [activity, setActivity] = createSignal<ReadonlyMap<string, TabActivity>>(new Map());
+
+/** A message an agent sent on a page's WebSocket (#161), as the panel's notice shows it. */
+export interface StreamSendNotice {
+  id: number;
+  client: string | null;
+  host: string;
+  size: string;
+  ts: number;
+}
+const [streamSends, setStreamSends] = createSignal<ReadonlyMap<string, readonly StreamSendNotice[]>>(new Map());
+let streamSendSeq = 0;
+const streamSendTimers = new Map<number, ReturnType<typeof setTimeout>>();
 
 const [uploads, setUploads] = createSignal<ReadonlyMap<string, readonly UploadNotice[]>>(new Map());
 let uploadSeq = 0;
@@ -211,7 +225,9 @@ export interface PanelBanner {
 
 /** A tool's name as the banner shows it; unknown tools show as they are. */
 export function toolLabel(tool: string): string {
-  return tool === 'upload_files' ? t('devmcp.tool.upload_files') : tool;
+  if (tool === 'upload_files') return t('devmcp.tool.upload_files');
+  if (tool === 'stream_send_message') return t('devmcp.tool.stream_send_message');
+  return tool;
 }
 
 /** `notes.txt (11 B)`, up to three of them and `+N more`. Names only, never a path. */
@@ -220,6 +236,9 @@ export function uploadFilesText(files: ReadonlyArray<{ name: string; size: numbe
   if (files.length > 3) shown.push(t('devmcp.upload.more', { n: String(files.length - 3) }));
   return shown.join(', ');
 }
+
+/** Stream-send notices on this tab, oldest first. Reactive. */
+export const streamSendNoticesFor = (tabId: string): readonly StreamSendNotice[] => streamSends().get(tabId) ?? [];
 
 /** The notices on this tab, oldest first. Reactive. */
 export const uploadNoticesFor = (tabId: string): readonly UploadNotice[] => uploads().get(tabId) ?? [];
@@ -359,6 +378,41 @@ export function applyUpload(e: DevMcpUploadEvent): void {
       if (rest.length) left.set(tabId, rest);
       else left.delete(tabId);
       setUploads(left);
+    }, UPLOAD_NOTICE_MS),
+  );
+}
+
+/** `devmcp:stream-send`: shown on the tab's panel for `UPLOAD_NOTICE_MS`. A tab with no panel never renders it. */
+export function applyStreamSend(e: DevMcpStreamSendEvent): void {
+  if (!e || typeof e.tabId !== 'string' || !TAB_ID.test(e.tabId)) return;
+  let host = typeof e.origin === 'string' ? e.origin : '';
+  try {
+    host = new URL(typeof e.url === 'string' ? e.url : host).host || host;
+  } catch {
+    // keep the origin text
+  }
+  const id = ++streamSendSeq;
+  const chat = typeof e.sessionId === 'number' && isChatSession(e.sessionId);
+  const notice: StreamSendNotice = {
+    id,
+    client: chat ? t('browse.client_name') : clientDisplayName(e.client),
+    host: host.length > 80 ? `${host.slice(0, 79)}…` : host,
+    size: formatBytes(typeof e.size === 'number' ? e.size : 0),
+    ts: e.ts,
+  };
+  const tabId = e.tabId;
+  const next = new Map(streamSends());
+  next.set(tabId, [...(next.get(tabId) ?? []), notice]);
+  setStreamSends(next);
+  streamSendTimers.set(
+    id,
+    setTimeout(() => {
+      streamSendTimers.delete(id);
+      const left = new Map(streamSends());
+      const rest = (left.get(tabId) ?? []).filter((n) => n.id !== id);
+      if (rest.length) left.set(tabId, rest);
+      else left.delete(tabId);
+      setStreamSends(left);
     }, UPLOAD_NOTICE_MS),
   );
 }
@@ -537,6 +591,7 @@ export function installDevMcpBridge(): () => void {
         }),
         listen<DevMcpActivityEvent>(DEVMCP_ACTIVITY_EVENT, (e) => applyActivity(e.payload)),
         listen<DevMcpUploadEvent>(DEVMCP_UPLOAD_EVENT, (e) => applyUpload(e.payload)),
+        listen<DevMcpStreamSendEvent>(DEVMCP_STREAM_SEND_EVENT, (e) => applyStreamSend(e.payload)),
         listen<DevMcpTabSharedEvent>(DEVMCP_TAB_SHARED_EVENT, (e) => applyTabShared(e.payload)),
         listen<DevMcpOpenTabRequest>(DEVMCP_OPEN_TAB_REQUEST_EVENT, (e) => {
           handleOpenTabRequest(e.payload);
@@ -573,6 +628,9 @@ export function resetDevMcpForTests(): void {
   for (const timer of uploadTimers.values()) clearTimeout(timer);
   uploadTimers.clear();
   setUploads(new Map());
+  for (const timer of streamSendTimers.values()) clearTimeout(timer);
+  streamSendTimers.clear();
+  setStreamSends(new Map());
   setStatus(null);
   setShared(new Set<string>());
   setClients([]);
