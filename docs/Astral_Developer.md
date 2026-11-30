@@ -139,6 +139,7 @@ Fuente de verdad: `crates/astral-mcp/src/policy.rs`.
 | `evaluate` | no | Ejecutar JavaScript en la página |
 | `fetch` | no | `page_fetch` / `astral.fetch`: peticiones (también POST y DELETE) con tu sesión al sitio de la pestaña compartida |
 | `upload` | no | `upload` / `astral.upload`: poner archivos del proyecto (o de carpetas que añades) en un `<input type=file>` de la página |
+| `streamSend` | no | `stream_send` / `astral.streams.send`: enviar un mensaje por un WebSocket abierto por la página, como si lo enviara ella. Marcado como arriesgado en Ajustes (la fila la añade la interfaz; ver 3g) |
 | `tabsManage` | no | `close_tab` sobre una pestaña que abriste tú. Las que abre el agente con `open_tab` se cierran sin este grupo. No es un grupo de herramientas: `close_tab` vive en `navigate`, este interruptor sólo amplía a qué pestañas llega |
 | `passwordFields` | no | Escribir en campos de contraseña |
 | `script` | no | `run_script` (modo código, sandbox QuickJS) |
@@ -797,6 +798,95 @@ Verificación: `examples/agent_tools_e2e.rs` (macOS): desacoplar y acoplar con e
 abriendo a la vez cada uno en su ventana con capturas en paralelo, `window` y `profile`.
 Las pruebas unitarias del enrutado y de la persistencia están en `src/tabwin/model.rs`.
 
+## 3g. Conexiones en streaming: WebSocket, SSE y fetch en streaming (#161)
+
+El agente puede ver lo que la página recibe y envía por conexiones que no son una
+petición HTTP normal. Tres herramientas de lectura en el grupo `network` y una de
+escritura en un grupo propio:
+
+| Herramienta | Grupo | Qué hace |
+|---|---|---|
+| `streams_list {tabId}` | `network` | Lista las conexiones: `{id, kind: websocket \| eventsource \| fetch, url, state, protocol, messages, sent, received, bytes, buffered, dropped, next, canSend, closeCode?, error?, reconnects?, source?}` |
+| `stream_messages {tabId, streamId, since?, direction?, limit?}` | `network` | Mensajes de una conexión, de más antiguo a más nuevo, con cursor (`nextSince`). Una línea por mensaje: `n hora dir tipo tamaño datos`. `dir` es `in` (del servidor), `out` (enviado por la página o por el agente) o `meta` (apertura, cierre con código y motivo, error) |
+| `stream_wait {tabId, streamId?, match, direction?, since?, timeoutMs?}` | `network` | Espera un mensaje que cumpla `match`: `{text}`, `{regex}`, `{jsonPath, equals?}` (todo lo dado debe cumplirse). Mira primero lo que ya está en el búfer y luego lo nuevo; sin `streamId` vigila todas las conexiones de la pestaña. Devuelve `{matched, stream, message, waitedMs, nextSince}`; si no llega, `matched: false` (no es un error) |
+| `stream_send {tabId, streamId, data, binary?}` | `streamSend` | Envía `data` por un WebSocket **abierto y abierto por la página**. Con `binary: true`, `data` es base64 de los bytes. Máximo 1 MB |
+
+En un script y en las pruebas guardadas: `astral.streams.list/messages/wait/send`
+(mismos argumentos y mismos grupos) y `astral.expect.stream(match, {streamId?,
+direction?, since?, timeoutMs?})`, que espera como `wait` y **registra una aserción**
+(`kind: "stream"`) en el informe; falla si no llega nada. `astral.help('streams')` lo
+documenta.
+
+**Qué se captura** (`crates/astral-mcp/js/capture.js`, mundo de la página, desde el
+inicio del documento como el resto de la captura):
+
+- `WebSocket` y `EventSource` son *Proxies* de los constructores nativos: el prototipo,
+  `instanceof`, `readyState`, `binaryType`, los `onmessage`/`onopen`…, `addEventListener`,
+  las constantes y las subclases son los nativos; `send` y `close` son Proxies de los
+  métodos nativos. No cambian el comportamiento de la página.
+- `fetch`: un cuerpo `text/event-stream`, NDJSON/JSONL se registra trozo a trozo (cada
+  trozo con su hora) leyendo una **copia** (`clone`, un *tee*): la página lee la suya
+  intacta. Un cuerpo de texto sin `Content-Length` sólo se considera un stream si sus
+  trozos llegan espaciados (150 ms entre el primero y uno posterior); una respuesta
+  chunked normal no ensucia la lista. La entrada de `network_requests` de ese fetch ya
+  no espera al final del cuerpo (lleva `streamId`).
+- Por conexión, un búfer de los **últimos 500 mensajes**; cada texto hasta 64 KB;
+  un binario como su tamaño y los primeros 64 bytes en hexadecimal. 60 conexiones por
+  documento (se descarta la cerrada más antigua) y 16 MB de texto en total entre todos
+  los búferes. **No se drena**: Rust pregunta a la página al llamar a una herramienta,
+  así que una página por la que nadie pregunta sólo paga el búfer. Una pestaña que el
+  agente no puede alcanzar (sin captura completa) no registra nada.
+- Los eventos con nombre de un `EventSource` (`event: price`) sólo se ven cuando la página
+  escucha ese nombre con `addEventListener`.
+
+**Redacción y cuerpos.** La URL y los mensajes pasan por la misma redacción que
+`network_requests` (tokens en la query, campos sensibles de JSON, valores con forma de
+credencial), en la página y otra vez en Rust. El contenido de los mensajes sólo se
+conserva y se devuelve donde la pestaña guarda cuerpos para agentes (grupo `network`
+activo): sin ello se devuelven tamaño y tipo, y `stream_wait` se rechaza porque no tiene
+contra qué comparar. Una coincidencia se evalúa sobre el texto **ya redactado**, así que
+no sirve para adivinar un secreto.
+
+**`stream_send`** (grupo `streamSend`, apagado por defecto):
+
+- Sólo en una **pestaña compartida** (no basta que el alcance la deje ver), nunca en
+  pestañas de streaming (DRM), sólo en un `http(s)` y sólo en un WebSocket que la página
+  abrió y está `OPEN`; nunca abre conexiones nuevas. En `EventSource` y fetch en streaming
+  (de un solo sentido) se rechaza: para enviar a esos servicios ya está `page_fetch`.
+- **Rechazado en entornos protegidos**, con las mismas reglas que `upload`: se consultan
+  todos los proyectos que la app conoce, falla cerrado con un `.astral/config.json`
+  ilegible, y en una prueba guardada también el entorno de la propia prueba.
+- El origen de la pestaña se vuelve a leer justo antes de enviar y la página lo comprueba
+  otra vez en la misma tarea.
+- **Qué queda registrado, siempre**, justo antes de enviar: una línea `stream_send_message`
+  en el registro de auditoría y en `devmcp:activity` (`detail`: origen, socket, URL con
+  credenciales redactadas, tipo, tamaño, inicio redactado) y un evento propio
+  **`devmcp:stream-send`** (`StreamSendNotice`: sesión, cliente, pestaña, origen,
+  `streamId`, `url`, `kind` text|binary, `size`, `preview?` redactado) para que la app lo
+  muestre fuera de la página, como `devmcp:upload`. En la lista de mensajes el envío
+  aparece con `initiator: "agent"` (los de la propia página, `initiator: "page"`); en un
+  informe de prueba, como acción `stream_send` con `initiator agent`, tipo, tamaño y el
+  inicio del mensaje (redactado).
+- **`astral-test`:** `--allow-stream-send` (apagado por defecto, como `--allow-upload`).
+
+**Plataformas.**
+
+| | Qué ve | Estado |
+|---|---|---|
+| macOS (WKWebView) | los sockets y fetch del documento principal, por el gancho de la página | **verificado de extremo a extremo** (`agent_tools_e2e`, sección #161, 35 comprobaciones contra DevLab `/streams.html` en un WKWebView real) |
+| Linux (WebKitGTK) | igual | compila; el gancho de la página es JavaScript estándar, pero **no se ha ejecutado** en WebKitGTK |
+| Windows (WebView2) | igual (gancho de la página; los eventos `Network.webSocket*` del protocolo no se leen en la app) | compila; **sin verificar en Windows** (#34) |
+| `astral-test` con Chrome (CDP) | el gancho de la página **y** los eventos `Network.webSocket*` del protocolo (`Network.enable` más `Target.setAutoAttach` a Workers, que arrancan en pausa hasta que se activa su dominio Network) | los sockets que sólo ve el protocolo (los abiertos desde un Worker) salen con `source: "cdp"` y id `nws<N>`; se leen igual, no se pueden usar con `stream_send`. **Verificado** con Chrome 158 en macOS: colección `streams` de la fixture `devlab-ci` (3 pruebas, incluida `streams-worker`) |
+
+Límites: el gancho de la página **no ve los sockets abiertos dentro de un Worker o un
+iframe, ni los abiertos antes de que Astral empezara a vigilar la pestaña** (recarga la
+pestaña); un fetch en streaming mantiene su copia leyéndose hasta que el servidor
+termina o la página aborta la petición (si la página sólo cancela su lector, la conexión
+sigue abierta por la copia). La interfaz (pestaña «Streams» del cajón de DevTools, fila
+de Ajustes, aviso en el panel) está por hacer.
+
+DevLab tiene la página `/streams.html` para probarlo (ver su README).
+
 ## 4. Test runs (#31)
 
 Dentro de `run_script`, `astral.test` / `astral.step` / `astral.expect`
@@ -977,6 +1067,7 @@ no se cumple, no que no se sepa.
 | Capturas por región, `scale`, `mask` y cajón (#134, #136, #139) | I V D | I D (región dentro del área visible; `scale` amplía) | I D (por CDP) | Sección 3a. V sólo en macOS: `engine_e2e` a mano (tamaños exactos de `clip` a escala 1, 2 y 3, caja sólida sobre la contraseña, el cajón desaparece después). Linux y Windows no verificados. |
 | Test runs e informe (`report.html`, capturas, red y consola) | I V D | I V D | I D | V en macOS y Linux: `collections_e2e` en CI ejecuta pruebas contra DevLab; informes con evidencia, `test_runs_e2e` a mano en Linux (34/34). Windows: sin V. |
 | Vídeo de las pruebas | MP4: I D | MP4: —; PNG animado: I V | MP4: —; PNG animado: I | `video.rs` (AVFoundation) es sólo macOS; el resto recurre al PNG animado (`engine/mod.rs`, `cdp.rs`, `gtk.rs`). El MP4 no tiene cobertura de CI. |
+| Conexiones en streaming (`streams_list`, `stream_messages`, `stream_wait`, `stream_send`, #161) | I V | I | I | Sección 3g (sin distribuir aún: no está en ninguna versión publicada). V sólo en macOS: `agent_tools_e2e` (WKWebView real) y `astral-test` con Chrome 158 por CDP (también los sockets de un Worker). Linux y Windows: el gancho de la página es el mismo JavaScript, sin ejecutar; en Windows tampoco se leen los eventos `Network.webSocket*` en la app. |
 | Pruebas guardadas y colecciones (`.astral/`, ▶ Play, entornos protegidos) | I V D | I V D | I D | `collections_e2e` y `saved_tests_e2e`; `desktop-e2e` bloqueante en macOS y Ubuntu, informativo en Windows. Credenciales del llavero: V sólo a mano en Linux (Secret Service, `engine_e2e`). |
 | Rendimiento de la página (`page_performance`) | I D (sin CLS, tareas largas ni memoria) | I V D (igual que macOS) | I D (completo por CDP) | Detalle en [Astral_Tests.md](Astral_Tests.md#plataformas-34). Linux: `engine_e2e` a mano. Lo no expuesto se marca «no soportado», nunca 0. |
 | Runner `astral-test` (CI y local) | I V D | I V D | I D | Job `e2e-runner` de `ci.yml` (Ubuntu, macOS bloqueantes; Windows informativo) con Chrome. D: `release.yml` (`build-astral-test` + `upload-astral-test`); el `latest.json` publicado (v0.2.3) lista macOS arm64 e Intel, Linux x64 y Windows x64. El binario de Windows es opcional por release (`optional: true`). |

@@ -84,7 +84,7 @@ instalado** en la máquina:
 astral-test run [RUTA=.] [--env NOMBRE] [--test ID]... [--collection ID]
                 [--engine lite|cdp] [--cdp-url ws://…|http://…]
                 [--reporter pretty|json|junit]... [--out DIR=astral-test-results]
-                [--timeout-ms N=120000] [--bail] [--allow-fetch] [--allow-upload] [--record off|steps|actions|video]
+                [--timeout-ms N=120000] [--bail] [--allow-fetch] [--allow-upload] [--allow-stream-send] [--record off|steps|actions|video]
                 [--lang en,pl]
                 [--guide-export azure-devops-wiki|docx|html --guide-export-dir DIR
                  [--guide-wiki-path RUTA] [--guide-export-title TÍTULO]
@@ -108,6 +108,7 @@ astral-test doctor [RUTA=.] [--engine lite|cdp] [--cdp-url …] [--probe] [--jso
 - `--bail`: tras el primer fallo, el resto se informa como `skipped`.
 - `--allow-fetch`: deja que las pruebas usen `astral.fetch` (peticiones con la sesión de la página, también `POST`/`DELETE`). Apagado por defecto: sin la opción, `astral.fetch` falla con «the page_fetch tool is turned off by the user».
 - `--allow-upload`: deja que las pruebas usen `astral.upload` (poner archivos de la carpeta del proyecto en un `<input type=file>`: nada oculto, nada que cubra el `.gitignore`, 25 MB por archivo). Apagado por defecto: sin la opción, `astral.upload` falla con «the upload tool is turned off by the user». Ver [Astral_Developer.md](Astral_Developer.md#3d-subir-archivos-a-la-página-upload-151).
+- `--allow-stream-send`: deja que las pruebas usen `astral.streams.send` (enviar un mensaje por un WebSocket que abrió la página, como si lo enviara ella; cada envío queda con `initiator: "agent"` en la lista de mensajes y en el informe). Apagado por defecto: sin la opción, falla con «the stream_send tool is turned off by the user». Rechazado en entornos protegidos. Con Chrome, `astral-test` además lee los WebSockets que abre un Worker (`Network.webSocket*`). Ver [Astral_Developer.md](Astral_Developer.md#3g-conexiones-en-streaming-websocket-sse-y-fetch-en-streaming-161).
 - `--lang CÓDIGO` (repetible o separado por comas: `--lang en,pl`; admitidos
   `en`, `es`, `pl`): cada prueba se ejecuta una vez por idioma, **sin modelo**, con
   su guía en ese idioma (rótulos y verbos de la tabla del idioma, más el título,
