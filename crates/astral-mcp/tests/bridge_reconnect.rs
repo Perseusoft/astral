@@ -14,7 +14,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 
 type Out = Lines<BufReader<tokio::io::DuplexStream>>;
 
-const FAST: Backoff = Backoff { initial: Duration::from_millis(20), max: Duration::from_millis(60), replay_timeout: Duration::from_secs(5) };
+const FAST: Backoff = Backoff { initial: Duration::from_millis(20), max: Duration::from_millis(60), replay_timeout: Duration::from_secs(5), app_wait: Duration::from_secs(5) };
 
 struct Client {
     to_bridge: tokio::io::DuplexStream,
@@ -58,6 +58,13 @@ impl AppConn {
     }
     async fn send(&mut self, v: Value) {
         self.write.write_all(format!("{v}\n").as_bytes()).await.unwrap();
+    }
+    /// Answer the `tools/list` the bridge sends after a replay, to refresh its offline cache.
+    async fn answer_tools_list(&mut self) {
+        let r = self.recv().await;
+        assert_eq!(r["method"], "tools/list", "{r}");
+        assert!(r["id"].as_str().is_some_and(|i| i.starts_with("astral-bridge-tools-")), "{r}");
+        self.send(json!({"jsonrpc":"2.0","id":r["id"],"result":{"tools":[{"name":"cached_tool"}]}})).await;
     }
     /// Answer an `initialize` the way the app does, advertising `listChanged`.
     async fn answer_initialize(&mut self) -> Value {
@@ -105,7 +112,7 @@ async fn a_dropped_connection_is_resumed_and_the_next_call_works() {
     assert!(lost["error"]["message"].as_str().unwrap().contains("reconnecting"), "{lost}");
 
     // While it is away a new request is answered at once, with the reason.
-    c.send(json!({"jsonrpc":"2.0","id":3,"method":"tools/list"})).await;
+    c.send(json!({"jsonrpc":"2.0","id":3,"method":"astral/unsupported"})).await;
     let away = c.recv().await;
     assert_eq!(away["id"], 3, "{away}");
     let msg = away["error"]["message"].as_str().unwrap();
@@ -118,6 +125,7 @@ async fn a_dropped_connection_is_resumed_and_the_next_call_works() {
     assert_eq!(replayed["params"]["clientInfo"]["name"], "test-client", "the client's own initialize is replayed");
     assert_ne!(replayed["id"], 1, "under a bridge-owned id");
     assert_eq!(app.recv().await["method"], "notifications/initialized", "initialized is replayed too");
+    app.answer_tools_list().await;
 
     // The client sees only the refresh hint, never a second initialize answer.
     let hint = c.recv().await;
@@ -212,7 +220,7 @@ async fn a_request_sent_while_reconnecting_is_answered_even_when_oversized() {
     drop(app);
     drop(listener);
     // Let the bridge notice the drop, then send a normal and a huge request.
-    c.send(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).await;
+    c.send(json!({"jsonrpc":"2.0","id":2,"method":"astral/unsupported"})).await;
     is_unavailable(&c.recv().await, 2);
     for (id, id_first) in [(3, true), (4, false)] {
         c.to_bridge.write_all(big_request(id, id_first).as_bytes()).await.unwrap();
@@ -224,6 +232,7 @@ async fn a_request_sent_while_reconnecting_is_answered_even_when_oversized() {
     let mut listener = transport::bind(&paths).unwrap();
     let mut app = accept_app(&mut listener, &token).await;
     app.answer_initialize().await;
+    app.answer_tools_list().await;
     assert_eq!(c.recv().await["method"], "notifications/tools/list_changed");
     c.send(json!({"jsonrpc":"2.0","id":6,"method":"tools/list"})).await;
     // The replayed notifications/initialized is not sent (the client never sent one).
@@ -249,6 +258,7 @@ async fn a_line_half_sent_to_the_dead_socket_is_answered_when_it_ends() {
     let mut listener = transport::bind(&paths).unwrap();
     let mut app = accept_app(&mut listener, &token).await;
     app.answer_initialize().await;
+    app.answer_tools_list().await;
     assert_eq!(c.recv().await["method"], "notifications/tools/list_changed");
     c.send(json!({"jsonrpc":"2.0","id":8,"method":"tools/list"})).await;
     assert_eq!(app.recv().await["id"], 8, "no remnant of the cut line reached the new connection");
@@ -259,7 +269,7 @@ async fn an_oversized_request_still_being_written_when_the_app_returns_is_answer
     let (_dir, paths, token, listener, mut c, _task, app) = established().await;
     drop(app);
     drop(listener);
-    c.send(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).await;
+    c.send(json!({"jsonrpc":"2.0","id":2,"method":"astral/unsupported"})).await;
     is_unavailable(&c.recv().await, 2);
     // A huge request begins while Astral is away ...
     let line = big_request(9, false);
@@ -271,6 +281,7 @@ async fn an_oversized_request_still_being_written_when_the_app_returns_is_answer
     let accepting = tokio::spawn(async move {
         let mut app = accept_app(&mut listener, &token).await;
         app.answer_initialize().await;
+        app.answer_tools_list().await;
         app
     });
     tokio::time::sleep(Duration::from_millis(200)).await;

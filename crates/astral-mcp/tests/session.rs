@@ -525,11 +525,15 @@ async fn the_bridge_explains_when_astral_is_not_reachable() {
     let paths = DevPaths::in_dir(dir.path().join("dev"));
     let (mut c, task) = start_bridge(paths);
     let (r, _) = c.request("initialize", json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "x", "version": "1"}})).await;
+    // The bridge answers `initialize` itself, so the agent never marks it failed ...
+    assert_eq!(r["result"]["serverInfo"]["name"], "astral", "{r}");
+    // ... and a tool call, with Developer mode off, says how to turn it on.
+    let (r, _) = c.request("tools/call", json!({"name": "list_tabs", "arguments": {}})).await;
     assert_eq!(r["error"]["code"], bridge::UNAVAILABLE_CODE);
     let msg = r["error"]["message"].as_str().unwrap();
     assert!(msg.contains("not running") && msg.contains("Settings → Developer"), "{msg}");
     drop(c);
-    assert!(task.await.unwrap().is_err());
+    assert!(task.await.unwrap().is_ok());
 }
 
 #[tokio::test]
@@ -547,5 +551,31 @@ async fn a_disabled_server_lists_nothing_and_refuses_everything() {
     assert!(list["result"]["tools"].as_array().unwrap().is_empty());
     let r = c.call("list_tabs", json!({})).await;
     assert_eq!(r["isError"], true);
+    server.stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stop_rotates_the_token_and_the_epoch_and_turning_developer_mode_off_ends_the_grant() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = DevPaths::in_dir(dir.path().join("dev"));
+    let host = Arc::new(Fake::default());
+    *host.settings.lock().unwrap() = Settings { enabled: true, ..Settings::default() };
+    let server = McpServer::start(Arc::clone(&host), paths.clone(), None).unwrap();
+    let first = astral_mcp::transport::read_credentials(&paths).unwrap();
+    assert!(first.epoch.is_some());
+
+    // Stop: both change.
+    server.disconnect_all().unwrap();
+    let after_stop = astral_mcp::transport::read_credentials(&paths).unwrap();
+    assert_ne!(after_stop.token, first.token);
+    assert_ne!(after_stop.epoch, first.epoch);
+
+    // Developer mode off removes the token; on again is a new grant.
+    server.stop();
+    assert!(!paths.token.exists());
+    let server = McpServer::start(Arc::clone(&host), paths.clone(), None).unwrap();
+    let on_again = astral_mcp::transport::read_credentials(&paths).unwrap();
+    assert_ne!(on_again.token, after_stop.token);
+    assert_ne!(on_again.epoch, after_stop.epoch);
     server.stop();
 }

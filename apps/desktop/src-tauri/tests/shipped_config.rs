@@ -1685,3 +1685,11 @@ fn memory_secret_store_is_debug_only() {
         }
     }
 }
+
+/// The bridge opens Astral on macOS with `open -b <identifier>` (#159); the id
+/// it knows must be the one the app ships with.
+#[test]
+fn the_bridge_knows_the_bundle_identifier_it_opens() {
+    let config = read_json("tauri.conf.json");
+    assert_eq!(config["identifier"].as_str(), Some(astral_mcp::launch::MACOS_BUNDLE_ID));
+}

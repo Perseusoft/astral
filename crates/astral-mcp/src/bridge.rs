@@ -5,29 +5,41 @@
 //! transport is newline-delimited JSON-RPC, and so is the socket after the
 //! handshake. Every tool, permission and notification lives in the app.
 //!
-//! If the connection to the app drops mid-session, the bridge stays up (see
-//! [`run`]): it reconnects, replays the client's handshake and keeps the client
-//! from hanging.
+//! The bridge never fails at startup and never needs the agent restarted (#159):
 //!
-//! When Astral cannot be reached it still behaves as an MCP server for just
-//! long enough to say why: every request is answered with a JSON-RPC error
-//! naming the cause (not running, Developer mode off, token rotated), because
-//! a bridge that simply exits shows up in the agent as an unexplained failure.
+//! * Astral closed at start: the bridge answers `initialize`, `ping` and
+//!   `tools/list` itself (`offline.rs`) and keeps polling for the app.
+//! * The first request that needs Astral (`tools/call`, …) while it is closed
+//!   opens it, without asking, when Developer mode was on (`launch.rs`), waits up
+//!   to [`Backoff::app_wait`], and forwards the request. With Developer mode off
+//!   nothing is opened and the answer says how to enable it.
+//! * If the connection to the app drops mid-session (Astral quit or restarted),
+//!   the bridge stays up: it reconnects with the token it holds (Astral keeps
+//!   its token across restarts), replays the client's handshake and tells the
+//!   client the tool list may have changed.
+//! * Stop and turning Developer mode off rotate the token **and its epoch**. A
+//!   bridge refused at reconnect re-reads the token only when the epoch is
+//!   unchanged (the token was re-created, not revoked); otherwise it ends with
+//!   the reason, as before. See `transport.rs` for the reasoning.
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader, ReadHalf, WriteHalf};
 
-use crate::transport::{self, DevPaths, TransportError};
+use crate::launch::{Launcher, Outcome};
+use crate::offline::{self, Kind};
+use crate::transport::{self, Credentials, DevPaths, TransportError};
 
 /// JSON-RPC "server error" code used for "Astral is not reachable".
 pub const UNAVAILABLE_CODE: i64 = -32000;
 
 /// The largest first-line peek for the client's name; beyond it the line is just forwarded.
 const PEEK_BYTES: usize = 64 * 1024;
+/// The largest `tools/list` answer kept to refresh the offline cache.
+const LIST_BYTES: usize = 8 * 1024 * 1024;
 
 const HOW_TO_ENABLE: &str = "Open Astral → Settings → Developer and turn on \"Let AI agents control shared tabs (MCP)\".";
 
@@ -58,15 +70,10 @@ type Conn = tokio::io::DuplexStream;
 
 type Link = (BufReader<ReadHalf<Conn>>, WriteHalf<Conn>);
 
-/// The token Astral wrote, read once when the bridge starts.
-fn first_token(paths: &DevPaths) -> Result<String, BridgeError> {
-    transport::read_token(paths).map_err(|_| BridgeError::NotRunning)
-}
-
 /// Connect and authenticate with `token`. A reconnect passes the token the bridge
-/// first authenticated with, never a freshly read one: Astral rotates the token
-/// when the user presses Stop (and when Developer mode is re-enabled), and a
-/// bridge that picked the new one up would undo that.
+/// holds, never a freshly read one, except under the epoch rule in `attempt`:
+/// Astral rotates the token when the user presses Stop (and when Developer mode
+/// is re-enabled), and a bridge that picked the new one up would undo that.
 #[cfg(unix)]
 async fn open(paths: &DevPaths, token: &str) -> Result<Conn, BridgeError> {
     let mut stream = match tokio::net::UnixStream::connect(&paths.socket).await {
@@ -141,11 +148,14 @@ pub struct Backoff {
     pub max: Duration,
     /// How long the replayed `initialize` may take to be answered.
     pub replay_timeout: Duration,
+    /// How long a request that needs Astral waits for it to come up (after the
+    /// bridge opened it, or while it restarts) before being answered with an error.
+    pub app_wait: Duration,
 }
 
 impl Default for Backoff {
     fn default() -> Self {
-        Self { initial: Duration::from_millis(250), max: Duration::from_secs(5), replay_timeout: Duration::from_secs(10) }
+        Self { initial: Duration::from_millis(250), max: Duration::from_secs(5), replay_timeout: Duration::from_secs(10), app_wait: Duration::from_secs(30) }
     }
 }
 
@@ -326,6 +336,8 @@ struct Tap {
     /// The line is to be discarded: part of it already went to a dead connection.
     skip: bool,
     started: bool,
+    /// The line is a `tools/list` answer: kept up to `LIST_BYTES` to refresh the cache.
+    list_cap: Option<usize>,
     scan: IdScan,
 }
 
@@ -371,7 +383,7 @@ impl Tap {
         let room = HEAD_BYTES.saturating_sub(self.head.len());
         self.head.extend_from_slice(&bytes[..room.min(bytes.len())]);
         if !self.overflow {
-            if self.buf.len() + bytes.len() > PEEK_BYTES {
+            if self.buf.len() + bytes.len() > self.list_cap.unwrap_or(PEEK_BYTES) {
                 self.overflow = true;
                 self.buf.clear();
             } else {
@@ -427,19 +439,37 @@ struct Replay {
 }
 
 /// Requests sent to the app that have no response yet.
-#[derive(Default)]
 struct Shared {
     pending: Mutex<HashSet<String>>,
+    /// The ids among them that are `tools/list`: their answer refreshes the offline cache.
+    lists: Mutex<HashSet<String>>,
+    paths: DevPaths,
 }
 
 impl Shared {
+    fn new(paths: DevPaths) -> Self {
+        Self { pending: Mutex::default(), lists: Mutex::default(), paths }
+    }
+
     fn pending(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
         self.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
+
+    fn lists(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
+        self.lists.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Forward bookkeeping for a request line sent to the app.
+    fn sent(&self, id: &Value, method: &str) {
+        self.pending().insert(id.to_string());
+        if method == "tools/list" {
+            self.lists().insert(id.to_string());
+        }
+    }
 }
 
-/// Records the handshake lines and returns the id when `line` is a request.
-fn note_client_line(line: &[u8], rp: &mut Replay) -> Option<Value> {
+/// Records the handshake lines and returns the id and method when `line` is a request.
+fn note_client_line(line: &[u8], rp: &mut Replay) -> Option<(Value, String)> {
     let v: Value = serde_json::from_slice(line).ok()?;
     let method = v.get("method").and_then(Value::as_str);
     match method {
@@ -455,11 +485,8 @@ fn note_client_line(line: &[u8], rp: &mut Replay) -> Option<Value> {
         Some("notifications/initialized") => rp.initialized = Some(line.to_vec()),
         _ => {}
     }
-    if method.is_some() {
-        v.get("id").cloned()
-    } else {
-        None
-    }
+    let method = method?;
+    v.get("id").cloned().map(|id| (id, method.to_owned()))
 }
 
 /// The id of a response (not a request or notification), as the key `pending` uses.
@@ -523,13 +550,13 @@ where
         client.consume(take);
         if line_done {
             let done = tap.finish();
-            let id = match &done.line {
+            let sent = match &done.line {
                 Some(line) => note_client_line(line, rp),
                 // Too long to keep, but it went to the app whole: it is in flight.
-                None => done.request_id(),
+                None => done.request_id().map(|id| (id, String::new())),
             };
-            if let Some(id) = id {
-                shared.pending().insert(id.to_string());
+            if let Some((id, method)) = sent {
+                shared.sent(&id, &method);
             }
         }
     }
@@ -568,6 +595,15 @@ where
         // Recorded before the write: if this task is cancelled inside it, the
         // line counts as started and gets its newline.
         tap.push(&chunk[..take]);
+        // The answer to a `tools/list` is far over the peek size: kept whole
+        // (to refresh the offline cache) once its id, which comes first, is known.
+        if tap.list_cap.is_none() && !tap.overflow && !tap.scan.out.method {
+            if let Some(id) = &tap.scan.out.id {
+                if shared.lists().contains(&id.to_string()) {
+                    tap.list_cap = Some(LIST_BYTES);
+                }
+            }
+        }
         if let Err(e) = stdout.write_all(&chunk[..take]).await {
             return DownEnd::Stdout(format!("writing to the client failed: {e}"));
         }
@@ -576,8 +612,14 @@ where
         }
         sock_r.consume(take);
         if line_done {
-            if let Some(id) = tap.finish().response_key() {
+            let done = tap.finish();
+            if let Some(id) = done.response_key() {
                 shared.pending().remove(&id);
+                if shared.lists().remove(&id) {
+                    if let Some(line) = &done.line {
+                        offline::write_tools_cache(&shared.paths, line);
+                    }
+                }
             }
         }
     }
@@ -647,8 +689,7 @@ async fn next_line<I: AsyncRead + Unpin>(client: &mut BufReader<I>, tap: &mut Ta
     }
 }
 
-async fn read_replay_line<R: AsyncRead + Unpin>(r: &mut BufReader<R>) -> std::io::Result<Vec<u8>> {
-    const MAX: usize = 1024 * 1024;
+async fn read_replay_line<R: AsyncRead + Unpin>(r: &mut BufReader<R>, max: usize) -> std::io::Result<Vec<u8>> {
     let mut line = Vec::new();
     loop {
         let chunk = r.fill_buf().await?;
@@ -664,7 +705,7 @@ async fn read_replay_line<R: AsyncRead + Unpin>(r: &mut BufReader<R>) -> std::io
         if done {
             return Ok(line);
         }
-        if line.len() > MAX {
+        if line.len() > max {
             return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "the answer is too long"));
         }
     }
@@ -685,7 +726,7 @@ async fn try_connect(paths: &DevPaths, token: &str, init: Option<Vec<u8>>, initi
         let rid = format!("astral-bridge-reinit-{seq}");
         v["id"] = json!(rid);
         write_value(&mut w, &v).await.map_err(|e| replay(e.to_string()))?;
-        let line = tokio::time::timeout(timeout, read_replay_line(&mut r))
+        let line = tokio::time::timeout(timeout, read_replay_line(&mut r, 1024 * 1024))
             .await
             .map_err(|_| replay("no answer to the replayed initialize".into()))?
             .map_err(|e| replay(e.to_string()))?;
@@ -698,12 +739,34 @@ async fn try_connect(paths: &DevPaths, token: &str, init: Option<Vec<u8>>, initi
             w.write_all(&note).await.map_err(|e| replay(e.to_string()))?;
             w.flush().await.map_err(|e| replay(e.to_string()))?;
         }
+        // The list Astral will serve, kept for the next time it is closed. A
+        // failure here leaves a half-read line on the stream, so it is a failed attempt.
+        let rid = format!("astral-bridge-tools-{seq}");
+        write_value(&mut w, &json!({ "jsonrpc": "2.0", "id": rid, "method": "tools/list" })).await.map_err(|e| replay(e.to_string()))?;
+        let read = async {
+            loop {
+                let line = read_replay_line(&mut r, LIST_BYTES).await?;
+                if serde_json::from_slice::<Value>(&line).is_ok_and(|v| v.get("id") == Some(&json!(rid))) {
+                    return Ok::<_, std::io::Error>(line);
+                }
+            }
+        };
+        let line = tokio::time::timeout(timeout, read).await.map_err(|_| replay("no answer to the tools/list that refreshes the cache".into()))?.map_err(|e| replay(e.to_string()))?;
+        offline::write_tools_cache(paths, &line);
     }
     Ok(((r, w), list_changed))
 }
 
+/// A request that needs Astral, held until it is up (or the wait runs out).
+struct Held {
+    id: Value,
+    line: Vec<u8>,
+    deadline: Instant,
+}
+
 enum ReconnectEnd {
-    Up(Link, bool),
+    /// Connected; the requests that were waiting for it, in order.
+    Up(Link, bool, Vec<Held>),
     ClientClosed,
     Client(String),
     Refused(String),
@@ -712,10 +775,148 @@ enum ReconnectEnd {
 const NOT_HELD: &str = "This request was cut by the connection to Astral dropping, or is too long to hold while astral-mcp reconnects. Retry the call in a few seconds.";
 const RECONNECTING: &str = "Astral is not reachable right now and astral-mcp is reconnecting. Retry in a few seconds.";
 
+/// What the bridge does while it has no connection to Astral: answers the
+/// requests it can (`offline.rs`), opens Astral for one that needs it
+/// (`launch.rs`) and holds that request until the app is up.
+struct Away {
+    paths: DevPaths,
+    /// The grant this bridge holds (see `transport.rs`); `None` until a token exists.
+    creds: Option<Credentials>,
+    launcher: Launcher,
+    held: VecDeque<Held>,
+    wait: Duration,
+}
+
+impl Away {
+    fn new(paths: &DevPaths, creds: Option<Credentials>, wait: Duration) -> Self {
+        Self { paths: paths.clone(), creds, launcher: Launcher::new(paths), held: VecDeque::new(), wait }
+    }
+
+    fn next_deadline(&self) -> Option<Instant> {
+        self.held.front().map(|h| h.deadline)
+    }
+
+    /// A client line seen while disconnected. A line that could not be kept
+    /// (it was half-sent to the dead connection, or is longer than `PEEK_BYTES`)
+    /// is answered with an error, found by its top-level id.
+    async fn on_line<O: AsyncWrite + Unpin>(&mut self, done: Finished, rp: &mut Replay, stdout: &mut O) -> std::io::Result<()> {
+        let Some(line) = &done.line else {
+            return match done.request_id() {
+                Some(id) => write_error(stdout, &id, NOT_HELD).await,
+                None => Ok(()),
+            };
+        };
+        let Some((id, method)) = note_client_line(line, rp) else { return Ok(()) };
+        match offline::classify(&method) {
+            Kind::Local => {
+                let result = if method == "initialize" {
+                    let asked = serde_json::from_slice::<Value>(line).ok().and_then(|v| v.pointer("/params/protocolVersion").and_then(Value::as_str).map(str::to_owned));
+                    offline::initialize_result(asked.as_deref())
+                } else {
+                    offline::local_result(&method, &self.paths)
+                };
+                write_value(stdout, &json!({ "jsonrpc": "2.0", "id": id, "result": result })).await
+            }
+            Kind::Unavailable => {
+                let why = if Launcher::developer_mode_was_on(&self.paths) { RECONNECTING.to_owned() } else { BridgeError::NotRunning.to_string() };
+                write_error(stdout, &id, &why).await
+            }
+            Kind::NeedsApp => self.hold(id, line.clone(), stdout).await,
+        }
+    }
+
+    /// A request that needs Astral. Developer mode off: say how to enable it and
+    /// open nothing. Otherwise open Astral if it is not running (once per
+    /// minute) and keep the request until the connection is up.
+    async fn hold<O: AsyncWrite + Unpin>(&mut self, id: Value, line: Vec<u8>, stdout: &mut O) -> std::io::Result<()> {
+        if !Launcher::developer_mode_was_on(&self.paths) {
+            return write_error(stdout, &id, &BridgeError::NotRunning.to_string()).await;
+        }
+        if !app_socket_answers(&self.paths).await {
+            if let Outcome::Failed(why) = self.launcher.ensure().await {
+                return write_error(stdout, &id, &why).await;
+            }
+        }
+        if self.held.len() >= 16 {
+            return write_error(stdout, &id, "Too many requests are waiting for Astral to start. Retry in a few seconds.").await;
+        }
+        self.held.push_back(Held { id, line, deadline: Instant::now() + self.wait });
+        Ok(())
+    }
+
+    /// Answer the held requests whose wait is over.
+    async fn expire<O: AsyncWrite + Unpin>(&mut self, stdout: &mut O) -> std::io::Result<()> {
+        let now = Instant::now();
+        while self.held.front().is_some_and(|h| h.deadline <= now) {
+            if let Some(h) = self.held.pop_front() {
+                let msg = format!("Astral did not become ready within {} seconds. Open Astral (Developer mode on), then retry.", self.wait.as_secs());
+                write_error(stdout, &h.id, &msg).await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn fail_all<O: AsyncWrite + Unpin>(&mut self, stdout: &mut O, why: &str) {
+        while let Some(h) = self.held.pop_front() {
+            let _ = write_error(stdout, &h.id, why).await;
+        }
+    }
+}
+
+/// Sleeps until `at`; never, when there is none.
+async fn until(at: Option<Instant>) {
+    match at {
+        Some(at) => tokio::time::sleep_until(tokio::time::Instant::from_std(at)).await,
+        None => std::future::pending().await,
+    }
+}
+
+/// Does something listen on Astral's socket? (A bare connect: no token sent.)
+#[cfg(unix)]
+async fn app_socket_answers(paths: &DevPaths) -> bool {
+    tokio::net::UnixStream::connect(&paths.socket).await.is_ok()
+}
+
+#[cfg(windows)]
+async fn app_socket_answers(paths: &DevPaths) -> bool {
+    matches!(transport::connect_pipe(paths).await, Ok(Ok(_)))
+}
+
+#[cfg(not(any(unix, windows)))]
+#[allow(clippy::unused_async)]
+async fn app_socket_answers(_paths: &DevPaths) -> bool {
+    false
+}
+
+/// One connection attempt with the grant the bridge holds (read from disk when
+/// it holds none). Refused with a held grant: the files are read again, and the
+/// new token is tried **only if the epoch is present and unchanged**, i.e. the
+/// token was re-created without a revocation. Any other refusal stands.
+async fn attempt(paths: DevPaths, creds: Option<Credentials>, init: Option<Vec<u8>>, initialized: Option<Vec<u8>>, seq: u64, timeout: Duration) -> (Result<(Link, bool), BridgeError>, Option<Credentials>) {
+    let mut creds = creds.or_else(|| transport::read_credentials(&paths).ok());
+    let mut adopted = false;
+    loop {
+        let Some(c) = creds.clone() else { return (Err(BridgeError::NotRunning), None) };
+        match try_connect(&paths, &c.token, init.clone(), initialized.clone(), seq, timeout).await {
+            Err(BridgeError::Refused(m)) if !adopted => {
+                adopted = true;
+                match transport::read_credentials(&paths) {
+                    Ok(fresh) if c.epoch.is_some() && fresh.epoch == c.epoch && fresh.token != c.token => {
+                        crate::bridge_log::log("INFO", "Astral re-created its token without revoking the grant (same epoch); using it");
+                        creds = Some(fresh);
+                    }
+                    _ => return (Err(BridgeError::Refused(m)), creds),
+                }
+            }
+            other => return (other, creds),
+        }
+    }
+}
+
 /// Retry with backoff until Astral takes the bridge back, while still answering
-/// every client request (with an error) so none of them hangs.
-#[allow(clippy::too_many_arguments)]
-async fn reconnect<I, O>(paths: &DevPaths, token: &str, client: &mut BufReader<I>, tap: &mut Tap, rp: &mut Replay, stdout: &mut O, backoff: Backoff) -> ReconnectEnd
+/// the client: what needs no Astral is answered, what needs it opens it and
+/// waits, the rest gets an error, so nothing hangs.
+async fn reconnect<I, O>(away: &mut Away, client: &mut BufReader<I>, tap: &mut Tap, rp: &mut Replay, stdout: &mut O, backoff: Backoff) -> ReconnectEnd
 where
     I: AsyncRead + Unpin,
     O: AsyncWrite + Unpin,
@@ -725,22 +926,32 @@ where
     loop {
         attempt_no += 1;
         rp.seq += 1;
-        let attempt = try_connect(paths, token, rp.init.clone(), rp.initialized.clone(), rp.seq, backoff.replay_timeout);
-        tokio::pin!(attempt);
-        let outcome = loop {
+        let used = (rp.init.clone(), rp.initialized.clone());
+        let fut = attempt(away.paths.clone(), away.creds.clone(), used.0.clone(), used.1.clone(), rp.seq, backoff.replay_timeout);
+        tokio::pin!(fut);
+        let (outcome, creds) = loop {
             tokio::select! {
-                r = &mut attempt => break r,
+                r = &mut fut => break r,
                 n = next_line(client, tap) => match n {
                     Next::Eof => return ReconnectEnd::ClientClosed,
                     Next::Err(e) => return ReconnectEnd::Client(e),
-                    Next::Line(l) => if answer(l, rp, stdout).await.is_err() {
+                    Next::Line(l) => if away.on_line(l, rp, stdout).await.is_err() {
                         return ReconnectEnd::Client("writing to the client failed".into());
                     },
                 },
+                () = until(away.next_deadline()) => if away.expire(stdout).await.is_err() {
+                    return ReconnectEnd::Client("writing to the client failed".into());
+                },
             }
         };
+        away.creds = creds;
         match outcome {
             Ok((link, list_changed)) => {
+                // The client's handshake moved while this attempt ran: the new
+                // session was brought up to the old state. Try again.
+                if used != (rp.init.clone(), rp.initialized.clone()) {
+                    continue;
+                }
                 // A line that is not being kept (half-sent to the dead socket, or
                 // too long) is read to its end first, so its request gets an answer.
                 while tap.discarding() {
@@ -748,19 +959,28 @@ where
                         Next::Eof => return ReconnectEnd::ClientClosed,
                         Next::Err(e) => return ReconnectEnd::Client(e),
                         Next::Line(l) => {
-                            if answer(l, rp, stdout).await.is_err() {
+                            if away.on_line(l, rp, stdout).await.is_err() {
                                 return ReconnectEnd::Client("writing to the client failed".into());
                             }
                         }
                     }
                 }
-                crate::bridge_log::log("INFO", &format!("reconnected to Astral (attempt {attempt_no})"));
-                return ReconnectEnd::Up(link, list_changed);
+                crate::bridge_log::log("INFO", &format!("connected to Astral (attempt {attempt_no})"));
+                return ReconnectEnd::Up(link, list_changed, away.held.drain(..).collect());
             }
-            Err(BridgeError::Refused(m)) => return ReconnectEnd::Refused(m),
-            Err(e) => crate::bridge_log::log("WARN", &format!("reconnect attempt {attempt_no} failed: {e}")),
+            Err(BridgeError::Refused(m)) => {
+                let e = BridgeError::Refused(m.clone());
+                away.fail_all(stdout, &e.to_string()).await;
+                return ReconnectEnd::Refused(m);
+            }
+            Err(e) => {
+                if attempt_no <= 3 || attempt_no.is_multiple_of(20) {
+                    crate::bridge_log::log("WARN", &format!("reconnect attempt {attempt_no} failed: {e}"));
+                }
+            }
         }
-        let sleep = tokio::time::sleep(delay);
+        let cap = if away.held.is_empty() { backoff.max } else { backoff.max.min(Duration::from_millis(500)) };
+        let sleep = tokio::time::sleep(delay.min(cap));
         tokio::pin!(sleep);
         loop {
             tokio::select! {
@@ -768,9 +988,12 @@ where
                 n = next_line(client, tap) => match n {
                     Next::Eof => return ReconnectEnd::ClientClosed,
                     Next::Err(e) => return ReconnectEnd::Client(e),
-                    Next::Line(l) => if answer(l, rp, stdout).await.is_err() {
+                    Next::Line(l) => if away.on_line(l, rp, stdout).await.is_err() {
                         return ReconnectEnd::Client("writing to the client failed".into());
                     },
+                },
+                () = until(away.next_deadline()) => if away.expire(stdout).await.is_err() {
+                    return ReconnectEnd::Client("writing to the client failed".into());
                 },
             }
         }
@@ -778,38 +1001,23 @@ where
     }
 }
 
-/// A client line seen while disconnected: requests get an error. A line that
-/// could not be kept (it was half-sent to the dead connection, or is longer than
-/// `PEEK_BYTES`) gets one too, found by its top-level id.
-async fn answer<O: AsyncWrite + Unpin>(done: Finished, rp: &mut Replay, stdout: &mut O) -> std::io::Result<()> {
-    match &done.line {
-        Some(line) => match note_client_line(line, rp) {
-            Some(id) => write_error(stdout, &id, RECONNECTING).await,
-            None => Ok(()),
-        },
-        None => match done.request_id() {
-            Some(id) => write_error(stdout, &id, NOT_HELD).await,
-            None => Ok(()),
-        },
-    }
-}
-
 /// Run the bridge until the client hangs up.
 ///
-/// If Astral cannot be reached at start, every request is answered with the
-/// cause and the call returns it once the client hangs up. Once a session has
-/// been established, losing the app connection does not end the bridge: it
-/// answers requests with an error, reconnects with the token it started with
-/// (see `open`), replays the client's `initialize` and `initialized` to the new
-/// app session (swallowing the duplicate answer), and tells the client the tool
-/// list may have changed. If Astral refuses the token (Stop pressed, Developer
-/// mode re-enabled, Astral restarted) the bridge ends with that reason: the
-/// client has to restart the MCP server, as before.
+/// It never fails because Astral is closed: it answers `initialize`, `ping` and
+/// `tools/list` itself, and the first request that needs the app opens it (when
+/// Developer mode was on) and waits for it, see the module docs. Once a session
+/// has been established, losing the app connection does not end the bridge: it
+/// reconnects with the token it holds, replays the client's `initialize` and
+/// `initialized` to the new app session (swallowing the duplicate answer), and
+/// tells the client the tool list may have changed. If Astral refuses the token
+/// and the epoch shows the grant was revoked (Stop pressed, Developer mode
+/// turned off and on), the bridge ends with that reason: the client has to
+/// restart the MCP server to get a new grant.
 ///
 /// # Errors
 ///
-/// [`BridgeError`] saying why Astral could not be reached or why the session
-/// ended; the caller prints it to stderr and exits non-zero.
+/// [`BridgeError`] saying why the session ended; the caller prints it to stderr
+/// and exits non-zero.
 pub async fn run<I, O>(paths: &DevPaths, stdin: I, stdout: O) -> Result<(), BridgeError>
 where
     I: AsyncRead + Unpin,
@@ -829,28 +1037,69 @@ where
     O: AsyncWrite + Unpin,
 {
     crate::bridge_log::log("INFO", &format!("connecting to {}", paths.socket.display()));
-    let first = async {
-        let token = first_token(paths)?;
-        let conn = open(paths, &token).await?;
-        Ok::<_, BridgeError>((token, conn))
-    }
-    .await;
-    let (token, conn) = match first {
-        Ok(v) => v,
+    // The grant is taken now, when there is one: a bridge started while Astral is
+    // closed still holds the grant that was current then, so a later Stop ends it.
+    let creds = transport::read_credentials(paths).ok();
+    let mut away = Away::new(paths, creds.clone(), backoff.app_wait);
+    let first = match &creds {
+        Some(c) => open(paths, &c.token).await,
+        None => Err(BridgeError::NotRunning),
+    };
+    let mut link: Option<Link> = match first {
+        Ok(conn) => {
+            crate::bridge_log::log("INFO", "connected: Astral accepted the handshake");
+            let (r, w) = tokio::io::split(conn);
+            Some((BufReader::new(r), w))
+        }
         Err(e) => {
-            crate::bridge_log::log("ERROR", &format!("could not reach Astral: {e}; answering every request with that error until the client hangs up"));
-            serve_unavailable(stdin, stdout, &e.to_string()).await;
-            crate::bridge_log::log("INFO", "disconnected: the client hung up (Astral was unavailable the whole time)");
-            return Err(e);
+            crate::bridge_log::log("WARN", &format!("Astral is not reachable at start: {e}; answering what needs no Astral and opening it when a tool is called"));
+            None
         }
     };
-    crate::bridge_log::log("INFO", "connected: Astral accepted the handshake");
-    let (r, w) = tokio::io::split(conn);
-    let mut link: Link = (BufReader::new(r), w);
     let mut client = BufReader::new(stdin);
-    let (mut tap, mut down, mut rp, shared) = (Tap::default(), Tap::default(), Replay::default(), Shared::default());
+    let (mut tap, mut down, mut rp, shared) = (Tap::default(), Tap::default(), Replay::default(), Shared::new(paths.clone()));
     loop {
-        match session(&mut link, &mut client, &mut tap, &mut down, &mut rp, &shared, &mut stdout).await {
+        let Some(current) = link.as_mut() else {
+            match reconnect(&mut away, &mut client, &mut tap, &mut rp, &mut stdout, backoff).await {
+                ReconnectEnd::Up(mut new_link, list_changed, held) => {
+                    if list_changed {
+                        let note = json!({ "jsonrpc": "2.0", "method": "notifications/tools/list_changed" });
+                        if write_value(&mut stdout, &note).await.is_err() {
+                            return Err(BridgeError::Closed);
+                        }
+                    }
+                    // The requests that waited for Astral, in the order they came.
+                    for h in held {
+                        if new_link.1.write_all(&h.line).await.is_ok() {
+                            let method = serde_json::from_slice::<Value>(&h.line).ok().and_then(|v| v.get("method").and_then(Value::as_str).map(str::to_owned)).unwrap_or_default();
+                            shared.sent(&h.id, &method);
+                        }
+                    }
+                    if let Some(head) = tap.on_reconnect() {
+                        let _ = new_link.1.write_all(&head).await;
+                    }
+                    link = Some(new_link);
+                }
+                ReconnectEnd::ClientClosed => {
+                    crate::bridge_log::log("INFO", "disconnected: the client closed stdin while Astral was unreachable");
+                    return Ok(());
+                }
+                ReconnectEnd::Client(why) => {
+                    crate::bridge_log::log("ERROR", &format!("disconnected: {why}"));
+                    return Err(BridgeError::Closed);
+                }
+                ReconnectEnd::Refused(m) => {
+                    // Stop or a re-enabled Developer mode revoked the grant (the
+                    // epoch changed): end as before, so the client restarts the
+                    // MCP server and gets a fresh one, with the reason on stderr.
+                    let e = BridgeError::Refused(m);
+                    crate::bridge_log::log("ERROR", &format!("could not resume: {e}"));
+                    return Err(e);
+                }
+            }
+            continue;
+        };
+        match session(current, &mut client, &mut tap, &mut down, &mut rp, &shared, &mut stdout).await {
             SessionEnd::ClientClosed => return Ok(()),
             SessionEnd::Client => return Err(BridgeError::Closed),
             SessionEnd::AppDropped => {
@@ -864,6 +1113,7 @@ where
                     }
                     down = Tap::default();
                 }
+                shared.lists().clear();
                 let lost: Vec<String> = shared.pending().drain().collect();
                 for key in lost {
                     let Ok(id) = serde_json::from_str::<Value>(&key) else { continue };
@@ -872,36 +1122,7 @@ where
                         return Err(BridgeError::Closed);
                     }
                 }
-                match reconnect(paths, &token, &mut client, &mut tap, &mut rp, &mut stdout, backoff).await {
-                    ReconnectEnd::Up(mut new_link, list_changed) => {
-                        if let Some(head) = tap.on_reconnect() {
-                            let _ = new_link.1.write_all(&head).await;
-                        }
-                        if list_changed {
-                            let note = json!({ "jsonrpc": "2.0", "method": "notifications/tools/list_changed" });
-                            if write_value(&mut stdout, &note).await.is_err() {
-                                return Err(BridgeError::Closed);
-                            }
-                        }
-                        link = new_link;
-                    }
-                    ReconnectEnd::ClientClosed => {
-                        crate::bridge_log::log("INFO", "disconnected: the client closed stdin while Astral was unreachable");
-                        return Ok(());
-                    }
-                    ReconnectEnd::Client(why) => {
-                        crate::bridge_log::log("ERROR", &format!("disconnected: {why}"));
-                        return Err(BridgeError::Closed);
-                    }
-                    ReconnectEnd::Refused(m) => {
-                        // Stop, a re-enabled Developer mode or a restarted Astral
-                        // rotated the token: end as before, so the client restarts
-                        // the MCP server and gets a fresh token, with the reason on stderr.
-                        let e = BridgeError::Refused(m);
-                        crate::bridge_log::log("ERROR", &format!("could not resume: {e}"));
-                        return Err(e);
-                    }
-                }
+                link = None;
             }
         }
     }

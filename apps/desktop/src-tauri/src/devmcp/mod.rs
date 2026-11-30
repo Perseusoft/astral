@@ -1404,6 +1404,10 @@ pub fn init(app: &AppHandle) {
     if settings.enabled {
         let s = Arc::clone(&st);
         tauri::async_runtime::spawn(async move { s.apply_server().await });
+    } else if let Some(paths) = &st.paths {
+        // Developer mode is off: a token left by a crash must not tell a bridge
+        // that it may open Astral, nor keep an old grant alive.
+        astral_mcp::transport::cleanup(paths);
     }
     // The ticker: keeps page buffers small and lets captured activity survive
     // navigations — every 250 ms for tabs the DevTools drawer watches, every
@@ -1431,11 +1435,15 @@ pub fn init(app: &AppHandle) {
     });
 }
 
-/// Called when Astral quits, so no socket or token outlives the app.
+/// Called when Astral quits, so no socket outlives the app. The token and its
+/// epoch stay (#159): a bridge that is still running reconnects to the next
+/// start with the grant it holds, and the token file existing is how a bridge
+/// knows Developer mode was on and may open Astral for an agent. Stop and
+/// turning Developer mode off are what revoke it.
 pub fn shutdown() {
     if let Some(st) = STATE.get() {
         if let Some(paths) = &st.paths {
-            astral_mcp::transport::cleanup(paths);
+            astral_mcp::transport::cleanup_socket(paths);
         }
     }
 }

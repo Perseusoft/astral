@@ -13,7 +13,7 @@ use astral_mcp::transport::DevPaths;
 
 const HELP: &str = "astral-mcp — connect an MCP client (Claude Code, …) to the running Astral browser.\n\n\
 Usage: astral-mcp [--dir <socket dir>]\n       astral-mcp setup --client <name> [--project [DIR] | --global] [--print] [--dry-run] [--instructions]\n       astral-mcp tools --json\n\n\
-Astral must be running with Settings → Developer → MCP enabled. Example:\n  \
+With Settings → Developer → MCP enabled once, astral-mcp opens Astral by itself when a tool is called. Example:\n  \
 claude mcp add astral -- astral-mcp\n";
 
 #[tokio::main(flavor = "current_thread")]

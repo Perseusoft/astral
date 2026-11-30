@@ -47,16 +47,81 @@ cuelga, se desconecta a ese cliente o cierra el socket) y el token no cambió,
   empezó**, repite el `initialize` y `notifications/initialized` del cliente en
   la sesión nueva (la respuesta duplicada se descarta) y avisa con
   `notifications/tools/list_changed`. Después, la siguiente llamada funciona.
-- **Sigue haciendo falta reiniciar el servidor MCP en el cliente** cuando el
-  token cambió: **Stop** en Ajustes → Desarrollador, volver a activar el modo
-  Desarrollador, o reiniciar Astral. El puente no relee el token (si lo hiciera
-  desharía el Stop): termina con el motivo ("bad token") en stderr y en
-  `astral-mcp.log`, como antes. Stop invalida el token anterior en memoria
-  aunque no se pueda escribir el archivo nuevo; en ese caso Stop devuelve el
-  error y el puente no vuelve a entrar.
+- **Sigue haciendo falta reiniciar el servidor MCP en el cliente** cuando se
+  revocó el permiso: **Stop** en Ajustes → Desarrollador, o apagar y volver a
+  encender el modo Desarrollador. **Reiniciar Astral ya no lo exige** (#159, más
+  abajo). El puente no relee el token por su cuenta (si lo hiciera desharía el
+  Stop): termina con el motivo ("bad token") en stderr y en `astral-mcp.log`,
+  como antes. Stop invalida el token anterior en memoria aunque no se pueda
+  escribir el archivo nuevo; en ese caso Stop devuelve el error y el puente no
+  vuelve a entrar.
 - Verificado con tests de `crates/astral-mcp` (`bridge_reconnect`, `session`)
   contra una app falsa sobre un socket Unix real. Windows (tubería con nombre):
   compila y se prueba en CI; no verificado en Windows.
+
+### El puente nunca falla y abre Astral (#159)
+
+Decisión del dueño: proactivo. Un agente que ya trabaja con Astral no pregunta
+nada; si Astral está cerrado, se abre solo.
+
+- **Arranque sin Astral.** `astral-mcp` no termina. Responde él mismo a
+  `initialize` (mismo `serverInfo`, capacidades e instrucciones que la app, de
+  las mismas constantes), `ping`, `resources/list` y `prompts/list`, y a
+  `tools/list` con **la última lista que vio de Astral** (`tools-cache.json` en
+  el directorio `dev`, la escribe el puente cada vez que obtiene una real) o, si
+  aún no hay caché, con el catálogo compilado en el binario (ajustes por defecto).
+  Así el cliente (Claude Code, Codex, Cursor) no marca el servidor como fallido.
+  Código: `crates/astral-mcp/src/offline.rs`.
+- **Primera petición que necesita la app** (`tools/call`, leer un recurso,
+  `prompts/get`) con Astral cerrado: si el modo Desarrollador estaba activado
+  (existe el archivo `token`; Astral lo borra al apagar el modo y lo deja al
+  cerrar normalmente), el puente **abre Astral sin preguntar** y espera hasta
+  30 s (reintentos de 250 ms a 500 ms), repite el `initialize` del cliente,
+  reenvía la petición y manda `notifications/tools/list_changed`. Un solo intento
+  de apertura por minuto; si falla o no llega a tiempo, esa petición recibe un
+  error claro y el puente sigue vivo. Con el modo Desarrollador apagado **nunca
+  abre nada**: el error dice cómo activarlo (Ajustes → Desarrollador).
+- **Cómo se abre** (`crates/astral-mcp/src/launch.rs`): 1) `ASTRAL_APP_LAUNCH`,
+  si está definida, es el comando (por `sh -c`; para desarrollo y los e2e);
+  2) la app con la que se instaló el puente: macOS `open <Astral.app>` (se deduce
+  de la ruta del propio `astral-mcp`), Windows y Linux el `astral-desktop` junto
+  a `astral-mcp`; 3) macOS `open -b tech.perseusoft.astral` y luego
+  `open -a Astral`; Linux `astral-desktop`, `astral` y `gtk-launch` en el `PATH`;
+  Windows las carpetas de instalación por usuario y por máquina. Con `--dir` o
+  `ASTRAL_DEV_DIR` distintos del predeterminado no se prueban los pasos 2 y 3
+  (esa app no escucharía allí). El identificador de macOS lo vigila un test de
+  `shipped_config.rs` contra `tauri.conf.json`. **No verificado en Windows ni en
+  una instalación real de Linux.**
+- **Reiniciar Astral no hace falta reiniciar el agente.** El token ya no se
+  regenera al arrancar: se guarda (0600, igual que antes) y se reutiliza
+  (`transport::load_credentials`); lo descarta un archivo con permisos laxos, mal
+  formado o sin `epoch`. Al lado hay un archivo `epoch` (16 hex aleatorios) que
+  identifica la concesión. **Stop** y **apagar y encender el modo Desarrollador**
+  generan token **y** epoch nuevos (el epoch se escribe antes que el token). El
+  puente guarda el par `(token, epoch)` con el que arrancó; si al reconectar la
+  app le rechaza el token, relee los archivos y **solo reintenta si el epoch
+  existe y no cambió** (el token se recreó sin revocar nada). Si cambió o falta,
+  termina con el motivo, igual que antes: Stop sigue siendo el interruptor de
+  corte. Un puente que arrancó sin token (modo apagado) toma lo que haya cuando
+  lo necesita por primera vez, como uno recién lanzado.
+- **Por qué es seguro persistir el token.** El archivo está igual de expuesto
+  tras cerrar Astral que mientras corría (0600 en un directorio 0700, mismo
+  usuario: la frontera de confianza de siempre). Lo que no puede hacer es
+  sobrevivir a una revocación, y no lo hace porque cada revocación cambia un
+  epoch que ningún puente puede predecir. Una app anterior sin `epoch` hace que
+  el puente falle cerrado (no reintenta con un token nuevo). Sin puerto TCP: socket
+  Unix / tubería con nombre y comprobación de usuario, como antes.
+- **Emparejamiento por agente.** No hay un concepto nuevo de aprobación en esta
+  fase: «agente conocido» es quien tiene el token del modo Desarrollador, y el
+  cliente se registra por el `clientInfo` de su `initialize` (feed y auditoría).
+  `crates/astral-mcp/src/approvals.rs` no es de esto: guarda quién avala que un
+  test sea `readOnly` en un env protegido. El emparejamiento aprobado en Astral por
+  agente y proyecto que pide #159 queda para una fase siguiente.
+- Verificado con `crates/astral-mcp/tests/bridge_launch.rs` (los seis
+  comportamientos contra una app falsa: arranque sin app, apertura bajo demanda,
+  reinicio con el mismo token, Stop, modo apagado, apertura que no llega),
+  `bridge_reconnect.rs`, `session.rs` y los tests de `transport.rs`. No verificado
+  en Windows.
 
 ## 2. Grupos de herramientas y permisos
 

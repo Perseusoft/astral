@@ -815,7 +815,8 @@ pub struct McpServer<H: Host> {
 }
 
 impl<H: Host> McpServer<H> {
-    /// Prepare the directory, write a fresh token, bind the socket and start
+    /// Prepare the directory, load the persisted token (a new one with a new
+    /// epoch when there is none, see `transport`), bind the socket and start
     /// accepting. Must be called from inside a Tokio runtime.
     ///
     /// # Errors
@@ -826,9 +827,8 @@ impl<H: Host> McpServer<H> {
     #[cfg(any(unix, windows))]
     pub fn start(host: Arc<H>, paths: DevPaths, audit: Option<AuditLog>) -> Result<Self, TransportError> {
         transport::prepare_dir(&paths)?;
-        let token = transport::new_token()?;
+        let token = transport::load_credentials(&paths)?;
         let listener = transport::bind(&paths)?;
-        transport::write_token(&paths, &token)?;
         let shared = Arc::new(Shared { host, controls: Mutex::new(HashMap::new()), sessions: Sessions::default(), token: RwLock::new(token), paths, audit, last_before: Mutex::new(HashMap::new()) });
         let ct = CancellationToken::new();
         tokio::spawn(accept_loop(listener, Arc::clone(&shared), ct.clone()));
@@ -903,8 +903,8 @@ impl<H: Host> McpServer<H> {
         }
     }
 
-    /// Kill every session and rotate the token, so a bridge holding the old
-    /// one cannot come back.
+    /// Kill every session and rotate the token **and the epoch**, so a bridge
+    /// holding the old grant cannot come back (it sees the epoch change and ends).
     ///
     /// # Errors
     ///
@@ -919,7 +919,7 @@ impl<H: Host> McpServer<H> {
         // write fails, the old token is still dead and Stop still holds.
         let rotated = transport::new_token().and_then(|token| {
             self.shared.token.write().unwrap_or_else(std::sync::PoisonError::into_inner).clone_from(&token);
-            transport::write_token(&self.shared.paths, &token)
+            transport::write_credentials(&self.shared.paths, &token)
         });
         for s in self.shared.sessions.lock().values() {
             s.ct.cancel();
@@ -1057,7 +1057,7 @@ pub struct Handler<H: Host> {
     pub(crate) replay_root: Mutex<Option<std::path::PathBuf>>,
 }
 
-const INSTRUCTIONS: &str = "Astral is a desktop browser. These tools drive the browser tabs the user shared with you. \
+pub(crate) const INSTRUCTIONS: &str = "Astral is a desktop browser. These tools drive the browser tabs the user shared with you. \
 Start with list_tabs, then snapshot(tabId) (compact by default; interactive=true for just what you can act on) to read a page as a tree with refs (e12). \
 Act with click/type/select/press_key using a ref or a locator {role, name} (or {css} for an element with no accessible name); find(role, name, text, css) returns refs without a snapshot. \
 Clicks and keys are real (trusted) input. Every action reports navigated/url, and waits for a navigation it caused to load. \
