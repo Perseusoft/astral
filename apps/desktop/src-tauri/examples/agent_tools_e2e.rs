@@ -46,6 +46,15 @@
 //!   `AGENT_E2E_CAPTURE=1` also captures the window (raises it; needs
 //!   screen-recording permission) and checks what is on screen;
 //!   `AGENT_E2E_ONLY=166` runs only this section.
+//! * #161 stream tools against DevLab's /streams.html: `streams_list` shows a
+//!   WebSocket, an EventSource and a streamed fetch; `stream_messages` reads
+//!   both directions (a token in a message is redacted); `stream_wait` finds a
+//!   pushed message; `stream_send` is refused with the group off, echoed with it
+//!   on (listed with `initiator: "agent"`, announced on `devmcp:stream-send`,
+//!   refused on an EventSource, a closed socket and a protected env); a saved
+//!   test with `astral.expect.stream` and `astral.streams.send` passes and its
+//!   report names the assertion and the agent's send. `AGENT_E2E_ONLY=161` runs
+//!   only this section.
 //! * #148 the bridge answers again after its connection to the app drops (the
 //!   bridge talks to the app through a proxy this example can cut).
 //!
@@ -214,6 +223,12 @@ async fn scenario(app: tauri::AppHandle, home: PathBuf) {
     // AGENT_E2E_ONLY=166: just the live-layers section (#166).
     if std::env::var("AGENT_E2E_ONLY").is_ok_and(|v| v == "166") {
         live_layers(&mut mcp, &app, &base).await;
+        std::process::exit(0);
+    }
+
+    // AGENT_E2E_ONLY=161: just the stream tools (#161).
+    if std::env::var("AGENT_E2E_ONLY").is_ok_and(|v| v == "161") {
+        streams(&mut mcp, &app, &base, &root).await;
         std::process::exit(0);
     }
 
@@ -408,6 +423,8 @@ async fn scenario(app: tauri::AppHandle, home: PathBuf) {
     tab_control(&mut mcp, &app, &base).await;
 
     live_layers(&mut mcp, &app, &base).await;
+
+    streams(&mut mcp, &app, &base, &root).await;
 
     tab_windows(&mut mcp, &app, &base, &bridge, &home).await;
 
@@ -996,6 +1013,191 @@ async fn reconnect_check(bridge: &str, dev_dir: &Path) {
     }
     check("#148 the bridge answers again after the app connection dropped", answered, &last.to_string());
     println!("      last error while away: {}", if last.is_null() { "none (answered at once)".to_owned() } else { last.to_string() });
+}
+
+fn stream_settings(send: bool) -> astral_mcp::policy::Settings {
+    serde_json::from_value(json!({
+        "enabled": true, "scope": "shared",
+        "agentWindows": false, "groups": {"evaluate": true, "script": true, "tests": true, "streamSend": send}
+    }))
+    .expect("settings")
+}
+
+/// POST `{text}` to DevLab's `/api/streams/push` (every open WebSocket and SSE client gets it).
+async fn devlab_push(base: &str, text: &str) {
+    use tokio::io::AsyncReadExt as _;
+    let host = base.trim_start_matches("http://").trim_end_matches('/').to_owned();
+    let body = json!({ "text": text }).to_string();
+    let mut sock = tokio::net::TcpStream::connect(&host).await.expect("DevLab");
+    let req = format!("POST /api/streams/push HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+    sock.write_all(req.as_bytes()).await.unwrap();
+    let mut out = String::new();
+    let _ = sock.read_to_string(&mut out).await;
+    assert!(out.contains("200 OK"), "push: {out}");
+}
+
+/// The saved test of #161: reads the three kinds of stream, sends on the socket, waits for the echo.
+const STREAMS_TEST: &str = r#"return await astral.test('Streams are read and sent on', async () => {
+  await astral.step('Open the streams page', () => astral.navigate({url: astral.url('/streams.html')}));
+  let ws;
+  await astral.step('The WebSocket greets the page', async () => {
+    ws = (await astral.streams.list()).streams.find((s) => s.kind === 'websocket');
+    if (!ws) throw new Error('no WebSocket was recorded');
+    await astral.expect.stream({jsonPath: '$.event', equals: 'welcome'}, {streamId: ws.id});
+  });
+  await astral.step('The event stream says hello', async () => {
+    await astral.expect.stream({text: 'sse-hello'}, {timeoutMs: 8000});
+  });
+  await astral.step('A streamed fetch delivers its last line', async () => {
+    await astral.click({locator: {role: 'button', name: 'Start the stream'}});
+    await astral.expect.stream({jsonPath: '$.done', equals: true}, {timeoutMs: 8000});
+  });
+  await astral.step('Send a ping and read the echo', async () => {
+    await astral.streams.send({streamId: ws.id, data: '{"cmd":"ping"}'});
+    await astral.expect.stream({jsonPath: '$.echo.cmd', equals: 'ping'}, {streamId: ws.id});
+  });
+});"#;
+
+/// #161: stream tools against DevLab's /streams.html, in a real tab.
+#[allow(clippy::too_many_lines)] // one scenario, one check per line
+async fn streams(mcp: &mut Mcp, app: &tauri::AppHandle, base: &str, root: &Path) {
+    let notices: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let sink = Arc::clone(&notices);
+    app.listen_any(astral_desktop::devmcp::EVENT_STREAM_SEND, move |e| {
+        if let Ok(v) = serde_json::from_str::<Value>(e.payload()) {
+            sink.lock().unwrap().push(v);
+        }
+    });
+    astral_desktop::devmcp::apply_settings(stream_settings(false)).await.expect("apply_settings");
+    let list = mcp.request("tools/list", json!({})).await.to_string();
+    check("#161 the read tools are listed and stream_send is not (group off)", ["streams_list", "stream_messages", "stream_wait"].iter().all(|t| list.contains(&format!("\"{t}\""))) && !list.contains("\"stream_send\""), "");
+
+    let r = mcp.call("open_tab", json!({"url": format!("{base}/streams.html")})).await;
+    let tab = tab_id_of(&r);
+    check("#161 open_tab opens /streams.html", r["isError"] != true && !tab.is_empty(), &text(&r));
+    // The WebSocket and the EventSource open as the page loads; the fetch on a click.
+    let find = |v: &Value, kind: &str| v["streams"].as_array().and_then(|a| a.iter().find(|s| s["kind"] == kind)).cloned();
+    let mut listed = Value::Null;
+    for _ in 0..40 {
+        listed = body(&mcp.call("streams_list", json!({"tabId": tab})).await);
+        if find(&listed, "websocket").is_some_and(|s| s["state"] == "open") && find(&listed, "eventsource").is_some_and(|s| s["state"] == "open") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    let (ws, es) = (find(&listed, "websocket").unwrap_or(Value::Null), find(&listed, "eventsource").unwrap_or(Value::Null));
+    check("#161 streams_list shows an open WebSocket (url, protocol, canSend)", ws["url"].as_str().is_some_and(|u| u.ends_with("/ws")) && ws["protocols"] == json!(["devlab.v1"]) && ws["protocol"] == "devlab.v1" && ws["canSend"] == true, &listed.to_string());
+    check("#161 …and an open EventSource that cannot be sent on", es["url"].as_str().is_some_and(|u| u.ends_with("/api/streams/sse")) && es["canSend"] == false, &listed.to_string());
+    let c = mcp.call("click", json!({"tabId": tab, "locator": {"role": "button", "name": "Start the stream"}})).await;
+    check("#161 the page starts its streamed fetch", c["isError"] != true, &text(&c));
+    let mut fx = Value::Null;
+    for _ in 0..40 {
+        listed = body(&mcp.call("streams_list", json!({"tabId": tab})).await);
+        fx = find(&listed, "fetch").unwrap_or(Value::Null);
+        if fx["state"] == "closed" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    check("#161 …and streams_list shows it, NDJSON, ended after three chunks", fx["contentType"].as_str().is_some_and(|t| t.contains("ndjson")) && fx["state"] == "closed" && fx["received"].as_u64().unwrap_or(0) >= 3, &listed.to_string());
+    let (ws_id, es_id, fx_id) = (ws["id"].as_str().unwrap_or_default().to_owned(), es["id"].as_str().unwrap_or_default().to_owned(), fx["id"].as_str().unwrap_or_default().to_owned());
+
+    // Messages, both ways, redacted.
+    let m = text(&mcp.call("stream_messages", json!({"tabId": tab, "streamId": ws_id})).await);
+    check("#161 the WebSocket's welcome is there, as an incoming text message", m.contains("welcome") && m.contains(" in text"), &m);
+    let m = text(&mcp.call("stream_messages", json!({"tabId": tab, "streamId": es_id})).await);
+    check("#161 the EventSource has its hello and the named price event", m.contains("sse-hello") && m.contains("event=price") && m.contains("ACME"), &m);
+    let m = text(&mcp.call("stream_messages", json!({"tabId": tab, "streamId": fx_id})).await);
+    check("#161 the streamed fetch has each chunk, and the token in it is redacted", m.contains("\"seq\":1") && m.contains("\"seq\":3") && !m.contains("ndjson-secret-token"), &m);
+    println!("      fetch chunks:\n{}", m.lines().filter(|l| l.contains("chunk")).map(|l| format!("        {l}")).collect::<Vec<_>>().join("\n"));
+
+    // A message pushed by the server while the agent waits.
+    let b = base.to_owned();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        devlab_push(&b, r#"{"event":"pushed","n":1,"token":"abcdefghijklmnop1234567890"}"#).await;
+    });
+    let w = body(&mcp.call("stream_wait", json!({"tabId": tab, "streamId": ws_id, "match": {"jsonPath": "$.event", "equals": "pushed"}, "timeoutMs": 8000})).await);
+    check("#161 stream_wait finds the pushed message (redacted) after it was sent", w["matched"] == true && w["waitedMs"].as_u64().unwrap_or(0) >= 300 && w["message"]["data"].as_str().is_some_and(|d| d.contains("pushed") && !d.contains("abcdefghijklmnop")), &w.to_string());
+    let w = body(&mcp.call("stream_wait", json!({"tabId": tab, "match": {"text": "never-sent"}, "timeoutMs": 500})).await);
+    check("#161 a wait that finds nothing says matched: false, not an error", w["matched"] == false && w["checked"].as_u64().unwrap_or(0) > 0, &w.to_string());
+
+    // stream_send: off, then on.
+    let r = mcp.call("stream_send", json!({"tabId": tab, "streamId": ws_id, "data": "{\"cmd\":\"ping\"}"})).await;
+    check("#161 stream_send with the group off is refused", r["isError"] == true && text(&r).contains("turned off"), &text(&r));
+    let out = text(&mcp.call("stream_messages", json!({"tabId": tab, "streamId": ws_id, "direction": "out"})).await);
+    check("#161 …and nothing went out", out.contains("(no messages") || !out.contains("ping"), &out);
+    astral_desktop::devmcp::apply_settings(stream_settings(true)).await.expect("apply_settings");
+    let r = mcp.call("stream_send", json!({"tabId": tab, "streamId": ws_id, "data": "{\"cmd\":\"ping\",\"password\":\"hunter2hunter2\"}"})).await;
+    check("#161 stream_send with the group on sends", r["isError"] != true && body(&r)["sent"] == true && body(&r)["initiator"] == "agent", &text(&r));
+    let w = body(&mcp.call("stream_wait", json!({"tabId": tab, "streamId": ws_id, "match": {"jsonPath": "$.echo.cmd", "equals": "ping"}, "timeoutMs": 5000})).await);
+    check("#161 the server's echo of it comes back", w["matched"] == true, &w.to_string());
+    let page_saw = mcp.eval(&tab, "document.getElementById('ws-log').textContent").await;
+    check("#161 the page's own handler saw the echo like any message", page_saw.contains("echo") && page_saw.contains("ping"), &page_saw);
+    // The page sends too: its own message is marked page.
+    let c = mcp.call("click", json!({"tabId": tab, "locator": {"role": "button", "name": "Send"}})).await;
+    check("#161 the person's own Send button works", c["isError"] != true, &text(&c));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let script = "return (await astral.streams.messages({tabId: '".to_owned() + &tab + "', streamId: '" + &ws_id + "', direction: 'out'})).messages.map((m) => m.initiator + ':' + m.data);";
+    let r = mcp.call("run_script", json!({"code": script})).await;
+    let initiators = body(&r)["result"].clone();
+    check("#161 the message list marks who sent: agent first, then page", initiators.as_array().is_some_and(|a| a.len() == 2 && a[0].as_str().unwrap_or_default().starts_with("agent:") && a[1].as_str().unwrap_or_default().starts_with("page:")), &initiators.to_string());
+    check("#161 …and a password in what the agent sent is redacted in the list", !initiators.to_string().contains("hunter2"), &initiators.to_string());
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let seen = notices.lock().unwrap().clone();
+    check(
+        "#161 the devmcp:stream-send notice names the tab, the socket, the kind and the size (once, for the agent's send only)",
+        seen.len() == 1 && seen[0]["tabId"] == tab.as_str() && seen[0]["streamId"] == ws_id.as_str() && seen[0]["kind"] == "text" && seen[0]["size"].as_u64().is_some_and(|n| n > 10) && seen[0]["origin"] == base && !seen[0].to_string().contains("hunter2"),
+        &format!("{seen:?}"),
+    );
+    println!("      notice: {}", seen.first().cloned().unwrap_or(Value::Null));
+    let data = dirs::data_dir().expect("a data directory under HOME").join("astral");
+    let audit = std::fs::read_to_string(data.join("devmcp-audit.log")).unwrap_or_default();
+    check("#161 the audit log has the send", audit.lines().any(|l| l.contains("stream_send") && l.contains("\"ok\":true")), &audit);
+
+    // Refusals.
+    for (what, id, why) in [("an EventSource", es_id.clone(), "one-way"), ("a streamed fetch", fx_id.clone(), "one-way"), ("an unknown stream", "ws9-zzzz".to_owned(), "no such stream")] {
+        let r = mcp.call("stream_send", json!({"tabId": tab, "streamId": id, "data": "x"})).await;
+        check(&format!("#161 stream_send refuses {what}"), r["isError"] == true && text(&r).contains(why), &text(&r));
+    }
+    let config = root.join(".astral/config.json");
+    let original = std::fs::read_to_string(&config).unwrap_or_default();
+    std::fs::write(&config, json!({"project": "upload-e2e", "envs": {"local": {"baseUrl": base, "protected": true}}, "defaultEnv": "local"}).to_string()).unwrap();
+    let r = mcp.call("stream_send", json!({"tabId": tab, "streamId": ws_id, "data": "x"})).await;
+    std::fs::write(&config, &original).unwrap();
+    check("#161 stream_send is refused on a protected env", r["isError"] == true && text(&r).contains("protected env"), &text(&r));
+    let c = mcp.call("click", json!({"tabId": tab, "locator": {"role": "button", "name": "Close"}})).await;
+    check("#161 the page closes its socket", c["isError"] != true, &text(&c));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let r = mcp.call("stream_send", json!({"tabId": tab, "streamId": ws_id, "data": "x"})).await;
+    check("#161 stream_send on a closed socket is refused", r["isError"] == true && text(&r).contains("not open"), &text(&r));
+    let closed = text(&mcp.call("stream_messages", json!({"tabId": tab, "streamId": ws_id, "since": 0, "limit": 500})).await);
+    check("#161 the close is in the list with its code and reason", closed.contains("meta close code=1005") || closed.contains("meta close code=1000"), &closed);
+
+    // A saved test with stream assertions and an agent send, in the app.
+    let saved = mcp.call("test_save", json!({"name": "Streams are read and sent on", "script": STREAMS_TEST, "replace": true})).await;
+    let id = serde_json::from_str::<Value>(&text(&saved)).ok().and_then(|v| v["id"].as_str().map(str::to_owned)).unwrap_or_default();
+    check("#161 test_save", !id.is_empty(), &text(&saved));
+    let r = mcp.call("test_run", json!({"id": id, "tabId": tab, "timeoutMs": 90_000})).await;
+    let run = body(&r)["testRuns"][0].clone();
+    check("#161 the saved test with stream assertions passes in the app", run["status"] == "passed", &text(&r));
+    let dir = PathBuf::from(run["dir"].as_str().unwrap_or_default());
+    let report: Value = serde_json::from_slice(&std::fs::read(dir.join("report.json")).unwrap_or_default()).unwrap_or(Value::Null);
+    let steps = report["steps"].as_array().cloned().unwrap_or_default();
+    let assertions: Vec<Value> = steps.iter().flat_map(|s| s["assertions"].as_array().cloned().unwrap_or_default()).collect();
+    let actions: Vec<Value> = steps.iter().flat_map(|s| s["actions"].as_array().cloned().unwrap_or_default()).collect();
+    check("#161 the report records four stream assertions, all passed", assertions.iter().filter(|a| a["kind"] == "stream" && a["pass"] == true).count() == 4, &format!("{assertions:?}"));
+    let send = actions.iter().find(|a| a["tool"] == "stream_send").cloned().unwrap_or(Value::Null);
+    check("#161 …and the agent's send as an action, marked initiator agent", send["detail"].as_str().is_some_and(|d| d.contains("initiator agent") && d.contains("ping")) && send["ok"] == true, &send.to_string());
+    println!("      report: {}", dir.join("report.html").display());
+    // The same test with the group off fails at the send, and says why.
+    astral_desktop::devmcp::apply_settings(stream_settings(false)).await.expect("apply_settings");
+    let r = mcp.call("test_run", json!({"id": id, "tabId": tab, "timeoutMs": 90_000})).await;
+    let run = body(&r)["testRuns"][0].clone();
+    check("#161 with the group off the same test fails", run["status"] == "failed", &text(&r));
+    let report: Value = serde_json::from_slice(&std::fs::read(PathBuf::from(run["dir"].as_str().unwrap_or_default()).join("report.json")).unwrap_or_default()).unwrap_or(Value::Null);
+    check("#161 …at the send, with the group named", report.to_string().contains("stream_send") && report.to_string().contains("turned off"), &report.to_string());
+    let _ = mcp.call("close_tab", json!({"tabId": tab, "force": true})).await;
 }
 
 fn main() {
