@@ -1090,8 +1090,16 @@ pub struct Handler<H: Host> {
     pub(crate) replay_root: Mutex<Option<std::path::PathBuf>>,
 }
 
-pub(crate) const INSTRUCTIONS: &str = "Astral is a desktop browser. These tools drive the browser tabs the user shared with you. \
-Start with list_tabs, then snapshot(tabId) (compact by default; interactive=true for just what you can act on) to read a page as a tree with refs (e12). \
+pub(crate) const INSTRUCTIONS: &str = "Astral is a desktop browser. These tools drive the browser tabs the user shared with you and the tabs you open. \
+Other agents may use Astral at the same time, each in its own window, so work in a tab of your own: open it with open_tab and keep its tabId. \
+Use a tab you did not open only when the user gives it to you (for example \"the tab I have open\"). \
+list_tabs also shows tabs that belong to the user or to another agent; its window field tells which window each tab is in. \
+Never navigate, click, type into, reload or close a tab you did not open and were not given: another agent may be in the middle of using it. \
+After a pause, call activate_tab on your tab to bring its window forward; it does not take focus from the app the user is using. \
+To sign in as a test user, pass profile: \"ephemeral\" to open_tab, so your cookies stay apart from the user's and other agents' sessions. \
+When you finish, close the tabs you opened with close_tab. \
+When the user turned off one window per agent, or on Linux, open_tab puts your tab in Astral's main window: work there the same way. \
+Then snapshot(tabId) (compact by default; interactive=true for just what you can act on) to read a page as a tree with refs (e12). \
 Act with click/type/select/press_key using a ref or a locator {role, name} (or {css} for an element with no accessible name); find(role, name, text, css) returns refs without a snapshot. \
 Clicks and keys are real (trusted) input. Every action reports navigated/url, and waits for a navigation it caused to load. \
 After an action use snapshot_diff instead of a new snapshot; verify_* check a page in one line; batch runs several steps in one call. \
@@ -1661,5 +1669,14 @@ mod instructions_tests {
         let mut want = crate::policy::COMPACT_TOOLS.to_vec();
         want.sort_unstable();
         assert_eq!(named, want, "INSTRUCTIONS' code-mode tool list drifted from COMPACT_TOOLS");
+    }
+
+    #[test]
+    fn agents_start_in_their_own_tab_and_leave_others_alone() {
+        let open = INSTRUCTIONS.find("open it with open_tab").expect("own tab first");
+        assert!(open < INSTRUCTIONS.find("snapshot(tabId)").expect("snapshot"), "open_tab comes before snapshot");
+        for phrase in ["Never navigate, click, type into, reload or close a tab you did not open", "activate_tab", "profile: \"ephemeral\"", "close_tab"] {
+            assert!(INSTRUCTIONS.contains(phrase), "INSTRUCTIONS lost {phrase:?}");
+        }
     }
 }

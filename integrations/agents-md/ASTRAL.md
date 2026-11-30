@@ -1,7 +1,7 @@
 ## Astral: browser testing over MCP
 
 Astral is a desktop browser with an MCP server (`astral`). Through it you drive
-the browser tabs the user shared with you, and write, save and run reproducible
+the browser tabs you open and the ones the user shared with you, and write, save and run reproducible
 UI tests whose evidence (screenshots, requests, console errors) the user can
 open. Use it to check a web change in a real browser, reproduce a ticket, or
 leave a test that proves a fix.
@@ -11,9 +11,28 @@ Developer → "Developer mode / MCP" on (the test tools also need "Scripts (code
 mode)" and "Test runs"), and the client must be set up (`astral-mcp setup
 --client <name>`).
 
+### Your own tab
+
+Other agents may use Astral at the same time, each in its own Astral window.
+Keep to yours, so you do not break another agent's run and it does not break
+yours.
+
+- Start by opening your own tab with `open_tab({url})` and keep its `tabId`.
+  Use a tab you did not open only when the user gives it to you ("use the tab
+  I have open").
+- Every other tab in `list_tabs` belongs to the user or to another agent.
+  Never navigate, click, type into, reload or close it.
+- After a pause, call `activate_tab({tabId})` on your tab before you act. It
+  brings your window forward without taking focus from the user's app.
+- To sign in as a test user, open the tab with `profile: "ephemeral"`: it gets
+  its own cookies, apart from the user's and other agents' sessions.
+- When you finish, close the tabs you opened with `close_tab({tabId})`.
+- With one window per agent turned off, or on Linux, `open_tab` puts your tab
+  in Astral's main window. Work in it the same way.
+
 ### Reading and acting
 
-- `list_tabs`, then `snapshot({tabId})` (refs like `e12`); act with `click`,
+- `snapshot({tabId})` on your tab (refs like `e12`); act with `click`,
   `type`, `select`, `press_key` by ref or locator `{role, name}`.
 - Prefer `run_script` for multi-step work: JavaScript where every tool is
   `astral.<tool>` (camelCase); only what you `return` comes back.
