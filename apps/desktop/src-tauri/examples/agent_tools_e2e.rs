@@ -20,6 +20,14 @@
 //!   answer here is the refusal, printed as a NOTE; two images print PASS;
 //! * #152 a page that calls `window.open` gives the popup notice in the next
 //!   result and in `list_tabs`;
+//! * #162 `activate_tab` changes which panel is in front, a `requestAnimationFrame`
+//!   animation keeps advancing in a hidden agent tab (and `visibilityState` is
+//!   printed), `close_tab` closes the agent's tab and refuses the person's one
+//!   without the Manage tabs group (and the last tab, and an unshared one), and
+//!   a new tab on a listed origin is shared with AI while one on another origin
+//!   or with the rule off is not. `AGENT_E2E_HIDE_WINDOW=1` also minimises
+//!   Astral's window and prints the animation's pace with and without the
+//!   keep-active setting (information only; it flashes the window).
 //! * #148 the bridge answers again after its connection to the app drops (the
 //!   bridge talks to the app through a proxy this example can cut).
 //!
@@ -371,10 +379,157 @@ async fn scenario(app: tauri::AppHandle, home: PathBuf) {
     let tabs = text(&mcp.call("list_tabs", json!({})).await);
     check("#152 …and list_tabs tells it once", !notice(&tabs), &tabs);
 
+    tab_control(&mut mcp, &app, &base).await;
+
     // #148: the bridge answers again after the app connection drops.
     reconnect_check(&bridge, &dev_dir).await;
 
     std::process::exit(0);
+}
+
+
+/// `(id, active)` of the tabs `list_tabs` shows.
+async fn tab_states(mcp: &mut Mcp) -> Vec<(String, bool)> {
+    let b = body(&mcp.call("list_tabs", json!({})).await);
+    b["tabs"].as_array().map(|a| a.iter().map(|t| (t["id"].as_str().unwrap_or_default().to_owned(), t["active"] == true)).collect()).unwrap_or_default()
+}
+
+fn tab_settings(tabs_manage: bool) -> astral_mcp::policy::Settings {
+    serde_json::from_value(json!({
+        "enabled": true, "scope": "shared",
+        "groups": {"evaluate": true, "script": true, "tests": true, "tabsManage": tabs_manage}
+    }))
+    .expect("settings")
+}
+
+/// Counts of the DevLab /raf.html animation: (frames, ticks, visibility).
+async fn animation(mcp: &mut Mcp, tab: &str) -> (u64, u64, String) {
+    let raw = mcp.eval(tab, "JSON.stringify([document.getElementById('frames').textContent, document.getElementById('ticks').textContent, document.visibilityState])").await;
+    let v: Vec<String> = serde_json::from_str(&serde_json::from_str::<String>(raw.trim()).unwrap_or_default()).unwrap_or_default();
+    let n = |i: usize| v.get(i).and_then(|x| x.parse().ok()).unwrap_or(0);
+    (n(0), n(1), v.get(2).cloned().unwrap_or_default())
+}
+
+/// #162: activate_tab, an animation in a hidden agent tab, close_tab, auto-share.
+#[allow(clippy::too_many_lines)] // one scenario, one check per line
+async fn tab_control(mcp: &mut Mcp, app: &tauri::AppHandle, base: &str) {
+    use astral_desktop::commands::browser::{browser_tab_close, browser_tab_hide, browser_tab_open};
+    use astral_desktop::devmcp::autoshare::{AutoShare, AutoShareRule};
+
+    // Start from no tabs: the earlier sections' tab would be one more "other tab".
+    {
+        use tauri::Manager as _;
+        for (label, _) in app.webviews() {
+            if let Some(id) = label.strip_prefix("astral-tab-") {
+                let _ = browser_tab_close(app.clone(), id.to_owned()).await;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    astral_desktop::devmcp::apply_settings(tab_settings(false)).await.expect("apply_settings");
+    // Rules start off.
+    check("#162 auto-share is off and empty by default", astral_desktop::devmcp::apply_auto_share(&AutoShare::default()).is_ok_and(|a| !a.enabled && a.rules.is_empty()), "");
+
+    // The agent's tab, and two the person opened: one shared, one not.
+    let r = mcp.call("open_tab", json!({"url": format!("{base}/raf.html")})).await;
+    let agent = text(&r).split('"').find(|s| s.starts_with("panel-mcp-")).unwrap_or_default().to_owned();
+    check("#162 open_tab opens DevLab's animation page", r["isError"] != true && !agent.is_empty(), &text(&r));
+    let (person, private) = ("panel-user-e2e".to_owned(), "panel-user-private".to_owned());
+    for id in [&person, &private] {
+        browser_tab_open(app.clone(), id.clone(), Some(format!("{base}/")), 0.0, 40.0, 1000.0, 760.0, None).await.expect("the person's tab");
+    }
+    astral_desktop::devmcp::set_shared_for_test(&person, true).expect("share");
+    check("#162 an agent-opened tab is kept un-throttled while a client is connected", astral_desktop::devmcp::kept_active_tabs().contains(&agent), &format!("{:?}", astral_desktop::devmcp::kept_active_tabs()));
+    check("#162 a tab the person opened and did not share is not", !astral_desktop::devmcp::kept_active_tabs().contains(&private), "");
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+
+    // The agent's tab is hidden behind the person's: its animation keeps going.
+    browser_tab_hide(app.clone(), agent.clone()).await.expect("hide");
+    let states = tab_states(mcp).await;
+    println!("      tabs: {states:?}");
+    check("#162 the hidden agent tab reads active: false and the person's active: true", states.contains(&(agent.clone(), false)) && states.contains(&(person.clone(), true)), &format!("{states:?}"));
+    let (f0, t0, vis0) = animation(mcp, &agent).await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let (f1, t1, vis1) = animation(mcp, &agent).await;
+    println!("      hidden tab: frames {f0} -> {f1}, ticks {t0} -> {t1}, document.visibilityState = {vis0}/{vis1}");
+    check("#162 requestAnimationFrame and timers keep advancing in the hidden agent tab", f1 > f0 + 10 && t1 > t0 + 5, &format!("frames {f0}->{f1}, ticks {t0}->{t1}"));
+
+    if std::env::var("AGENT_E2E_HIDE_WINDOW").is_ok_and(|v| v == "1") {
+        use tauri::Manager as _;
+        if let Some(win) = app.get_webview_window("main") {
+            let wv = app.get_webview(&format!("astral-tab-{agent}")).expect("agent webview");
+            for (name, keep) in [("keep-active on ", true), ("keep-active off", false)] {
+                let _ = astral_desktop::devmcp::engine::keep_active(&wv, keep).await;
+                let _ = win.minimize();
+                tokio::time::sleep(Duration::from_millis(1500)).await;
+                let (a, ta, _) = animation(mcp, &agent).await;
+                tokio::time::sleep(Duration::from_millis(2000)).await;
+                let (b, tb, vis) = animation(mcp, &agent).await;
+                println!("NOTE #162 window minimised, {name}: frames {a} -> {b}, ticks {ta} -> {tb} in 2 s, visibilityState = {vis}");
+                let _ = win.unminimize();
+                tokio::time::sleep(Duration::from_millis(800)).await;
+            }
+            let _ = astral_desktop::devmcp::engine::keep_active(&wv, true).await;
+        }
+    }
+
+    // activate_tab: a shared tab comes to the front; an unshared one is refused.
+    let r = mcp.call("activate_tab", json!({"tabId": agent})).await;
+    check("#162 activate_tab on the agent's tab succeeds", r["isError"] != true, &text(&r));
+    let states = tab_states(mcp).await;
+    check("#162 …it is now the front tab and the person's is not", states.contains(&(agent.clone(), true)) && states.contains(&(person.clone(), false)), &format!("{states:?}"));
+    let r = mcp.call("activate_tab", json!({"tabId": private})).await;
+    check("#162 activate_tab on an unshared tab is refused like a missing one", r["isError"] == true && text(&r).contains("not shared with AI"), &text(&r));
+
+    // close_tab: the person's tab needs the group; the agent's does not; never the last.
+    let r = mcp.call("close_tab", json!({"tabId": person})).await;
+    check("#162 close_tab on the person's tab is refused without Manage tabs", r["isError"] == true && text(&r).contains("Manage tabs"), &text(&r));
+    println!("      refusal: {}", text(&r).lines().next().unwrap_or_default());
+    check("#162 …and that tab is still open", tab_states(mcp).await.iter().any(|(id, _)| *id == person), "");
+    let r = mcp.call("close_tab", json!({"tabId": agent})).await;
+    check("#162 close_tab closes the tab the agent opened", r["isError"] != true, &text(&r));
+    let states = tab_states(mcp).await;
+    check("#162 …it is gone from list_tabs", !states.iter().any(|(id, _)| *id == agent), &format!("{states:?}"));
+    check("#162 …and no longer kept un-throttled", !astral_desktop::devmcp::kept_active_tabs().contains(&agent), "");
+    browser_tab_close(app.clone(), private.clone()).await.expect("close");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    astral_desktop::devmcp::apply_settings(tab_settings(true)).await.expect("apply_settings");
+    let r = mcp.call("close_tab", json!({"tabId": person})).await;
+    check("#162 with Manage tabs on, the last tab is still never closed", r["isError"] == true && text(&r).contains("last open tab"), &text(&r));
+    let r = mcp.call("open_tab", json!({"url": format!("{base}/")})).await;
+    let second = text(&r).split('"').find(|s| s.starts_with("panel-mcp-")).unwrap_or_default().to_owned();
+    let r = mcp.call("close_tab", json!({"tabId": person})).await;
+    check("#162 with Manage tabs on, the person's tab closes once it is not the last", r["isError"] != true, &text(&r));
+    astral_desktop::devmcp::apply_settings(tab_settings(false)).await.expect("apply_settings");
+
+    // Auto-share by exact origin.
+    let rule = |origin: &str, confirmed: bool| AutoShare { enabled: true, rules: vec![AutoShareRule { origin: origin.into(), confirmed_public: confirmed }] };
+    check("#162 a public origin without confirmedPublic is refused", astral_desktop::devmcp::apply_auto_share(&rule("https://example.com", false)).is_err(), "");
+    check("#162 a wildcard origin is refused", astral_desktop::devmcp::apply_auto_share(&rule("http://*.localhost:8013", false)).is_err(), "");
+    let open_plain = |id: &str, url: String| {
+        let app = app.clone();
+        let id = id.to_owned();
+        async move { browser_tab_open(app, id, Some(url), 0.0, 40.0, 1000.0, 760.0, None).await.expect("tab") }
+    };
+    open_plain("panel-user-norule", format!("{base}/")).await;
+    check("#162 with no rule a new local tab is not shared", !astral_desktop::devmcp::tab_reachable_by_agent("panel-user-norule"), "");
+    let origin = url::Url::parse(base).unwrap().origin().ascii_serialization();
+    astral_desktop::devmcp::apply_auto_share(&rule(&origin, false)).expect("a local origin needs no confirmation");
+    open_plain("panel-user-rule", format!("{base}/login")).await;
+    check("#162 with the rule on, a new tab on that origin comes out shared", astral_desktop::devmcp::tab_reachable_by_agent("panel-user-rule"), "");
+    let states = tab_states(mcp).await;
+    check("#162 …and list_tabs shows it shared", states.iter().any(|(id, _)| id == "panel-user-rule"), &format!("{states:?}"));
+    let other = if base.contains("127.0.0.1") { base.replace("127.0.0.1", "localhost") } else { base.replace("localhost", "127.0.0.1") };
+    open_plain("panel-user-otherhost", format!("{other}/")).await;
+    check("#162 a tab on another host (same port) is not shared", !astral_desktop::devmcp::tab_reachable_by_agent("panel-user-otherhost"), &other);
+    let off = AutoShare { enabled: false, ..rule(&origin, false) };
+    astral_desktop::devmcp::apply_auto_share(&off).expect("off");
+    open_plain("panel-user-ruleoff", format!("{base}/")).await;
+    check("#162 with the switch off the same origin is not shared", !astral_desktop::devmcp::tab_reachable_by_agent("panel-user-ruleoff"), "");
+    astral_desktop::devmcp::apply_auto_share(&AutoShare::default()).expect("reset");
+    for id in ["panel-user-norule", "panel-user-rule", "panel-user-otherhost", "panel-user-ruleoff", &second] {
+        let _ = browser_tab_close(app.clone(), id.to_owned()).await;
+    }
 }
 
 /// A proxy the example can cut stands between a second bridge and the app.
@@ -450,6 +605,34 @@ fn main() {
                     if let Err(err) = astral_desktop::commands::browser::browser_tab_open(h, tab, Some(url), 0.0, 40.0, 1000.0, 760.0, None).await {
                         println!("      (tab open failed: {err})");
                     }
+                });
+            });
+            // Stand in for the canvas: activate_tab puts that panel in front (every
+            // other browser panel is parked), close_tab closes it.
+            let h = app.handle().clone();
+            app.handle().listen_any(astral_desktop::devmcp::EVENT_ACTIVATE_TAB, move |e| {
+                let Ok(v) = serde_json::from_str::<Value>(e.payload()) else { return };
+                let Some(tab) = v["tabId"].as_str().map(str::to_owned) else { return };
+                let h = h.clone();
+                tauri::async_runtime::spawn(async move {
+                    use tauri::Manager as _;
+                    for (label, _) in h.webviews() {
+                        let Some(id) = label.strip_prefix("astral-tab-").map(str::to_owned) else { continue };
+                        if id == tab {
+                            let _ = astral_desktop::commands::browser::browser_tab_set_bounds(h.clone(), id, 0.0, 40.0, 1000.0, 760.0).await;
+                        } else {
+                            let _ = astral_desktop::commands::browser::browser_tab_hide(h.clone(), id).await;
+                        }
+                    }
+                });
+            });
+            let h = app.handle().clone();
+            app.handle().listen_any(astral_desktop::devmcp::EVENT_CLOSE_TAB, move |e| {
+                let Ok(v) = serde_json::from_str::<Value>(e.payload()) else { return };
+                let Some(tab) = v["tabId"].as_str().map(str::to_owned) else { return };
+                let h = h.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = astral_desktop::commands::browser::browser_tab_close(h, tab).await;
                 });
             });
             let (h, home) = (app.handle().clone(), home.clone());

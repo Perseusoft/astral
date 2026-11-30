@@ -1,0 +1,37 @@
+<!doctype html>
+<!--
+  DevLab: a page that animates with requestAnimationFrame and a timer, and says
+  what the page itself sees (document.visibilityState). A hidden tab that is
+  throttled stops advancing these counters (#162).
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Animation | DevLab</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <main>
+    <h1>Animation</h1>
+    <p class="hint">Counts animation frames and timer ticks, and reports the page's visibility.</p>
+    <p>Frames: <span id="frames" data-testid="frames">0</span></p>
+    <p>Ticks: <span id="ticks" data-testid="ticks">0</span></p>
+    <p>Visibility: <span id="visibility" data-testid="visibility"></span></p>
+  </main>
+  <script>
+    var frames = 0, ticks = 0;
+    var framesEl = document.getElementById('frames');
+    var ticksEl = document.getElementById('ticks');
+    var visEl = document.getElementById('visibility');
+    function frame() {
+      frames += 1;
+      framesEl.textContent = String(frames);
+      visEl.textContent = document.visibilityState;
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+    setInterval(function () { ticks += 1; ticksEl.textContent = String(ticks); }, 100);
+  </script>
+</body>
+</html>

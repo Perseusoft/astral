@@ -74,6 +74,7 @@ Fuente de verdad: `crates/astral-mcp/src/policy.rs`.
 | `evaluate` | no | Ejecutar JavaScript en la página |
 | `fetch` | no | `page_fetch` / `astral.fetch`: peticiones (también POST y DELETE) con tu sesión al sitio de la pestaña compartida |
 | `upload` | no | `upload` / `astral.upload`: poner archivos del proyecto (o de carpetas que añades) en un `<input type=file>` de la página |
+| `tabsManage` | no | `close_tab` sobre una pestaña que abriste tú. Las que abre el agente con `open_tab` se cierran sin este grupo. No es un grupo de herramientas: `close_tab` vive en `navigate`, este interruptor sólo amplía a qué pestañas llega |
 | `passwordFields` | no | Escribir en campos de contraseña |
 | `script` | no | `run_script` (modo código, sandbox QuickJS) |
 | `tests` | sí | Test runs y pruebas guardadas; **sólo efectivo con `script` activo** |
@@ -571,6 +572,58 @@ Límites que no se pueden hacer cumplir:
   **sólo** de la raíz del proyecto al que pertenece la prueba y de las carpetas de
   Ajustes; nunca de las raíces de otros clientes conectados. (Las demás herramientas
   de proyecto siguen viendo las raíces de todos los clientes.)
+
+## 3e. Control de pestañas por el agente (#162)
+
+- **`activate_tab {tabId}`** (grupo `navigate`): trae al frente el panel de una pestaña
+  **compartida** (lo restaura si estaba minimizado u oculto). Es un evento
+  `devmcp:activate-tab` que el lienzo atiende (`store/devmcp.ts`, `handleActivateTab`):
+  sólo cambia el orden de los paneles, nunca pide al sistema que traiga la ventana de
+  Astral al frente, así que la app que estás usando conserva el foco. `list_tabs`
+  muestra `active: true` en la pestaña que quedó delante.
+- **`close_tab {tabId, force?}`** (grupo `navigate`): cierra una pestaña. Una que abrió
+  el agente con `open_tab` se cierra sin más; una que abriste tú se rechaza salvo que
+  actives `tabsManage` ("Gestionar pestañas", apagado por defecto y marcado como
+  arriesgado en Ajustes → Desarrollador). Nunca cierra la última pestaña del navegador
+  ni una pestaña con un formulario a medio rellenar (campos con texto escrito y no
+  enviado; sólo se cuenta, nunca se lee el valor, y los campos de contraseña ni se
+  miran) salvo con `force: true`. Sólo pestañas compartidas, y no en pestañas de
+  streaming.
+- **Pestañas del agente sin pausa en segundo plano.** WebKit y WebView2 pausan o
+  frenan las vistas ocultas (`requestAnimationFrame`, temporizadores, animaciones;
+  `document.visibilityState` pasa a `hidden`). Mientras haya un cliente MCP conectado
+  y Developer mode activo, una pestaña **compartida** de navegador se "aparca" fuera de
+  pantalla **sin ocultarla** (`park_webview`, que para el resto de pestañas sí llama a
+  `hide()`), así que se sigue renderizando como visible: `visibilityState` es `visible`
+  y la animación avanza. En macOS además se fija
+  `WKPreferences.inactiveSchedulingPolicy = .none` (macOS 14+; en un sistema anterior
+  el selector no existe y se registra y se ignora); en WebView2,
+  `Emulation.setFocusEmulationEnabled` y `Page.setWebLifecycleState active`; WebKitGTK
+  no tiene API equivalente y no hace nada. Se revierte al dejar de compartir la
+  pestaña, al desconectarse el último cliente, al apagar Developer mode o al cerrarla.
+  **Coste:** la pestaña sigue gastando CPU aunque no se vea.
+- **Compartir automáticamente por origen.** `devmcp-autoshare.json` (junto a los ajustes
+  de Developer mode; comandos `devmcp_get_auto_share` / `devmcp_set_auto_share`, sólo la
+  ventana principal): `{enabled, rules: [{origin, confirmedPublic}]}`. Apagado y vacío
+  por defecto. Una regla es **un origen exacto** (esquema, host y puerto, p. ej.
+  `http://localhost:8013`): sin comodines, sin ruta, y `localhost:8014` o
+  `https://localhost:8013` no entran. Los orígenes locales (`localhost`, `127.0.0.1`,
+  `*.localhost`) se aceptan tal cual; uno público necesita `confirmedPublic: true`, que
+  la interfaz sólo debe poner tras un aviso. Se comprueba al guardar y otra vez al
+  comparar, así que un fichero editado a mano no se salta la confirmación (un fichero
+  no aceptable cuenta como "apagado"). Una pestaña **nueva** de navegador cuyo origen
+  coincide sale compartida, con Developer mode activo, y emite el mismo
+  `devmcp:tab-shared` (con `auto: true`) para que salga el indicador de IA y se pueda
+  dejar de compartir con un clic. No se aplica a pestañas del chat de Astral ni a una
+  pestaña que ya existe y navega a ese origen. Compartir no da acceso al gestor de
+  contraseñas.
+- Interfaz: el interruptor `tabsManage` está en la lista de grupos de Ajustes. **Falta**
+  la fila de reglas de auto-compartir (leer/guardar con los comandos de arriba; los
+  tipos y las funciones `devmcpGetAutoShare` / `devmcpSetAutoShare` ya están en
+  `lib/commands.ts`).
+- Verificación: `examples/agent_tools_e2e.rs` (macOS) con la página `/raf.html` de DevLab.
+  Linux y Windows: no verificado (#34); el código CDP de Windows y el de GTK sólo se
+  compilan.
 
 ## 4. Test runs (#31)
 
