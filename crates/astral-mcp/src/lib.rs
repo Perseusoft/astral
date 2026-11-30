@@ -72,6 +72,7 @@ pub mod layout;
 pub mod listing;
 pub mod nav;
 pub mod offline;
+pub(crate) mod ownership;
 pub mod pagefetch;
 pub mod perf;
 pub mod policy;

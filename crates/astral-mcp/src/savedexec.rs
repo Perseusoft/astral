@@ -1136,6 +1136,7 @@ impl<H: Host> Handler<H> {
             if !tabs.iter().any(|x| &x.id == tab && policy::tab_reachable(&settings, x.kind, x.shared)) {
                 return Err(format!("tab {} does not exist or is not shared with AI", clean_text(tab, 80, false)));
             }
+            self.shared.guard_tab(self.session, "test_run", tab)?;
             // The protection follows the tab's real origin, not only the chosen env.
             if let Some(info) = tabs.iter().find(|x| &x.id == tab) {
                 check_tab_origin(&cfg_for_tab, &info.url, &t.meta.id, trust.runs_on_protected(ctx_root.as_deref(), &t), trust.claim(&t), req.lang.zip(guide_plan.as_deref()).map(|(l, p)| (p, l)))?;

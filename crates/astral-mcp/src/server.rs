@@ -361,6 +361,14 @@ pub trait Host: Send + Sync + 'static {
         let _ = tab_id;
         false
     }
+    /// Did the person turn sharing on for this tab themselves (the share
+    /// toggle), as opposed to the tab being shared because an agent opened it?
+    /// Another agent may read a tab it does not own only when this is true
+    /// (#165). Hosts without a person to ask keep the default: no.
+    fn shared_by_person(&self, tab_id: &str) -> bool {
+        let _ = tab_id;
+        false
+    }
     fn screenshot(&self, tab_id: &str, full_page: bool) -> impl Future<Output = Result<Vec<u8>, String>> + Send;
     /// PNG of `region` (the tab's viewport CSS px, already scrolled into
     /// place; it may extend past the viewport like `fullPage` does), with
@@ -754,6 +762,9 @@ struct SessionEntry {
     peer: Option<Peer<RoleServer>>,
     ct: CancellationToken,
     name: Option<String>,
+    /// The name from `initialize`, usable before `notifications/initialized` has been
+    /// processed (a client may send its first call right behind it; both run concurrently).
+    init_name: Option<String>,
     version: Option<String>,
     connected_at: i64,
     /// Resource URIs this session subscribed to (Error Inbox tabs).
@@ -762,6 +773,8 @@ struct SessionEntry {
     roots_supported: bool,
     /// Its roots that qualify as projects; `None` until asked.
     roots: Option<Vec<std::path::PathBuf>>,
+    /// The bridge process's id from its handshake (stable across its reconnects).
+    bridge_id: Option<String>,
 }
 
 #[derive(Default)]
@@ -787,6 +800,8 @@ pub(crate) struct Shared<H: Host> {
     /// Per tab: what it showed before the last action (any session), for
     /// `wait_for(navigation)`.
     pub(crate) last_before: Mutex<HashMap<String, Before>>,
+    /// Who opened each agent tab (`ownership.rs`, #165).
+    pub(crate) owners: crate::ownership::Owners,
 }
 
 tokio::task_local! {
@@ -805,12 +820,34 @@ pub(crate) async fn hide_cue<H: Host>(host: &H, tab_id: &str) {
 }
 
 impl<H: Host> Shared<H> {
+    /// May this session use `tool` on `tab_id`, given who opened the tab (#165)?
+    pub(crate) fn guard_tab(&self, session: u64, tool: &str, tab_id: &str) -> Result<(), String> {
+        let Some(owner) = self.owners.get(tab_id) else { return Ok(()) };
+        let caller = self.caller_key(session);
+        let read_only = policy::reads_only(tool);
+        let person_shared = read_only && caller.as_deref() != Some(owner.key.as_str()) && self.host.shared_by_person(tab_id);
+        crate::ownership::decide(Some(&owner), caller.as_deref(), read_only, person_shared, tool, tab_id)
+    }
+
+    /// The ownership key of a session; `None` is the app itself.
+    pub(crate) fn caller_key(&self, session: u64) -> Option<String> {
+        let bridge = self.sessions.lock().get(&session).and_then(|s| s.bridge_id.clone());
+        crate::ownership::caller_key(session, bridge.as_deref())
+    }
+
+    /// Record the session as the owner of a tab it just opened.
+    pub(crate) fn claim_tab(&self, session: u64, tab_id: &str) {
+        if let Some(key) = self.caller_key(session) {
+            self.owners.claim(tab_id, crate::ownership::Owner { key, name: self.client_name(session) });
+        }
+    }
+
     pub(crate) fn client_name(&self, session: u64) -> Option<String> {
         if session == 0 {
             // The app itself (▶ Play in the Tests panel).
             return Some("Astral".into());
         }
-        self.sessions.lock().get(&session).and_then(|s| s.name.clone())
+        self.sessions.lock().get(&session).and_then(|s| s.name.clone().or_else(|| s.init_name.clone()))
     }
 
     pub(crate) fn register_control(&self, c: &Arc<crate::savedexec::RunControl>) {
@@ -900,7 +937,7 @@ impl<H: Host> McpServer<H> {
         transport::prepare_dir(&paths)?;
         let token = transport::load_credentials(&paths)?;
         let listener = transport::bind(&paths)?;
-        let shared = Arc::new(Shared { host, controls: Mutex::new(HashMap::new()), sessions: Sessions::default(), token: RwLock::new(token), paths, audit, last_before: Mutex::new(HashMap::new()) });
+        let shared = Arc::new(Shared { host, controls: Mutex::new(HashMap::new()), sessions: Sessions::default(), token: RwLock::new(token), paths, audit, last_before: Mutex::new(HashMap::new()), owners: crate::ownership::Owners::default() });
         let ct = CancellationToken::new();
         tokio::spawn(accept_loop(listener, Arc::clone(&shared), ct.clone()));
         tracing::info!(socket = %shared.paths.socket.display(), "devmcp: MCP socket listening");
@@ -1049,7 +1086,7 @@ async fn serve_connection<H: Host>(stream: transport::Stream, shared: Arc<Shared
     #[cfg(windows)]
     let (read, mut write) = tokio::io::split(stream);
     let expected = shared.token.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
-    let reader = match transport::accept_handshake(read, &mut write, &expected).await {
+    let (reader, bridge_id) = match transport::accept_handshake_ident(read, &mut write, &expected).await {
         Ok(r) => r,
         Err(e) => {
             tracing::warn!(error = %e, "devmcp: refused a bridge");
@@ -1063,7 +1100,7 @@ async fn serve_connection<H: Host>(stream: transport::Stream, shared: Arc<Shared
             return;
         }
         let id = shared.sessions.next.fetch_add(1, Ordering::Relaxed) + 1;
-        map.insert(id, SessionEntry { peer: None, ct: ct.clone(), name: None, version: None, connected_at: now_ms(), subscriptions: HashSet::new(), roots_supported: false, roots: None });
+        map.insert(id, SessionEntry { peer: None, ct: ct.clone(), name: None, init_name: None, version: None, connected_at: now_ms(), subscriptions: HashSet::new(), roots_supported: false, roots: None, bridge_id });
         id
     };
     let handler = Handler { shared: Arc::clone(&shared), session, snaps: Mutex::new(HashMap::new()), replay_root: Mutex::new(None) };
@@ -1188,6 +1225,7 @@ impl<H: Host> ServerHandler for Handler<H> {
         if let Some(s) = self.shared.sessions.lock().get_mut(&self.session) {
             s.roots_supported = request.capabilities.roots.is_some();
             s.peer = Some(context.peer.clone());
+            s.init_name = Some(clean_text(&request.client_info.name, 80, false));
         }
         std::future::ready(self.negotiate_initialize(&request))
     }
@@ -1352,6 +1390,7 @@ impl<H: Host> Handler<H> {
         let tabs = self.shared.host.list_tabs().await;
         let facts = tabs.iter().find(|t| t.id == tab_id).map(|t| policy::TabFacts { kind: t.kind, shared: t.shared });
         policy::authorize(&settings, "errors", Some(tab_id), facts).map_err(|e| McpError::invalid_params(e.to_string(), None))?;
+        self.shared.guard_tab(self.session, "errors", tab_id).map_err(|e| McpError::invalid_params(e, None))?;
         Ok((tab_id.to_owned(), settings))
     }
 
@@ -1396,6 +1435,7 @@ impl<H: Host> Handler<H> {
             .await
             .iter()
             .filter(|t| policy::tab_reachable(&settings, t.kind, t.shared))
+            .filter(|t| self.shared.guard_tab(self.session, "errors", &t.id).is_ok())
             .map(|t| {
                 Resource::new(errors_resource_uri(&t.id), format!("errors-{}", t.id))
                     .with_title(format!("Error Inbox of tab {}", t.id))
@@ -1661,6 +1701,7 @@ impl<H: Host> Shared<H> {
             paths: DevPaths::in_dir(std::env::temp_dir().join("astral-inprocess-unused")),
             audit,
             last_before: Mutex::new(HashMap::new()),
+            owners: crate::ownership::Owners::default(),
         }
     }
 
@@ -1668,7 +1709,7 @@ impl<H: Host> Shared<H> {
     pub(crate) fn name_session(&self, session: u64, name: String) {
         self.sessions.lock().insert(
             session,
-            SessionEntry { peer: None, ct: CancellationToken::new(), name: Some(name), version: None, connected_at: now_ms(), subscriptions: HashSet::new(), roots_supported: false, roots: None },
+            SessionEntry { peer: None, ct: CancellationToken::new(), name: Some(name), init_name: None, version: None, connected_at: now_ms(), subscriptions: HashSet::new(), roots_supported: false, roots: None, bridge_id: None },
         );
     }
 

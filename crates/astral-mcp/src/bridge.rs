@@ -82,7 +82,7 @@ async fn open(paths: &DevPaths, token: &str) -> Result<Conn, BridgeError> {
         Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => return Err(BridgeError::Stale),
         Err(e) => return Err(BridgeError::Transport(e.into())),
     };
-    transport::client_handshake(&mut stream, token).await.map_err(|e| match e {
+    transport::client_handshake_as(&mut stream, token, paths.bridge_id.as_deref()).await.map_err(|e| match e {
         TransportError::Auth(m) => BridgeError::Refused(m),
         other => BridgeError::Transport(other),
     })?;
@@ -98,7 +98,7 @@ async fn open(paths: &DevPaths, token: &str) -> Result<Conn, BridgeError> {
         Err(transport::PipeOpenFailure::Busy) => return Err(BridgeError::Stale),
         Err(_) => return Err(BridgeError::NotRunning),
     };
-    transport::client_handshake(&mut stream, token).await.map_err(|e| match e {
+    transport::client_handshake_as(&mut stream, token, paths.bridge_id.as_deref()).await.map_err(|e| match e {
         TransportError::Auth(m) => BridgeError::Refused(m),
         other => BridgeError::Transport(other),
     })?;
@@ -1037,6 +1037,11 @@ where
     O: AsyncWrite + Unpin,
 {
     crate::bridge_log::log("INFO", &format!("connecting to {}", paths.socket.display()));
+    // This process's id for Astral (tab ownership survives a reconnect, #165). If the RNG fails
+    // the bridge still works: Astral then tells it from other clients by connection.
+    let mut with_id = paths.clone();
+    with_id.bridge_id = transport::new_token().ok().map(|t| t[..32].to_owned());
+    let paths = &with_id;
     // The grant is taken now, when there is one: a bridge started while Astral is
     // closed still holds the grant that was current then, so a later Stop ends it.
     let creds = transport::read_credentials(paths).ok();

@@ -322,14 +322,22 @@ impl<H: Host> Handler<H> {
     ) -> Pin<Box<dyn Future<Output = ToolOut> + Send + 'a>> {
         Box::pin(async move {
             let host = &*self.shared.host;
+            // Another agent's tab (#165): every path to a tool (call, batch step, script) passes here.
+            if spec.needs_tab {
+                self.shared.guard_tab(self.session, spec.name, id)?;
+            }
             match spec.name {
                 "list_tabs" => {
                     let wanted = arg_str(args, "url").map(str::trim).filter(|u| !u.is_empty());
+                    self.shared.owners.retain_open(&tabs.iter().map(|t| t.id.as_str()).collect());
+                    let me = self.shared.caller_key(self.session);
+                    // A tab another agent opened and the person did not share: listed, but not its URL or title.
+                    let hidden = |t: &TabInfo| self.shared.owners.get(&t.id).is_some_and(|o| Some(&o.key) != me.as_ref() && self.shared.guard_tab(self.session, "snapshot", &t.id).is_err());
                     let visible: Vec<&TabInfo> = tabs
                         .iter()
                         .filter(|t| policy::tab_reachable(settings, t.kind, t.shared))
                         // The url filter looks at shared tabs only.
-                        .filter(|t| wanted.is_none_or(|u| t.shared && listing::url_matches(&t.url, u)))
+                        .filter(|t| wanted.is_none_or(|u| t.shared && !hidden(t) && listing::url_matches(&t.url, u)))
                         .collect();
                     let mut trailer = String::new();
                     if visible.iter().any(|t| t.shared) {
@@ -358,9 +366,25 @@ impl<H: Host> Handler<H> {
                             let _ = write!(trailer, "{}{} [{}]", if trailer.is_empty() { "" } else { " " }, h, t.id);
                         }
                     }
+                    let listed: Vec<Value> = visible
+                        .iter()
+                        .map(|t| {
+                            let mut v = serde_json::to_value(t).unwrap_or_default();
+                            let owner = self.shared.owners.get(&t.id);
+                            v["mine"] = json!(owner.as_ref().is_some_and(|o| Some(&o.key) == me.as_ref()));
+                            if let Some(o) = owner.filter(|o| Some(&o.key) != me.as_ref()) {
+                                v["owner"] = json!(o.name.as_deref().unwrap_or("another agent"));
+                                if hidden(t) {
+                                    v["url"] = json!("");
+                                    v["title"] = json!("");
+                                }
+                            }
+                            v
+                        })
+                        .collect();
                     Ok(Out::PageText {
                         what: "the list of Astral tabs (titles and URLs are page-controlled)".into(),
-                        body: json_text(&json!({ "tabs": visible })),
+                        body: json_text(&json!({ "tabs": listed })),
                         trailer,
                     })
                 }
@@ -378,9 +402,12 @@ impl<H: Host> Handler<H> {
                     let url = agent_url(require(args, "url")?)?;
                     let req = self.open_request(args).await?;
                     let new_id = host.open_tab_with(url, req).await?;
+                    self.shared.claim_tab(self.session, &new_id);
                     let loaded = self.wait_loaded(&new_id, Duration::from_secs(10)).await;
+                    let window = host.list_tabs().await.into_iter().find(|t| t.id == new_id).map_or_else(|| "main".to_owned(), |t| t.window);
                     Ok(Out::Plain(json!({
                         "tabId": new_id,
+                        "window": window,
                         "loaded": loaded,
                         "note": "The tab is shared with you. snapshot it next."
                     })))

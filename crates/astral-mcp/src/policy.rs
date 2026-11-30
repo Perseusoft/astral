@@ -255,6 +255,21 @@ pub fn tab_reachable(settings: &Settings, kind: TabKind, shared: bool) -> bool {
     }
 }
 
+/// The tab tools that only read a page (or wait for it). Everything else that
+/// takes a tab changes the page, the tab or Astral's screen. Another agent's tab
+/// (#165) may be read only when the person shared it; it can never be driven.
+const READ_ONLY_TOOLS: &[&str] = &[
+    "snapshot", "snapshot_diff", "find", "read_page", "layout_check", "wait_for", "verify_text_visible", "verify_element", "verify_value",
+    "verify_url", "batch", "network_requests", "network_stats", "page_performance", "console_messages", "errors", "error_detail",
+    "screenshot", "streams_list", "stream_messages", "stream_wait", "list_tabs",
+];
+
+/// Does `tool` only read the tab it names? Unknown tools count as acting.
+#[must_use]
+pub fn reads_only(tool: &str) -> bool {
+    READ_ONLY_TOOLS.contains(&tool)
+}
+
 /// One tool in the catalog.
 #[derive(Debug)]
 pub struct ToolSpec {
@@ -344,7 +359,7 @@ pub const CATALOG: &[ToolSpec] = &[
         name: "list_tabs",
         group: ToolGroup::Read,
         needs_tab: false,
-        description: "List the Astral tabs you may use: id, title, url, kind (browser|streaming), shared, active, profile (the tab's cookie/storage jar: default, ephemeral, or project with an id). Only tabs the user shared with AI (or that you opened) appear unless the user widened the scope. Each tab also has a window: main, or the id of the OS window it is in (pass that id as open_tab's window). A tab id is fixed for the life of the tab: reloads, navigations, cross-origin redirects and signing in again keep it. What changes is the document (the page: refs, snapshot and document ids), not the tab. A popup a tab opens (sign-in, window.open) is not a tab: it has no id, and you are told in the next result. A NEW tab is never shared automatically, so ask the user to share it. url: only shared tabs whose URL starts with it, or whose origin equals it when it is a bare origin.",
+        description: "List the Astral tabs you may use: id, title, url, kind (browser|streaming), shared, active, profile (the tab's cookie/storage jar: default, ephemeral, or project with an id). Only tabs the user shared with AI (or that you opened) appear unless the user widened the scope. Each tab also has a window: main, or the id of the OS window it is in (pass that id as open_tab's window). mine is true for a tab you opened; a tab another agent opened has owner (its client name), no url or title unless the person shared it, and you cannot drive it. A tab id is fixed for the life of the tab: reloads, navigations, cross-origin redirects and signing in again keep it. What changes is the document (the page: refs, snapshot and document ids), not the tab. A popup a tab opens (sign-in, window.open) is not a tab: it has no id, and you are told in the next result. A NEW tab is never shared automatically, so ask the user to share it. url: only shared tabs whose URL starts with it, or whose origin equals it when it is a bare origin.",
         args: &[("url", r#"{"type":"string","description":"Optional: find a shared tab by origin (https://app.example) or URL prefix"}"#, false)],
     },
     ToolSpec {
@@ -422,7 +437,7 @@ pub const CATALOG: &[ToolSpec] = &[
         name: "open_tab",
         group: ToolGroup::Navigate,
         needs_tab: false,
-        description: "Open a new browser tab in Astral at an http(s) URL and wait (up to 10 s) for it to load. Returns its tabId, which stays the same for the life of the tab even when the page navigates or the user signs in again. Tabs you open are shared with you automatically, and may open in a window of their own for you (list_tabs says which window each tab is in).",
+        description: "Open a new browser tab in Astral at an http(s) URL and wait (up to 10 s) for it to load. Returns its tabId, which stays the same for the life of the tab even when the page navigates or the user signs in again, and window (main, or the id of the window it opened in). Tabs you open are shared with you automatically and are yours: no other agent can drive them, and they can read them only if the person shares them. Do not use another agent's tab: open your own.",
         args: &[
             ("url", r#"{"type":"string","description":"Absolute http(s) URL, or a bare host like example.com"}"#, true),
             ("window", r#"{"type":"string","description":"Where the tab opens: \"main\" (Astral's own window), \"new\" (a new window of yours) or a window id from list_tabs. Default: your own window when the user allows one per agent, else main"}"#, false),
@@ -1113,6 +1128,19 @@ mod tests {
 
     fn on(scope: Scope) -> Settings {
         Settings { enabled: true, scope, ..Settings::default() }
+    }
+
+    #[test]
+    fn every_read_only_tool_exists_takes_a_tab_and_acting_tools_are_not_listed() {
+        for t in READ_ONLY_TOOLS {
+            let spec = spec(t).unwrap_or_else(|| panic!("{t} is not in the catalog"));
+            assert!(spec.needs_tab || *t == "list_tabs", "{t}");
+        }
+        // Whatever changes the page, the tab or the screen is an acting tool (#165).
+        for t in ["navigate", "back", "forward", "reload", "hard_reload", "click", "type", "select", "press_key", "scroll", "evaluate", "page_fetch", "upload", "stream_send", "activate_tab", "close_tab", "devtools_show"] {
+            assert!(!reads_only(t), "{t} acts");
+        }
+        assert!(!reads_only("a_tool_that_does_not_exist"));
     }
 
     #[test]

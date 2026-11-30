@@ -126,6 +126,11 @@ pub struct DevPaths {
     /// (`\\.\pipe\astral-dev-mcp-<hash of dir>`, see [`pipe_name_for`]).
     pub socket: PathBuf,
     pub token: PathBuf,
+    /// Set by a running bridge: a random id for this `astral-mcp` process,
+    /// sent in the handshake and kept across its reconnects, so Astral can tell
+    /// two clients with the same `clientInfo.name` apart and recognise the same
+    /// client after a drop (tab ownership, #165). `None` everywhere else.
+    pub bridge_id: Option<String>,
 }
 
 impl DevPaths {
@@ -133,7 +138,7 @@ impl DevPaths {
     pub fn in_dir(dir: impl Into<PathBuf>) -> Self {
         let dir = dir.into();
         let socket = if cfg!(windows) { PathBuf::from(pipe_name_for(&dir)) } else { dir.join("mcp.sock") };
-        Self { socket, token: dir.join("token"), dir }
+        Self { socket, token: dir.join("token"), dir, bridge_id: None }
     }
 
     /// The file that holds the grant's epoch (see the module docs).
@@ -510,6 +515,14 @@ pub use pipe::{connect_pipe, prepare_dir, write_token, bind};
 struct Hello {
     astral_dev_mcp: u32,
     token: String,
+    /// The bridge process's id (`DevPaths::bridge_id`); absent from older bridges.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bridge_id: Option<String>,
+}
+
+/// A bridge id is what `new_token` makes; anything else a peer sends is dropped.
+fn clean_bridge_id(id: Option<String>) -> Option<String> {
+    id.filter(|i| (8..=64).contains(&i.len()) && i.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -557,6 +570,20 @@ where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
 {
+    accept_handshake_ident(read, write, expected).await.map(|(r, _)| r)
+}
+
+/// [`accept_handshake`] that also returns the bridge's id, when it sent a
+/// well-formed one.
+///
+/// # Errors
+///
+/// As [`accept_handshake`].
+pub async fn accept_handshake_ident<R, W>(read: R, write: &mut W, expected: &str) -> Result<(BufReader<R>, Option<String>), TransportError>
+where
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
     let mut reader = BufReader::new(read);
     let line = match tokio::time::timeout(AUTH_TIMEOUT, read_line_capped(&mut reader, MAX_AUTH_LINE)).await {
         Ok(Ok(l)) => Ok(l),
@@ -565,7 +592,7 @@ where
     };
     let verdict = line.and_then(|line| match serde_json::from_str::<Hello>(&line) {
         Ok(h) if h.astral_dev_mcp != PROTOCOL_VERSION => Err(format!("unsupported bridge protocol {}", h.astral_dev_mcp)),
-        Ok(h) if tokens_match(&h.token, expected) => Ok(()),
+        Ok(h) if tokens_match(&h.token, expected) => Ok(clean_bridge_id(h.bridge_id)),
         Ok(_) => Err("bad token: Developer mode was re-enabled or the client was disconnected; restart the MCP server in your agent".to_owned()),
         Err(_) => Err("malformed handshake".to_owned()),
     });
@@ -574,7 +601,7 @@ where
     out.push(b'\n');
     let _ = write.write_all(&out).await;
     let _ = write.flush().await;
-    verdict.map(|()| reader).map_err(TransportError::Auth)
+    verdict.map(|id| (reader, id)).map_err(TransportError::Auth)
 }
 
 /// Client (bridge) side of the handshake.
@@ -586,7 +613,19 @@ pub async fn client_handshake<S>(stream: &mut S, token: &str) -> Result<(), Tran
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let mut hello = serde_json::to_vec(&Hello { astral_dev_mcp: PROTOCOL_VERSION, token: token.to_owned() })
+    client_handshake_as(stream, token, None).await
+}
+
+/// [`client_handshake`] naming this bridge process (`DevPaths::bridge_id`).
+///
+/// # Errors
+///
+/// As [`client_handshake`].
+pub async fn client_handshake_as<S>(stream: &mut S, token: &str, bridge_id: Option<&str>) -> Result<(), TransportError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let mut hello = serde_json::to_vec(&Hello { astral_dev_mcp: PROTOCOL_VERSION, token: token.to_owned(), bridge_id: bridge_id.map(str::to_owned) })
         .map_err(|e| TransportError::Auth(e.to_string()))?;
     hello.push(b'\n');
     stream.write_all(&hello).await?;

@@ -340,6 +340,7 @@ impl<H: Host> Handler<H> {
         let t = tabs.into_iter().find(|t| t.id == tab);
         let facts = t.as_ref().map(|t| policy::TabFacts { kind: t.kind, shared: t.shared });
         policy::authorize(&settings, tool, Some(tab), facts).map_err(|e| e.to_string())?;
+        self.shared.guard_tab(self.session, tool, tab)?;
         t.map(|t| (settings, t)).ok_or_else(|| format!("tab {tab} does not exist or is not shared with AI"))
     }
 
@@ -431,6 +432,7 @@ impl<H: Host> Handler<H> {
         let tab = s_of(args, "tabId").or_else(|| default_tab.map(str::to_owned));
         if let Some(t) = &tab {
             self.allowed("list_tabs", t).await.ok();
+            self.shared.guard_tab(self.session, "test_run", t)?;
             let tabs = self.shared.host.list_tabs().await;
             if !tabs.iter().any(|x| &x.id == t && policy::tab_reachable(settings, x.kind, x.shared)) {
                 return Err(format!("tab {} does not exist or is not shared with AI", clean_text(t, 80, false)));
@@ -1956,6 +1958,7 @@ impl<H: Host> Handler<H> {
             let tabs = host.list_tabs().await;
             let facts = tabs.iter().find(|t| t.id == tab).map(|t| policy::TabFacts { kind: t.kind, shared: t.shared });
             policy::authorize(&settings, "type", Some(tab), facts).map_err(|e| e.to_string())?;
+            self.shared.guard_tab(self.session, "type", tab)?;
             Ok(tab.to_owned())
         }
         .await;
@@ -2006,6 +2009,7 @@ impl<H: Host> Handler<H> {
         let info = tabs.iter().find(|t| t.id == tab);
         let facts = info.map(|t| policy::TabFacts { kind: t.kind, shared: t.shared });
         policy::authorize(&settings, "type", Some(tab), facts).map_err(|e| e.to_string())?;
+        self.shared.guard_tab(self.session, "type", tab)?;
         // Where the tab is, as WebKit says — never what the page claims.
         let want = env.origin();
         let origin_of = |u: &str| url::Url::parse(u).ok().map(|u| crate::project::origin_of(&u));

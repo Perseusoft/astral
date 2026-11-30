@@ -55,6 +55,12 @@
 //!   test with `astral.expect.stream` and `astral.streams.send` passes and its
 //!   report names the assertion and the agent's send. `AGENT_E2E_ONLY=161` runs
 //!   only this section.
+//! * #165 a tab belongs to the agent that opened it: `open_tab` says its
+//!   window, `list_tabs` says `mine` and the other agent's `owner`, a second
+//!   client is refused on every acting and reading tool (batch and `run_script`
+//!   too) until the person shares the tab (then it may read, never drive), a
+//!   tab the person opened stays usable by everyone, and a bridge that
+//!   reconnects keeps its tabs while another client with another bridge does not.
 //! * #148 the bridge answers again after its connection to the app drops (the
 //!   bridge talks to the app through a proxy this example can cut).
 //!
@@ -223,6 +229,14 @@ async fn scenario(app: tauri::AppHandle, home: PathBuf) {
     // AGENT_E2E_ONLY=166: just the live-layers section (#166).
     if std::env::var("AGENT_E2E_ONLY").is_ok_and(|v| v == "166") {
         live_layers(&mut mcp, &app, &base).await;
+        std::process::exit(0);
+    }
+
+    // AGENT_E2E_ONLY=165: just the windows, tab ownership and reconnect sections (#165, #148).
+    if std::env::var("AGENT_E2E_ONLY").is_ok_and(|v| v == "165") {
+        astral_desktop::devmcp::apply_settings(windows_settings()).await.expect("apply_settings");
+        tab_windows(&mut mcp, &app, &base, &bridge, &home).await;
+        reconnect_check(&bridge, &dev_dir, &base).await;
         std::process::exit(0);
     }
 
@@ -429,7 +443,7 @@ async fn scenario(app: tauri::AppHandle, home: PathBuf) {
     tab_windows(&mut mcp, &app, &base, &bridge, &home).await;
 
     // #148: the bridge answers again after the app connection drops.
-    reconnect_check(&bridge, &dev_dir).await;
+    reconnect_check(&bridge, &dev_dir, &base).await;
 
     std::process::exit(0);
 }
@@ -495,9 +509,19 @@ async fn tab_control(mcp: &mut Mcp, app: &tauri::AppHandle, base: &str) {
     let states = tab_states(mcp).await;
     println!("      tabs: {states:?}");
     check("#162 the hidden agent tab reads active: false and the person's active: true", states.contains(&(agent.clone(), false)) && states.contains(&(person.clone(), true)), &format!("{states:?}"));
+    // Windows of other apps that cover Astral's entirely make macOS call it occluded and WebKit then
+    // pauses every page in it (as #166 below explains): keep it above them, without taking focus.
+    let main_window = tauri::Manager::get_window(app, "main");
+    if let Some(w) = &main_window {
+        let _ = w.set_always_on_top(true);
+    }
+    tokio::time::sleep(Duration::from_millis(800)).await;
     let (f0, t0, vis0) = animation(mcp, &agent).await;
     tokio::time::sleep(Duration::from_millis(1500)).await;
     let (f1, t1, vis1) = animation(mcp, &agent).await;
+    if let Some(w) = &main_window {
+        let _ = w.set_always_on_top(false);
+    }
     println!("      hidden tab: frames {f0} -> {f1}, ticks {t0} -> {t1}, document.visibilityState = {vis0}/{vis1}");
     check("#162 requestAnimationFrame and timers keep advancing in the hidden agent tab", f1 > f0 + 10 && t1 > t0 + 5, &format!("frames {f0}->{f1}, ticks {t0}->{t1}"));
 
@@ -912,6 +936,68 @@ async fn tab_windows(mcp: &mut Mcp, app: &tauri::AppHandle, base: &str, bridge: 
     let (pa, pb) = tokio::join!(alice.eval(&ta, "location.pathname"), bob.eval(&tb, "location.pathname"));
     check("#165 each drives its own page", pa.contains("/login") && pb.contains("/article.html"), &format!("{pa} / {pb}"));
 
+    // ── a tab belongs to the agent that opened it (#165) ──
+    check("#165 open_tab says which window the tab opened in", body(&ra)["window"] == wa.as_str(), &text(&ra));
+    let own = |l: &Value, id: &str| l["tabs"].as_array().and_then(|a| a.iter().find(|t| t["id"] == id)).cloned().unwrap_or(Value::Null);
+    let (la, lb) = (body(&alice.call("list_tabs", json!({})).await), body(&bob.call("list_tabs", json!({})).await));
+    check("#165 list_tabs: mine is true for the opener's tab and false for the other's", own(&la, &ta)["mine"] == true && own(&la, &tb)["mine"] == false && own(&lb, &ta)["mine"] == false && own(&lb, &tb)["mine"] == true, &format!("{la} / {lb}"));
+    check("#165 list_tabs names the other agent as owner and withholds its URL", own(&lb, &ta)["owner"] == "Alice Agent" && own(&lb, &ta)["url"] == "" && own(&la, &ta).get("owner").is_none(), &lb.to_string());
+    let mut refused_all = true;
+    let mut detail = String::new();
+    for (tool, extra) in [
+        ("navigate", json!({"url": format!("{base}/")})),
+        ("reload", json!({})),
+        ("click", json!({"ref": "e1"})),
+        ("press_key", json!({"key": "Enter"})),
+        ("scroll", json!({"direction": "down"})),
+        ("evaluate", json!({"expression": "document.title"})),
+        ("activate_tab", json!({})),
+        ("close_tab", json!({})),
+        ("snapshot", json!({})),
+        ("read_page", json!({})),
+        ("screenshot", json!({})),
+        ("network_requests", json!({})),
+        ("console_messages", json!({})),
+        ("streams_list", json!({})),
+    ] {
+        let mut a = extra;
+        a["tabId"] = json!(ta);
+        let r = bob.call(tool, a).await;
+        let t = text(&r);
+        if !(r["isError"] == true && t.contains("belongs to another agent (Alice Agent)") && t.contains("open_tab")) {
+            refused_all = false;
+            detail = format!("{tool}: {t}");
+            break;
+        }
+    }
+    check("#165 another agent is refused on every acting and reading tool, naming the owner", refused_all, &detail);
+    let still = alice.eval(&ta, "location.pathname").await;
+    check("#165 …and the owner's page was not touched", still.contains("/login") && app.get_webview(&format!("astral-tab-{ta}")).is_some(), &still);
+    let r = bob.call("batch", json!({"tabId": ta, "steps": [{"tool": "snapshot"}]})).await;
+    check("#165 a batch cannot get around it", r["isError"] == true && text(&r).contains("belongs to another agent"), &text(&r));
+    let r = bob.call("run_script", json!({"tabId": ta, "code": "return await astral.snapshot({})"})).await;
+    check("#165 neither can run_script", text(&r).contains("belongs to another agent"), &text(&r));
+    let r = alice.call("snapshot", json!({"tabId": ta})).await;
+    check("#165 the owner still reads and drives its tab", r["isError"] != true, &text(&r));
+    // The person's tabs are as before: the person opens one and shares it, both agents use it.
+    let person_tab = "panel-person-e2e";
+    browser_tab_open(app.clone(), person_tab.to_owned(), Some(format!("{base}/login")), 0.0, 40.0, 800.0, 600.0, None).await.expect("the person's panel");
+    astral_desktop::devmcp::set_shared_for_test(person_tab, true).expect("share");
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    let (ra1, rb1) = (alice.call("snapshot", json!({"tabId": person_tab})).await, bob.call("navigate", json!({"tabId": person_tab, "url": format!("{base}/login")})).await);
+    check("#165 a tab the person opened and shared stays usable by every agent", ra1["isError"] != true && rb1["isError"] != true, &format!("{} / {}", text(&ra1), text(&rb1)));
+    let lp = body(&bob.call("list_tabs", json!({})).await);
+    check("#165 …it has no owner and is not anyone's", own(&lp, person_tab)["mine"] == false && own(&lp, person_tab).get("owner").is_none(), &lp.to_string());
+    let _ = browser_tab_close(app.clone(), person_tab.to_owned()).await;
+    // The person shares Alice's tab explicitly: Bob may read it, still cannot drive it.
+    astral_desktop::devmcp::set_tab_shared(&ta, true).expect("the person shares the tab");
+    let r = bob.call("snapshot", json!({"tabId": ta})).await;
+    check("#165 a tab the person shared explicitly is readable by another agent", r["isError"] != true, &text(&r));
+    let r = bob.call("click", json!({"tabId": ta, "ref": "e1"})).await;
+    check("#165 …but still not drivable", r["isError"] == true && text(&r).contains("belongs to another agent"), &text(&r));
+    let r = bob.call("navigate", json!({"tabId": ta, "url": format!("{base}/")})).await;
+    check("#165 …navigate included", r["isError"] == true && text(&r).contains("belongs to another agent"), &text(&r));
+
     // The same client again: same window, a second tab, one visible at a time.
     let r2 = alice.call("open_tab", json!({"url": format!("{base}/")})).await;
     let ta2 = tab_id_of(&r2);
@@ -964,7 +1050,7 @@ async fn tab_windows(mcp: &mut Mcp, app: &tauri::AppHandle, base: &str, bridge: 
 }
 
 /// A proxy the example can cut stands between a second bridge and the app.
-async fn reconnect_check(bridge: &str, dev_dir: &Path) {
+async fn reconnect_check(bridge: &str, dev_dir: &Path, base: &str) {
     use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
     let proxy_dir = dev_dir.parent().expect("dev dir has a parent").join("px");
     let _ = std::fs::remove_dir_all(&proxy_dir);
@@ -994,6 +1080,15 @@ async fn reconnect_check(bridge: &str, dev_dir: &Path) {
     check("#148 a second bridge connects to the app through the proxy", init["result"]["serverInfo"]["name"] == "astral", &init.to_string());
     let tabs = mcp.call("list_tabs", json!({})).await;
     check("#148 it answers before the drop", tabs["isError"] != true && !text(&tabs).is_empty(), &tabs.to_string());
+    // A tab it opens before the drop is still its own after the reconnect (#165): ownership
+    // follows the bridge process, not the connection.
+    let opened = mcp.call("open_tab", json!({"url": format!("{base}/"), "window": "main"})).await;
+    let kept = tab_id_of(&opened);
+    check("#165 the proxied bridge opens a tab", opened["isError"] != true && !kept.is_empty(), &text(&opened));
+    let (mut other, _o) = Mcp::spawn(bridge, None, vec![]).await;
+    other.init_named("another client").await;
+    let r = other.call("click", json!({"tabId": kept, "ref": "e1"})).await;
+    check("#165 another client is refused on it", r["isError"] == true && text(&r).contains("belongs to another agent"), &text(&r));
     let cut: Vec<_> = live.lock().unwrap().drain(..).collect();
     for h in &cut {
         h.abort();
@@ -1012,6 +1107,13 @@ async fn reconnect_check(bridge: &str, dev_dir: &Path) {
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
     check("#148 the bridge answers again after the app connection dropped", answered, &last.to_string());
+    let r = mcp.call("snapshot", json!({"tabId": kept})).await;
+    check("#165 after the reconnect (a new session) the same bridge still owns its tab", r["isError"] != true, &text(&r));
+    let r = other.call("snapshot", json!({"tabId": kept})).await;
+    check("#165 …and the other client is still refused", r["isError"] == true && text(&r).contains("belongs to another agent"), &text(&r));
+    let r = mcp.call("close_tab", json!({"tabId": kept})).await;
+    // The last open tab is never closed whoever asks, so only ownership is judged.
+    check("#165 the owner is not refused when it closes it after the reconnect", !text(&r).contains("belongs to another agent"), &text(&r));
     println!("      last error while away: {}", if last.is_null() { "none (answered at once)".to_owned() } else { last.to_string() });
 }
 

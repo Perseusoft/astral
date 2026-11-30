@@ -742,6 +742,37 @@ sesión y lo que estuviera a medias se conservan).
   - Cerrar la última pestaña de una ventana de agente cierra la ventana. Cerrar la
     ventana a mano cierra sus pestañas. Parar o apagar Developer mode deja las ventanas
     abiertas y las pestañas dejan de estar compartidas, como hasta ahora.
+- **Una pestaña es de quien la abrió** (#165). Una pestaña abierta con `open_tab` pertenece
+  al agente que la abrió; otro cliente MCP no puede actuar sobre ella (`navigate`, `back`,
+  `forward`, `reload`, `hard_reload`, `click`, `type`, `press_key`, `select`, `scroll`,
+  `upload`, `evaluate`, `page_fetch`, `stream_send`, `activate_tab`, `close_tab`,
+  `devtools_show`, ni un `test_run` que apunte a ella) y recibe un error que nombra al dueño
+  y sugiere `open_tab`. Las herramientas de sólo lectura (`snapshot`, `read_page`, `find`,
+  `screenshot`, `network_requests`, `console_messages`, `streams_list`, `stream_messages`,
+  `page_performance`, `errors`, `wait_for`, `verify_*`, un `batch` de lecturas) también se
+  rechazan, **salvo que la persona haya compartido esa pestaña explícitamente** (el
+  interruptor de compartir de la interfaz, después de que el agente la abriera): entonces
+  otro agente puede leerla, nunca manejarla. La persona, desde la interfaz, siempre puede.
+  Las pestañas que abrió la persona y compartió siguen siendo de uso común, como antes;
+  las de streaming y las del chat de Astral no tienen dueño. `batch`, `run_script`, las
+  pruebas guardadas y los recursos del Error Inbox pasan por la misma comprobación.
+  - **Clave del dueño.** El proceso del puente `astral-mcp` manda en el apretón de manos un
+    id aleatorio (`bridge_id`, 128 bits en hexadecimal) que conserva en cada reconexión.
+    Se eligió ése y no el id de sesión MCP (una reconexión crea una sesión nueva, #148/#159)
+    ni `clientInfo.name` (dos ventanas del mismo cliente comparten nombre y se pisarían).
+    Una conexión sin `bridge_id` (un puente antiguo, un socket directo) cae al id de sesión:
+    es su propio agente mientras dure la conexión. El nombre del cliente sólo se usa para
+    mostrar quién es el dueño.
+  - **Cuándo se libera.** La propiedad dura **hasta que se cierra la pestaña**; no se
+    libera cuando el dueño se desconecta (un corte de conexión no debe abrirla a los
+    demás, y la persona puede cerrarla o compartirla). Un cliente que se reinicia es un
+    puente nuevo y abre otra pestaña con `open_tab`.
+  - `open_tab` devuelve también `window` (`main` o el id de la ventana donde se abrió).
+    `list_tabs` añade `mine: true|false` a cada pestaña y, en la de otro agente, `owner`
+    (su nombre de cliente); de una pestaña ajena sin compartir por la persona no da `url`
+    ni `title` (vacíos).
+  - La propiedad vive en memoria del servidor MCP: si se apaga Developer mode o se pulsa
+    Stop (el servidor se recrea) se olvida, igual que las sesiones.
 - Una pestaña en ventana propia **no está en el lienzo**: `browser_tab_set_bounds`,
   `browser_tab_hide`, `browser_tabs_hide_all` y `browser_tab_open` (sobre una pestaña
   existente) no la tocan, así que el lienzo puede seguir llamándolos para un panel que
@@ -882,8 +913,13 @@ Límites: el gancho de la página **no ve los sockets abiertos dentro de un Work
 iframe, ni los abiertos antes de que Astral empezara a vigilar la pestaña** (recarga la
 pestaña); un fetch en streaming mantiene su copia leyéndose hasta que el servidor
 termina o la página aborta la petición (si la página sólo cancela su lector, la conexión
-sigue abierta por la copia). La interfaz (pestaña «Streams» del cajón de DevTools, fila
-de Ajustes, aviso en el panel) está por hacer.
+sigue abierta por la copia). El cajón de DevTools lee las conexiones con el comando
+`devtools_streams {tabId, streamId?, since?, limit?}` (sólo la ventana principal, sin la
+política de agentes porque es la persona; las mismas formas y la misma redacción que
+`streams_list` y `stream_messages`): sin `streamId` devuelve `{streams}`, con `streamId`
+devuelve `{messages, nextSince, more}` (`since` es el cursor `n`, `limit` 1 a 500, por
+defecto 100). La pestaña «Streams», la fila de Ajustes y el aviso en el panel están por
+hacer en la interfaz.
 
 DevLab tiene la página `/streams.html` para probarlo (ver su README).
 
