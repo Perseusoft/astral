@@ -340,8 +340,8 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace -- -D warnings -A dead_code -A unused_imports -A clippy::enum_variant_names
 
-      - name: Tests (astral-mcp, astral-test)
-        run: cargo test -p astral-mcp -p astral-test
+      - name: Tests (astral-mcp, astral-test, astrald)
+        run: cargo test -p astral-mcp -p astral-test -p astrald
 
       - name: Tests (astral-desktop)
         run: cargo test -p astral-desktop

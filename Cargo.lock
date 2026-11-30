@@ -354,6 +354,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "astrald"
+version = "0.2.11"
+dependencies = [
+ "astral-mcp",
+ "astral-test",
+ "dirs 5.0.1",
+ "identity-broker",
+ "libc",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "async-broadcast"
 version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
