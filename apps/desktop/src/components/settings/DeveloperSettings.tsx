@@ -6,6 +6,7 @@ import { DEFAULT_ACTION_CUES, DEFAULT_SLOW_API_MS, type DevMcpGroups, type DevMc
 import { formatDateTime } from '../../lib/format-locale';
 import ProjectsCard from './ProjectsCard';
 import UploadFoldersCard from './UploadFoldersCard';
+import AutoShareCard from './AutoShareCard';
 import BrowserProfilesCard from './BrowserProfilesCard';
 import McpClientsCard from './McpClientsCard';
 import {
@@ -611,6 +612,9 @@ const DeveloperSettings: Component = () => {
 
           {/* Folders an agent's upload may read from (#151). */}
           <UploadFoldersCard />
+
+          {/* Share new tabs on listed origins with the AI automatically (#162). */}
+          <AutoShareCard />
 
           {/* Advanced: Error Inbox threshold and action cues. */}
           <SettingsGroup label={t('devmcp.section.advanced')}>

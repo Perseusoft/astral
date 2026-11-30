@@ -617,10 +617,21 @@ Límites que no se pueden hacer cumplir:
   dejar de compartir con un clic. No se aplica a pestañas del chat de Astral ni a una
   pestaña que ya existe y navega a ese origen. Compartir no da acceso al gestor de
   contraseñas.
-- Interfaz: el interruptor `tabsManage` está en la lista de grupos de Ajustes. **Falta**
-  la fila de reglas de auto-compartir (leer/guardar con los comandos de arriba; los
-  tipos y las funciones `devmcpGetAutoShare` / `devmcpSetAutoShare` ya están en
-  `lib/commands.ts`).
+- Interfaz: el interruptor `tabsManage` está en la lista de grupos de Ajustes. La fila
+  **Compartir pestañas con la IA automáticamente** (Ajustes → Developer, bajo "Carpetas
+  de subida"; `components/settings/AutoShareCard.tsx`) lee y guarda con
+  `devmcpGetAutoShare` / `devmcpSetAutoShare`, siempre el objeto completo, y muestra lo
+  que Rust devolvió (orígenes normalizados). Tiene un interruptor (apagado por defecto),
+  la lista de orígenes con la etiqueta "Este equipo" o "Sitio público", un botón
+  "Quitar" por origen (un clic, sin confirmación) y un campo para añadir. La entrada se
+  valida y normaliza con `lib/autoshare-origin.ts` (gemelo de `parse_origin`): comodines,
+  rutas, parámetros, credenciales y esquemas distintos de http/https se rechazan con un
+  mensaje en línea y no se envía nada a Rust; un duplicado y el tope de 20 también. Un
+  origen local se añade directamente; uno público abre un aviso (la IA verá las páginas de
+  ese sitio en cada pestaña nueva, nunca tus contraseñas) y sólo al aceptar se guarda con
+  `confirmedPublic: true`. Si Rust rechaza el guardado, se muestra su mensaje y la lista
+  no cambia. La fila dice que sólo se aplica con Developer mode activo y a pestañas
+  nuevas del navegador.
 - Verificación: `examples/agent_tools_e2e.rs` (macOS) con la página `/raf.html` de DevLab.
   Linux y Windows: no verificado (#34); el código CDP de Windows y el de GTK sólo se
   compilan.
