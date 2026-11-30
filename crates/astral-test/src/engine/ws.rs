@@ -37,6 +37,10 @@ pub struct Conn {
     pending: Mutex<Pending>,
     next: AtomicU64,
     sessions: Mutex<HashMap<String, Arc<SessionState>>>,
+    /// Worker sessions auto-attached under a watched page: only their
+    /// `Network.webSocket*` events are of interest, and they go to the page's
+    /// own state (#161).
+    workers: Mutex<HashMap<String, Arc<SessionState>>>,
     detached: Mutex<HashSet<String>>,
     closed: Mutex<Option<String>>,
 }
@@ -73,6 +77,7 @@ impl Conn {
             pending: Mutex::new(HashMap::new()),
             next: AtomicU64::new(1),
             sessions: Mutex::new(HashMap::new()),
+            workers: Mutex::new(HashMap::new()),
             detached: Mutex::new(HashSet::new()),
             closed: Mutex::new(None),
         });
@@ -133,7 +138,7 @@ impl Conn {
     }
 
     /// One incoming message.
-    pub(crate) fn dispatch(&self, text: &str) {
+    pub(crate) fn dispatch(self: &Arc<Self>, text: &str) {
         let Ok(v) = serde_json::from_str::<Value>(text) else { return };
         if let Some(id) = v.get("id").and_then(Value::as_u64) {
             if let Some(tx) = lock(&self.pending).remove(&id) {
@@ -148,6 +153,34 @@ impl Conn {
                 if let Some(s) = params.get("sessionId").and_then(Value::as_str) {
                     lock(&self.detached).insert(s.to_owned());
                     lock(&self.sessions).remove(s);
+                    lock(&self.workers).remove(s);
+                }
+            }
+            // A Worker (or a frame in another process) of a page whose sockets are watched
+            // (`Session::watch_sockets`): it starts paused. Turn its Network domain on, so its
+            // sockets are reported too, and let it run.
+            "Target.attachedToTarget" => {
+                let parent = v.get("sessionId").and_then(Value::as_str);
+                let child = params.get("sessionId").and_then(Value::as_str);
+                if let (Some(parent), Some(child)) = (parent, child) {
+                    let state = lock(&self.sessions).get(parent).cloned();
+                    if let Some(state) = state {
+                        let kind = params.pointer("/targetInfo/type").and_then(Value::as_str).unwrap_or_default();
+                        let waiting = params.get("waitingForDebugger").and_then(Value::as_bool) == Some(true);
+                        if matches!(kind, "worker" | "shared_worker") {
+                            lock(&self.workers).insert(child.to_owned(), state);
+                        }
+                        let (conn, child) = (Arc::clone(self), child.to_owned());
+                        let watch = matches!(kind, "worker" | "shared_worker");
+                        tokio::spawn(async move {
+                            if watch {
+                                let _ = conn.call("Network.enable", json!({ "maxTotalBufferSize": 1_000_000, "maxResourceBufferSize": 100_000, "maxPostDataSize": 0 }), Some(&child)).await;
+                            }
+                            if waiting {
+                                let _ = conn.call("Runtime.runIfWaitingForDebugger", json!({}), Some(&child)).await;
+                            }
+                        });
+                    }
                 }
             }
             "Inspector.targetCrashed" => {
@@ -161,6 +194,11 @@ impl Conn {
             let state = lock(&self.sessions).get(s).cloned();
             if let Some(state) = state {
                 state.on_event(method, &params);
+            } else if astral_mcp::streams::NativeSockets::wants(method) {
+                let worker = lock(&self.workers).get(s).cloned();
+                if let Some(state) = worker {
+                    state.on_event(method, &params);
+                }
             }
         }
     }
@@ -299,5 +337,28 @@ mod tests {
         let e = c.call("Browser.getVersion", json!({}), None).await.unwrap_err();
         assert!(e.contains("closed"), "{e}");
         assert!(c.closed().is_some());
+    }
+
+    #[tokio::test]
+    async fn a_workers_sockets_reach_the_pages_state_and_nothing_else_of_the_worker_does() {
+        let (url, _h) = echo_server().await;
+        let c = Conn::connect(&url).await.unwrap();
+        let state = Arc::new(SessionState::default());
+        c.register("PAGE", Arc::clone(&state));
+        // A Worker attaches under the page, and a frame in another process too.
+        c.dispatch(r#"{"method":"Target.attachedToTarget","sessionId":"PAGE","params":{"sessionId":"W1","waitingForDebugger":true,"targetInfo":{"type":"worker"}}}"#);
+        c.dispatch(r#"{"method":"Target.attachedToTarget","sessionId":"PAGE","params":{"sessionId":"F1","waitingForDebugger":true,"targetInfo":{"type":"iframe"}}}"#);
+        c.dispatch(r#"{"method":"Network.webSocketCreated","sessionId":"W1","params":{"requestId":"r1","url":"ws://127.0.0.1/ws"}}"#);
+        c.dispatch(r#"{"method":"Network.webSocketCreated","sessionId":"F1","params":{"requestId":"r2","url":"ws://127.0.0.1/frame"}}"#);
+        // A navigation event from the Worker's session must not drop the page's context.
+        c.dispatch(r#"{"method":"Page.frameNavigated","sessionId":"W1","params":{"frame":{"id":"F"}}}"#);
+        let listed: Value = serde_json::from_str(&state.sockets().merge_list(r#"{"streams":[]}"#).unwrap()).unwrap();
+        let urls: Vec<&str> = listed["streams"].as_array().unwrap().iter().filter_map(|s| s["url"].as_str()).collect();
+        assert_eq!(urls, ["ws://127.0.0.1/ws"], "the Worker's socket is the page's, the iframe's session is not watched");
+        // Gone with its session.
+        c.dispatch(r#"{"method":"Target.detachedFromTarget","params":{"sessionId":"W1"}}"#);
+        c.dispatch(r#"{"method":"Network.webSocketClosed","sessionId":"W1","params":{"requestId":"r1"}}"#);
+        let listed: Value = serde_json::from_str(&state.sockets().merge_list(r#"{"streams":[]}"#).unwrap()).unwrap();
+        assert_eq!(listed["streams"][0]["state"], "connecting", "events of a detached Worker are ignored");
     }
 }

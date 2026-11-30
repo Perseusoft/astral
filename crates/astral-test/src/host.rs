@@ -5,6 +5,7 @@
 //! |---|---|
 //! | `open_tab` | `Target.createTarget` (about:blank) in the test's browser context → `attachToTarget {flatten}` → install `capture.js` (page world) and `agent.js` (isolated world) → `Page.navigate` |
 //! | `call_isolated` / `drain_page` | `astral_mcp::cdp::Session::call_function` (isolated world, or the page world on a browser without isolated worlds) |
+//! | `page_streams` | the page hook's streams (`capture.js`), merged with the `Network.webSocket*` events kept per tab: a Worker's sockets are only seen this way (#161) |
 //! | `navigate`, `page_state`, `screenshot`, `native_input` | `astral_mcp::cdp::Session` (`Target.getTargetInfo` for the browser's URL and title) |
 //! | `renders` | `false` on `lite`: evidence is DOM snapshots |
 //! | `set_viewport` | `Emulation.setDeviceMetricsOverride` + `setTouchEmulationEnabled` + `setUserAgentOverride` (#39) |
@@ -97,6 +98,14 @@ impl BrowserHost {
     #[must_use]
     pub fn with_upload(mut self, on: bool) -> Self {
         self.settings.groups.upload = on;
+        self
+    }
+
+    /// Turn the `streamSend` group (`astral.streams.send`) on or off; off by
+    /// default. On, a test may send a message on a WebSocket its page opened.
+    #[must_use]
+    pub fn with_stream_send(mut self, on: bool) -> Self {
+        self.settings.groups.stream_send = on;
         self
     }
 
@@ -204,6 +213,11 @@ impl BrowserHost {
     async fn install(&self, t: &Tab) -> Result<(), String> {
         let s = self.session(t);
         let capture = scripts::capture_source(&self.capture_key, &CaptureConfig { bodies: true, full: true, slow_api_ms: self.settings.slow_api_ms() });
+        // The protocol's own view of WebSockets: it also sees the ones a Worker opens, which the
+        // page hook never does. A browser without it (Lightpanda) keeps the page hook alone.
+        if let Err(e) = s.watch_sockets().await {
+            self.note(format!("this browser does not report WebSockets over the DevTools protocol ({e}): sockets opened in a Worker are not seen"));
+        }
         match s.install(&capture, scripts::AGENT_JS).await {
             Ok(()) => Ok(()),
             Err(e) if is_unsupported(&e) => {
@@ -266,6 +280,39 @@ impl Host for BrowserHost {
         within(timeout, self.session(&t).call_function(World::Page, scripts::CAPTURE_FETCH_BODY, &[("key", self.capture_key.clone()), ("req", req)]))
             .await?
             .ok_or_else(|| "the page returned nothing".to_owned())
+    }
+
+    /// The page hook's streams, plus the WebSockets only the DevTools protocol
+    /// saw (a Worker's): `Network.webSocket*` events kept per tab.
+    async fn page_streams(&self, tab_id: &str, req: String, timeout: Duration) -> Result<String, String> {
+        let t = self.tab(tab_id)?;
+        let parsed: Value = serde_json::from_str(&req).map_err(|e| e.to_string())?;
+        let op = parsed.get("op").and_then(Value::as_str).unwrap_or_default();
+        let id = parsed.get("id").and_then(Value::as_str).unwrap_or_default();
+        let sockets = t.state.sockets();
+        if id.starts_with(astral_mcp::streams::NATIVE_PREFIX) {
+            return match op {
+                "messages" => sockets.messages(&parsed),
+                _ => Err("this socket was only seen by the browser's DevTools protocol (it lives in a Worker or was opened before capture): stream_send only works on a WebSocket the page opened in its main frame".into()),
+            };
+        }
+        let call = |req: &str| {
+            let s = self.session(&t);
+            let req = req.to_owned();
+            async move { within(timeout, s.call_function(World::Page, scripts::CAPTURE_STREAMS_BODY, &[("key", self.capture_key.clone()), ("req", req)])).await }
+        };
+        let raw = call(&req).await?.ok_or_else(|| "the page returned nothing".to_owned())?;
+        match op {
+            "list" => sockets.merge_list(&raw),
+            "messages" if id.is_empty() => {
+                // Which protocol sockets the page hook also saw: from its own list.
+                let list_raw = call(r#"{"op":"list"}"#).await?.ok_or_else(|| "the page returned nothing".to_owned())?;
+                let list: Value = serde_json::from_str(&list_raw).map_err(|_| "the page returned a malformed stream list".to_owned())?;
+                let page_list = list.get("streams").and_then(Value::as_array).cloned().unwrap_or_default();
+                sockets.merge_messages(&raw, &parsed, &page_list)
+            }
+            _ => Ok(raw),
+        }
     }
 
     async fn navigate(&self, tab_id: &str, action: NavAction) -> Result<(), String> {

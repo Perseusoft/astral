@@ -14,6 +14,7 @@
   "collections": {
     "smoke": { "name": "Smoke", "tests": ["account-requires-login", "forgot-password", "login-demo", "store-scenarios"] },
     "known-failures": { "name": "Known failures (evidence of failure output)", "tests": ["checkout-no-errors", "wrong-greeting"] },
+    "streams": { "name": "Streams (streams-send needs --allow-stream-send; streams-worker needs the Chrome engine)", "tests": ["streams-watch", "streams-send", "streams-worker"] },
     "layout": { "name": "Responsive layout", "tests": ["layout-clean", "layout-broken"], "viewports": ["mobile", "tablet", "desktop"] }
   },
   "tests": {

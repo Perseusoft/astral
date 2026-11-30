@@ -221,7 +221,7 @@ async fn run_inner(args: &RunArgs, emitter: &Arc<Emitter>, out: &Path, t0: Insta
 
     let tracker = Arc::new(Mutex::new(Tracker::default()));
     let (tr, em) = (Arc::clone(&tracker), Arc::clone(emitter));
-    let host = Arc::new(BrowserHost::new(Arc::clone(&eng.conn), out.to_path_buf(), root.clone(), eng.info.screenshots, Box::new(move |p| on_progress(&tr, &em, &p))).with_fetch(args.allow_fetch).with_upload(args.allow_upload));
+    let host = Arc::new(BrowserHost::new(Arc::clone(&eng.conn), out.to_path_buf(), root.clone(), eng.info.screenshots, Box::new(move |p| on_progress(&tr, &em, &p))).with_fetch(args.allow_fetch).with_upload(args.allow_upload).with_stream_send(args.allow_stream_send));
     let runner = Arc::new(HeadlessRunner::new(Arc::clone(&host), RUNNER));
     let interrupted = Arc::new(AtomicBool::new(false));
     {

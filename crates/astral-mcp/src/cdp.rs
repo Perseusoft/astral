@@ -525,6 +525,9 @@ pub fn layout_width(metrics: &Value) -> Option<f64> {
 #[derive(Debug, Default)]
 pub struct SessionState {
     inner: Mutex<Inner>,
+    /// The WebSockets the protocol reported (`Network.webSocket*`), for hosts
+    /// that call [`Session::watch_sockets`] (#161).
+    sockets: crate::streams::NativeSockets,
 }
 
 #[derive(Debug, Default)]
@@ -553,10 +556,23 @@ impl SessionState {
         self.lock().context = None;
     }
 
+    /// The sockets the protocol reported for this page.
+    #[must_use]
+    pub fn sockets(&self) -> &crate::streams::NativeSockets {
+        &self.sockets
+    }
+
     /// A protocol event arrived: forget the context when the main frame
     /// navigated or every context was cleared. Returns whether it did.
     pub fn on_event(&self, method: &str, params: &Value) -> bool {
+        if crate::streams::NativeSockets::wants(method) {
+            self.sockets.on_event(method, params, crate::server::now_ms());
+        }
         let main_navigated = method == "Page.frameNavigated" && params.pointer("/frame/parentId").is_none_or(Value::is_null);
+        if main_navigated {
+            // The page's sockets died with its document.
+            self.sockets.clear();
+        }
         if main_navigated || method == "Runtime.executionContextsCleared" {
             self.invalidate();
             return true;
@@ -613,6 +629,26 @@ impl<C: Channel> Session<C> {
                 return Err(e);
             }
         }
+        Ok(())
+    }
+
+    /// Start receiving `Network.webSocket*` events (and nothing else of the
+    /// Network domain is kept: its buffers are set small). Once per session.
+    ///
+    /// # Errors
+    ///
+    /// The protocol error: a browser without a Network domain.
+    pub async fn watch_sockets(&self) -> Result<(), String> {
+        self.send(Command::new("Network.enable", json!({ "maxTotalBufferSize": 1_000_000, "maxResourceBufferSize": 100_000, "maxPostDataSize": 0 }))).await?;
+        // A Worker's sockets are reported on the Worker's own session: attach to Workers as they
+        // start (paused until the host has turned their Network domain on). A browser that cannot
+        // keeps the page's own sockets.
+        let _ = self
+            .send(Command::new(
+                "Target.setAutoAttach",
+                json!({ "autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true, "filter": [{ "type": "worker" }, { "type": "shared_worker" }, { "exclude": true }] }),
+            ))
+            .await;
         Ok(())
     }
 
