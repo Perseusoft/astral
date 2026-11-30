@@ -46,6 +46,13 @@
 //!   `AGENT_E2E_CAPTURE=1` also captures the window (raises it; needs
 //!   screen-recording permission) and checks what is on screen;
 //!   `AGENT_E2E_ONLY=166` runs only this section.
+//! * The #162 and #166 animation checks need the main window on screen: with
+//!   the screen locked (`caffeinate -u` wakes the display but does not unlock
+//!   it), the display asleep or the window covered, macOS reports it occluded
+//!   and WebKit pauses `requestAnimationFrame` in every page in it. The example
+//!   reads `NSWindow.occlusionState` first and fails with that reason;
+//!   `AGENT_E2E_ALLOW_OCCLUDED=1` skips just those checks with a NOTE.
+//!   `AGENT_E2E_ONLY=162` runs only the #162 section.
 //! * #161 stream tools against DevLab's /streams.html: `streams_list` shows a
 //!   WebSocket, an EventSource and a streamed fetch; `stream_messages` reads
 //!   both directions (a token in a message is redacted); `stream_wait` finds a
@@ -169,6 +176,69 @@ fn check(name: &str, ok: bool, detail: &str) {
     }
 }
 
+/// Why the main window shows nothing on screen right now, if it does not.
+///
+/// macOS calls a window occluded when no part of it is on screen: the screen is
+/// locked (waking the display with `caffeinate -u` does not unlock it), the
+/// display is asleep, or other windows cover it. WebKit then stops
+/// `requestAnimationFrame`, throttles timers and reports
+/// `document.visibilityState` hidden in every page in that window, whatever
+/// Astral does, so the animation checks (#162, #166) measure nothing.
+#[cfg(target_os = "macos")]
+async fn window_off_screen(app: &tauri::AppHandle) -> Option<String> {
+    use objc2_app_kit::{NSWindow, NSWindowOcclusionState};
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let a = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let state = tauri::Manager::get_window(&a, "main").and_then(|w| w.ns_window().ok()).map(|ptr| {
+            // SAFETY: `ns_window()` is the live `NSWindow` behind the main window
+            // (held by `a` for this closure), and this runs on the main thread,
+            // where `NSWindow` may be used. `occlusionState` is a plain getter.
+            let win: &NSWindow = unsafe { &*ptr.cast::<NSWindow>() };
+            win.occlusionState().0
+        });
+        let _ = tx.send(state);
+    });
+    let state = rx.await.ok().flatten()?;
+    if state & NSWindowOcclusionState::Visible.0 != 0 {
+        return None;
+    }
+    // ioreg's root entry carries the console session's lock flag.
+    let locked = std::process::Command::new("ioreg")
+        .args(["-n", "Root", "-d1", "-a"])
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).split_whitespace().collect::<String>())
+        .is_some_and(|s| s.contains("<key>CGSSessionScreenIsLocked</key><true/>"));
+    Some(if locked {
+        "the screen is locked".to_owned()
+    } else {
+        "the window is occluded (display asleep or covered by other windows)".to_owned()
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
+async fn window_off_screen(_app: &tauri::AppHandle) -> Option<String> {
+    None
+}
+
+/// Can a page animate in the main window now? If not, the animation checks
+/// fail with the reason, or, with `AGENT_E2E_ALLOW_OCCLUDED=1`, are skipped
+/// with a NOTE so the rest of the run still checks something.
+async fn animation_measurable(app: &tauri::AppHandle, section: &str) -> bool {
+    let Some(why) = window_off_screen(app).await else { return true };
+    if std::env::var("AGENT_E2E_ALLOW_OCCLUDED").is_ok_and(|v| v == "1") {
+        println!("NOTE {section} requestAnimationFrame checks NOT RUN: {why}; macOS pauses every page in an occluded window");
+        return false;
+    }
+    check(
+        &format!("{section} the main window is on screen, so a page in it can animate"),
+        false,
+        &format!("{why}: macOS reports the window occluded and WebKit pauses requestAnimationFrame in every page in it; unlock the screen and keep the display awake, or set AGENT_E2E_ALLOW_OCCLUDED=1 to skip these checks"),
+    );
+    false
+}
+
 fn settings(upload: bool) -> astral_mcp::policy::Settings {
     serde_json::from_value(json!({
         "enabled": true, "scope": "browser",
@@ -226,6 +296,12 @@ async fn scenario(app: tauri::AppHandle, home: PathBuf) {
     let (mut mcp, _child) = Mcp::spawn(&bridge, None, vec![root.clone()]).await;
     let init = mcp.init().await;
     check("initialize through the real bridge and socket", init["result"]["serverInfo"]["name"] == "astral", &init.to_string());
+    // AGENT_E2E_ONLY=162: just the tab-control section (#162).
+    if std::env::var("AGENT_E2E_ONLY").is_ok_and(|v| v == "162") {
+        tab_control(&mut mcp, &app, &base).await;
+        std::process::exit(0);
+    }
+
     // AGENT_E2E_ONLY=166: just the live-layers section (#166).
     if std::env::var("AGENT_E2E_ONLY").is_ok_and(|v| v == "166") {
         live_layers(&mut mcp, &app, &base).await;
@@ -516,14 +592,16 @@ async fn tab_control(mcp: &mut Mcp, app: &tauri::AppHandle, base: &str) {
         let _ = w.set_always_on_top(true);
     }
     tokio::time::sleep(Duration::from_millis(800)).await;
-    let (f0, t0, vis0) = animation(mcp, &agent).await;
-    tokio::time::sleep(Duration::from_millis(1500)).await;
-    let (f1, t1, vis1) = animation(mcp, &agent).await;
+    if animation_measurable(app, "#162").await {
+        let (f0, t0, vis0) = animation(mcp, &agent).await;
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        let (f1, t1, vis1) = animation(mcp, &agent).await;
+        println!("      hidden tab: frames {f0} -> {f1}, ticks {t0} -> {t1}, document.visibilityState = {vis0}/{vis1}");
+        check("#162 requestAnimationFrame and timers keep advancing in the hidden agent tab", f1 > f0 + 10 && t1 > t0 + 5, &format!("frames {f0}->{f1}, ticks {t0}->{t1}"));
+    }
     if let Some(w) = &main_window {
         let _ = w.set_always_on_top(false);
     }
-    println!("      hidden tab: frames {f0} -> {f1}, ticks {t0} -> {t1}, document.visibilityState = {vis0}/{vis1}");
-    check("#162 requestAnimationFrame and timers keep advancing in the hidden agent tab", f1 > f0 + 10 && t1 > t0 + 5, &format!("frames {f0}->{f1}, ticks {t0}->{t1}"));
 
     if std::env::var("AGENT_E2E_HIDE_WINDOW").is_ok_and(|v| v == "1") {
         use tauri::Manager as _;
@@ -714,6 +792,7 @@ async fn live_layers(mcp: &mut Mcp, app: &tauri::AppHandle, base: &str) {
         let _ = w.set_always_on_top(true);
     }
     tokio::time::sleep(Duration::from_millis(800)).await;
+    let measurable = animation_measurable(app, "#166").await;
     let (f0, t0, vis0) = animation(mcp, &back).await;
     astral_desktop::devmcp::set_shared_for_test(&back, false).expect("unshare");
     tokio::time::sleep(Duration::from_millis(300)).await;
@@ -725,8 +804,10 @@ async fn live_layers(mcp: &mut Mcp, app: &tauri::AppHandle, base: &str) {
         let _ = w.set_always_on_top(false);
     }
     println!("      covered tab: frames {f0} -> {f1}, ticks {t0} -> {t1}, document.visibilityState = {vis0}/{vis1}");
-    check("#166 requestAnimationFrame and timers keep advancing in the covered panel", f1 > f0 + 30 && t1 > t0 + 5, &format!("frames {f0}->{f1}, ticks {t0}->{t1}"));
-    check("#166 …and the covered page reads document.visibilityState visible", vis0 == "visible" && vis1 == "visible", &format!("{vis0}/{vis1}"));
+    if measurable {
+        check("#166 requestAnimationFrame and timers keep advancing in the covered panel", f1 > f0 + 30 && t1 > t0 + 5, &format!("frames {f0}->{f1}, ticks {t0}->{t1}"));
+        check("#166 …and the covered page reads document.visibilityState visible", vis0 == "visible" && vis1 == "visible", &format!("{vis0}/{vis1}"));
+    }
 
     // An agent's screenshot of the covered panel is the whole page.
     mcp.eval(&back, "document.documentElement.style.background = 'rgb(255,0,255)'; document.body.style.background = 'rgb(255,0,255)'; 'ok'").await;
