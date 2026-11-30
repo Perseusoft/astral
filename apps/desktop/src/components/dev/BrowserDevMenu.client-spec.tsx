@@ -230,7 +230,23 @@ describe('clear site data and hard reload', () => {
     expect(calls('browser_tab_clear_site_data')[0][1]).toEqual({ tabId: a, kinds: ['all'], reload: true });
   });
 
-  it('hard reload calls browser_tab_hard_reload for this tab', async () => {
+  it('hard reload is a developer item: absent with the mode off, calls Rust with it on', async () => {
+    const off = dataStore.spawnBrowserPanel('https://off.test/');
+    mountCanvas();
+    await settle();
+    openMenu(off);
+    expect(q('[data-devmenu-item="hard-reload"]')).toBeNull();
+    expect(item('clear')).not.toBeNull();
+    dispose?.();
+    dataStore.clear();
+    dev.applyDevMcpStatus({
+      settings: { enabled: true, scope: 'shared', groups: { read: true, navigate: true, interact: true, network: true, console: true, screenshot: true, evaluate: false, fetch: false, passwordFields: false }, slowApiMs: 1000 },
+      listening: true,
+      platformSupported: true,
+      connectCommand: 'x',
+      clients: [],
+      sharedTabs: [],
+    });
     const a = dataStore.spawnBrowserPanel('https://example.com/');
     mountCanvas();
     await settle();

@@ -43,7 +43,7 @@ const AGENT = '#8b5cf6';
  * panel is reachable anyway, and the switch says so by showing as shared and
  * not being pressable.
  */
-export const DevShareToggle: Component<{ tabId: string | null }> = (props) => {
+export const DevShareToggle: Component<{ tabId: string | null; compact?: boolean }> = (props) => {
   const scope = () => devmcpSettings()?.scope ?? 'shared';
   const widened = () => scope() !== 'shared';
   const shared = () => !!props.tabId && (widened() || isTabShared(props.tabId));
@@ -52,6 +52,8 @@ export const DevShareToggle: Component<{ tabId: string | null }> = (props) => {
       <button
         type="button"
         data-devmcp-share={props.tabId!}
+        data-compact={props.compact ? 'true' : undefined}
+        aria-label={t(shared() ? 'devmcp.share.on' : 'devmcp.share.off')}
         aria-pressed={shared()}
         disabled={widened()}
         title={widened() ? t(`devmcp.scope.${scope()}_note`) : t(shared() ? 'devmcp.share.on_tip' : 'devmcp.share.off_tip')}
@@ -64,7 +66,7 @@ export const DevShareToggle: Component<{ tabId: string | null }> = (props) => {
           'align-items': 'center',
           gap: '4px',
           height: '22px',
-          padding: '0 7px',
+          padding: props.compact ? '0 6px' : '0 7px',
           'margin-right': '4px',
           'border-radius': '999px',
           border: `1px solid ${shared() ? `${AGENT}88` : 'var(--border-subtle)'}`,
@@ -82,7 +84,7 @@ export const DevShareToggle: Component<{ tabId: string | null }> = (props) => {
           <rect x="4" y="8" width="16" height="12" rx="3" />
           <path d="M12 8V4M8 14h.01M16 14h.01" />
         </svg>
-        {t(shared() ? 'devmcp.share.on' : 'devmcp.share.off')}
+        <Show when={!props.compact}>{t(shared() ? 'devmcp.share.on' : 'devmcp.share.off')}</Show>
       </button>
     </Show>
   );

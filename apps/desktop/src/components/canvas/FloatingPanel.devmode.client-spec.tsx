@@ -68,24 +68,26 @@ afterEach(() => {
 });
 
 describe('panel header chrome and Developer mode', () => {
-  it('hides the Dev menu and the memory chip with the mode off, keeps the profile badge', async () => {
+  it('hides the developer chrome with the mode off; the profile badge and the site-action menu stay', async () => {
     dev.applyDevMcpStatus(status(false));
     dispose = render(() => <FloatingPanel panel={panel} />, host);
     await settle();
-    expect(q('[data-devmenu-button]')).toBeNull();
+    // The `⋯` menu stays (clear site data, open in a profile); it holds no developer item.
+    expect(q('[data-devmenu-button]')).not.toBeNull();
     expect(q('[data-resource-chip]')).toBeNull();
     expect(q('[data-error-badge]')).toBeNull();
     expect(q('[data-profile-badge="ephemeral"]')).not.toBeNull();
   });
 
-  it('shows the Dev menu with the mode on, and a live switch brings it back', async () => {
+  it('shows the sharing switch with the mode on, and a live switch brings it back', async () => {
     dev.applyDevMcpStatus(status(false));
     dispose = render(() => <FloatingPanel panel={panel} />, host);
     await settle();
-    expect(q('[data-devmenu-button]')).toBeNull();
+    expect(q('[data-devmcp-share]')).toBeNull();
     dev.applyDevMcpStatus(status(true));
     await settle();
     expect(q(`[data-devmenu-button="${panel.id}"]`)).not.toBeNull();
+    expect(q('[data-devmcp-share]')).not.toBeNull();
     expect(q('[data-profile-badge="ephemeral"]')).not.toBeNull();
   });
 });

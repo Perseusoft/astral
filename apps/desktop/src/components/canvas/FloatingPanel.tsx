@@ -60,7 +60,7 @@ import { AgenticRenderStrip } from './AgenticRender';
 // panel `stopSpeaking()` cannot reach — which is how two languages ended up
 // talking over each other.
 import { speak as speakAloud, stopSpeaking } from '../../store/voice';
-import { SourceBadge } from './SourceBadge';
+import { SourceBadge, sourceBadgeTitle } from './SourceBadge';
 import { UadpInspector, InspectorDemoBar } from './UadpInspector';
 import { demoMode } from '../../store/demoMode';
 import { useBrowserBlocker } from '../../store/browser';
@@ -73,8 +73,13 @@ import { PluginPanelBody } from '../plugins/PluginPanelBody';
 const TestsPanelBody = lazy(() => import('../tests/TestsPanelBody'));
 import { DevActivityBanner, DevAgentDot, DevShareToggle, DevUploadNotice } from '../dev/DevMcpPanelChrome';
 import { devmcpEnabled } from '../../store/devmcp';
-import { ProfileBadge, ResourceChip } from '../dev/PanelResourceChrome';
-import BrowserDevMenu from '../dev/BrowserDevMenu';
+import { errorCounts } from '../../store/devtools-errors';
+import { openResourcesView } from '../../store/resources';
+import { isDefaultProfile } from '../../lib/browser-profile';
+import { planHeader, type HeaderItem } from '../../lib/panel-header-layout';
+import { ProfileBadge, ResourceChip, profileName, resourceChipLabel, resourceChipShown } from '../dev/PanelResourceChrome';
+import BrowserDevMenu, { type OverflowEntry } from '../dev/BrowserDevMenu';
+const ErrorInboxPopover = lazy(() => import('../dev/ErrorInbox').then((m) => ({ default: m.ErrorInboxPopover })));
 const ErrorBadge = lazy(() => import('../dev/ErrorInbox').then((m) => ({ default: m.ErrorBadge })));
 import { streamingStore } from '../../store/streaming';
 import { language } from '../../store/language';
@@ -608,6 +613,77 @@ const FloatingPanel: Component<Props> = (props) => {
     return 'generic';
   });
 
+  /* ── Header budget (#163) ──────────────────────────────────────────────
+   *
+   * The header measures itself with a ResizeObserver (one callback per size
+   * change, never per frame) and `planHeader` decides, from that width alone,
+   * which badges shrink to an icon and which move into the `⋯` menu. The
+   * widths below are the badges' designed sizes; the planner is pure and
+   * tested in `lib/panel-header-layout.test.ts`. */
+  let headerRef: HTMLDivElement | undefined;
+  const [headerWidth, setHeaderWidth] = createSignal(props.panel.width);
+  const [inboxOpen, setInboxOpen] = createSignal(false);
+  onMount(() => {
+    if (!headerRef || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver((entries) => {
+      const w = entries[entries.length - 1]?.contentRect.width;
+      if (typeof w === 'number' && w > 0 && Math.round(w) !== headerWidth()) setHeaderWidth(Math.round(w));
+    });
+    observer.observe(headerRef);
+    onCleanup(() => observer.disconnect());
+  });
+
+  const isBrowser = () => props.panel.kind === 'browser';
+  const hasSourceBadge = () =>
+    props.panel.kind !== 'streaming' &&
+    props.panel.kind !== 'plugin' &&
+    props.panel.kind !== 'tests' &&
+    inferDataSource(props.panel.serviceId) !== 'unknown';
+  const headerItems = createMemo<HeaderItem[]>(() => {
+    const items: HeaderItem[] = [];
+    const tab = devTabId();
+    const live = devmcpEnabled() && !props.panel.minimized;
+    if (isBrowser() && live && tab) items.push({ id: 'ai', full: 98, compact: 30 });
+    if (isBrowser() && live && errorCounts(tab).total > 0) items.push({ id: 'errors', full: 44, compact: 44 });
+    if (isBrowser() && !isDefaultProfile(props.panel.browserProfile)) items.push({ id: 'profile', full: 104, compact: 26 });
+    if (hasSourceBadge()) items.push({ id: 'source', full: 70, compact: 26 });
+    if ((isBrowser() || props.panel.kind === 'streaming') && live && resourceChipShown(tab)) items.push({ id: 'memory', full: 78, compact: 30 });
+    return items;
+  });
+  /** Everything in the header that is not a badge and never moves, in px. */
+  const headerFixed = createMemo(() => {
+    let buttons = 3; // service indicator, minimize, close
+    if (menu().count > 0 && !props.panel.minimized) buttons += 1;
+    if (reloadable()) buttons += 1;
+    if (inspectable()) buttons += 1;
+    if (props.panel.kind !== 'streaming' && props.panel.kind !== 'plugin' && props.panel.kind !== 'tests') buttons += 1; // search
+    if (!props.panel.minimized && !maximized()) buttons += 1; // arrange
+    if (props.panel.kind !== 'streaming') buttons += 1; // maximize
+    const count = props.panel.kind !== 'streaming' && props.panel.kind !== 'plugin' && props.panel.kind !== 'tests' ? 30 : 0;
+    return 20 + 16 + count + buttons * 24;
+  });
+  const menuAlways = () => isBrowser() && !props.panel.minimized;
+  const headerPlan = createMemo(() => planHeader(headerWidth(), headerFixed(), headerItems(), menuAlways()));
+  const compactItem = (id: HeaderItem['id']) => headerPlan().compact.has(id);
+  const movedItem = (id: HeaderItem['id']) => headerPlan().overflow.has(id);
+  const overflowEntries = createMemo<OverflowEntry[]>(() => {
+    const out: OverflowEntry[] = [];
+    const tab = devTabId();
+    if (movedItem('errors')) {
+      const c = errorCounts(tab);
+      out.push({ id: 'errors', label: t('devmenu.errors_item', { total: String(c.total), unseen: String(c.unseen) }), onSelect: () => setInboxOpen(true) });
+    }
+    if (movedItem('profile')) out.push({ id: 'profile', label: t('devmenu.profile_current', { profile: profileName(props.panel.browserProfile) }) });
+    if (movedItem('source')) {
+      out.push({
+        id: 'source',
+        label: sourceBadgeTitle(inferDataSource(props.panel.serviceId), (props.panel.items[0]?.data as { derived?: unknown } | undefined)?.derived),
+      });
+    }
+    if (movedItem('memory')) out.push({ id: 'memory', label: resourceChipLabel(tab), onSelect: () => openResourcesView(tab) });
+    return out;
+  });
+
   /**
    * Geometry drag — the one that carries a rectangle.
    *
@@ -811,7 +887,7 @@ const FloatingPanel: Component<Props> = (props) => {
       </Show>
 
       {/* Header */}
-      <div data-tour="panel-header" onMouseDown={onDragStart} style={{
+      <div ref={headerRef} data-tour="panel-header" data-header-width={headerWidth()} onMouseDown={onDragStart} style={{
         height: '36px', "flex-shrink": '0', display: 'flex', "align-items": 'center', "justify-content": 'space-between',
         padding: '0 10px', background: 'var(--surface-1)',
         "border-bottom": props.panel.minimized ? 'none' : '1px solid var(--border-subtle)',
@@ -821,8 +897,8 @@ const FloatingPanel: Component<Props> = (props) => {
           <div style={{ width: '8px', height: '8px', "border-radius": '50%', background: color(), "flex-shrink": '0' }} />
           <span style={{ "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-medium)', color: 'var(--text-secondary)', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>{props.panel.title}</span>
           <DevAgentDot tabId={devTabId()} />
-          <Show when={props.panel.kind === 'browser'}>
-            <ProfileBadge profile={props.panel.browserProfile} />
+          <Show when={props.panel.kind === 'browser' && !movedItem('profile')}>
+            <ProfileBadge profile={props.panel.browserProfile} compact={compactItem('profile')} />
           </Show>
           {/* An item count and a data-source badge are claims about objects a
               service sent. A mounted streaming surface has none — it is a
@@ -833,31 +909,43 @@ const FloatingPanel: Component<Props> = (props) => {
               {searchQuery() ? `${filteredItems().length}/${props.panel.items.length}` : props.panel.items.length}
             </span>
             <SourceBadge
-              source={inferDataSource(props.panel.serviceId)}
+              compact={compactItem('source')}
+              source={movedItem('source') ? 'unknown' : inferDataSource(props.panel.serviceId)}
               derived={(props.panel.items[0]?.data as { derived?: unknown } | undefined)?.derived}
             />
           </Show>
         </div>
-        <div style={{ display: 'flex', "align-items": 'center', gap: '2px' }}>
+        <div style={{ display: 'flex', "align-items": 'center', gap: '2px', "flex-shrink": '0' }}>
           {/* Developer mode: share this browser panel with a connected AI.
               Browser panels only — see DevShareToggle. */}
           <Show when={props.panel.kind === 'browser' && !props.panel.minimized}>
-            <DevShareToggle tabId={devTabId()} />
+            <DevShareToggle tabId={devTabId()} compact={compactItem('ai')} />
           </Show>
           {/* Error Inbox: unseen errors on this tab (store/devtools-errors.ts).
               Hidden at zero and while Developer mode is off. */}
-          <Show when={devmcpEnabled() && props.panel.kind === 'browser' && !props.panel.minimized}>
+          <Show when={devmcpEnabled() && props.panel.kind === 'browser' && !props.panel.minimized && !movedItem('errors')}>
             <Suspense>
               <ErrorBadge tabId={devTabId()} />
             </Suspense>
           </Show>
           {/* The tab's memory, live (store/resources.ts); opens Resources. */}
-          <Show when={devmcpEnabled() && (props.panel.kind === 'browser' || props.panel.kind === 'streaming') && !props.panel.minimized}>
-            <ResourceChip tabId={devTabId()} />
+          <Show when={devmcpEnabled() && (props.panel.kind === 'browser' || props.panel.kind === 'streaming') && !props.panel.minimized && !movedItem('memory')}>
+            <ResourceChip tabId={devTabId()} compact={compactItem('memory')} />
           </Show>
-          {/* Profile, clear site data, hard reload, resources. */}
-          <Show when={devmcpEnabled() && props.panel.kind === 'browser' && !props.panel.minimized}>
-            <BrowserDevMenu panelId={props.panel.id} accent={color()} />
+          {/* The `⋯` menu. A browser panel always has it, Developer mode or not:
+              open this page in a profile and clear site data live here. Any
+              panel gets it when badges did not fit (see the header budget). */}
+          <Show when={menuAlways() || overflowEntries().length > 0}>
+            <BrowserDevMenu panelId={props.panel.id} accent={color()} siteActions={isBrowser()} extra={overflowEntries()} />
+          </Show>
+          <Show when={inboxOpen() && devTabId()}>
+            <Suspense>
+              <ErrorInboxPopover
+                tabId={devTabId()!}
+                anchor={() => headerRef?.querySelector<HTMLElement>('[data-devmenu-button]') ?? undefined}
+                onClose={() => setInboxOpen(false)}
+              />
+            </Suspense>
           </Show>
           {/* Service indicator */}
           <div class="icon-btn" style={{ width: '20px', height: '20px', opacity: '0.5', cursor: 'default' }} title={props.panel.serviceId}>
