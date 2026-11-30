@@ -327,7 +327,27 @@ const PRELUDE: &str = r#"(function (g, fns) {
       return r.check;
     },
   };
+  // Stream messages (#161): wait for one, and record that it arrived.
+  expect.stream = async function (match, o) {
+    const a = Object.assign({}, o);
+    a.match = typeof match === 'string' ? { text: match } : match instanceof RegExp ? { regex: match.source } : match;
+    a.timeoutMs = timeoutOf(o);
+    const r = invoke('stream_wait', a);
+    const want = JSON.stringify(a.match);
+    return check({
+      kind: 'stream', description: 'a stream message matches ' + want, pass: !!r.matched, expected: want,
+      actual: r.matched ? undefined : 'no matching message in ' + r.waitedMs + ' ms (' + r.checked + ' checked)',
+      message: r.matched ? 'stream ' + r.stream + ', message ' + r.message.n : undefined,
+    });
+  };
   astral.expect = Object.freeze(expect);
+  // astral.streams.*: the stream tools, grouped (the same arguments as the tools).
+  astral.streams = Object.freeze({
+    list: async function (a) { return invoke('streams_list', a); },
+    messages: async function (a) { return invoke('stream_messages', a); },
+    wait: async function (a) { return invoke('stream_wait', a); },
+    send: async function (a) { return invoke('stream_send', a); },
+  });
   astral.assertLayout = expect.layout;
   astral.screenshot = async function (args) {
     if (!inTest) return invoke('screenshot', args);

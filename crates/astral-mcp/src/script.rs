@@ -67,6 +67,7 @@ fn group_name(g: ToolGroup) -> &'static str {
         ToolGroup::Evaluate => "evaluate",
         ToolGroup::Fetch => "fetch",
         ToolGroup::Upload => "upload",
+        ToolGroup::StreamSend => "stream send",
         ToolGroup::Errors => "console or network",
         ToolGroup::Script => "script",
         ToolGroup::Tests => "tests",
@@ -87,6 +88,10 @@ fn returns(tool: &str) -> &'static str {
         "test_run_get" => "the run: {id, name, status, totals, summary, reportHtml, reportJson, dir, record, steps:[…], video?}; a screenshot cannot pass through a script (call test_run_get directly with includeScreenshot)",
         "page_fetch" => "{status, ok, method, url, headers, body?, truncated?, bodyNote?, redirected?, statusText?, durationMs?}: a text body, redacted, at most 1 MB",
         "upload" => "{uploaded:[{name, size, type}], bytes, pageHolds, ref, target, next, navigated, acceptNote?}: the files are attached, not sent; astral.upload({locator:{css:'input[type=file]'}, paths:['shot.png']})",
+        "streams_list" => "{streams:[{id, kind: websocket|eventsource|fetch, url, state, messages, sent, received, next, canSend}], note}",
+        "stream_messages" => "{messages:[{n, ts, dir: in|out|meta, type, size, data?, hex?, initiator?}], nextSince, more}",
+        "stream_wait" => "{matched, stream?, message?, waitedMs, nextSince}; matched is false (not an error) on a timeout; astral.expect.stream(match, {streamId, timeoutMs}) records it as an assertion",
+        "stream_send" => "{sent, stream, n, type, size, initiator: 'agent'}: the message goes out on the page's own WebSocket",
         "test_run_export" => "{dir, reportHtml, files, bytes, warnings}: the exported folder, its report.html and the copied file names",
         _ => "the same object the tool returns",
     }
@@ -107,14 +112,15 @@ pub fn help(topic: Option<&str>, settings: &Settings) -> String {
             "astral.* — every function is async and takes the same argument object as the MCP tool it mirrors (tabId may be left out when run_script got one; a bare string is taken as tabId). Results are parsed objects. A refused or failed call throws an Error.\n",
         );
         for (name, tool) in &fns {
-            if ALIASES.iter().any(|(a, _)| a == name) || SAVED_TOOLS.contains(&tool.as_str()) || tool == "page_fetch" || tool == "upload" || tool == "activate_tab" || tool == "close_tab" {
+            if ALIASES.iter().any(|(a, _)| a == name) || SAVED_TOOLS.contains(&tool.as_str()) || tool == "page_fetch" || tool == "upload" || tool == "activate_tab" || tool == "close_tab" || STREAM_TOOLS.contains(&tool.as_str()) || HISTORY_TOOLS.contains(&tool.as_str()) {
                 continue;
             }
             if let Some(spec) = policy::spec(tool) {
                 let _ = writeln!(s, "- {name}() → {tool}: {}{}", first_sentence(spec.description), off(spec.group));
             }
         }
-        s.push_str("Aliases: network = networkRequests, console = consoleMessages, verifyText = verifyTextVisible, fill = type, fetch(url, init), upload({locator, paths}). Also: astral.call(toolName, args), astral.sleep(ms) (max 10000), console.log(...) (in logs), astral.help('<function>') for its arguments, astral.help('limits').\n");
+        s.push_str("- back(), forward(), reload(), hardReload() → back, forward, reload, hard_reload: go through the tab's history or reload it (hardReload skips the cache) and wait for the page to load.\n");
+        s.push_str("Aliases: network = networkRequests, console = consoleMessages, verifyText = verifyTextVisible, fill = type, fetch(url, init), upload({locator, paths}), streams.list/messages/wait/send (astral.help('streams')). Also: astral.call(toolName, args), astral.sleep(ms) (max 10000), console.log(...) (in logs), astral.help('<function>') for its arguments, astral.help('limits').\n");
         let _ = write!(
             s,
             "Test runs{}: astral.test(name, fn, {{tabId, continueOnFailure, record, guide}}), astral.step(name, fn), astral.expect.visible/hidden/text/url/request/noErrors/layout, astral.screenshot({{name}}) — a report with evidence per step. astral.help('test').\nSaved tests and credentials: astral.env(), astral.url(path), astral.credential(name), astral.fill({{locator, credential, field}}); testSave/testList/testGet/testDelete/testOpenInAstral/astralProjectInfo/collectionsList/testHistory/testRunExport mirror their tools (test_run, collection_run, guide_export: tools only). astral.help('tests').",
@@ -127,6 +133,9 @@ pub fn help(topic: Option<&str>, settings: &Settings) -> String {
     }
     if matches!(topic, "tests" | "saved" | "credentials" | "credential" | "env" | "fill") {
         return format!("{}{SAVED_HELP}\n\n{TEST_HELP}", off(ToolGroup::Tests).trim_start());
+    }
+    if matches!(topic, "streams" | "stream") {
+        return format!("{}{STREAMS_HELP}", off(ToolGroup::Network).trim_start());
     }
     if topic == "limits" {
         return format!(
@@ -161,6 +170,12 @@ pub fn help(topic: Option<&str>, settings: &Settings) -> String {
     s
 }
 
+/// Moving through history and reloading: one line in the overview instead of four, to keep it short.
+const HISTORY_TOOLS: &[&str] = &["back", "forward", "reload", "hard_reload"];
+
+/// The stream tools (#161): one phrase in the overview instead of one line each.
+const STREAM_TOOLS: &[&str] = &["streams_list", "stream_messages", "stream_wait", "stream_send"];
+
 /// Saved-test tools: one line in the overview instead of one each.
 const SAVED_TOOLS: &[&str] = &["test_save", "test_list", "test_get", "test_run", "test_delete", "test_open_in_astral", "astral_project_info", "collections_list", "collection_run", "test_history", "test_run_export", "guide_export", "task_create", "task_list", "task_get", "task_update", "task_delete"];
 
@@ -181,6 +196,15 @@ await test_save({name: 'Login demo', ticket: 'Perseusoft/astral#31', script: `re
     await astral.expect.url('/account');
   });
 }, {record: 'actions'});`}) — then test_open_in_astral({id: 'login-demo'})."#;
+
+/// `astral.help('streams')`: `WebSockets`, `EventSource` and streamed fetches (#161).
+pub const STREAMS_HELP: &str = r#"Streams (#161). The page's WebSockets, EventSource (SSE) and fetches whose body streams are recorded per connection: the last 500 messages, 64 KB each, binary as its size and the first 64 bytes in hex. Data is kept only while the tab keeps bodies (the Network group), credentials are redacted. Only what the page opens in its main frame while Astral watches it (not Workers or iframes, except astral-test with Chrome: source "cdp").
+- astral.streams.list({tabId}) → {streams:[{id, kind, url, state, messages, sent, received, next, canSend}]}
+- astral.streams.messages({streamId, since, direction: 'in'|'out'|'any', limit}) → {messages:[{n, ts, dir, type, size, data?, hex?, initiator?}], nextSince, more}; pass since: nextSince for only newer ones.
+- astral.streams.wait({match: {text | regex | jsonPath, equals}, streamId?, direction: 'in', since?, timeoutMs}) → {matched, stream, message, waitedMs}; it looks at buffered messages first. A timeout is matched: false, not an error.
+- astral.streams.send({streamId, data, binary}) sends on a WebSocket the page opened (group "stream send", off by default; refused on protected envs and on tabs not shared with AI; astral-test needs --allow-stream-send). The message is listed with initiator "agent", written in the report and shown to the user.
+- astral.expect.stream(match, {streamId, direction, since, timeoutMs}) waits like wait and records an assertion in a test run (throws when nothing matched).
+Example: await astral.click({locator: {role: 'button', name: 'Subscribe'}}); const [s] = (await astral.streams.list()).streams; await astral.expect.stream({jsonPath: '$.event', equals: 'subscribed'}, {streamId: s.id});"#;
 
 /// `astral.help('test')`.
 pub const TEST_HELP: &str = r#"Test runs (tool group "tests": on by default whenever scripts are on). Evidence takes time (a screenshot and a capture per step, more with record 'actions'/'video'): give run_script a timeoutMs of 60000–120000 for a test. A run records steps with timings, pass/fail and evidence and writes <data_dir>/astral/test-runs/<id>/ : report.html (for the user: summary, one card per step with screenshots, the failed assertion, failing requests, console errors, Error Inbox groups, an actions timeline), report.json (same data, plus a markdown summary for an issue comment) and the PNGs. The newest 50 runs are kept (testRunsKeep). test_runs_list / test_run_get read them back.
@@ -530,6 +554,24 @@ mod tests {
         assert!(click.contains("tabId: string (required unless run_script got one)") && click.contains("input: string one of auto, native, synthetic"), "{click}");
         assert!(help(Some("limits"), &s).contains("200 tool calls"));
         assert!(help(Some("nope"), &s).contains("No function"));
+    }
+
+    #[test]
+    fn the_stream_tools_are_one_phrase_in_the_overview_and_have_their_own_topic() {
+        let s = Settings { enabled: true, ..Settings::default() };
+        let all = help(None, &s);
+        assert!(all.contains("streams.list/messages/wait/send (astral.help('streams'))"), "{all}");
+        for tool in ["streams_list", "stream_messages", "stream_wait", "stream_send"] {
+            assert!(!all.contains(&format!("→ {tool}:")), "{tool} is folded into the one phrase");
+        }
+        assert!(all.contains("- back(), forward(), reload(), hardReload()"), "history tools are one line");
+        assert!(!all.contains("→ back: "), "{all}");
+        let topic = help(Some("streams"), &s);
+        assert!(topic.contains("astral.streams.send") && topic.contains("expect.stream") && topic.contains("--allow-stream-send"), "{topic}");
+        // The tools keep their own entry and the off group is named.
+        let send = help(Some("streamSend"), &s);
+        assert!(send.contains("[off: the user turned off the stream send group]") && send.contains("streamId: string (required)"), "{send}");
+        assert_eq!(help(Some("back"), &s).lines().next().unwrap_or_default().starts_with("astral.back(args)"), true);
     }
 
     #[test]

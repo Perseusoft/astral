@@ -90,6 +90,7 @@ pub mod shots;
 pub mod site;
 pub mod snapdiff;
 pub mod sourcemaps;
+pub mod streams;
 pub mod tasks;
 pub mod testexec;
 pub mod testrun;

@@ -55,6 +55,9 @@ pub fn headless_settings_with(allow_fetch: bool) -> Settings {
             // Off: a test that puts project files into a page needs
             // `--allow-upload` (`BrowserHost::with_upload` in astral-test).
             upload: false,
+            // Off: a test that sends messages on a page's WebSocket needs
+            // `--allow-stream-send` (`BrowserHost::with_stream_send` in astral-test).
+            stream_send: false,
             tabs_manage: false,
             password_fields: true,
             script: true,

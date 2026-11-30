@@ -185,6 +185,30 @@ pub struct UploadedFile {
     pub size: u64,
 }
 
+/// An agent is about to send a message on a page's WebSocket (`stream_send`,
+/// #161). Emitted whatever the cue setting says, like [`UploadNotice`]: the
+/// app shows it outside the page, so the person sees what the agent injected.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StreamSendNotice {
+    pub session_id: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client: Option<String>,
+    pub tab_id: String,
+    /// The tab's origin, as the engine reports it, right before the send.
+    pub origin: String,
+    pub stream_id: String,
+    /// The socket's URL, credentials in its query redacted.
+    pub url: String,
+    /// `text` | `binary`
+    pub kind: &'static str,
+    pub size: u64,
+    /// A redacted start of a text message (never of a binary one).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview: Option<String>,
+    pub ts: i64,
+}
+
 /// One top-level tool call from an MCP session, for the host's own bookkeeping
 /// (error reports, loop detection). Never carries the arguments: `args_hash`
 /// only says whether two calls were identical, and stays on the machine.
@@ -293,6 +317,15 @@ pub trait Host: Send + Sync + 'static {
         let _ = (tab_id, req, timeout);
         async { Err("astral.fetch is not available on this engine".to_owned()) }
     }
+    /// Ask the page-world capture for its streams (`streams_list`,
+    /// `stream_messages`, `stream_wait`, `stream_send`, #161). `req` is the
+    /// JSON `{op: list|messages|send, …}` of `streams.rs`; the answer is the
+    /// capture's JSON, which the caller treats as untrusted. Hosts without page
+    /// hooks keep the default and the tools say so.
+    fn page_streams(&self, tab_id: &str, req: String, timeout: Duration) -> impl Future<Output = Result<String, String>> + Send {
+        let _ = (tab_id, req, timeout);
+        async { Err("stream capture is not available on this engine".to_owned()) }
+    }
     fn navigate(&self, tab_id: &str, action: NavAction) -> impl Future<Output = Result<(), String>> + Send;
     /// Ask the UI to open a browser tab, wait for it, mark it shared. Returns
     /// the new tab id.
@@ -396,6 +429,11 @@ pub trait Host: Send + Sync + 'static {
     /// Files from this computer are about to go into a page (`upload`, #151).
     /// The app shows it outside the page (`devmcp:upload`).
     fn on_upload(&self, event: UploadNotice) {
+        let _ = event;
+    }
+    /// A message is about to go out on a page's WebSocket (`stream_send`,
+    /// #161). The app shows it outside the page (`devmcp:stream-send`).
+    fn on_stream_send(&self, event: StreamSendNotice) {
         let _ = event;
     }
     /// A top-level tool call finished. Default: ignored.
@@ -1551,6 +1589,17 @@ impl<H: Host> Handler<H> {
         let detail = serde_json::json!({ "origin": origin, "files": list, "bytes": bytes });
         self.record_detailed("upload_files", Some(tab_id.to_owned()), None, None, Some(&detail), Some(detail.clone()));
         self.shared.host.on_upload(UploadNotice { session_id: self.session, client: self.shared.client_name(self.session), tab_id: tab_id.to_owned(), origin, files: list, bytes, ts: now_ms() });
+    }
+
+    /// The record of a message that is about to go out on a page's WebSocket,
+    /// written before it goes (so it exists even if the send fails) and
+    /// whatever the cue setting is: the audit log and the activity list get
+    /// the socket, the kind and the size, and the app is told
+    /// ([`Host::on_stream_send`]).
+    pub(crate) fn record_stream_send(&self, notice: &StreamSendNotice) {
+        let detail = serde_json::json!({ "origin": notice.origin, "stream": notice.stream_id, "url": notice.url, "kind": notice.kind, "size": notice.size, "preview": notice.preview });
+        self.record_detailed("stream_send_message", Some(notice.tab_id.clone()), None, None, Some(&detail), Some(detail.clone()));
+        self.shared.host.on_stream_send(notice.clone());
     }
 
     fn record_detailed(&self, tool: &str, tab_id: Option<String>, error: Option<&str>, via: Option<&str>, detail: Option<&Value>, activity_detail: Option<Value>) {

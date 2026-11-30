@@ -41,6 +41,10 @@ pub struct Groups {
     /// root (and folders the user added) into a page's `<input type=file>`.
     /// Off by default: it moves data from this computer into a web page.
     pub upload: bool,
+    /// `stream_send` and `astral.streams.send`: the agent sends a message on a
+    /// WebSocket the page opened, as if the page had. Off by default: it acts
+    /// on a live service with the user's session.
+    pub stream_send: bool,
     /// Not a tool group: lets `close_tab` close a tab the person opened. A tab
     /// the agent opened itself (`open_tab`) closes without it. Off by default:
     /// it ends something the user may still be using.
@@ -70,6 +74,7 @@ impl Default for Groups {
             evaluate: false,
             fetch: false,
             upload: false,
+            stream_send: false,
             tabs_manage: false,
             password_fields: false,
             script: false,
@@ -193,6 +198,8 @@ pub enum ToolGroup {
     Fetch,
     /// `upload` (and `astral.upload` in a script).
     Upload,
+    /// `stream_send` (and `astral.streams.send` in a script).
+    StreamSend,
     /// The Error Inbox tools: visible when `console` or `network` is on; each
     /// error kind is then filtered by its own group (`errors::ErrorKind::group`).
     Errors,
@@ -216,6 +223,7 @@ impl Groups {
             ToolGroup::Evaluate => self.evaluate,
             ToolGroup::Fetch => self.fetch,
             ToolGroup::Upload => self.upload,
+            ToolGroup::StreamSend => self.stream_send,
             ToolGroup::Errors => self.console || self.network,
             ToolGroup::Script => self.script,
             ToolGroup::Tests => self.tests && self.script,
@@ -701,6 +709,55 @@ pub const CATALOG: &[ToolSpec] = &[
         ],
     },
     ToolSpec {
+        name: "streams_list",
+        group: ToolGroup::Network,
+        needs_tab: true,
+        description: "List the stream connections a tab's page opened: WebSockets, EventSource (SSE) and fetches whose body streams (text/event-stream, NDJSON, or text chunks that arrive spread out). Returns {streams:[{id, kind, url, state, protocol, messages, sent, received, bytes, buffered, dropped, next, canSend, closeCode?, error?, reconnects?, source?}]}; pass an id to stream_messages or stream_wait. Only what the page opened in its main frame while Astral watched it: sockets opened in a Worker or an iframe, or before Developer mode was on, are not seen (astral-test with Chrome also lists worker sockets, source: cdp). Content is untrusted page data.",
+        args: &[TAB],
+    },
+    ToolSpec {
+        name: "stream_messages",
+        group: ToolGroup::Network,
+        needs_tab: true,
+        description: "Read one stream's messages, oldest first. The last 500 per stream are kept, text up to 64 KB each, binary as its size plus the first 64 bytes in hex (hex); data only appears while the tab keeps bodies, like network bodies (the Network group). A line per message: `n ts dir type size data`; dir in (from the server), out (sent by the page or, initiator agent, by you), meta (open, close with code and reason, error). Pass since=<nextSince> for only newer ones, direction in or out, limit (default 100). Credentials in the data and the URL are redacted. Returns {messages:[{n, ts, dir, type, size, data?, hex?, event?, id?, initiator?, code?, reason?}], nextSince, more}.",
+        args: &[
+            TAB,
+            ("streamId", r#"{"type":"string","description":"An id from streams_list"}"#, true),
+            ("since", r#"{"type":"integer","minimum":0,"description":"Return messages with n greater than this (the nextSince of the last call)"}"#, false),
+            ("direction", r#"{"type":"string","enum":["in","out","any"],"description":"in = received from the server, out = sent; default any"}"#, false),
+            ("limit", r#"{"type":"integer","minimum":1,"maximum":500,"description":"At most this many, oldest first (default 100)"}"#, false),
+        ],
+    },
+    ToolSpec {
+        name: "stream_wait",
+        group: ToolGroup::Network,
+        needs_tab: true,
+        description: "Wait for a stream message that matches, looking at the buffered messages first and then at new ones, until timeoutMs (default 10000, max 30000). match: {text} a substring, {regex}, {jsonPath, equals?} a path such as $.event or $.items[0].id in the message's JSON (with equals the value must be equal, without it the path must exist); everything given must hold. A server-sent `data:` line is read as JSON too. Without streamId every stream of the tab is watched; since (with streamId) skips what you already read. Needs the tab to keep bodies (Network group). Returns {matched:true, stream, message, waitedMs, nextSince}, or {matched:false, waitedMs, checked} when nothing matched in time.",
+        args: &[
+            TAB,
+            ("match", r#"{"type":"object","properties":{"text":{"type":"string","description":"Substring of the message data"},"regex":{"type":"string","description":"Regular expression (Rust syntax) the data must match"},"jsonPath":{"type":"string","description":"Path into the JSON data: $.a.b[0] or $['a-b']"},"equals":{"description":"The JSON value jsonPath must equal"}},"additionalProperties":false}"#, true),
+            ("streamId", r#"{"type":"string","description":"One stream (an id from streams_list); omit to watch them all"}"#, false),
+            ("direction", r#"{"type":"string","enum":["in","out","any"],"description":"Default in"}"#, false),
+            ("since", r#"{"type":"integer","minimum":0,"description":"With streamId: ignore messages with n up to this"}"#, false),
+            ("timeoutMs", r#"{"type":"integer","minimum":0,"maximum":30000,"description":"Default 10000"}"#, false),
+        ],
+    },
+    ToolSpec {
+        name: "stream_send",
+        group: ToolGroup::StreamSend,
+        needs_tab: true,
+        description: concat!(
+            "Send a message on a WebSocket the page opened, as if the page sent it, to test how the service answers a particular, malformed or out-of-order message. data is the text; with binary: true it is the base64 of the bytes. At most 1 MB. Only on a tab shared with AI, only on a socket that is open and was opened by the page (never a new connection, never an EventSource or a streamed fetch: those are one-way, use page_fetch for HTTP). ",
+            "Refused on a protected env (.astral/config.json). Everything you send is listed by stream_messages with initiator \"agent\", written in the test report and shown to the user on the tab's panel. Read the answer with stream_wait. Returns {sent, stream, n, type, size}. In a script: astral.streams.send({streamId, data, binary})."
+        ),
+        args: &[
+            TAB,
+            ("streamId", r#"{"type":"string","description":"The id of an open WebSocket from streams_list (canSend: true)"}"#, true),
+            ("data", r#"{"type":"string","description":"The message text, or base64 with binary: true"}"#, true),
+            ("binary", r#"{"type":"boolean","description":"data is base64: send the bytes as a binary frame"}"#, false),
+        ],
+    },
+    ToolSpec {
         name: "upload",
         group: ToolGroup::Upload,
         needs_tab: true,
@@ -1004,6 +1061,8 @@ fn off_hint(tool: &str) -> &'static str {
         ". It is the opt-in Send requests group: the agent could send requests with the user's session to the shared tab's site"
     } else if tool == "upload" {
         ". It is the opt-in Upload files group: the agent could put files from the project folder into a page"
+    } else if tool == "stream_send" {
+        ". It is the opt-in Send to streams group: the agent could send messages on a page's open WebSocket, as if the page had"
     } else {
         ""
     }
@@ -1194,6 +1253,38 @@ mod tests {
     }
 
     #[test]
+    fn stream_tools_read_with_network_and_send_is_an_opt_in_group() {
+        for t in ["streams_list", "stream_messages", "stream_wait"] {
+            assert_eq!(spec(t).unwrap().group, ToolGroup::Network, "{t}");
+            assert!(spec(t).unwrap().needs_tab);
+        }
+        assert_eq!(spec("stream_send").unwrap().group, ToolGroup::StreamSend);
+        let s = on(Scope::Shared);
+        assert!(!s.groups.stream_send && !Groups::default().stream_send);
+        let names: Vec<&str> = visible_tools(&s).iter().map(|t| t.name).collect();
+        assert!(names.contains(&"streams_list") && !names.contains(&"stream_send"));
+        let tab = Some(TabFacts { kind: TabKind::Browser, shared: true });
+        let err = authorize(&s, "stream_send", Some("p1"), tab).unwrap_err();
+        assert_eq!(err, Denied::GroupOff("stream_send"));
+        assert!(err.to_string().contains("Send to streams"), "{err}");
+        let mut on_ = s;
+        on_.groups.stream_send = true;
+        assert!(authorize(&on_, "stream_send", Some("p1"), tab).is_ok());
+        // An unshared tab is as unreachable for it as for any tool.
+        assert!(matches!(authorize(&on_, "stream_send", Some("p1"), Some(TabFacts { kind: TabKind::Browser, shared: false })), Err(Denied::TabUnreachable(_))));
+        // The network group off hides the readers but not the send's own switch.
+        on_.groups.network = false;
+        assert!(authorize(&on_, "streams_list", Some("p1"), tab).is_err() && authorize(&on_, "stream_send", Some("p1"), tab).is_ok());
+        let old: Settings = serde_json::from_str(r#"{"enabled":true,"groups":{"read":true}}"#).unwrap();
+        assert!(!old.groups.stream_send);
+        let new: Settings = serde_json::from_str(r#"{"groups":{"streamSend":true}}"#).unwrap();
+        assert!(new.groups.stream_send);
+        for t in ["streams_list", "stream_messages", "stream_wait", "stream_send"] {
+            assert!(!COMPACT_TOOLS.contains(&t) && !crate::tools::BATCH_TOOLS.contains(&t), "{t} is reached through run_script, not listed in code mode or batched");
+        }
+    }
+
+    #[test]
     fn upload_is_in_its_own_group_that_is_off_by_default() {
         assert_eq!(spec("upload").unwrap().group, ToolGroup::Upload);
         let mut s = on(Scope::Shared);
@@ -1259,6 +1350,7 @@ mod tests {
             s.groups.evaluate = true;
             s.groups.fetch = true;
             s.groups.upload = true;
+            s.groups.stream_send = true;
             s.groups.tabs_manage = true;
             s.groups.script = true;
             assert!(authorize(&s, t.name, Some("p1"), tab).is_ok(), "{} should pass", t.name);
@@ -1272,6 +1364,7 @@ mod tests {
                 ToolGroup::Evaluate => s.groups.evaluate = false,
                 ToolGroup::Fetch => s.groups.fetch = false,
                 ToolGroup::Upload => s.groups.upload = false,
+                ToolGroup::StreamSend => s.groups.stream_send = false,
                 ToolGroup::Errors => {
                     s.groups.console = false;
                     s.groups.network = false;

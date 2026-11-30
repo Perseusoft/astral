@@ -222,6 +222,7 @@ impl Grant {
                 evaluate: false,
                 fetch: false,
                 upload: false,
+                stream_send: false,
                 tabs_manage: false,
                 password_fields: false,
                 script: false,

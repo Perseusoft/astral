@@ -411,6 +411,10 @@ impl<H: Host> Handler<H> {
                 "type" => self.type_text(id, args, settings).await,
                 "page_fetch" => self.page_fetch(id, tab, args).await,
                 "upload" => self.upload(id, args).await,
+                "streams_list" => self.streams_list(id).await,
+                "stream_messages" => self.stream_messages(id, args).await,
+                "stream_wait" => self.stream_wait(id, args).await,
+                "stream_send" => self.stream_send(id, tab, args).await,
                 "select" => {
                     let mut a = target(args, true)?;
                     let values: Vec<String> = args
@@ -1292,9 +1296,24 @@ impl<H: Host> Handler<H> {
     /// session's, and the rule fails closed: a config that cannot be read could be hiding a
     /// protected env.
     async fn upload_protected(&self, url: &str, origin: &str) -> Result<(), String> {
+        let (protected, unreadable) = self.protected_env(url).await;
+        if protected {
+            return Err(format!("refused: {origin} is a protected env in a project's .astral/config.json, and upload never puts files from this computer into a protected env's pages"));
+        }
+        if unreadable {
+            return Err("refused: the .astral/config.json of a project this session knows could not be read, so a protected env cannot be ruled out; upload is refused until it is fixed".into());
+        }
+        Ok(())
+    }
+
+    /// `(protected, unreadable)` for a URL across every project the app knows:
+    /// whether one of them marks that origin's env protected, and whether a
+    /// config could not be read (so protection cannot be ruled out). A failed
+    /// check counts as both.
+    pub(crate) async fn protected_env(&self, url: &str) -> (bool, bool) {
         let projects = self.every_known_project().await;
         let url = url.to_owned();
-        let (protected, unreadable) = tokio::task::spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || {
             let mut protected = false;
             let mut unreadable = false;
             for root in &projects {
@@ -1307,14 +1326,7 @@ impl<H: Host> Handler<H> {
             (protected, unreadable)
         })
         .await
-        .unwrap_or((true, true));
-        if protected {
-            return Err(format!("refused: {origin} is a protected env in a project's .astral/config.json, and upload never puts files from this computer into a protected env's pages"));
-        }
-        if unreadable {
-            return Err("refused: the .astral/config.json of a project this session knows could not be read, so a protected env cannot be ruled out; upload is refused until it is fixed".into());
-        }
-        Ok(())
+        .unwrap_or((true, true))
     }
 
     /// The protected-env rule for the direct tool (#138): when the tab's origin

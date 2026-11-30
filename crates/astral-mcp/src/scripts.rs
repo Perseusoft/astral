@@ -103,6 +103,14 @@ pub const CAPTURE_DRAIN_BODY: &str =
 pub const CAPTURE_FETCH_BODY: &str =
     "const d = Object.getOwnPropertyDescriptor(window, key); if (!(d && d.value && typeof d.value.fetch === 'function')) throw new Error('the capture is not installed in this page'); return await d.value.fetch(req);";
 
+/// Page-world body that asks the capture about its streams (#161): `WebSockets`,
+/// `EventSources` and streamed fetch bodies. Arguments: `key`, `req` (the JSON
+/// `{op: list|messages|send, …}` of `streams.rs`). Returns the result JSON
+/// string, or throws (the capture is not installed in this document, or the
+/// page-side check refused).
+pub const CAPTURE_STREAMS_BODY: &str =
+    "const d = Object.getOwnPropertyDescriptor(window, key); if (!(d && d.value && typeof d.value.streams === 'function')) throw new Error('the capture is not installed in this page'); return d.value.streams(req);";
+
 /// Page-world body that reconfigures (or disables) an installed capture.
 /// Arguments: `key`, `cfg` (JSON string `{"enabled":bool,"bodies":bool,"full":bool,"slowApiMs":number}`).
 pub const CAPTURE_CONFIGURE_BODY: &str =
