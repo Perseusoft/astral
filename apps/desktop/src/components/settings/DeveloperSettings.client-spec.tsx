@@ -614,3 +614,25 @@ describe('agent windows (#165)', () => {
     expect(sent()).toEqual([{ ...settings(), agentWindows: true }]);
   });
 });
+
+describe('auto-update of agent files (#167)', () => {
+  const sw = () => q<HTMLButtonElement>('[data-devmcp-switch="autoUpdateAgentFiles"]')!;
+
+  it('renders on for a settings object that does not carry it, with its explanation', () => {
+    mount(status());
+    expect(sw().getAttribute('aria-checked')).toBe('true');
+    expect(q('[data-devmcp-auto-update-agent-files]')!.textContent).toContain('Keep the agent files Astral installed up to date');
+  });
+
+  it('turning it off sends autoUpdateAgentFiles=false with the whole settings', async () => {
+    mount(status());
+    sw().click();
+    await settle();
+    expect(sent()).toEqual([{ ...settings(), autoUpdateAgentFiles: false }]);
+  });
+
+  it('renders off when Rust says so', () => {
+    mount(status({ settings: settings({ autoUpdateAgentFiles: false }) }));
+    expect(sw().getAttribute('aria-checked')).toBe('false');
+  });
+});

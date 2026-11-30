@@ -269,6 +269,7 @@
 // Product names (PiP, WebKit) are prose here, not identifiers.
 #![allow(clippy::doc_markdown)]
 
+pub mod agent_files;
 pub mod autoshare;
 pub mod clients;
 pub mod saved_tests;
@@ -995,6 +996,10 @@ pub struct DevMcpStatus {
 impl Host for DevMcp {
     fn settings(&self) -> Settings {
         *self.settings.read().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn agent_files_outdated(&self, client_name: &str) -> bool {
+        agent_files::outdated_for_client(client_name)
     }
 
     fn action_cues(&self) -> Option<astral_mcp::policy::CueConfig> {

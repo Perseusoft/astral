@@ -328,6 +328,9 @@ fn main() {
             // Developer mode (MCP). Off by default; starts the socket only if
             // the user left it on.
             devmcp::init(app.handle());
+            // Agent files Astral installed earlier (skill, subagent, AGENTS.md
+            // section): refreshed once per new version (#167).
+            devmcp::agent_files::on_startup(app.handle());
             // Error reports (#94): running marker, the previous session's
             // abnormal exit, and the consent applied to what is waiting.
             reports::init(app.handle());
@@ -480,6 +483,8 @@ fn main() {
             devmcp::clients::devmcp_client_install,
             devmcp::clients::devmcp_client_uninstall,
             devmcp::clients::devmcp_client_install_skills,
+            devmcp::agent_files::devmcp_agent_files_status,
+            devmcp::agent_files::devmcp_agent_files_update,
             devmcp::devtools_errors_list,
             devmcp::devtools_errors_clear,
             devmcp::devtools_errors_summary,

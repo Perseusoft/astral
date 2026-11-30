@@ -2,7 +2,7 @@ import { type Component, For, Show, createSignal, onCleanup, onMount } from 'sol
 import { Switch } from '@astral/astral-ui';
 
 import { t } from '../../i18n';
-import { DEFAULT_ACTION_CUES, DEFAULT_AGENT_WINDOWS, DEFAULT_SLOW_API_MS, type DevMcpGroups, type DevMcpScope, type DevMcpSettings } from '../../lib/commands';
+import { DEFAULT_ACTION_CUES, DEFAULT_AGENT_WINDOWS, DEFAULT_AUTO_UPDATE_AGENT_FILES, DEFAULT_SLOW_API_MS, type DevMcpGroups, type DevMcpScope, type DevMcpSettings } from '../../lib/commands';
 import { formatDateTime } from '../../lib/format-locale';
 import ProjectsCard from './ProjectsCard';
 import UploadFoldersCard from './UploadFoldersCard';
@@ -322,6 +322,9 @@ const DeveloperSettings: Component = () => {
   // Each agent's tabs in a window of its own (#165). On unless Rust says otherwise.
   const agentWindowsOn = () => settings()?.agentWindows ?? DEFAULT_AGENT_WINDOWS;
   const setAgentWindows = (value: boolean) => save((s) => ({ ...s, agentWindows: value }));
+  // Refresh the skill, subagent and AGENTS.md section Astral installed, when it updates (#167).
+  const autoUpdateAgentFilesOn = () => settings()?.autoUpdateAgentFiles ?? DEFAULT_AUTO_UPDATE_AGENT_FILES;
+  const setAutoUpdateAgentFiles = (value: boolean) => save((s) => ({ ...s, autoUpdateAgentFiles: value }));
 
   const setCuesEnabled = (value: boolean) =>
     save((s) => ({ ...s, actionCues: { ...(s.actionCues ?? DEFAULT_ACTION_CUES), enabled: value } }));
@@ -733,6 +736,20 @@ const DeveloperSettings: Component = () => {
                 describedBy="devmcp-agent-windows-desc"
                 disabled={!enabled()}
                 onToggle={() => void setAgentWindows(!agentWindowsOn())}
+              />
+            </SettingsRow>
+
+            <SettingsRow
+              data-devmcp-auto-update-agent-files
+              label={t('devmcp.auto_update_agent_files.title')}
+              description={<span id="devmcp-auto-update-agent-files-desc">{t('devmcp.auto_update_agent_files.desc')}</span>}
+            >
+              <ToggleSwitch
+                testId="autoUpdateAgentFiles"
+                checked={autoUpdateAgentFilesOn()}
+                label={t('devmcp.auto_update_agent_files.title')}
+                describedBy="devmcp-auto-update-agent-files-desc"
+                onToggle={() => void setAutoUpdateAgentFiles(!autoUpdateAgentFilesOn())}
               />
             </SettingsRow>
           </SettingsGroup>

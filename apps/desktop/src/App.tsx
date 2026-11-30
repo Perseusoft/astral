@@ -24,6 +24,7 @@ const WelcomeDialog = lazy(() => import('./components/shell/WelcomeDialog'));
 import LinkOpenDialog from './components/shell/LinkOpenDialog';
 const WhatsNewDialog = lazy(() => import('./components/shell/WhatsNewDialog'));
 const ErrorReportsNotice = lazy(() => import('./components/shell/ErrorReportsNotice'));
+const AgentFilesNotice = lazy(() => import('./components/shell/AgentFilesNotice'));
 const UpdateNotice = lazy(() => import('./components/shell/UpdateNotice'));
 const BookmarksImportDialog = lazy(() => import('./components/bookmarks/BookmarksImportDialog'));
 import { isBookmarkShortcut, toggleStarForPanel } from './components/bookmarks/BookmarkStar';
@@ -55,6 +56,7 @@ import { initVoiceBridge } from './store/voice';
 import { startUpdateWatch } from './store/updates';
 import { startWhatsNewWatch } from './store/whats-new';
 import { startErrorReportsWatch } from './store/error-reports';
+import { startAgentFilesWatch } from './store/agent-files';
 import { restoreModelChoice } from './lib/model-restore';
 import { modelChoice, setModelChoice } from './store/model-choice';
 import { isMac, isTauri } from './lib/platform';
@@ -151,6 +153,9 @@ const App: Component = () => {
 
     // Error reports (#94): a non-modal notice when a report waits for a decision.
     onCleanup(startErrorReportsWatch());
+
+    // Agent files Astral installed (#167): what a startup refresh updated, or what is still old.
+    onCleanup(startAgentFilesWatch());
 
     // Restore chat
     const savedChat = loadSession<{ messages: any[] }>('chat');
@@ -635,6 +640,7 @@ const App: Component = () => {
         <WhatsNewDialog suppressed={welcomeStore.open || tourStore.active || pendingLink() !== null} />
         <ErrorReportsNotice />
         <UpdateNotice />
+        <AgentFilesNotice />
       </Suspense>
 
       {/* Guided tour — spotlight + bubble over the live app */}

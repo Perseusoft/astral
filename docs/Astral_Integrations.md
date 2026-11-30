@@ -229,6 +229,43 @@ astral-mcp setup --client claude-code --project . --skills --dry-run
   un clic). Probado con pruebas unitarias y con un HOME temporal; no verificado
   en Windows (`%USERPROFILE%\.claude`).
 
+### Los agentes se enteran de lo nuevo (#167)
+
+Las herramientas y las instrucciones del servidor MCP llegan en vivo al empezar
+cada sesión; la skill, el subagente y la sección de `AGENTS.md` son copias en
+disco y se quedan viejas al actualizar Astral. Tres mecanismos lo cubren:
+
+- **Actualización automática** (`autoUpdateAgentFiles`, por defecto activada,
+  Ajustes → Desarrollador). Al arrancar con una versión distinta de la anotada
+  en `agent-files.json` (carpeta de datos de la app), Astral renueva, con copia
+  de seguridad como arriba, los archivos que aún llevan su marca: `~/.claude`,
+  los `.claude` de proyecto y los `AGENTS.md` / `GEMINI.md` donde
+  `astral-mcp setup --skills` o `--instructions` escribió (esos comandos anotan
+  el sitio en el mismo archivo). Nunca toca un archivo sin la marca, ni crea uno
+  que falta. Si una escritura falla, la versión no se anota y se reintenta al
+  siguiente arranque; con el ajuste apagado no se escribe nada ni se anota la
+  versión. Código: `setup/registry.rs` y `devmcp/agent_files.rs`.
+- **Novedades para el agente.** `crates/astral-mcp/whats-new.md` (inglés, a
+  mano, una línea por herramienta o modo nuevo, como máximo 1200 bytes) se añade
+  a las instrucciones del servidor como "New in <versión>", se lee como recurso
+  `astral://whats-new` y como prompt `whats-new`. Su primera línea es la versión
+  que lo trae; un test falla si es anterior a la del crate, así que al preparar
+  una versión hay que reescribirlo.
+- **Aviso de desactualizada.** Si hay un archivo gestionado desactualizado que
+  Astral no actualiza (ajuste apagado o escritura fallida), las instrucciones
+  que recibe ese cliente (Claude Code: skill y subagente; los demás:
+  `AGENTS.md`) piden al agente que avise a la persona: Ajustes → Desarrollador o
+  `astral-mcp setup --skills`.
+- **Avisos a la persona** (esquina inferior izquierda): "Actualizamos la skill de
+  Claude Code con las novedades de <versión>" tras una actualización
+  automática, o "Archivos de agente desactualizados" con un botón Actualizar
+  (`devmcp_agent_files_update`) cuando algo sigue viejo. Comandos:
+  `devmcp_agent_files_status` y `devmcp_agent_files_update`, sólo desde la
+  ventana principal.
+
+Probado con pruebas unitarias bajo un HOME temporal y con un servidor MCP real
+con un host de prueba (`tests/session.rs`); no verificado en Windows.
+
 ### Colecciones, entornos protegidos, viewports y layout
 
 Las dos guías describen, sin reservas de versión, lo que entregaron #36 y #37

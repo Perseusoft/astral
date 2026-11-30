@@ -663,10 +663,20 @@ export interface DevMcpSettings {
    * {@link DEFAULT_AGENT_WINDOWS}.
    */
   agentWindows?: boolean;
+  /**
+   * When Astral starts on a new version, refresh the skill, subagent and
+   * AGENTS.md section it installed earlier (#167). Rust defaults it to on.
+   * Optional for the same reason as `agentWindows`; read it through
+   * {@link DEFAULT_AUTO_UPDATE_AGENT_FILES}.
+   */
+  autoUpdateAgentFiles?: boolean;
 }
 
 /** `agentWindows` when Rust did not say. */
 export const DEFAULT_AGENT_WINDOWS = true;
+
+/** `autoUpdateAgentFiles` when Rust did not say. */
+export const DEFAULT_AUTO_UPDATE_AGENT_FILES = true;
 
 /** `devmcp/policy.rs` action cues. Rust clamps `moveMs` to 0–1000. */
 export interface ActionCuesSettings {
@@ -944,6 +954,33 @@ export const devmcpClientInstall = (target: McpClientId): Promise<McpClientChang
 /** Only ever on a user click. Never overwrites a user's own file of the same name. */
 export const devmcpClientInstallSkills = (target: McpClientId): Promise<McpClientChange> =>
   invoke<McpClientChange>('devmcp_client_install_skills', { target });
+
+/** `devmcp/agent_files.rs` `Updated`: what a refresh of Astral's agent files changed. */
+export interface AgentFilesUpdated {
+  version: string;
+  /** The Claude Code skill or subagent. */
+  skills: boolean;
+  /** An AGENTS.md section. */
+  instructions: boolean;
+  /** Files that could not be written. */
+  failed: number;
+}
+
+/** `devmcp/agent_files.rs` `Status`. */
+export interface AgentFilesStatus {
+  autoUpdate: boolean;
+  /** Astral-managed files that are not this version's text. */
+  outdated: { path: string; kind: 'skills' | 'instructions' }[];
+  /** The refresh this start (or this click) did; Rust hands it over once. */
+  updated?: AgentFilesUpdated;
+}
+
+export const AGENT_FILES_UPDATED_EVENT = 'devmcp://agent-files-updated';
+
+export const devmcpAgentFilesStatus = (): Promise<AgentFilesStatus> => invoke<AgentFilesStatus>('devmcp_agent_files_status');
+
+/** Only ever on a user click (the notice's Update button). */
+export const devmcpAgentFilesUpdate = (): Promise<AgentFilesStatus> => invoke<AgentFilesStatus>('devmcp_agent_files_update');
 
 export const devmcpClientUninstall = (target: McpClientId): Promise<McpClientChange> =>
   invoke<McpClientChange>('devmcp_client_uninstall', { target });

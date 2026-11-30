@@ -119,6 +119,8 @@
     "allow-devmcp-client-install",
     "allow-devmcp-client-uninstall",
     "allow-devmcp-client-install-skills",
+    "allow-devmcp-agent-files-status",
+    "allow-devmcp-agent-files-update",
     "allow-devtools-errors-list",
     "allow-devtools-errors-clear",
     "allow-devtools-errors-summary",

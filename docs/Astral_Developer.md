@@ -1022,6 +1022,20 @@ coordenadas (clic, captura); en Windows (CDP) no está verificado.
 ### Vista de lectura y texto limpio para el agente (#119)
 
 Para las páginas que son un artículo, Astral extrae el texto principal con
+### Novedades para los agentes y archivos de agente al día (#167)
+
+- Las instrucciones del servidor terminan con un bloque "New in <versión>" y el
+  mismo texto se lee como recurso `astral://whats-new` y prompt `whats-new`
+  (`crates/astral-mcp/whats-new.md`, inglés, hasta 1200 bytes, escrito a mano).
+  Así un agente sin la skill se entera en su primera sesión tras actualizar.
+- Ajuste `autoUpdateAgentFiles` (por defecto activado): al arrancar una versión
+  nueva, Astral renueva la skill, el subagente y las secciones de `AGENTS.md`
+  que instaló y siguen llevando su marca, con copia de seguridad. Con el ajuste
+  apagado, o si falla, el agente recibe en `instructions` una línea que le pide
+  avisar a la persona, y la app muestra un aviso con botón Actualizar.
+- Detalle y reglas: `docs/Astral_Integrations.md`, "Los agentes se enteran de lo
+  nuevo".
+
 [Mozilla Readability](https://github.com/mozilla/readability)
 (`@mozilla/readability` 0.6, licencia Apache-2.0, la misma biblioteca que ya usa
 el gateway). Se eligió una biblioteca mantenida y no una extracción propia por
