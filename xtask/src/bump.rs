@@ -28,6 +28,22 @@ pub const WORKSPACE_MANIFEST: &str = "Cargo.toml";
 pub const TAURI_CONF: &str = "apps/desktop/src-tauri/tauri.conf.json";
 pub const SNAPSHOT_DIR: &str = "crates/prism/tests/snapshots";
 pub const CHANGELOG: &str = "CHANGELOG.md";
+/// The hand-written "what changed for agents" text the MCP server shows (#167).
+/// Its first line is `New in X.Y.Z`; no tool rewrites it.
+pub const WHATS_NEW: &str = "crates/astral-mcp/whats-new.md";
+
+/// The version named by the first line of `whats-new.md` (`New in X.Y.Z`).
+///
+/// # Errors
+///
+/// When the first line is not `New in <semver>`.
+pub fn whats_new_version(text: &str) -> Result<Version, String> {
+    let first = text.lines().next().unwrap_or_default().trim();
+    let v = first
+        .strip_prefix("New in ")
+        .ok_or_else(|| format!("{WHATS_NEW} must start with `New in X.Y.Z`, found {first:?}"))?;
+    Version::parse(v.trim()).map_err(|e| format!("{WHATS_NEW}: {v:?} is not a semver version: {e}"))
+}
 
 /// One file's new content.
 #[derive(Debug)]
@@ -44,6 +60,8 @@ pub struct Plan {
     pub current: Version,
     pub new: Version,
     pub edits: Vec<Edit>,
+    /// Files no tool can rewrite: the human must, before committing.
+    pub notices: Vec<String>,
 }
 
 fn read(root: &Path, rel: &str) -> Result<String, String> {
@@ -232,7 +250,17 @@ pub fn plan(root: &Path, new: &Version, date: &str, require_notes: bool) -> Resu
         summary: format!("[Unreleased] -> [{nv}] - {date}, fresh [Unreleased] above it"),
     });
 
-    Ok(Plan { current, new: new.clone(), edits })
+    let mut notices = Vec::new();
+    let wn = read(root, WHATS_NEW)?;
+    match whats_new_version(&wn)? {
+        v if v == *new => {}
+        v => notices.push(format!(
+            "{WHATS_NEW} says `New in {v}`: rewrite it by hand for {nv} (what agents gain in this release), \
+             or `cargo xtask preflight` will fail the release"
+        )),
+    }
+
+    Ok(Plan { current, new: new.clone(), edits, notices })
 }
 
 /// The dry-run listing.
@@ -245,6 +273,9 @@ pub fn describe(plan: &Plan, lockfile: bool) -> String {
         let _ = writeln!(s, "  {:<55} cargo update --workspace --offline", "Cargo.lock");
     }
     let _ = writeln!(s, "\n{} tracked file(s) would change.", plan.edits.len());
+    for n in &plan.notices {
+        let _ = writeln!(s, "\nWARNING: manual edit needed: {n}");
+    }
     s
 }
 
@@ -393,6 +424,24 @@ mod tests {
             assert_eq!(changed, 1, "{} should change exactly one line", edit.path.display());
             assert_eq!(before.lines().count(), edit.after.lines().count());
         }
+    }
+
+    #[test]
+    fn whats_new_first_line_is_parsed_and_malformed_ones_are_refused() {
+        assert_eq!(whats_new_version("New in 0.2.12\n- x").unwrap(), Version::new(0, 2, 12));
+        assert!(whats_new_version("What is new in 0.2.12").is_err());
+        assert!(whats_new_version("New in soon").is_err());
+        assert!(whats_new_version("").is_err());
+    }
+
+    #[test]
+    fn a_bump_to_another_version_lists_whats_new_as_a_manual_rewrite() {
+        let root = repo_root();
+        let wn = whats_new_version(&std::fs::read_to_string(root.join(WHATS_NEW)).unwrap()).unwrap();
+        let far = Version::new(wn.major, wn.minor + 5, 0);
+        let p = plan(&root, &far, "2026-01-01", false).unwrap();
+        assert!(p.notices.iter().any(|n| n.contains(WHATS_NEW) && n.contains("rewrite")), "{:?}", p.notices);
+        assert!(describe(&p, false).contains("WARNING: manual edit needed"));
     }
 
     #[test]

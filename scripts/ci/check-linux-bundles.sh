@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The bundled MCP bridge is inside the .deb and the AppImage (Linux), and both
+# The bundled MCP bridge and the astrald service are inside the .deb and the AppImage (Linux), and both
 # carry a .desktop entry that makes Astral a web-browser candidate (#83).
 #
 #   check-linux-bundles.sh
@@ -10,6 +10,7 @@ set -euo pipefail
 
 DEB=$(find target/release/bundle/deb -name "*.deb" | head -1)
 dpkg-deb -c "${DEB}" | grep -E "usr/bin/astral-mcp$"
+dpkg-deb -c "${DEB}" | grep -E "usr/bin/astrald$"
 
 # The desktop entry must declare the http handler and receive the URL (`%u`).
 # This is what makes the desktop list Astral as a browser at all.
@@ -31,4 +32,6 @@ chmod +x "${WORK}/a.AppImage"
 (cd "${WORK}" && ./a.AppImage --appimage-extract >/dev/null)
 test -x "${WORK}/squashfs-root/usr/bin/astral-mcp"
 "${WORK}/squashfs-root/usr/bin/astral-mcp" --version
+test -x "${WORK}/squashfs-root/usr/bin/astrald"
+"${WORK}/squashfs-root/usr/bin/astrald" --version
 check_desktop_entry "$(find "${WORK}/squashfs-root" -maxdepth 4 -name '*.desktop' | head -1)" "the AppImage"

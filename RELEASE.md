@@ -181,13 +181,38 @@ desarrollo y pruebas para macOS, Windows y Linux:
 | Pieza | Cómo se publica | Dónde |
 |---|---|---|
 | `astral-mcp` (puente MCP) | Dentro de cada instalador, como `externalBin` de Tauri (`tauri.sidecar.conf.json`, sólo en el job `build`) | `Astral.app/Contents/MacOS/astral-mcp`, junto a `astral.exe` (MSI y NSIS), `/usr/bin/astral-mcp` (.deb y AppImage) |
+| `astrald` (servicio en segundo plano, #160) | Segundo `externalBin` en el mismo `tauri.sidecar.conf.json`, mismo job `build` | Junto a `astral-mcp`: `Astral.app/Contents/MacOS/astrald`, junto a `astral.exe` (MSI y NSIS), `/usr/bin/astrald` (.deb y AppImage) |
 | `astral-test` (ejecutor headless) | Descarga propia, jobs `build-astral-test` + `upload-astral-test` | `astral-test/` en el mismo bucket (abajo) |
 
 El job `build` comprueba que el puente está dentro de **todos** los
 instaladores antes de subir nada: firmado en el `.app` (macOS), en el `.deb` y
 en el AppImage (`--appimage-extract`, Linux), y en el MSI (instalación
 administrativa `msiexec /a`) y el NSIS (`7z l`) en Windows; donde el runner
-puede ejecutarlo, también `astral-mcp --version`.
+puede ejecutarlo, también `astral-mcp --version`. Lo mismo vale para `astrald`:
+presente y firmado en el `.app` (más `astrald --version`), en el `.deb` y el
+AppImage (`scripts/ci/check-linux-bundles.sh`), y en el MSI y el NSIS.
+
+**Actualizar con el servicio instalado.** La app registra `astrald` como
+LaunchAgent (macOS), unidad systemd de usuario (Linux) o tarea programada
+(Windows, no verificado en una máquina real, #34). Al actualizar, el servicio
+antiguo **sigue ejecutándose** hasta su salida por inactividad (idle exit); no se
+mata durante la actualización. La siguiente vez que arranca, el LaunchAgent o la
+unidad systemd lanzan el binario nuevo, que es el mismo archivo ya reemplazado
+dentro de la app. Por eso `astrald` y `astral-mcp` se versionan juntos con la
+app (`cargo xtask bump` no tiene nada extra que tocar: ambos usan la versión del
+workspace).
+
+### Texto «What's new» del MCP (#167)
+
+`crates/astral-mcp/whats-new.md` se escribe **a mano** en cada release: ninguna
+herramienta lo reescribe. Su primera línea es `New in X.Y.Z`. Paso de release:
+antes de `cargo xtask bump X.Y.Z`, reescribe ese archivo con lo que ganan los
+agentes en X.Y.Z (en inglés, es lo que ve el cliente MCP). `cargo xtask bump
+X.Y.Z --check` imprime un `WARNING: manual edit needed` si la primera línea no
+nombra X.Y.Z, y `cargo xtask preflight` (también en el job `preflight` de la
+release) falla si el archivo nombra una versión **anterior** a la del árbol: un
+release no puede salir con el texto de la anterior. Un texto escrito por
+adelantado (versión posterior a la del árbol) pasa.
 
 ### astral-test en R2
 
@@ -297,7 +322,8 @@ desvíen.
 `--checks-only`) comprueba antes de cualquier build: versiones, notas del
 CHANGELOG (sin `## ` dentro, tope de tamaño), mismo major.minor entre los crates
 `tauri*` de `Cargo.lock` y los `@tauri-apps/*` de `pnpm-lock.yaml`, y que los
-workflows instalen el Rust que fija `rust-toolchain.toml`.
+workflows instalen el Rust que fija `rust-toolchain.toml`, y que
+`crates/astral-mcp/whats-new.md` no sea más antiguo que la versión del árbol.
 
 Las pruebas del gateway (`packages/astral-gateway`) usan `bun test` y corren en
 el job `test-gateway`; no están en los scripts de pnpm. `pnpm test:all` ejecuta

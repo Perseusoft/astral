@@ -65,7 +65,7 @@ while IFS= read -r f; do
     apps/landing/*|packages/astral-ui/*) landing=true ;;
   esac
   case "$f" in
-    crates/astral-mcp/*|crates/astral-test/*|crates/identity-broker/*|apps/desktop/src-tauri/src/*|apps/desktop/src-tauri/capabilities/*|apps/desktop/src-tauri/examples/*|apps/desktop/src-tauri/Cargo.toml|apps/desktop/src-tauri/build.rs|tools/devlab/*|scripts/ci/*) e2e=true ;;
+    crates/astral-mcp/*|crates/astrald/*|crates/astral-test/*|crates/identity-broker/*|apps/desktop/src-tauri/src/*|apps/desktop/src-tauri/capabilities/*|apps/desktop/src-tauri/examples/*|apps/desktop/src-tauri/Cargo.toml|apps/desktop/src-tauri/build.rs|tools/devlab/*|scripts/ci/*) e2e=true ;;
   esac
 done
 

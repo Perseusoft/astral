@@ -345,13 +345,21 @@ jobs:
           if [ "$(uname -m)" = "$(lipo -archs "${APP}/Contents/MacOS/astral-mcp")" ]; then
             "${APP}/Contents/MacOS/astral-mcp" --version
           fi
+          # The second sidecar: the background service for saved tests (#160).
+          test -x "${APP}/Contents/MacOS/astrald"
+          codesign --verify --strict --verbose=2 "${APP}/Contents/MacOS/astrald"
+          codesign --display --verbose=2 "${APP}/Contents/MacOS/astrald" 2>&1 | grep -E "^(Identifier|Authority|Signature|CodeDirectory)" || true
+          lipo -archs "${APP}/Contents/MacOS/astrald"
+          if [ "$(uname -m)" = "$(lipo -archs "${APP}/Contents/MacOS/astrald")" ]; then
+            "${APP}/Contents/MacOS/astrald" --version
+          fi
 
-      - name: The bundled MCP bridge is inside the .deb and the AppImage (Linux)
+      - name: The bundled MCP bridge and astrald are inside the .deb and the AppImage (Linux)
         if: matrix.platform == 'ubuntu-22.04'
         shell: bash
         run: bash scripts/ci/check-linux-bundles.sh
 
-      - name: The bundled MCP bridge is inside the .msi and the NSIS installer (Windows)
+      - name: The bundled MCP bridge and astrald are inside the .msi and the NSIS installer (Windows)
         # The bundler copies every `externalBin` into both Windows installers,
         # beside astral.exe — where devmcp::resolve_bridge looks for it. The MSI
         # is unpacked with an administrative install (no system change), the
@@ -374,6 +382,13 @@ jobs:
           $listing = & 7z l $nsis.FullName
           if (-not ($listing | Select-String -SimpleMatch 'astral-mcp.exe')) { throw "astral-mcp.exe is not in $($nsis.Name)" }
           Write-Host "NSIS: astral-mcp.exe listed in $($nsis.Name)"
+          # The second sidecar: the background service for saved tests (#160).
+          $svc = Get-ChildItem -Recurse $dest -Filter astrald.exe | Select-Object -First 1
+          if (-not $svc) { throw "astrald.exe is not in $($msi.Name)" }
+          & $svc.FullName --version
+          if ($LASTEXITCODE -ne 0) { throw "astrald.exe --version exited $LASTEXITCODE" }
+          if (-not ($listing | Select-String -SimpleMatch 'astrald.exe')) { throw "astrald.exe is not in $($nsis.Name)" }
+          Write-Host "NSIS: astrald.exe listed in $($nsis.Name)"
 
       - name: List produced bundles (debug)
         shell: bash
