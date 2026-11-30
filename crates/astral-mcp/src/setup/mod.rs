@@ -13,6 +13,7 @@
 //! | [`jsonmerge`] | merging into `mcpServers` / `servers` JSON, order and bytes preserved |
 //! | [`tomlmerge`] | merging into Codex's `config.toml`, comments preserved |
 //! | [`instructions`] | the managed Astral section of `AGENTS.md` / `GEMINI.md` |
+//! | [`registry`] | where Astral installed its files, and refreshing them on a new version (#167) |
 //! | [`skills`] | the Astral skill and subagent for Claude Code (`--skills`) |
 //! | [`fsops`] | reading, backup, atomic write, the redacted `--dry-run` diff |
 //!
@@ -24,6 +25,7 @@ pub mod clients;
 pub mod fsops;
 pub mod instructions;
 pub mod jsonmerge;
+pub mod registry;
 pub mod skills;
 pub mod tomlmerge;
 
@@ -111,6 +113,9 @@ pub struct Context {
     pub binary: PathBuf,
     pub vars: HashMap<String, String>,
     pub now: SystemTime,
+    /// Where to record what was installed (`registry::default_path()`), so the
+    /// app can refresh it on a new version. `None` records nothing (tests).
+    pub registry: Option<PathBuf>,
 }
 
 impl Context {
@@ -123,7 +128,7 @@ impl Context {
         let home = dirs::home_dir().ok_or_else(|| SetupError::Usage("cannot find the home directory".into()))?;
         let cwd = std::env::current_dir().map_err(|e| SetupError::Io { path: ".".into(), source: e })?;
         let binary = std::env::current_exe().map_err(|e| SetupError::Io { path: "astral-mcp".into(), source: e })?;
-        Ok(Self { home, cwd, binary, vars: std::env::vars().collect(), now: SystemTime::now() })
+        Ok(Self { home, cwd, binary, vars: std::env::vars().collect(), now: SystemTime::now(), registry: registry::default_path() })
     }
 
     /// A non-empty environment variable.
@@ -283,6 +288,9 @@ fn configure(client: Client, scope: &Scope, opts: &Options, ctx: &Context, out: 
                     let merged = instructions::merge(old.as_deref(), instructions::SECTION);
                     let line = apply(&path, merged, old.as_deref(), opts, ctx, "the Astral agent instructions")?;
                     let _ = writeln!(out, "{line}");
+                    if let (false, Some(reg)) = (opts.dry_run, &ctx.registry) {
+                        registry::record_agents_file(reg, &path);
+                    }
                 }
             }
         }
@@ -306,7 +314,11 @@ fn configure_skills(dir: &Path, opts: &Options, ctx: &Context, out: &mut String)
         let _ = writeln!(out, "{}", skills::print(dir).trim_end());
         return Ok(());
     }
-    for c in skills::install(dir, opts.dry_run, &fsops::timestamp(ctx.now))? {
+    let changes = skills::install(dir, opts.dry_run, &fsops::timestamp(ctx.now))?;
+    if let (false, Some(reg)) = (opts.dry_run, &ctx.registry) {
+        registry::record_claude_dir(reg, dir);
+    }
+    for c in changes {
         let p = c.path.display();
         let line = match (&c.action, &c.backup) {
             (skills::Action::Unchanged, _) => format!("{p}: already up to date; nothing written"),

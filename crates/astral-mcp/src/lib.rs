@@ -42,6 +42,7 @@
 //! | [`ui`] | `devtools_show`: driving Astral's DevTools drawer for the user to watch |
 //! | [`urls`] | which URLs an agent may open |
 //! | [`audit`] | the append-only audit log |
+//! | [`whatsnew`] | what is new for agents (`whats-new.md`): the instructions block, `astral://whats-new`, the `whats-new` prompt |
 
 #![warn(clippy::pedantic)]
 
@@ -102,3 +103,4 @@ pub mod ui;
 pub mod untrusted;
 pub mod upload;
 pub mod urls;
+pub mod whatsnew;

@@ -86,6 +86,7 @@ impl Default for Groups {
 /// Developer mode settings, persisted by the app as JSON (camelCase).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
+#[allow(clippy::struct_excessive_bools)] // independent switches the Developer settings page shows
 pub struct Settings {
     pub enabled: bool,
     pub scope: Scope,
@@ -110,6 +111,10 @@ pub struct Settings {
 
 /// The `actionCues` setting: `{ "enabled": true, "moveMs": 180 }`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    /// When Astral starts on a new version, refresh the skill, subagent and
+    /// `AGENTS.md` section it installed earlier (only files that carry its
+    /// marker, each backed up first; #167). On by default.
+    pub auto_update_agent_files: bool,
 #[serde(rename_all = "camelCase", default)]
 pub struct ActionCues {
     pub enabled: bool,
@@ -159,6 +164,7 @@ impl Default for Settings {
 }
 
 /// Whether `Settings::agent_windows` is on for a user who never chose.
+            auto_update_agent_files: true,
 pub const AGENT_WINDOWS_DEFAULT: bool = true;
 
 /// Test-run folders kept by default.

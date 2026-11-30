@@ -59,7 +59,7 @@ pub fn initialize_result(requested: Option<&str>) -> Value {
             "prompts": {}
         },
         "serverInfo": { "name": "astral", "version": env!("CARGO_PKG_VERSION") },
-        "instructions": crate::server::INSTRUCTIONS
+        "instructions": crate::server::instructions(false)
     })
 }
 

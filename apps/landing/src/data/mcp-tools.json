@@ -126,6 +126,11 @@
       ],
       "description": "Walk through a web app and write a user guide of it (Markdown and HTML, with screenshots and a recording) in a language",
       "name": "write-guide"
+    },
+    {
+      "arguments": [],
+      "description": "What is new in this version of Astral for agents: new tools and modes, one line each",
+      "name": "whats-new"
     }
   ],
   "tools": [

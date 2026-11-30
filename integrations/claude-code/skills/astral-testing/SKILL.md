@@ -17,6 +17,9 @@ user can open as `report.html`.
 
 ## Before you start
 
+- Astral adds tools and modes with each release. Read the MCP resource
+  `astral://whats-new` (or the `whats-new` prompt) once after an update: this
+  file may be older than the app.
 - Every tool is behind a switch the user controls in Astral → Settings →
   Developer. When a tool is missing or a call says it is turned off, tell the
   user which switch to turn on. Do not work around it.

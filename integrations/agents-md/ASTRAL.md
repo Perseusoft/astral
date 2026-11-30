@@ -11,6 +11,9 @@ Developer → "Developer mode / MCP" on (the test tools also need "Scripts (code
 mode)" and "Test runs"), and the client must be set up (`astral-mcp setup
 --client <name>`).
 
+Read the resource `astral://whats-new` (or the `whats-new` prompt) once per Astral
+update: it lists the tools and modes added since this section was written.
+
 ### Your own tab
 
 Other agents may use Astral at the same time, each in its own Astral window.

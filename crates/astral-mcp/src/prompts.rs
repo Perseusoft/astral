@@ -2,6 +2,7 @@
 //!
 //! * `create-test-for-ticket` — turn a ticket into a saved, reproducible test
 //!   the user can watch with ▶ Play in Astral (#32).
+//! * `whats-new` — what this version of Astral added for agents (#167).
 //! * `write-guide` — turn a real walkthrough of a web app into a user guide
 //!   (Markdown + HTML, screenshots, a recording) in a requested language (#48).
 
@@ -10,6 +11,7 @@ use serde_json::{Map, Value};
 
 pub const CREATE_TEST_FOR_TICKET: &str = "create-test-for-ticket";
 pub const WRITE_GUIDE: &str = "write-guide";
+pub const WHATS_NEW: &str = "whats-new";
 
 #[must_use]
 pub fn list() -> Vec<Prompt> {
@@ -33,6 +35,7 @@ pub fn list() -> Vec<Prompt> {
                 PromptArgument::new("audience").with_description("end-user (default: plain language) or internal (may name components, environments and test ids)").with_required(false),
             ]),
         ),
+        Prompt::new(WHATS_NEW, Some("What is new in this version of Astral for agents: new tools and modes, one line each"), None),
     ]
 }
 
@@ -43,6 +46,10 @@ pub fn list() -> Vec<Prompt> {
 /// An unknown prompt or a missing ticket.
 pub fn get(name: &str, args: Option<&Map<String, Value>>) -> Result<GetPromptResult, String> {
     let arg = |k: &str| args.and_then(|a| a.get(k)).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(|s| s.chars().take(500).collect::<String>());
+    if name == WHATS_NEW {
+        let text = format!("{}\n\nUse what applies to the task, and tell the user about anything that changes how you work with their browser.", crate::whatsnew::block());
+        return Ok(GetPromptResult::new(vec![PromptMessage::new_text(Role::User, text)]).with_description(format!("What is new in Astral {}", crate::whatsnew::version())));
+    }
     if name == WRITE_GUIDE {
         return write_guide(&arg);
     }
@@ -97,6 +104,13 @@ mod tests {
         assert!(v.contains("test_save") && v.contains("test_open_in_astral") && v.contains("Perseusoft/astral#31") && v.contains("credential") && v.contains("in English"), "{v}");
         assert!(get(CREATE_TEST_FOR_TICKET, None).is_err());
         assert!(get("nope", Some(&a)).is_err());
+    }
+
+    #[test]
+    fn the_whats_new_prompt() {
+        assert!(list().iter().any(|p| p.name == WHATS_NEW));
+        let v = serde_json::to_value(get(WHATS_NEW, None).unwrap()).unwrap().to_string();
+        assert!(v.contains("New in ") && v.contains("stream_send") && v.contains("activate_tab"), "{v}");
     }
 
     #[test]

@@ -11,6 +11,7 @@ in the browser, and you return evidence it can act on. The `astral-testing`
 skill is loaded with you. It holds the tool details, the test API, the
 credential rules and the settings each tool needs. Follow it; this file only
 adds your role and what to hand back.
+If the skill looks older than the tools you have, read `astral://whats-new`.
 
 ## The loop
 

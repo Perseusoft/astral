@@ -26,11 +26,16 @@ struct Fake {
     calls: Mutex<Vec<(String, String, String)>>,
     clients: Mutex<Vec<ClientEvent>>,
     activity: Mutex<Vec<Activity>>,
+    /// What `agent_files_outdated` answers for a client named `claude-code`.
+    outdated: std::sync::atomic::AtomicBool,
 }
 
 impl Host for Fake {
     fn settings(&self) -> Settings {
         *self.settings.lock().unwrap()
+    }
+    fn agent_files_outdated(&self, client_name: &str) -> bool {
+        client_name == "claude-code" && self.outdated.load(std::sync::atomic::Ordering::SeqCst)
     }
     fn hub(&self) -> &DevHub {
         &self.hub
@@ -272,7 +277,7 @@ async fn a_scripted_session_end_to_end() {
     // ── …as a resource, with live updates for subscribers ──
     let (res, _) = c.request("resources/list", json!({})).await;
     let uris: Vec<&str> = res["result"]["resources"].as_array().unwrap().iter().filter_map(|r| r["uri"].as_str()).collect();
-    assert_eq!(uris, vec!["astral://tabs/panel-1/errors"], "{res}");
+    assert_eq!(uris, vec!["astral://whats-new", "astral://tabs/panel-1/errors"], "{res}");
     let (read, _) = c.request("resources/read", json!({"uri": "astral://tabs/panel-1/errors"})).await;
     assert!(read["result"]["contents"][0]["text"].as_str().unwrap().contains("POST /api/pay"), "{read}");
     let (sub, _) = c.request("resources/subscribe", json!({"uri": "astral://tabs/panel-1/errors"})).await;
@@ -577,5 +582,45 @@ async fn stop_rotates_the_token_and_the_epoch_and_turning_developer_mode_off_end
     let on_again = astral_mcp::transport::read_credentials(&paths).unwrap();
     assert_ne!(on_again.token, after_stop.token);
     assert_ne!(on_again.epoch, after_stop.epoch);
+    server.stop();
+}
+
+/// #167: an agent learns what is new in its first session, and is told when the
+/// skill installed for it is out of date and Astral is not updating it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_instructions_carry_whats_new_and_the_outdated_hint_only_when_it_applies() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = DevPaths::in_dir(dir.path().join("dev"));
+    let host = Arc::new(Fake::default());
+    *host.settings.lock().unwrap() = Settings { enabled: true, ..Settings::default() };
+    let server = McpServer::start(Arc::clone(&host), paths.clone(), None).unwrap();
+    let hello = |name: &str| json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": name, "version": "1"}});
+
+    let (mut c, _t) = start_bridge(paths.clone());
+    let (init, _) = c.request("initialize", hello("claude-code")).await;
+    let instructions = init["result"]["instructions"].as_str().unwrap().to_owned();
+    assert!(instructions.contains(&format!("New in {}", astral_mcp::whatsnew::version())) && instructions.contains("stream_send") && instructions.contains("astral://whats-new"), "{instructions}");
+    assert!(!instructions.contains("out of date"), "no hint while the files are current: {instructions}");
+    assert_eq!(instructions, astral_mcp::server::instructions(false));
+
+    // The resource is listed and readable, and the prompt answers.
+    c.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).await;
+    let (list, _) = c.request("resources/list", json!({})).await;
+    assert!(list["result"]["resources"].as_array().unwrap().iter().any(|r| r["uri"] == "astral://whats-new"), "{list}");
+    let (read, _) = c.request("resources/read", json!({"uri": "astral://whats-new"})).await;
+    let body = read["result"]["contents"][0]["text"].as_str().unwrap();
+    assert!(body.starts_with("New in ") && body.contains("activate_tab") && body.len() <= 1200, "{read}");
+    let (prompt, _) = c.request("prompts/get", json!({"name": "whats-new"})).await;
+    assert!(prompt["result"]["messages"][0]["content"]["text"].as_str().unwrap().contains("New in "), "{prompt}");
+
+    // Outdated files: only the client they belong to is told.
+    host.outdated.store(true, std::sync::atomic::Ordering::SeqCst);
+    let (mut c2, _t2) = start_bridge(paths.clone());
+    let (init, _) = c2.request("initialize", hello("claude-code")).await;
+    let hinted = init["result"]["instructions"].as_str().unwrap();
+    assert!(hinted.contains("out of date") && hinted.contains("Settings → Developer") && hinted.contains("astral-mcp setup --skills"), "{hinted}");
+    let (mut c3, _t3) = start_bridge(paths);
+    let (init, _) = c3.request("initialize", hello("some-other-client")).await;
+    assert!(!init["result"]["instructions"].as_str().unwrap().contains("out of date"));
     server.stop();
 }
