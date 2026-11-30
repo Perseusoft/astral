@@ -97,6 +97,10 @@ pub struct Settings {
     /// Code mode: with the `script` group on, `tools/list` shows only
     /// [`COMPACT_TOOLS`]; everything else is reached through `run_script`.
     pub compact_tools: bool,
+    /// Keep saved tests and collections available to agents while Astral is
+    /// closed: the background service `astrald` (#160) is installed while this
+    /// and `enabled` are on. On by default.
+    pub background_service: bool,
     /// How many test-run folders to keep under `<data_dir>/astral/test-runs`
     /// (oldest deleted first). Clamped to [`TEST_RUNS_KEEP_RANGE`] on use.
     pub test_runs_keep: u32,
@@ -152,6 +156,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             enabled: false,
+            background_service: BACKGROUND_SERVICE_DEFAULT,
             scope: Scope::default(),
             groups: Groups::default(),
             slow_api_ms: crate::errors::DEFAULT_SLOW_API_MS,
@@ -171,6 +176,9 @@ pub const AGENT_WINDOWS_DEFAULT: bool = true;
 pub const DEFAULT_TEST_RUNS_KEEP: u32 = 50;
 /// The `testRunsKeep` values honoured.
 pub const TEST_RUNS_KEEP_RANGE: std::ops::RangeInclusive<u32> = 1..=1000;
+
+/// Whether `Settings::background_service` is on for a user who never chose.
+pub const BACKGROUND_SERVICE_DEFAULT: bool = true;
 
 /// The `slowApiMs` values honoured.
 pub const SLOW_API_MS_RANGE: std::ops::RangeInclusive<u32> = 100..=120_000;

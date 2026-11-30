@@ -21,6 +21,10 @@
 //!   bridge refused at reconnect re-reads the token only when the epoch is
 //!   unchanged (the token was re-created, not revoked); otherwise it ends with
 //!   the reason, as before. See `transport.rs` for the reasoning.
+//! * With Astral closed, a call to a saved-test tool (`daemon::HEADLESS_TOOLS`)
+//!   goes to the background service `astrald` when it answers (#160), in a task
+//!   of its own; its answer is written between the bridge's other lines. Without
+//!   the service, the bridge opens Astral as above.
 
 use std::collections::{HashSet, VecDeque};
 use std::sync::Mutex;
@@ -29,6 +33,9 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader, ReadHalf, WriteHalf};
 
+use tokio::sync::mpsc;
+
+use crate::daemon::{self, client as bg};
 use crate::launch::{Launcher, Outcome};
 use crate::offline::{self, Kind};
 use crate::transport::{self, Credentials, DevPaths, TransportError};
@@ -131,6 +138,11 @@ where
 async fn write_error<O: AsyncWrite + Unpin>(stdout: &mut O, id: &Value, message: &str) -> std::io::Result<()> {
     let reply = json!({ "jsonrpc": "2.0", "id": id, "error": { "code": UNAVAILABLE_CODE, "message": message } });
     write_value(stdout, &reply).await
+}
+
+async fn write_raw<O: AsyncWrite + Unpin>(stdout: &mut O, line: &[u8]) -> std::io::Result<()> {
+    stdout.write_all(line).await?;
+    stdout.flush().await
 }
 
 async fn write_value<O: AsyncWrite + Unpin>(stdout: &mut O, v: &Value) -> std::io::Result<()> {
@@ -571,12 +583,29 @@ enum DownEnd {
 /// Astral → client, line-aware only to know which requests are answered.
 /// `tap` is the caller's, so it can tell afterwards whether a response line was
 /// left half written, whichever side ended the session.
-async fn pump_down<R, O>(sock_r: &mut BufReader<R>, stdout: &mut O, shared: &Shared, tap: &mut Tap) -> DownEnd
+async fn pump_down<R, O>(sock_r: &mut BufReader<R>, stdout: &mut O, shared: &Shared, tap: &mut Tap, bg_out: &mut mpsc::UnboundedReceiver<Vec<u8>>) -> DownEnd
 where
     R: AsyncRead + Unpin,
     O: AsyncWrite + Unpin,
 {
     loop {
+        // Between two lines from Astral: a background-service answer may go out.
+        // Both futures are cancel-safe (`fill_buf` consumes nothing).
+        if !tap.mid_line() {
+            tokio::select! {
+                biased;
+                Some(line) = bg_out.recv() => {
+                    if let Err(e) = write_raw(stdout, &line).await {
+                        return DownEnd::Stdout(format!("writing to the client failed: {e}"));
+                    }
+                    continue;
+                }
+                r = sock_r.fill_buf() => if let Err(e) = r {
+                    crate::bridge_log::log("ERROR", &format!("disconnected: reading from Astral failed: {e}"));
+                    return DownEnd::App;
+                },
+            }
+        }
         let chunk = match sock_r.fill_buf().await {
             Ok([]) => {
                 crate::bridge_log::log("ERROR", "disconnected: Astral closed the socket (Developer mode off, client disconnected, Astral quit or crashed)");
@@ -632,7 +661,8 @@ enum SessionEnd {
 }
 
 /// One connected stretch: copy both ways until either side ends.
-async fn session<I, O>(link: &mut Link, client: &mut BufReader<I>, tap: &mut Tap, down: &mut Tap, rp: &mut Replay, shared: &Shared, stdout: &mut O) -> SessionEnd
+#[allow(clippy::too_many_arguments)]
+async fn session<I, O>(link: &mut Link, client: &mut BufReader<I>, tap: &mut Tap, down: &mut Tap, rp: &mut Replay, shared: &Shared, stdout: &mut O, bg_out: &mut mpsc::UnboundedReceiver<Vec<u8>>) -> SessionEnd
 where
     I: AsyncRead + Unpin,
     O: AsyncWrite + Unpin,
@@ -652,7 +682,7 @@ where
             }
             UpEnd::App => SessionEnd::AppDropped,
         },
-        r = pump_down(sock_r, stdout, shared, down) => match r {
+        r = pump_down(sock_r, stdout, shared, down, bg_out) => match r {
             DownEnd::App => SessionEnd::AppDropped,
             DownEnd::Stdout(why) => {
                 crate::bridge_log::log("ERROR", &format!("disconnected: {why}"));
@@ -785,11 +815,16 @@ struct Away {
     launcher: Launcher,
     held: VecDeque<Held>,
     wait: Duration,
+    /// Lines from background-service calls, for the client (#160).
+    bg_out: mpsc::UnboundedSender<Vec<u8>>,
+    /// The service's requests to the client that wait for an answer.
+    waiters: bg::Waiters,
+    bg_seq: u64,
 }
 
 impl Away {
-    fn new(paths: &DevPaths, creds: Option<Credentials>, wait: Duration) -> Self {
-        Self { paths: paths.clone(), creds, launcher: Launcher::new(paths), held: VecDeque::new(), wait }
+    fn new(paths: &DevPaths, creds: Option<Credentials>, wait: Duration, bg_out: mpsc::UnboundedSender<Vec<u8>>) -> Self {
+        Self { paths: paths.clone(), creds, launcher: Launcher::new(paths), held: VecDeque::new(), wait, bg_out, waiters: bg::Waiters::default(), bg_seq: 0 }
     }
 
     fn next_deadline(&self) -> Option<Instant> {
@@ -806,6 +841,10 @@ impl Away {
                 None => Ok(()),
             };
         };
+        // The client answering a background-service request (roots/list).
+        if bg::deliver(&self.waiters, line) {
+            return Ok(());
+        }
         let Some((id, method)) = note_client_line(line, rp) else { return Ok(()) };
         match offline::classify(&method) {
             Kind::Local => {
@@ -821,18 +860,33 @@ impl Away {
                 let why = if Launcher::developer_mode_was_on(&self.paths) { RECONNECTING.to_owned() } else { BridgeError::NotRunning.to_string() };
                 write_error(stdout, &id, &why).await
             }
-            Kind::NeedsApp => self.hold(id, line.clone(), stdout).await,
+            Kind::NeedsApp => self.hold(id, line.clone(), rp, stdout).await,
         }
     }
 
     /// A request that needs Astral. Developer mode off: say how to enable it and
     /// open nothing. Otherwise open Astral if it is not running (once per
     /// minute) and keep the request until the connection is up.
-    async fn hold<O: AsyncWrite + Unpin>(&mut self, id: Value, line: Vec<u8>, stdout: &mut O) -> std::io::Result<()> {
-        if !Launcher::developer_mode_was_on(&self.paths) {
-            return write_error(stdout, &id, &BridgeError::NotRunning.to_string()).await;
+    async fn hold<O: AsyncWrite + Unpin>(&mut self, id: Value, line: Vec<u8>, rp: &Replay, stdout: &mut O) -> std::io::Result<()> {
+        let dev_on = Launcher::developer_mode_was_on(&self.paths);
+        let app_up = dev_on && app_socket_answers(&self.paths).await;
+        let headless = serde_json::from_slice::<Value>(&line).is_ok_and(|v| daemon::is_headless_call(&v));
+        // Only asked when it matters: connecting may start the service.
+        let service = if dev_on && !app_up && headless { self.background().await } else { None };
+        match daemon::route(dev_on, app_up, headless, service.is_some()) {
+            daemon::Route::Refuse => return write_error(stdout, &id, &BridgeError::NotRunning.to_string()).await,
+            daemon::Route::Background => {
+                if let Some(conn) = service {
+                    self.bg_seq += 1;
+                    let call = bg::Call { id, line, init: rp.init.clone(), initialized: rp.initialized.clone(), seq: self.bg_seq };
+                    crate::bridge_log::log("INFO", "Astral is closed: running the call in the background service");
+                    tokio::spawn(bg::run_call(conn, call, self.bg_out.clone(), std::sync::Arc::clone(&self.waiters)));
+                }
+                return Ok(());
+            }
+            daemon::Route::App => {}
         }
-        if !app_socket_answers(&self.paths).await {
+        if !app_up {
             if let Outcome::Failed(why) = self.launcher.ensure().await {
                 return write_error(stdout, &id, &why).await;
             }
@@ -854,6 +908,15 @@ impl Away {
             }
         }
         Ok(())
+    }
+
+    /// The background service, connected and authenticated with this bridge's grant.
+    async fn background(&mut self) -> Option<bg::Conn> {
+        if self.creds.is_none() {
+            self.creds = transport::read_credentials(&self.paths).ok();
+        }
+        let token = self.creds.as_ref()?.token.clone();
+        bg::connect(&daemon::daemon_paths(&self.paths), &token).await
     }
 
     async fn fail_all<O: AsyncWrite + Unpin>(&mut self, stdout: &mut O, why: &str) {
@@ -916,7 +979,7 @@ async fn attempt(paths: DevPaths, creds: Option<Credentials>, init: Option<Vec<u
 /// Retry with backoff until Astral takes the bridge back, while still answering
 /// the client: what needs no Astral is answered, what needs it opens it and
 /// waits, the rest gets an error, so nothing hangs.
-async fn reconnect<I, O>(away: &mut Away, client: &mut BufReader<I>, tap: &mut Tap, rp: &mut Replay, stdout: &mut O, backoff: Backoff) -> ReconnectEnd
+async fn reconnect<I, O>(away: &mut Away, client: &mut BufReader<I>, tap: &mut Tap, rp: &mut Replay, stdout: &mut O, backoff: Backoff, bg_out: &mut mpsc::UnboundedReceiver<Vec<u8>>) -> ReconnectEnd
 where
     I: AsyncRead + Unpin,
     O: AsyncWrite + Unpin,
@@ -940,6 +1003,9 @@ where
                     },
                 },
                 () = until(away.next_deadline()) => if away.expire(stdout).await.is_err() {
+                    return ReconnectEnd::Client("writing to the client failed".into());
+                },
+                Some(line) = bg_out.recv() => if write_raw(stdout, &line).await.is_err() {
                     return ReconnectEnd::Client("writing to the client failed".into());
                 },
             }
@@ -995,6 +1061,9 @@ where
                 () = until(away.next_deadline()) => if away.expire(stdout).await.is_err() {
                     return ReconnectEnd::Client("writing to the client failed".into());
                 },
+                Some(line) = bg_out.recv() => if write_raw(stdout, &line).await.is_err() {
+                    return ReconnectEnd::Client("writing to the client failed".into());
+                },
             }
         }
         delay = (delay * 2).min(backoff.max);
@@ -1045,7 +1114,8 @@ where
     // The grant is taken now, when there is one: a bridge started while Astral is
     // closed still holds the grant that was current then, so a later Stop ends it.
     let creds = transport::read_credentials(paths).ok();
-    let mut away = Away::new(paths, creds.clone(), backoff.app_wait);
+    let (bg_tx, mut bg_rx) = mpsc::unbounded_channel::<Vec<u8>>();
+    let mut away = Away::new(paths, creds.clone(), backoff.app_wait, bg_tx);
     let first = match &creds {
         Some(c) => open(paths, &c.token).await,
         None => Err(BridgeError::NotRunning),
@@ -1065,7 +1135,7 @@ where
     let (mut tap, mut down, mut rp, shared) = (Tap::default(), Tap::default(), Replay::default(), Shared::new(paths.clone()));
     loop {
         let Some(current) = link.as_mut() else {
-            match reconnect(&mut away, &mut client, &mut tap, &mut rp, &mut stdout, backoff).await {
+            match reconnect(&mut away, &mut client, &mut tap, &mut rp, &mut stdout, backoff, &mut bg_rx).await {
                 ReconnectEnd::Up(mut new_link, list_changed, held) => {
                     if list_changed {
                         let note = json!({ "jsonrpc": "2.0", "method": "notifications/tools/list_changed" });
@@ -1104,7 +1174,7 @@ where
             }
             continue;
         };
-        match session(current, &mut client, &mut tap, &mut down, &mut rp, &shared, &mut stdout).await {
+        match session(current, &mut client, &mut tap, &mut down, &mut rp, &shared, &mut stdout, &mut bg_rx).await {
             SessionEnd::ClientClosed => return Ok(()),
             SessionEnd::Client => return Err(BridgeError::Closed),
             SessionEnd::AppDropped => {

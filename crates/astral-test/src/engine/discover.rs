@@ -13,7 +13,7 @@ pub const ENV_LIGHTPANDA: &str = "ASTRAL_LIGHTPANDA";
 pub const ENV_CHROME: &str = "ASTRAL_CHROME";
 
 /// An environment lookup (injectable for tests).
-pub type Env<'a> = &'a dyn Fn(&str) -> Option<String>;
+pub type Env<'a> = &'a (dyn Fn(&str) -> Option<String> + Sync);
 
 /// The process environment.
 #[must_use]

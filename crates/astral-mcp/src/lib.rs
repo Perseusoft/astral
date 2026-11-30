@@ -8,6 +8,7 @@
 //! | [`inprocess`] | the same tools for Astral's own chat, without the socket: grants, origin scope, OpenAI tool schemas |
 //! | [`transport`] | the Unix socket + token + peer-uid channel to the bridge |
 //! | [`bridge`] | the stdio side, used by the `astral-mcp` binary |
+//! | [`daemon`] | `astrald`, the background service: routing, socket, crash state, supervisor units (#160) |
 //! | [`sandbox`] | `run_script`'s QuickJS sandbox: limits, `astral.*`, console capture |
 //! | [`redact`] | which names and values are credentials |
 //! | [`capture`] | validation/redaction of everything drained from a page |
@@ -53,6 +54,7 @@ pub mod bridge;
 pub mod bridge_log;
 pub mod capture;
 pub mod cdp;
+pub mod daemon;
 pub mod collections;
 pub mod errors;
 pub mod evidence_export;

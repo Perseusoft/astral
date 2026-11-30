@@ -183,6 +183,30 @@ impl<H: Host> HeadlessRunner<H> {
     }
 }
 
+/// Serve one MCP session on `read`/`write` with `host`: the background
+/// service `astrald` does this for each authenticated connection (#160), with
+/// a fresh host per connection. The session's client name is `client` until the
+/// peer's `initialize` names it. Returns when the peer hangs up.
+///
+/// # Errors
+///
+/// The MCP handshake failed.
+pub async fn serve_session<H, R, W>(host: Arc<H>, audit: Option<crate::audit::AuditLog>, client: &str, read: R, write: W) -> Result<(), String>
+where
+    H: Host,
+    R: tokio::io::AsyncRead + Unpin + Send + 'static,
+    W: tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    use rmcp::ServiceExt as _;
+    let shared = Arc::new(Shared::detached(host, audit));
+    shared.name_session(SESSION, client.to_owned());
+    let handler = Handler::for_session(Arc::clone(&shared), SESSION);
+    let running = handler.serve((read, write)).await.map_err(|e| format!("the MCP session did not start: {e}"))?;
+    let _ = running.waiting().await;
+    shared.forget_session(SESSION);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
