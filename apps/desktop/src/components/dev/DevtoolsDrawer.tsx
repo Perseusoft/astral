@@ -94,6 +94,7 @@ import { ConsoleView, type ConsoleFilter } from './devtools/ConsoleView';
 import { IssuesView } from './devtools/IssuesView';
 import { NetworkView } from './devtools/NetworkView';
 import { PerfView } from './devtools/PerfView';
+import { StreamsView } from './devtools/StreamsView';
 import { SMALL_BTN, TabStrip, copyText } from './devtools/shared';
 import { devtoolsShortcutLabel } from './DevtoolsButton';
 import { askAstral } from './ErrorInbox';
@@ -371,6 +372,7 @@ export const DevtoolsDrawer: Component<{ tabId: string }> = (props) => {
             { key: 'network', label: t('devtools.tab.network'), badge: netErrors(), badgeLabel: t('devtools.tab_errors', { n: String(netErrors()) }) },
             { key: 'console', label: t('devtools.tab.console'), badge: consoleErrors(), badgeLabel: t('devtools.tab_errors', { n: String(consoleErrors()) }) },
             { key: 'perf', label: t('devtools.tab.perf'), badge: perfPoor(), badgeLabel: t('devtools.tab_perf_poor', { n: String(perfPoor()) }) },
+            { key: 'streams', label: t('devtools.tab.streams') },
           ]}
         />
         </div>
@@ -496,6 +498,9 @@ export const DevtoolsDrawer: Component<{ tabId: string }> = (props) => {
               onClear={() => void clearActivity(props.tabId, 'perf')}
               onAsk={askPerf}
             />
+          </Match>
+          <Match when={tab() === 'streams'}>
+            <StreamsView tabId={props.tabId} />
           </Match>
         </Switch>
       </div>
