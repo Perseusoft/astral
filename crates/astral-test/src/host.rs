@@ -246,7 +246,7 @@ impl Host for BrowserHost {
                 continue;
             }
             let (url, title) = self.target_info(&t).await.unwrap_or_default();
-            out.push(TabInfo { id, title: astral_mcp::capture::clean_text(&title, 200, false), url, kind: TabKind::Browser, shared: true, active: true, profile: TabProfile::Ephemeral });
+            out.push(TabInfo { id, title: astral_mcp::capture::clean_text(&title, 200, false), url, kind: TabKind::Browser, shared: true, active: true, profile: TabProfile::Ephemeral, window: "main".into() });
         }
         out
     }
@@ -281,6 +281,19 @@ impl Host for BrowserHost {
             }
         })
         .await
+    }
+
+    /// The headless browser has one window and every tab is already
+    /// ephemeral, so `window: "main"` and `profile: "ephemeral"` are what it
+    /// does anyway; anything else is refused rather than ignored.
+    async fn open_tab_with(&self, url: Url, req: astral_mcp::server::OpenTabRequest) -> Result<String, String> {
+        if req.window.as_deref().is_some_and(|w| w != "main") {
+            return Err("the headless runner has a single window: window can only be \"main\"".to_owned());
+        }
+        if req.profile.as_ref().is_some_and(|p| *p != TabProfile::Ephemeral) {
+            return Err("the headless runner only opens ephemeral tabs".to_owned());
+        }
+        self.open_tab(url).await
     }
 
     async fn open_tab(&self, url: Url) -> Result<String, String> {

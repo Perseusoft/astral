@@ -32,7 +32,7 @@ use crate::nav::{self, Before, Landed, NavWatch, Obs, Verdict};
 use crate::policy::{self, Settings, TabKind, ToolSpec};
 use crate::server::{
     arg_bool, arg_str, arg_u64, capped, json_text, now_ms, refresh_capture, require, Handler, Host, NavAction, Out, SnapState,
-    TabInfo, ToolOut, NETWORK_IDLE_MS, PAGE_CALL_TIMEOUT,
+    OpenTabRequest, TabInfo, TabProfile, ToolOut, NETWORK_IDLE_MS, PAGE_CALL_TIMEOUT,
 };
 use crate::snapdiff;
 use crate::urls::agent_url;
@@ -269,11 +269,46 @@ fn accept_allows(accept: &str, name: &str, mime: &str) -> bool {
     })
 }
 
+/// The longest `window` id `open_tab` accepts (an `astral-agentwin-…` label).
+const MAX_WINDOW_ID: usize = 96;
+
+/// `open_tab`'s optional `window` and `profile` (#165), checked and joined
+/// with who is asking. `window` is `main`, `new` or a window id from
+/// `list_tabs`; `profile` can only be `ephemeral`. Anything else is refused
+/// here, so a host never sees a value it did not define.
+pub(crate) fn open_request(args: &Map<String, Value>, client: Option<String>, project: Option<String>) -> Result<OpenTabRequest, String> {
+    let window = match args.get("window") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(w)) => {
+            let w = w.trim();
+            let ok = !w.is_empty() && w.len() <= MAX_WINDOW_ID && w.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'));
+            if !ok {
+                return Err("`window` must be \"main\", \"new\" or a window id from list_tabs".into());
+            }
+            Some(w.to_owned())
+        }
+        Some(_) => return Err("`window` must be a string".into()),
+    };
+    let profile = match args.get("profile") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(p)) if p == "ephemeral" => Some(TabProfile::Ephemeral),
+        Some(_) => return Err("`profile` can only be \"ephemeral\" (a private cookie jar that is gone when the tab closes)".into()),
+    };
+    Ok(OpenTabRequest { client, project, window, profile })
+}
+
 fn ms(d: Duration) -> u64 {
     u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
 }
 
 impl<H: Host> Handler<H> {
+    /// Who is calling `open_tab` (client name, project folder) plus its arguments.
+    async fn open_request(&self, args: &Map<String, Value>) -> Result<OpenTabRequest, String> {
+        let client = self.shared.client_name(self.session);
+        let project = self.shared.session_roots(self.session).await.first().and_then(|r| r.file_name()).map(|n| n.to_string_lossy().into_owned());
+        open_request(args, client, project)
+    }
+
     /// Run an authorized tool. Boxed because `batch` runs tools.
     #[allow(clippy::too_many_lines)] // one arm per tool reads better than thirty functions
     pub(crate) fn run<'a>(
@@ -341,7 +376,8 @@ impl<H: Host> Handler<H> {
                 "devtools_show" => self.devtools_show(id, tab, settings, args).await,
                 "open_tab" => {
                     let url = agent_url(require(args, "url")?)?;
-                    let new_id = host.open_tab(url).await?;
+                    let req = self.open_request(args).await?;
+                    let new_id = host.open_tab_with(url, req).await?;
                     let loaded = self.wait_loaded(&new_id, Duration::from_secs(10)).await;
                     Ok(Out::Plain(json!({
                         "tabId": new_id,

@@ -10,7 +10,7 @@ use std::time::Duration;
 use astral_mcp::bridge;
 use astral_mcp::hub::DevHub;
 use astral_mcp::policy::{Settings, TabKind};
-use astral_mcp::server::{Activity, ClientEvent, Host, McpServer, NavAction, TabInfo, TabProfile};
+use astral_mcp::server::{Activity, ClientEvent, Host, McpServer, NavAction, OpenTabRequest, TabInfo, TabProfile};
 use astral_mcp::transport::DevPaths;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, Lines};
@@ -24,6 +24,7 @@ struct Fake {
     dirty: Mutex<u64>,
     activated: Mutex<Vec<String>>,
     closed: Mutex<Vec<String>>,
+    opened: Mutex<Vec<OpenTabRequest>>,
 }
 
 impl Host for Fake {
@@ -39,9 +40,9 @@ impl Host for Fake {
             .lock()
             .unwrap()
             .iter()
-            .map(|(id, shared)| TabInfo { id: id.clone(), title: id.clone(), url: "http://localhost:4555/".into(), kind: TabKind::Browser, shared: *shared, active: false, profile: TabProfile::Default })
+            .map(|(id, shared)| TabInfo { id: id.clone(), title: id.clone(), url: "http://localhost:4555/".into(), kind: TabKind::Browser, shared: *shared, active: false, profile: TabProfile::Default, window: "main".into() })
             .collect();
-        v.push(TabInfo { id: "s1".into(), title: "s1".into(), url: "http://localhost:4555/".into(), kind: TabKind::Streaming, shared: true, active: false, profile: TabProfile::Default });
+        v.push(TabInfo { id: "s1".into(), title: "s1".into(), url: "http://localhost:4555/".into(), kind: TabKind::Streaming, shared: true, active: false, profile: TabProfile::Default, window: "main".into() });
         v
     }
     async fn call_isolated(&self, _tab: &str, op: &str, _args: String, _timeout: Duration) -> Result<String, String> {
@@ -58,6 +59,10 @@ impl Host for Fake {
     }
     async fn open_tab(&self, _url: Url) -> Result<String, String> {
         Err("no".into())
+    }
+    async fn open_tab_with(&self, _url: Url, req: OpenTabRequest) -> Result<String, String> {
+        self.opened.lock().unwrap().push(req);
+        Ok("p9".into())
     }
     async fn screenshot(&self, _tab: &str, _full: bool) -> Result<Vec<u8>, String> {
         Err("no".into())
@@ -121,6 +126,7 @@ async fn activate_and_close_follow_the_sharing_and_the_manage_tabs_group() {
         dirty: Mutex::new(0),
         activated: Mutex::default(),
         closed: Mutex::default(),
+        opened: Mutex::default(),
     });
     let paths = DevPaths::in_dir(dir.path().join("dev"));
     let _server = McpServer::start(Arc::clone(&host), paths.clone(), None).unwrap();
@@ -187,4 +193,48 @@ async fn activate_and_close_follow_the_sharing_and_the_manage_tabs_group() {
         let r = c.call(t, json!({"tabId": "p1"})).await;
         assert!(r["isError"] == true && text(&r).contains("turned off"), "{t}: {r}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn open_tab_passes_who_asked_and_validates_window_and_profile() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = Arc::new(Fake {
+        hub: DevHub::new(),
+        settings: Mutex::new(Settings { enabled: true, ..Settings::default() }),
+        tabs: Mutex::new(vec![("p1".into(), true)]),
+        dirty: Mutex::new(0),
+        activated: Mutex::default(),
+        closed: Mutex::default(),
+        opened: Mutex::default(),
+    });
+    let paths = DevPaths::in_dir(dir.path().join("dev"));
+    let _server = McpServer::start(Arc::clone(&host), paths.clone(), None).unwrap();
+    let (to_bridge, bridge_in) = tokio::io::duplex(1 << 20);
+    let (bridge_out, from_bridge) = tokio::io::duplex(1 << 20);
+    tokio::spawn(async move { bridge::run(&paths, bridge_in, bridge_out).await });
+    let mut c = Client { to_bridge, from_bridge: BufReader::new(from_bridge).lines(), next_id: 0 };
+    c.request("initialize", json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "Claude Code", "version": "1"}})).await;
+    c.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).await;
+
+    let r = c.call("open_tab", json!({"url": "http://localhost:3000/"})).await;
+    assert_ne!(r["isError"], true, "{r}");
+    let r = c.call("open_tab", json!({"url": "http://localhost:3001/", "window": "new", "profile": "ephemeral"})).await;
+    assert_ne!(r["isError"], true, "{r}");
+    let r = c.call("open_tab", json!({"url": "http://localhost:3002/", "window": "astral-agentwin-codex-api"})).await;
+    assert_ne!(r["isError"], true, "{r}");
+    {
+        let seen = host.opened.lock().unwrap();
+        assert_eq!(seen.len(), 3);
+        assert_eq!(seen[0].client.as_deref(), Some("Claude Code"));
+        assert_eq!((seen[0].window.clone(), seen[0].profile.clone()), (None, None));
+        assert_eq!((seen[1].window.as_deref(), seen[1].profile.clone()), (Some("new"), Some(TabProfile::Ephemeral)));
+        assert_eq!(seen[2].window.as_deref(), Some("astral-agentwin-codex-api"));
+    }
+    for bad in [json!({"window": "../main"}), json!({"window": 3}), json!({"profile": "incognito"}), json!({"profile": {"kind": "project"}})] {
+        let mut args = bad;
+        args["url"] = json!("http://localhost:3003/");
+        let r = c.call("open_tab", args).await;
+        assert_eq!(r["isError"], true, "refused: {r}");
+    }
+    assert_eq!(host.opened.lock().unwrap().len(), 3, "a refused call never reaches the host");
 }

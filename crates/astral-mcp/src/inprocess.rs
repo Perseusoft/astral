@@ -1026,7 +1026,7 @@ mod tests {
                 .lock()
                 .unwrap()
                 .iter()
-                .map(|(id, url, kind, _)| TabInfo { id: id.clone(), title: "T".into(), url: url.clone(), kind: *kind, shared: id == "panel-b", active: true, profile: TabProfile::Default })
+                .map(|(id, url, kind, _)| TabInfo { id: id.clone(), title: "T".into(), url: url.clone(), kind: *kind, shared: id == "panel-b", active: true, profile: TabProfile::Default, window: "main".into() })
                 .collect()
         }
         async fn call_isolated(&self, tab_id: &str, op: &str, args_json: String, _timeout: Duration) -> Result<String, String> {

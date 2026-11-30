@@ -72,6 +72,27 @@ pub struct TabInfo {
     /// Which cookie/storage jar the tab uses. Streaming surfaces are always
     /// `default`.
     pub profile: TabProfile,
+    /// The OS window the tab lives in: `main` (Astral's own window, a panel on
+    /// its canvas) or the id of another window: `astral-agentwin-<agent>` (an
+    /// agent's own window) or `astral-tabwin-<n>` (a panel the user detached).
+    /// Pass an agent window's id as `open_tab`'s `window`.
+    pub window: String,
+}
+
+/// What `open_tab` asks of the host besides the URL (#165).
+///
+/// `client` and `project` say who is asking, so a host that gives each agent
+/// its own window can pick that window; both come from the MCP session
+/// (`clientInfo.name` and the folder name of the client's first root).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct OpenTabRequest {
+    pub client: Option<String>,
+    /// The folder name (not the path) of the client's project root, if known.
+    pub project: Option<String>,
+    /// `main` | `new` | a window id from `list_tabs`; `None` is the host's default.
+    pub window: Option<String>,
+    /// `None` is the default store; only `ephemeral` can be asked for.
+    pub profile: Option<TabProfile>,
 }
 
 /// A tab's website data profile, on the wire as
@@ -276,6 +297,18 @@ pub trait Host: Send + Sync + 'static {
     /// Ask the UI to open a browser tab, wait for it, mark it shared. Returns
     /// the new tab id.
     fn open_tab(&self, url: Url) -> impl Future<Output = Result<String, String>> + Send;
+    /// [`Host::open_tab`] with the caller's identity and the optional `window`
+    /// and `profile` (#165). The default knows only one window and one
+    /// profile, so it opens the tab as `open_tab` does and refuses a request
+    /// for anything else rather than ignoring it.
+    fn open_tab_with(&self, url: Url, req: OpenTabRequest) -> impl Future<Output = Result<String, String>> + Send {
+        async move {
+            if req.window.is_some() || req.profile.is_some() {
+                return Err("this host cannot choose a window or a profile for a new tab".to_owned());
+            }
+            self.open_tab(url).await
+        }
+    }
     /// Bring the tab's panel to the front of Astral's canvas (restore it if it
     /// was minimized or hidden). Must not raise Astral's window over another
     /// app. Hosts without a canvas keep the default error.

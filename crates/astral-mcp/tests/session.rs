@@ -37,9 +37,9 @@ impl Host for Fake {
     }
     async fn list_tabs(&self) -> Vec<TabInfo> {
         vec![
-            TabInfo { id: "panel-1".into(), title: "Shared".into(), url: "https://shared.example/".into(), kind: TabKind::Browser, shared: true, active: true, profile: TabProfile::Default },
-            TabInfo { id: "panel-2".into(), title: "Private".into(), url: "https://bank.example/".into(), kind: TabKind::Browser, shared: false, active: false, profile: TabProfile::Default },
-            TabInfo { id: "streaming-app-netflix".into(), title: "Netflix".into(), url: "https://www.netflix.com/".into(), kind: TabKind::Streaming, shared: false, active: false, profile: TabProfile::Default },
+            TabInfo { id: "panel-1".into(), title: "Shared".into(), url: "https://shared.example/".into(), kind: TabKind::Browser, shared: true, active: true, profile: TabProfile::Default, window: "main".into() },
+            TabInfo { id: "panel-2".into(), title: "Private".into(), url: "https://bank.example/".into(), kind: TabKind::Browser, shared: false, active: false, profile: TabProfile::Default, window: "main".into() },
+            TabInfo { id: "streaming-app-netflix".into(), title: "Netflix".into(), url: "https://www.netflix.com/".into(), kind: TabKind::Streaming, shared: false, active: false, profile: TabProfile::Default, window: "main".into() },
         ]
     }
     async fn call_isolated(&self, tab_id: &str, op: &str, args_json: String, _timeout: Duration) -> Result<String, String> {

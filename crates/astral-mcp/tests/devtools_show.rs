@@ -31,7 +31,7 @@ impl Host for Fake {
         &self.hub
     }
     async fn list_tabs(&self) -> Vec<TabInfo> {
-        let tab = |id: &str, kind, shared| TabInfo { id: id.into(), title: id.into(), url: "http://localhost:4555/".into(), kind, shared, active: true, profile: TabProfile::Default };
+        let tab = |id: &str, kind, shared| TabInfo { id: id.into(), title: id.into(), url: "http://localhost:4555/".into(), kind, shared, active: true, profile: TabProfile::Default, window: "main".into() };
         vec![tab("p1", TabKind::Browser, true), tab("p2", TabKind::Browser, false), tab("s1", TabKind::Streaming, true)]
     }
     async fn call_isolated(&self, _tab: &str, _op: &str, _args: String, _timeout: Duration) -> Result<String, String> {

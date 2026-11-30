@@ -97,6 +97,10 @@ pub struct Settings {
     /// Action cues (#112): show the agent's pointer, click ripple and typing
     /// ring in the shared tab while it acts. Never read by `astral-test`.
     pub action_cues: ActionCues,
+    /// Open the tabs each MCP agent opens (`open_tab`) in a window of that
+    /// agent's own (#165), so several agents can test side by side. On by
+    /// default; `open_tab`'s `window` overrides it per call.
+    pub agent_windows: bool,
 }
 
 /// The `actionCues` setting: `{ "enabled": true, "moveMs": 180 }`.
@@ -144,9 +148,13 @@ impl Default for Settings {
             compact_tools: false,
             test_runs_keep: DEFAULT_TEST_RUNS_KEEP,
             action_cues: ActionCues::default(),
+            agent_windows: AGENT_WINDOWS_DEFAULT,
         }
     }
 }
+
+/// Whether `Settings::agent_windows` is on for a user who never chose.
+pub const AGENT_WINDOWS_DEFAULT: bool = true;
 
 /// Test-run folders kept by default.
 pub const DEFAULT_TEST_RUNS_KEEP: u32 = 50;
@@ -328,7 +336,7 @@ pub const CATALOG: &[ToolSpec] = &[
         name: "list_tabs",
         group: ToolGroup::Read,
         needs_tab: false,
-        description: "List the Astral tabs you may use: id, title, url, kind (browser|streaming), shared, active, profile (the tab's cookie/storage jar: default, ephemeral, or project with an id). Only tabs the user shared with AI (or that you opened) appear unless the user widened the scope. A tab id is fixed for the life of the tab: reloads, navigations, cross-origin redirects and signing in again keep it. What changes is the document (the page: refs, snapshot and document ids), not the tab. A popup a tab opens (sign-in, window.open) is not a tab: it has no id, and you are told in the next result. A NEW tab is never shared automatically, so ask the user to share it. url: only shared tabs whose URL starts with it, or whose origin equals it when it is a bare origin.",
+        description: "List the Astral tabs you may use: id, title, url, kind (browser|streaming), shared, active, profile (the tab's cookie/storage jar: default, ephemeral, or project with an id). Only tabs the user shared with AI (or that you opened) appear unless the user widened the scope. Each tab also has a window: main, or the id of the OS window it is in (pass that id as open_tab's window). A tab id is fixed for the life of the tab: reloads, navigations, cross-origin redirects and signing in again keep it. What changes is the document (the page: refs, snapshot and document ids), not the tab. A popup a tab opens (sign-in, window.open) is not a tab: it has no id, and you are told in the next result. A NEW tab is never shared automatically, so ask the user to share it. url: only shared tabs whose URL starts with it, or whose origin equals it when it is a bare origin.",
         args: &[("url", r#"{"type":"string","description":"Optional: find a shared tab by origin (https://app.example) or URL prefix"}"#, false)],
     },
     ToolSpec {
@@ -406,14 +414,18 @@ pub const CATALOG: &[ToolSpec] = &[
         name: "open_tab",
         group: ToolGroup::Navigate,
         needs_tab: false,
-        description: "Open a new browser tab in Astral at an http(s) URL and wait (up to 10 s) for it to load. Returns its tabId, which stays the same for the life of the tab even when the page navigates or the user signs in again. Tabs you open are shared with you automatically.",
-        args: &[("url", r#"{"type":"string","description":"Absolute http(s) URL, or a bare host like example.com"}"#, true)],
+        description: "Open a new browser tab in Astral at an http(s) URL and wait (up to 10 s) for it to load. Returns its tabId, which stays the same for the life of the tab even when the page navigates or the user signs in again. Tabs you open are shared with you automatically, and may open in a window of their own for you (list_tabs says which window each tab is in).",
+        args: &[
+            ("url", r#"{"type":"string","description":"Absolute http(s) URL, or a bare host like example.com"}"#, true),
+            ("window", r#"{"type":"string","description":"Where the tab opens: \"main\" (Astral's own window), \"new\" (a new window of yours) or a window id from list_tabs. Default: your own window when the user allows one per agent, else main"}"#, false),
+            ("profile", r#"{"type":"string","enum":["ephemeral"],"description":"ephemeral: a private cookie jar for this tab only (gone when it closes), so two tabs on one app can be signed in as different users. Default: the shared store"}"#, false),
+        ],
     },
     ToolSpec {
         name: "activate_tab",
         group: ToolGroup::Navigate,
         needs_tab: true,
-        description: "Bring a shared tab's panel to the front. It restores a minimized or hidden panel and does not bring Astral's window in front of the app the user is using. Returns {tabId, requested}; list_tabs then shows active: true once it is in front.",
+        description: "Bring a shared tab's panel to the front. It restores a minimized or hidden panel and does not bring Astral's window in front of the app the user is using. A tab in its own window raises that window within Astral without taking focus from another app. Returns {tabId, requested}; list_tabs then shows active: true once it is in front.",
         args: &[TAB],
     },
     ToolSpec {

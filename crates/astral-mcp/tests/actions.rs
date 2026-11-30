@@ -134,7 +134,7 @@ impl Host for Fake {
             return t;
         }
         let url = self.page.lock().unwrap().url.clone();
-        vec![TabInfo { id: "p1".into(), title: "Fake".into(), url, kind: TabKind::Browser, shared: true, active: true, profile: TabProfile::Default }]
+        vec![TabInfo { id: "p1".into(), title: "Fake".into(), url, kind: TabKind::Browser, shared: true, active: true, profile: TabProfile::Default, window: "main".into() }]
     }
     async fn call_isolated(&self, _tab: &str, op: &str, args_json: String, _timeout: Duration) -> Result<String, String> {
         let args: Value = serde_json::from_str(&args_json).unwrap();
@@ -661,7 +661,7 @@ async fn list_tabs_filters_shared_tabs_by_origin_or_prefix() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_new_tab_is_not_shared_and_the_share_hint_is_said_only_when_it_helps() {
     let (host, server, mut c, _d) = connect().await;
-    let tab = |id: &str| TabInfo { id: id.into(), title: "New".into(), url: "https://fake.test/new".into(), kind: TabKind::Browser, shared: false, active: true, profile: TabProfile::Default };
+    let tab = |id: &str| TabInfo { id: id.into(), title: "New".into(), url: "https://fake.test/new".into(), kind: TabKind::Browser, shared: false, active: true, profile: TabProfile::Default, window: "main".into() };
     // p1 (shared) was closed and a new tab p2 took its place: p2 is not shared, so it is not listed.
     host.hub.note_shared_closed("p1");
     *host.tabs_override.lock().unwrap() = Some(vec![tab("p2")]);
