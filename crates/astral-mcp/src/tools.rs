@@ -349,6 +349,17 @@ impl<H: Host> Handler<H> {
                         "note": "The tab is shared with you. snapshot it next."
                     })))
                 }
+                "activate_tab" => {
+                    if tab.is_some_and(|t| t.kind == TabKind::Streaming) {
+                        return Err("activate_tab is not available on streaming tabs".into());
+                    }
+                    if !tab.is_some_and(|t| t.shared) {
+                        return Err(format!("tab {id} is not shared with AI: activate_tab only brings shared tabs forward"));
+                    }
+                    host.activate_tab(id).await?;
+                    Ok(Out::Plain(json!({ "tabId": id, "requested": true, "note": "list_tabs shows active: true once the panel is in front." })))
+                }
+                "close_tab" => self.close_tab(id, tab, tabs, settings, args).await,
                 "navigate" => {
                     if tab.is_some_and(|t| t.kind == TabKind::Streaming) {
                         return Err("navigate is not available on streaming tabs: their URL is owned by Astral".into());
@@ -764,6 +775,35 @@ impl<H: Host> Handler<H> {
             }
             tokio::time::sleep(Duration::from_millis(80)).await;
         }
+    }
+
+    /// `close_tab`: only the agent's own tabs, unless the user turned on Manage
+    /// tabs; never the last browser tab; never over a half-filled form.
+    async fn close_tab(&self, id: &str, tab: Option<&TabInfo>, tabs: &[TabInfo], settings: &Settings, args: &Map<String, Value>) -> ToolOut {
+        let host = &*self.shared.host;
+        let Some(tab) = tab else { return Err(format!("tab {id} does not exist or is not shared with AI")) };
+        if tab.kind == TabKind::Streaming {
+            return Err("close_tab is not available on streaming tabs".into());
+        }
+        if !host.opened_by_agent(id) && !settings.groups.tabs_manage {
+            return Err(format!(
+                "tab {id} was opened by the user. Closing it needs the Manage tabs group, which is off (Astral → Settings → Developer). Tabs you open with open_tab can be closed."
+            ));
+        }
+        if tabs.iter().filter(|t| t.kind == TabKind::Browser).count() <= 1 {
+            return Err("this is the last open tab: Astral never closes it".into());
+        }
+        if !arg_bool(args, "force") {
+            // A page that cannot answer is not a reason to refuse.
+            if let Ok(v) = self.page(id, "dirtyForms", json!({}), Duration::from_secs(3)).await {
+                let dirty = v.get("dirty").and_then(Value::as_u64).unwrap_or(0);
+                if dirty > 0 {
+                    return Err(format!("tab {id} has {dirty} form field(s) with text that was typed and not sent. Nothing was closed; call close_tab again with force: true to close it anyway."));
+                }
+            }
+        }
+        host.close_tab(id).await?;
+        Ok(Out::Plain(json!({ "tabId": id, "closed": true })))
     }
 
     /// After `open_tab`: until WebKit is done loading (None when the host cannot tell).

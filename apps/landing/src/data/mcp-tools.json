@@ -629,6 +629,24 @@
       "name": "verify_value"
     },
     {
+      "description": "Bring a shared tab's panel to the front. It restores a minimized or hidden panel and does not bring Astral's window in front of the app the user is using. Returns {tabId, requested}; list_tabs then shows active: true once it is in front.",
+      "group": "navigate",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "tabId": {
+            "description": "A tab id from list_tabs",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tabId"
+        ],
+        "type": "object"
+      },
+      "name": "activate_tab"
+    },
+    {
       "description": "Go back in a tab's history and wait for the page to load. Returns navigated and url.",
       "group": "navigate",
       "inputSchema": {
@@ -651,6 +669,28 @@
         "type": "object"
       },
       "name": "back"
+    },
+    {
+      "description": "Close a tab you opened. A tab you opened with open_tab closes straight away; one the user opened needs the user's opt-in Manage tabs group and is refused without it. The last open tab is never closed, and a tab with a half-filled form is refused unless force is true. Returns {tabId, closed}.",
+      "group": "navigate",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "force": {
+            "description": "Close even when a form on the page holds text the user typed (default false)",
+            "type": "boolean"
+          },
+          "tabId": {
+            "description": "A tab id from list_tabs",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tabId"
+        ],
+        "type": "object"
+      },
+      "name": "close_tab"
     },
     {
       "description": "Go forward in a tab's history and wait for the page to load. Returns navigated and url.",

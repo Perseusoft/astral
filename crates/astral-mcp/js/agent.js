@@ -2751,8 +2751,27 @@ if (!globalThis.__astralDev) {
       return { token, region, masked, drawn, scroll, changed: masked > 0 || drawn || scroll.x !== window.scrollX || scroll.y !== window.scrollY };
     }
 
+    // close_tab: how many fields hold something the user typed and nothing has
+    // sent. Counts only; never a value, and password fields are not looked at.
+    function dirtyForms() {
+      let n = 0;
+      for (const el of document.querySelectorAll('input, textarea, select')) {
+        if (el.tagName === 'INPUT') {
+          const t = (el.type || 'text').toLowerCase();
+          if (t === 'password' || t === 'hidden' || t === 'file' || t === 'button' || t === 'submit' || t === 'reset' || t === 'image') continue;
+          if (t === 'checkbox' || t === 'radio') { if (el.checked !== el.defaultChecked) n++; continue; }
+        }
+        if (el.tagName === 'SELECT') { if (Array.from(el.options).some((o) => o.selected !== o.defaultSelected)) n++; continue; }
+        if (el.value !== el.defaultValue) n++;
+      }
+      for (const el of document.querySelectorAll('[contenteditable=""], [contenteditable="true"]')) {
+        if (document.activeElement === el && (el.textContent || '').trim()) n++;
+      }
+      return { dirty: n };
+    }
+
     const OPS = {
-      snapshot, find, point, click, type, submitCheck, focusField, checkField, select, pressKey, focusTarget, scroll, waitFor,
+      dirtyForms, snapshot, find, point, click, type, submitCheck, focusField, checkField, select, pressKey, focusTarget, scroll, waitFor,
       uploadTarget, uploadBegin, uploadChunk, uploadApply, uploadAbort,
       verifyText, verifyElement, verifyValue, readable, html, drainResources, info, evaluate, evalValue, probe: probeResult,
       markAction, clearMarks, cue, cueHide, shotBegin, shotEnd,

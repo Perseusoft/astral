@@ -276,6 +276,25 @@ pub trait Host: Send + Sync + 'static {
     /// Ask the UI to open a browser tab, wait for it, mark it shared. Returns
     /// the new tab id.
     fn open_tab(&self, url: Url) -> impl Future<Output = Result<String, String>> + Send;
+    /// Bring the tab's panel to the front of Astral's canvas (restore it if it
+    /// was minimized or hidden). Must not raise Astral's window over another
+    /// app. Hosts without a canvas keep the default error.
+    fn activate_tab(&self, tab_id: &str) -> impl Future<Output = Result<(), String>> + Send {
+        let _ = tab_id;
+        async { Err("this host cannot bring a tab to the front".to_owned()) }
+    }
+    /// Close the tab for good. The server has already decided the agent may
+    /// (its own tab, or the Manage tabs group is on, and it is not the last).
+    fn close_tab(&self, tab_id: &str) -> impl Future<Output = Result<(), String>> + Send {
+        let _ = tab_id;
+        async { Err("this host cannot close a tab".to_owned()) }
+    }
+    /// Did an agent open this tab with `open_tab`? Tabs the user opened, and
+    /// tabs this host cannot tell about, are not.
+    fn opened_by_agent(&self, tab_id: &str) -> bool {
+        let _ = tab_id;
+        false
+    }
     fn screenshot(&self, tab_id: &str, full_page: bool) -> impl Future<Output = Result<Vec<u8>, String>> + Send;
     /// PNG of `region` (the tab's viewport CSS px, already scrolled into
     /// place; it may extend past the viewport like `fullPage` does), with

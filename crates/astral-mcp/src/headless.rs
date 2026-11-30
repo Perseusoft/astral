@@ -55,6 +55,7 @@ pub fn headless_settings_with(allow_fetch: bool) -> Settings {
             // Off: a test that puts project files into a page needs
             // `--allow-upload` (`BrowserHost::with_upload` in astral-test).
             upload: false,
+            tabs_manage: false,
             password_fields: true,
             script: true,
             tests: true,

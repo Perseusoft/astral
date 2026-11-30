@@ -277,3 +277,16 @@ test('a failed fetch from evaluate is recorded with its error', opts, async () =
   assert.equal(d.value.agentRequests[0].status, 0);
   assert.equal(d.value.agentRequests[0].error, 'Load failed');
 });
+
+// ── #162: close_tab asks whether a form is half filled ───────────────────────
+test('dirtyForms counts edited fields and never reads a password', opts, async () => {
+  const { d, call } = page('<form><input id="a" value="x"><input id="p" type="password"><textarea id="t"></textarea><input id="c" type="checkbox"></form>');
+  assert.deepEqual((await call('dirtyForms')).value, { dirty: 0 });
+  d.getElementById('a').value = 'changed';
+  d.getElementById('p').value = 'secret-that-is-not-counted';
+  d.getElementById('t').value = 'note';
+  d.getElementById('c').checked = true;
+  const r = await call('dirtyForms');
+  assert.deepEqual(r.value, { dirty: 3 });
+  assert.ok(!JSON.stringify(r).includes('secret'));
+});

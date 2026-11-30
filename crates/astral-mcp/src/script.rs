@@ -107,7 +107,7 @@ pub fn help(topic: Option<&str>, settings: &Settings) -> String {
             "astral.* — every function is async and takes the same argument object as the MCP tool it mirrors (tabId may be left out when run_script got one; a bare string is taken as tabId). Results are parsed objects. A refused or failed call throws an Error.\n",
         );
         for (name, tool) in &fns {
-            if ALIASES.iter().any(|(a, _)| a == name) || SAVED_TOOLS.contains(&tool.as_str()) || tool == "page_fetch" || tool == "upload" {
+            if ALIASES.iter().any(|(a, _)| a == name) || SAVED_TOOLS.contains(&tool.as_str()) || tool == "page_fetch" || tool == "upload" || tool == "activate_tab" || tool == "close_tab" {
                 continue;
             }
             if let Some(spec) = policy::spec(tool) {

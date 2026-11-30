@@ -41,6 +41,10 @@ pub struct Groups {
     /// root (and folders the user added) into a page's `<input type=file>`.
     /// Off by default: it moves data from this computer into a web page.
     pub upload: bool,
+    /// Not a tool group: lets `close_tab` close a tab the person opened. A tab
+    /// the agent opened itself (`open_tab`) closes without it. Off by default:
+    /// it ends something the user may still be using.
+    pub tabs_manage: bool,
     /// Not a tool group: lets `type` write into `input[type=password]`.
     pub password_fields: bool,
     /// `run_script`: agent-written JavaScript in Astral's sandbox, calling
@@ -66,6 +70,7 @@ impl Default for Groups {
             evaluate: false,
             fetch: false,
             upload: false,
+            tabs_manage: false,
             password_fields: false,
             script: false,
             tests: true,
@@ -403,6 +408,20 @@ pub const CATALOG: &[ToolSpec] = &[
         needs_tab: false,
         description: "Open a new browser tab in Astral at an http(s) URL and wait (up to 10 s) for it to load. Returns its tabId, which stays the same for the life of the tab even when the page navigates or the user signs in again. Tabs you open are shared with you automatically.",
         args: &[("url", r#"{"type":"string","description":"Absolute http(s) URL, or a bare host like example.com"}"#, true)],
+    },
+    ToolSpec {
+        name: "activate_tab",
+        group: ToolGroup::Navigate,
+        needs_tab: true,
+        description: "Bring a shared tab's panel to the front. It restores a minimized or hidden panel and does not bring Astral's window in front of the app the user is using. Returns {tabId, requested}; list_tabs then shows active: true once it is in front.",
+        args: &[TAB],
+    },
+    ToolSpec {
+        name: "close_tab",
+        group: ToolGroup::Navigate,
+        needs_tab: true,
+        description: "Close a tab you opened. A tab you opened with open_tab closes straight away; one the user opened needs the user's opt-in Manage tabs group and is refused without it. The last open tab is never closed, and a tab with a half-filled form is refused unless force is true. Returns {tabId, closed}.",
+        args: &[TAB, ("force", r#"{"type":"boolean","description":"Close even when a form on the page holds text the user typed (default false)"}"#, false)],
     },
     ToolSpec {
         name: "navigate",
@@ -1150,6 +1169,19 @@ mod tests {
     }
 
     #[test]
+    fn tab_tools_are_navigate_and_closing_the_users_tab_is_an_opt_in() {
+        assert_eq!(spec("activate_tab").unwrap().group, ToolGroup::Navigate);
+        assert_eq!(spec("close_tab").unwrap().group, ToolGroup::Navigate);
+        assert!(spec("close_tab").unwrap().needs_tab && spec("activate_tab").unwrap().needs_tab);
+        assert!(!Groups::default().tabs_manage);
+        let old: Settings = serde_json::from_str(r#"{"enabled":true,"groups":{"read":true}}"#).unwrap();
+        assert!(!old.groups.tabs_manage);
+        let on: Settings = serde_json::from_str(r#"{"groups":{"tabsManage":true}}"#).unwrap();
+        assert!(on.groups.tabs_manage);
+        assert!(!COMPACT_TOOLS.contains(&"close_tab") && !crate::tools::BATCH_TOOLS.contains(&"close_tab"));
+    }
+
+    #[test]
     fn upload_is_in_its_own_group_that_is_off_by_default() {
         assert_eq!(spec("upload").unwrap().group, ToolGroup::Upload);
         let mut s = on(Scope::Shared);
@@ -1215,6 +1247,7 @@ mod tests {
             s.groups.evaluate = true;
             s.groups.fetch = true;
             s.groups.upload = true;
+            s.groups.tabs_manage = true;
             s.groups.script = true;
             assert!(authorize(&s, t.name, Some("p1"), tab).is_ok(), "{} should pass", t.name);
             match t.group {
