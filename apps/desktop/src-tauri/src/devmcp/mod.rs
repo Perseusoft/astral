@@ -310,6 +310,10 @@ pub const EVENT_ACTIVITY: &str = "devmcp:activity";
 /// Files from this computer are about to go into a tab's page (`upload`, #151):
 /// `{sessionId, client?, tabId, origin, files: [{name, size}], bytes, ts}`.
 pub const EVENT_UPLOAD: &str = "devmcp:upload";
+/// An agent is about to send a message on a page's WebSocket (`stream_send`,
+/// #161): `{sessionId, client?, tabId, origin, streamId, url, kind, size,
+/// preview?, ts}`. The person sees what the agent injected.
+pub const EVENT_STREAM_SEND: &str = "devmcp:stream-send";
 pub const EVENT_TAB_SHARED: &str = "devmcp:tab-shared";
 pub const EVENT_STATUS: &str = "devmcp:status";
 pub const EVENT_OPEN_TAB_REQUEST: &str = "devmcp:open-tab-request";
@@ -1043,6 +1047,17 @@ impl Host for DevMcp {
             .ok_or_else(|| "the page returned nothing".to_owned())
     }
 
+    /// The page-world capture's streams: WebSockets, EventSource, streamed
+    /// fetches (#161). The page hook only: a socket opened in a Worker is not
+    /// seen on the WebKit engines (the DevTools protocol of astral-test with
+    /// Chrome does see it).
+    async fn page_streams(&self, tab_id: &str, req: String, timeout: Duration) -> Result<String, String> {
+        let wv = self.webview(tab_id)?;
+        engine::call_js(&wv, engine::World::Page, scripts::CAPTURE_STREAMS_BODY.into(), vec![("key", self.capture_key.clone()), ("req", req)], timeout)
+            .await?
+            .ok_or_else(|| "the page returned nothing".to_owned())
+    }
+
     async fn navigate(&self, tab_id: &str, action: NavAction) -> Result<(), String> {
         let wv = self.webview(tab_id)?;
         match action {
@@ -1237,6 +1252,12 @@ impl Host for DevMcp {
     fn on_upload(&self, event: astral_mcp::server::UploadNotice) {
         tracing::info!(session = event.session_id, tab = %event.tab_id, origin = %event.origin, files = event.files.len(), bytes = event.bytes, "devmcp: an upload is going into a page");
         self.emit(EVENT_UPLOAD, event);
+    }
+
+    /// Shown by the app outside the page, like an upload: the agent's message is not hidden in the page.
+    fn on_stream_send(&self, event: astral_mcp::server::StreamSendNotice) {
+        tracing::info!(session = event.session_id, tab = %event.tab_id, origin = %event.origin, stream = %event.stream_id, kind = event.kind, size = event.size, "devmcp: an agent is sending on a page's WebSocket");
+        self.emit(EVENT_STREAM_SEND, event);
     }
 
     fn on_tool_call(&self, call: astral_mcp::server::ToolCall) {
