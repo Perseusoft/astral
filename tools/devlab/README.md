@@ -191,6 +191,25 @@ nada: lista lo que la página recibió (`received-file`: nombre, tamaño, tipo y
 SHA-256 de los bytes) y cuenta los eventos `input` y `change` (`events`). La usa
 la herramienta `upload` de Astral en los e2e.
 
+## Página de conexiones en streaming (#161)
+
+`/streams.html` abre al cargar un WebSocket (`/ws`), un EventSource
+(`/api/streams/sse`) y, con el botón «Start the stream», un fetch con el cuerpo en
+streaming (`/api/streams/ndjson`: tres líneas NDJSON separadas 300 ms). El servidor
+implementa el apretón de manos y las tramas del WebSocket a mano (RFC 6455: texto,
+binario, ping, cierre; sin dependencias).
+
+- `/ws` saluda con `{"event":"welcome"}`, devuelve cada mensaje como
+  `{"event":"echo","echo":…}` y entiende `{"cmd":"burst","n":3}` (tres mensajes
+  seguidos) y `{"cmd":"close"}` (cierra con 4000). Sólo acepta `Origin` local.
+- `/api/streams/sse` envía `sse-hello`, un evento con nombre `price` y lo que se empuje.
+- `POST /api/streams/push {"text": "…"}` lo envía a todos los WebSocket y clientes SSE
+  abiertos (`GET /api/streams/state` cuenta cuántos hay).
+
+La usan las herramientas `streams_list`, `stream_messages`, `stream_wait` y `stream_send`
+de Astral en `agent_tools_e2e` y las pruebas `streams-watch` y `streams-send` de
+`crates/astral-test/fixtures/devlab-ci` (colección `streams`).
+
 ## Escenarios de prueba de ejemplo
 
 Empieza siempre con `POST /__devlab/reset`.

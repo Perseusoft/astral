@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Streams | DevLab</title>
+<link rel="stylesheet" href="/styles.css">
+<style>
+  .log { font: 13px/1.4 ui-monospace, monospace; border: 1px solid #8a8fa3; border-radius: 6px; padding: .5rem; min-height: 3rem; margin: .25rem 0 1rem; }
+  .log li { list-style: none; }
+</style>
+</head>
+<body>
+<header><nav><a href="/" data-testid="nav-home">Store</a> <a href="/streams.html" aria-current="page" data-testid="nav-streams">Streams</a></nav></header>
+<main>
+  <h1>Streams</h1>
+  <p class="hint">Three live connections opened when the page loads: a WebSocket (<code>/ws</code>, echoes what it is sent and takes pushes from <code>POST /api/streams/push</code>), an EventSource (<code>/api/streams/sse</code>) and a streamed fetch body (<code>/api/streams/ndjson</code>, three NDJSON lines 300 ms apart). Used by Astral's stream tools.</p>
+
+  <section aria-labelledby="ws-h">
+    <h2 id="ws-h">WebSocket</h2>
+    <p data-testid="ws-state" id="ws-state">connecting</p>
+    <label for="ws-input">Message</label>
+    <input id="ws-input" type="text" value='{"cmd":"ping"}' data-testid="ws-input">
+    <button type="button" class="btn" id="ws-send" data-testid="ws-send">Send</button>
+    <button type="button" class="btn" id="ws-close" data-testid="ws-close">Close</button>
+    <ul class="log" id="ws-log" data-testid="ws-log" aria-label="WebSocket messages"></ul>
+  </section>
+
+  <section aria-labelledby="sse-h">
+    <h2 id="sse-h">Server-sent events</h2>
+    <p data-testid="sse-state" id="sse-state">connecting</p>
+    <ul class="log" id="sse-log" data-testid="sse-log" aria-label="Server-sent events"></ul>
+  </section>
+
+  <section aria-labelledby="fx-h">
+    <h2 id="fx-h">Streamed fetch</h2>
+    <button type="button" class="btn" id="fx-start" data-testid="fx-start">Start the stream</button>
+    <p data-testid="fx-state" id="fx-state">idle</p>
+    <ul class="log" id="fx-log" data-testid="fx-log" aria-label="Streamed fetch lines"></ul>
+  </section>
+</main>
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const add = (list, text) => { const li = document.createElement('li'); li.textContent = text; $(list).appendChild(li); };
+
+  const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws', 'devlab.v1');
+  ws.onopen = () => { $('ws-state').textContent = 'open'; };
+  ws.onmessage = (e) => add('ws-log', 'in: ' + e.data);
+  ws.onerror = () => { $('ws-state').textContent = 'error'; };
+  ws.onclose = (e) => { $('ws-state').textContent = 'closed ' + e.code; };
+  $('ws-send').addEventListener('click', () => {
+    const text = $('ws-input').value;
+    try { ws.send(text); add('ws-log', 'out: ' + text); } catch (err) { add('ws-log', 'send failed: ' + err.message); }
+  });
+  $('ws-close').addEventListener('click', () => ws.close(1000, 'page closed it'));
+
+  const es = new EventSource('/api/streams/sse');
+  es.onopen = () => { $('sse-state').textContent = 'open'; };
+  es.onmessage = (e) => add('sse-log', 'message: ' + e.data);
+  es.addEventListener('price', (e) => add('sse-log', 'price: ' + e.data));
+  es.onerror = () => { $('sse-state').textContent = es.readyState === 2 ? 'closed' : 'reconnecting'; };
+
+  $('fx-start').addEventListener('click', async () => {
+    $('fx-state').textContent = 'streaming';
+    const res = await fetch('/api/streams/ndjson');
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      add('fx-log', dec.decode(value).trim());
+    }
+    $('fx-state').textContent = 'done';
+  });
+})();
+</script>
+</body>
+</html>
