@@ -406,7 +406,7 @@ export function handleOpenTabRequest(req: DevMcpOpenTabRequest): string | null {
   // The in-app chat's tab gets a throwaway jar, so what the chat browses never
   // shares cookies or logins with the user's own tabs. An external agent's tab
   // (no chat owner) keeps the default profile, as before.
-  const profile: TabProfile | undefined = chatOwner !== null ? { kind: 'ephemeral' } : undefined;
+  const profile: TabProfile | undefined = chatOwner !== null || req.profile?.kind === 'ephemeral' ? { kind: 'ephemeral' } : undefined;
   const id = dataStore.spawnBrowserPanel(req.url, { id: req.tabId, ...(profile ? { profile } : {}) });
   const panel = dataStore.panels.find((p) => p.id === id);
   if (panel?.hidden) dataStore.showPanel(id);

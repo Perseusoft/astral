@@ -47,6 +47,19 @@ fn main() {
                 "browser_find_go",
                 "browser_find_clear",
                 "browser_tab_toggle_devtools",
+                // `tabwin/mod.rs` (#165): a tab in a window of its own. The first
+                // three are the main window's; the `tabwin_*` ones are only for
+                // the chrome of a tab window (capabilities/tabwin.json) and
+                // each re-checks the caller. `browser_attach` is both.
+                "browser_detach",
+                "browser_attach",
+                "tabwin_list",
+                "tabwin_info",
+                "tabwin_set_chrome_height",
+                "tabwin_nav",
+                "tabwin_activate_tab",
+                "tabwin_close_tab",
+                "tabwin_set_shared",
                 "browser_tab_reader",
                 // `commands/browser_profile.rs` and `commands/browser_site_data.rs`.
                 "browser_profiles_list",

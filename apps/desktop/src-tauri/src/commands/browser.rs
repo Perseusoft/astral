@@ -480,6 +480,35 @@ pub async fn browser_tab_open(
     profile: Option<super::browser_profile::ProfileRequest>,
 ) -> Result<(), String> {
     refuse_if_mounted_service(&tab_id, "browser_tab_open")?;
+    // A panel the user had in its own window when Astral closed (#165) comes
+    // back in that window: the canvas asks for it as it always does and Rust
+    // puts it where it was, then tells the canvas (`browser:detached`).
+    if app.get_webview(&label_for(&tab_id)).is_none() {
+        if let Some(restored) = crate::tabwin::take_restore(&tab_id) {
+            return crate::tabwin::restore_tab(&app, restored, url, profile).await;
+        }
+    }
+    browser_tab_open_in(&app, tab_id, url, (x, y, w, h), profile, MAIN_WINDOW).await
+}
+
+/// [`browser_tab_open`] for a tab whose webview is to be a child of `parent`
+/// (the main window, or a window of `crate::tabwin`). `bounds` are logical
+/// pixels in that window's content area.
+///
+/// # Errors
+///
+/// As [`browser_tab_open`].
+#[allow(clippy::too_many_lines)]
+pub(crate) async fn browser_tab_open_in(
+    app: &AppHandle,
+    tab_id: String,
+    url: Option<String>,
+    bounds: (f64, f64, f64, f64),
+    profile: Option<super::browser_profile::ProfileRequest>,
+    parent: &str,
+) -> Result<(), String> {
+    let (x, y, w, h) = bounds;
+    let app = app.clone();
     let target_url = normalize_url(url.as_deref().unwrap_or(""))?;
     let label = label_for(&tab_id);
     let (profile, profile_label) = match &profile {
@@ -504,15 +533,18 @@ pub async fn browser_tab_open(
                 ));
             }
         }
-        webview
-            .set_position(LogicalPosition::new(x, y))
-            .map_err(|e| format!("set_position: {e}"))?;
-        webview
-            .set_size(LogicalSize::new(w.max(1.0), h.max(1.0)))
-            .map_err(|e| format!("set_size: {e}"))?;
-        // Tauri cannot move a Linux child webview (`crate::linux_panels`).
-        #[cfg(target_os = "linux")]
-        crate::linux_panels::set_bounds(&webview, x, y, w.max(1.0), h.max(1.0));
+        // A tab in a window of its own is placed by that window, never by the canvas (#165).
+        if !crate::tabwin::in_own_window(&tab_id) {
+            webview
+                .set_position(LogicalPosition::new(x, y))
+                .map_err(|e| format!("set_position: {e}"))?;
+            webview
+                .set_size(LogicalSize::new(w.max(1.0), h.max(1.0)))
+                .map_err(|e| format!("set_size: {e}"))?;
+            // Tauri cannot move a Linux child webview (`crate::linux_panels`).
+            #[cfg(target_os = "linux")]
+            crate::linux_panels::set_bounds(&webview, x, y, w.max(1.0), h.max(1.0));
+        }
         if url.is_some() {
             webview
                 .navigate(target_url)
@@ -521,11 +553,13 @@ pub async fn browser_tab_open(
         return Ok(());
     }
 
-    // Webview does not exist — create it as a child of the main window.
+    // Webview does not exist — create it as a child of `parent` (the main
+    // window unless `crate::tabwin` is placing an agent's or a restored tab).
     // `add_child` lives on the bare `Window`, not on `WebviewWindow`.
     let main_window: Window<tauri::Wry> = app
-        .get_window(MAIN_WINDOW)
-        .ok_or("Main window not found")?;
+        .get_window(parent)
+        .ok_or_else(|| format!("Window {parent} not found"))?;
+    let in_main = parent == MAIN_WINDOW;
 
     let tab_id_for_handler = tab_id.clone();
     let tab_id_for_popup = tab_id.clone();
@@ -534,8 +568,12 @@ pub async fn browser_tab_open(
     let profile = profile.unwrap_or_default();
     let label_for_knobs = label.clone();
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(target_url))
-        .user_agent(browser_ua())
-        .auto_resize()
+        .user_agent(browser_ua());
+    // Only the main window lets a child grow with it: the canvas sets every
+    // panel's bounds itself, and a tabwin window lays its own tab out below
+    // its chrome bar, which a proportional resize would fight.
+    let builder = if in_main { builder.auto_resize() } else { builder };
+    let builder = builder
         // Without this, "Sign in with Google"/"Sign in with Apple" open nothing
         // at all. See `decide_new_window` for why `Allow` and not the reference
         // app's load-in-place.
@@ -569,6 +607,7 @@ pub async fn browser_tab_open(
                 super::history::on_page_finished(wv.clone(), tab_id_for_handler.clone(), url.clone());
                 let tid = tab_id_for_handler.clone();
                 let app = app_for_handler.clone();
+                crate::tabwin::page_changed(&app, &tab_id_for_handler);
                 tauri::async_runtime::spawn(async move {
                     // Brief delay so document.title is populated by the page.
                     tokio::time::sleep(std::time::Duration::from_millis(60)).await;
@@ -595,7 +634,9 @@ pub async fn browser_tab_open(
     // Tauri packs a Linux child webview into the window's GtkBox, where it
     // cannot be placed; move it where it can (`crate::linux_panels`).
     #[cfg(target_os = "linux")]
-    crate::linux_panels::adopt(&webview, x, y, w.max(1.0), h.max(1.0));
+    if in_main {
+        crate::linux_panels::adopt(&webview, x, y, w.max(1.0), h.max(1.0));
+    }
 
     // Read the playback knobs back off the live webview and say what they are.
     // `with_webview` lives on the built `Webview`, not on the builder, so this
@@ -681,7 +722,7 @@ fn chat_profile_for(tab_id: &str) -> Option<astral_mcp::server::TabProfile> {
 /// Linux keeps the off-screen move only: its panels live in a GtkOverlay whose
 /// placement `linux_panels` owns, and `linux_panels_probe` has not been run
 /// against a hidden child (not verified on Linux).
-fn park_webview(webview: &tauri::Webview<tauri::Wry>) -> Result<(), String> {
+pub(crate) fn park_webview(webview: &tauri::Webview<tauri::Wry>) -> Result<(), String> {
     webview
         .set_position(LogicalPosition::new(HIDDEN_X, HIDDEN_Y))
         .map_err(|e| format!("set_position: {e}"))?;
@@ -703,7 +744,7 @@ fn park_webview(webview: &tauri::Webview<tauri::Wry>) -> Result<(), String> {
 }
 
 /// Undo [`park_webview`] once real bounds are set again.
-fn unpark_webview(webview: &tauri::Webview<tauri::Wry>) {
+pub(crate) fn unpark_webview(webview: &tauri::Webview<tauri::Wry>) {
     #[cfg(not(target_os = "linux"))]
     if let Err(e) = webview.show() {
         tracing::debug!("browser: webview.show failed: {e}");
@@ -724,6 +765,10 @@ pub async fn browser_tab_hide(app: AppHandle, tab_id: String) -> Result<(), Stri
     ) {
         return Ok(());
     }
+    // The canvas never parks a tab that lives in a window of its own (#165).
+    if crate::tabwin::in_own_window(&tab_id) {
+        return Ok(());
+    }
     if let Some(webview) = app.get_webview(&label) {
         park_webview(&webview)?;
     }
@@ -739,6 +784,9 @@ pub async fn browser_tabs_hide_all(app: AppHandle) -> Result<(), String> {
             &label,
             super::streaming_media::Intent::Hide { x: HIDDEN_X, y: HIDDEN_Y },
         ) {
+            continue;
+        }
+        if crate::tabwin::label_in_own_window(&label) {
             continue;
         }
         if let Some(webview) = app.get_webview(&label) {
@@ -859,6 +907,10 @@ pub async fn browser_tab_set_bounds(
     h: f64,
 ) -> Result<(), String> {
     let label = label_for(&tab_id);
+    // The canvas does not place a tab that lives in a window of its own (#165).
+    if crate::tabwin::in_own_window(&tab_id) {
+        return Ok(());
+    }
     if super::streaming_media::defer_if_mini(&label, super::streaming_media::Intent::Bounds { x, y, w, h }) {
         return Ok(());
     }
@@ -908,6 +960,8 @@ pub async fn browser_tab_close(app: AppHandle, tab_id: String) -> Result<(), Str
     if let Some(webview) = app.get_webview(&label) {
         let _ = webview.close();
     }
+    // Its window (an agent's, or the one a panel was detached to) goes with its last tab.
+    crate::tabwin::on_tab_closed(&app, &tab_id);
     if let Ok(mut reg) = registry().lock() {
         reg.remove(&tab_id);
     }
@@ -957,7 +1011,7 @@ pub async fn browser_tab_set_zoom(
 ) -> Result<f64, String> {
     // Tab webviews are children of the main window, so the window label alone
     // would let a page's own webview through; check the calling webview.
-    if caller.label() != MAIN_WINDOW {
+    if caller.label() != MAIN_WINDOW && !crate::tabwin::caller_hosts(caller.label(), &tab_id) {
         return Err("browser_tab_set_zoom is only available to the main window".into());
     }
     let applied = clamp_zoom(factor)?;

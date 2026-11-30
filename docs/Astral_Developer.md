@@ -701,6 +701,102 @@ Límites que no se pueden hacer cumplir:
   Linux y Windows: no verificado (#34); el código CDP de Windows y el de GTK sólo se
   compilan.
 
+## 3f. Pestañas en ventana propia y una ventana por agente (#165)
+
+Una pestaña de navegador puede vivir en una ventana del sistema en vez de en el lienzo.
+Hay dos tipos y los dos mueven o crean la vista web **sin recargar la página** (la
+vista se mueve con `Webview::reparent` de Tauri 2; el `performance.timeOrigin`, la
+sesión y lo que estuviera a medias se conservan).
+
+- **Desacoplada** (`astral-tabwin-<n>`): el usuario saca un panel del lienzo.
+  `browser_detach {tabId}` devuelve `{windowLabel}`; `browser_attach {tabId}` lo
+  devuelve al lienzo y cierra la ventana. Cerrar la ventana con el botón del sistema
+  equivale a `browser_attach` (la página no se destruye). Al cerrar Astral las ventanas
+  desacopladas se guardan en `tabwin.json` (etiqueta y posición, validado al leer, sin
+  datos de la página) y la siguiente vez el lienzo, al reabrir ese panel con
+  `browser_tab_open` como siempre, lo recibe de vuelta en su ventana.
+- **De un agente** (`astral-agentwin-<agente>[-<proyecto>][-<n>]`, sólo Developer mode):
+  con el ajuste `agentWindows` (por defecto **activado**, `AGENT_WINDOWS_DEFAULT` en
+  `crates/astral-mcp/src/policy.rs`; se guarda con los demás ajustes de
+  `devmcp-settings.json`), `open_tab` de un cliente MCP abre la pestaña en la ventana de
+  ese cliente, titulada `<nombre del cliente> · <carpeta del proyecto>` (el
+  `clientInfo.name` del MCP y el nombre de la carpeta raíz del proyecto si se conoce).
+  Si ese cliente ya tiene ventana, la pestaña va a ella (varias pestañas, una visible a
+  la vez; la nueva pasa al frente). Dos clientes con nombre distinto, o el mismo en dos
+  proyectos, tienen ventanas distintas y pueden probar a la vez. No se recuerdan al
+  reiniciar: la sesión MCP no sobrevive.
+  - `open_tab {url, window?, profile?}`: `window` es `"main"` (el lienzo, como antes),
+    `"new"` (otra ventana del agente) o el id de una ventana de agente que dio
+    `list_tabs`; un id desconocido, o el de una ventana desacoplada del usuario, es un
+    error. `profile: "ephemeral"` abre la pestaña con un almacén de cookies propio y
+    privado (el mismo mecanismo de "Abrir esta página en un perfil"), para que dos
+    agentes prueben la misma app con usuarios distintos sin compartir sesión. Sin
+    `window` manda el ajuste y, sin nombre de cliente, el lienzo.
+  - `list_tabs` informa `window` en cada pestaña: `main` o el id de la ventana.
+  - `activate_tab` sobre una pestaña de otra ventana la pone visible en su ventana y
+    trae esa ventana al frente **dentro de Astral**; no roba el foco a otra app (en
+    macOS `orderFront:` sin activar la aplicación, salvo que Astral ya sea la app
+    activa; en Windows sólo `show`, sin `set_focus`). No verificado a mano que el
+    foco de otra app se conserve: sólo está comprobado que la ventana pasa al frente.
+  - Cerrar la última pestaña de una ventana de agente cierra la ventana. Cerrar la
+    ventana a mano cierra sus pestañas. Parar o apagar Developer mode deja las ventanas
+    abiertas y las pestañas dejan de estar compartidas, como hasta ahora.
+- Una pestaña en ventana propia **no está en el lienzo**: `browser_tab_set_bounds`,
+  `browser_tab_hide`, `browser_tabs_hide_all` y `browser_tab_open` (sobre una pestaña
+  existente) no la tocan, así que el lienzo puede seguir llamándolos para un panel que
+  ocultó. Las reglas de compartir no cambian: el agente sólo ve lo compartido, y una
+  pestaña de agente sale compartida como siempre.
+- **Plataformas.** macOS: verificado (`examples/agent_tools_e2e.rs`). Windows: el código
+  se compila y se prueba en CI, **no verificado en una máquina real** (#34). Linux:
+  **desactivado**: WebKitGTK necesita la capa `linux_panels` para colocar una vista hija
+  y sólo existe para la ventana principal; `browser_detach` y `open_tab {window: "new"}`
+  devuelven un error claro y las pestañas de agente se abren en el lienzo.
+
+### Contrato de la barra de la ventana (para la interfaz, `src/tabwin/`)
+
+Cada ventana carga `tabwin.html` (entrada propia de Vite, como `pip.html`); esa vista se
+llama igual que la ventana y es la **barra** (chrome). La página es otra vista hija
+(`astral-tab-<id>`), que Rust coloca debajo de la barra y redimensiona con la ventana.
+La barra mide 48 px (desacoplada) u 84 px (de agente, con la tira de pestañas); si la
+interfaz mide otra altura, la dice con `tabwin_set_chrome_height`. Tauri deja de ver una
+ventana como "webview window" en cuanto tiene una vista hija: en Rust se usa `get_window`.
+
+Comandos de la barra (`capabilities/tabwin.json`; sólo las ventanas `astral-tabwin-*` y
+`astral-agentwin-*`, cada uno comprueba en Rust que la ventana que llama es la que tiene
+esa pestaña):
+
+| Comando | Para qué |
+|---|---|
+| `tabwin_info()` | `WindowState` de la ventana: `windowLabel`, `kind` (`detached` \| `agent`), `title`, `client`, `project`, `chromeHeight`, `activeTabId`, `tabs[{tabId,title,url,active,shared,openedByAgent}]`, `agents[]` (clientes MCP conectados) y `developerMode` |
+| `tabwin_set_chrome_height {height}` | altura de la barra en px CSS (16 a 400) |
+| `tabwin_nav {tabId, action, url?}` | `back`, `forward`, `reload`, `hardReload`, `navigate` (+`url`) |
+| `tabwin_activate_tab {tabId}` | ventana de agente: mostrar esa pestaña |
+| `tabwin_close_tab {tabId}` | ventana de agente: cerrar esa pestaña (la última cierra la ventana) |
+| `tabwin_set_shared {tabId, shared}` | el interruptor "compartida con la IA" |
+| `browser_attach {tabId}` | ventana desacoplada: "Devolver al lienzo" |
+| `browser_tab_set_zoom`, `browser_find`, `browser_find_go`, `browser_find_clear` | zoom y buscar (#156), sólo para la pestaña de la propia ventana |
+
+Evento a la barra: `tabwin:state` (un `WindowState` completo) cada vez que cambia la
+lista de pestañas, la activa, o una pestaña empieza o termina de cargar. La URL de una
+SPA cambia sin carga: la barra relee `tabwin_info` cada segundo o así. El indicador de IA
+sale con `tabs[].shared` y `agents` no vacío; el aviso del agente de una ventana de agente
+es `client`.
+
+Eventos a la ventana principal: `browser:detached {tabId, windowLabel, restored?}` (ocultar
+el panel del lienzo y mostrar "Devolver al lienzo"), `browser:attached {tabId, closed?}`
+(mostrar el panel y llamar a `browser_tab_set_bounds`; `closed` si la pestaña se cerró
+estando fuera) y `tabwin:windows` (la lista `WindowSummary[]`, que también da el comando
+`tabwin_list`). Comandos de la ventana principal: `browser_detach`, `browser_attach` y
+`tabwin_list`. Tras reiniciar, el lienzo reabre sus paneles como siempre y consulta
+`tabwin_list` (o escucha `browser:detached` con `restored: true`) para saber cuáles están
+fuera. Una pestaña de agente no tiene panel: sale en `devmcp:status.sharedTabs` pero no
+hay un panel del lienzo con su id.
+
+Verificación: `examples/agent_tools_e2e.rs` (macOS): desacoplar y acoplar con el mismo
+`performance.timeOrigin`, ventana restaurada de un fichero guardado, dos clientes MCP
+abriendo a la vez cada uno en su ventana con capturas en paralelo, `window` y `profile`.
+Las pruebas unitarias del enrutado y de la persistencia están en `src/tabwin/model.rs`.
+
 ## 4. Test runs (#31)
 
 Dentro de `run_script`, `astral.test` / `astral.step` / `astral.expect`

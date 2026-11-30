@@ -252,6 +252,16 @@ fn the_window_may_be_dragged_by_its_title_bar() {
 /// reason the module note gives: the file is the artifact, and a second copy of
 /// its contents in a test is a copy that drifts in exactly the direction that
 /// makes the test pass while the app refuses its own commands.
+/// Commands only a tab window's chrome (`capabilities/tabwin.json`) is granted.
+const TABWIN_ONLY: &[&str] = &[
+    "tabwin-info",
+    "tabwin-set-chrome-height",
+    "tabwin-nav",
+    "tabwin-activate-tab",
+    "tabwin-close-tab",
+    "tabwin-set-shared",
+];
+
 fn allowlisted_commands() -> BTreeSet<String> {
     let build_rs = std::fs::read_to_string(src_tauri().join("build.rs")).expect("build.rs");
     let commands_block = build_rs
@@ -380,7 +390,10 @@ fn the_capability_and_the_command_allowlist_agree() {
     // The one command that is deliberately NOT granted here: the media probe's
     // report channel, which only the remote streaming capability grants. See
     // `the_streaming_pages_can_reach_exactly_one_command`.
-    let remote_only: BTreeSet<String> = granted_by("capabilities/streaming-media.json");
+    let mut remote_only: BTreeSet<String> = granted_by("capabilities/streaming-media.json");
+    // …and the commands only a tab window's own chrome calls (#165), which the
+    // main window has no use for: see `the_tab_window_chrome_is_granted_only_its_own_commands`.
+    remote_only.extend(TABWIN_ONLY.iter().map(|c| (*c).to_owned()));
     let ungranted: Vec<&String> = declared
         .difference(&granted)
         .filter(|name| !remote_only.contains(*name))
@@ -1692,4 +1705,43 @@ fn memory_secret_store_is_debug_only() {
 fn the_bridge_knows_the_bundle_identifier_it_opens() {
     let config = read_json("tauri.conf.json");
     assert_eq!(config["identifier"].as_str(), Some(astral_mcp::launch::MACOS_BUNDLE_ID));
+}
+
+/// Tab windows (#165): their chrome is a capability of its own, naming only
+/// those windows, granting the six `tabwin_*` commands plus the four shared
+/// ones (`browser_attach`, zoom, find), none of them in the main window's
+/// reach by accident and none of the main window's other commands in the chrome's.
+#[test]
+fn the_tab_window_chrome_is_granted_only_its_own_commands() {
+    let cap = read_json("capabilities/tabwin.json");
+    assert_eq!(strings(&cap["windows"]), ["astral-tabwin-*", "astral-agentwin-*"], "tabwin.json applies to the tab windows only");
+    assert_eq!(strings(&cap["webviews"]), ["astral-tabwin-*", "astral-agentwin-*"], "...and to their chrome webviews, never the page webviews (`astral-tab-*`)");
+    assert!(cap.get("remote").is_none(), "no remote URL reaches these commands");
+
+    let granted = granted_by("capabilities/tabwin.json");
+    let mut expected: BTreeSet<String> = TABWIN_ONLY.iter().map(|c| (*c).to_owned()).collect();
+    expected.extend(["browser-attach", "browser-tab-set-zoom", "browser-find", "browser-find-go", "browser-find-clear", "core:default"].map(str::to_owned));
+    assert_eq!(granted, expected, "the tab window chrome is granted exactly these");
+
+    let default = granted_by("capabilities/default.json");
+    for cmd in TABWIN_ONLY {
+        assert!(!default.contains(*cmd), "{cmd} is the tab windows' own; the main window is not granted it");
+    }
+    for cmd in ["browser-detach", "browser-attach", "tabwin-list"] {
+        assert!(default.contains(cmd), "the main window must be granted {cmd}");
+    }
+    assert!(!granted.contains("browser-detach") && !granted.contains("tabwin-list"), "a tab window cannot detach or list windows");
+    for other in ["capabilities/pip.json", "capabilities/streaming-media.json"] {
+        for cmd in TABWIN_ONLY.iter().chain(&["browser-detach", "browser-attach", "tabwin-list"]) {
+            assert!(!granted_by(other).contains(*cmd), "{cmd} granted by {other}");
+        }
+    }
+    // Every tabwin_* command re-checks its caller in Rust.
+    let source = std::fs::read_to_string(src_tauri().join("src/tabwin/mod.rs")).expect("tabwin/mod.rs");
+    for cmd in TABWIN_ONLY {
+        let name = cmd.replace('-', "_");
+        let start = source.find(&format!("fn {name}(")).unwrap_or_else(|| panic!("{name} not found"));
+        let body: String = source[start..].lines().take(8).collect::<Vec<_>>().join("\n");
+        assert!(body.contains("require_chrome(&caller)") || body.contains("caller_hosts(caller.label()"), "{name} must re-check the caller");
+    }
 }

@@ -736,6 +736,11 @@ export interface DevMcpOpenTabRequest {
    * tab is NOT shared with MCP agents: only that chat's grant reaches it.
    */
   owner?: DevMcpTabOwner;
+  /**
+   * `open_tab {profile: "ephemeral"}` (#165): the panel opens on a private
+   * cookie jar. Absent means the default store.
+   */
+  profile?: { kind: 'ephemeral' };
 }
 
 /** Who asked for an agent-opened tab. Only the chat names itself today. */

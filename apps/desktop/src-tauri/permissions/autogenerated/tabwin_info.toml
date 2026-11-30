@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-tabwin-info"
+description = "Enables the tabwin_info command without any pre-configured scope."
+commands.allow = ["tabwin_info"]
+
+[[permission]]
+identifier = "deny-tabwin-info"
+description = "Denies the tabwin_info command without any pre-configured scope."
+commands.deny = ["tabwin_info"]

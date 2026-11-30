@@ -287,7 +287,7 @@ use astral_mcp::errors::{ErrorGroup, ErrorList};
 use astral_mcp::policy::{tab_reachable, Settings, TabFacts, TabKind};
 use astral_mcp::scripts::{self, CaptureConfig};
 use astral_mcp::input::{NativeInput, NativeReport};
-use astral_mcp::server::{self, Activity, ClientEvent, ClientInfo, Host, McpServer, NavAction, PageState, TabInfo};
+use astral_mcp::server::{self, Activity, ClientEvent, ClientInfo, Host, McpServer, NavAction, OpenTabRequest, PageState, TabInfo, TabProfile};
 use astral_mcp::transport::DevPaths;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, EventTarget, Manager};
@@ -533,16 +533,41 @@ impl DevMcp {
     /// Ask the UI for a browser panel and wait for its webview. An MCP
     /// agent's tab (`owner: None`) is shared with AI; a chat's tab is not —
     /// only that chat's grant reaches it — and the request says whose it is.
-    async fn open_tab_as(&self, url: Url, owner: Option<&Caller>) -> Result<String, String> {
+    ///
+    /// `req` carries who asked and the optional `window` and `profile` of an
+    /// agent's `open_tab` (#165). A chat's tab (`owner`) ignores it: it always
+    /// opens on the canvas, on an ephemeral profile.
+    async fn open_tab_as(&self, url: Url, owner: Option<&Caller>, req: &OpenTabRequest) -> Result<String, String> {
         let token = astral_mcp::transport::new_token().map_err(|e| e.to_string())?;
         let tab_id = if owner.is_some() { format!("panel-chat-{}", &token[..10]) } else { format!("panel-mcp-{}", &token[..10]) };
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        lock(&self.pending_opens).insert(tab_id.clone(), tx);
         let share = owner.is_none();
+        // Only an ephemeral jar can be asked for; anything else was refused upstream.
+        let ephemeral = share && matches!(req.profile, Some(TabProfile::Ephemeral));
         if share {
             lock(&self.shared_tabs).insert(tab_id.clone());
+            // In a window of the agent's own (or `new`, or a named one): no canvas panel.
+            let agent_windows = self.settings.read().is_ok_and(|s| s.agent_windows);
+            match crate::tabwin::open_routed(&self.app, req, agent_windows, &tab_id, &url, ephemeral).await {
+                Ok(Some(_window)) => {
+                    lock(&self.agent_tabs).insert(tab_id.clone());
+                    self.emit(EVENT_TAB_SHARED, serde_json::json!({ "tabId": tab_id, "shared": true }));
+                    self.emit_status();
+                    self.sync_keep_active();
+                    return Ok(tab_id);
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    lock(&self.shared_tabs).remove(&tab_id);
+                    return Err(e);
+                }
+            }
         }
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        lock(&self.pending_opens).insert(tab_id.clone(), tx);
         let mut request = serde_json::json!({ "requestId": tab_id, "tabId": tab_id, "url": url.as_str() });
+        if ephemeral {
+            request["profile"] = serde_json::json!({ "kind": "ephemeral" });
+        }
         if let Some(Caller::Chat { chat_id }) = owner {
             request["owner"] = serde_json::json!({ "kind": "chat", "chatId": chat_id });
         }
@@ -988,6 +1013,7 @@ impl Host for DevMcp {
                 shared: self.is_shared(&id),
                 title: astral_mcp::capture::clean_text(&title, 200, false),
                 profile: crate::commands::browser_profile::profile_of(&id),
+                window: crate::tabwin::window_of(&id),
                 id,
                 url,
                 kind,
@@ -1034,11 +1060,20 @@ impl Host for DevMcp {
     }
 
     async fn open_tab(&self, url: Url) -> Result<String, String> {
-        self.open_tab_as(url, None).await
+        self.open_tab_as(url, None, &OpenTabRequest::default()).await
+    }
+
+    async fn open_tab_with(&self, url: Url, req: OpenTabRequest) -> Result<String, String> {
+        self.open_tab_as(url, None, &req).await
     }
 
     async fn activate_tab(&self, tab_id: &str) -> Result<(), String> {
         let wv = self.webview(tab_id)?;
+        // In a window of its own: show it there and raise that window, without
+        // taking the focus from another app (#165).
+        if crate::tabwin::in_own_window(tab_id) {
+            return crate::tabwin::activate(&self.app, tab_id).await;
+        }
         self.emit(EVENT_ACTIVATE_TAB, serde_json::json!({ "tabId": tab_id }));
         // The panel moves on the next frame of the main window; give it a moment so
         // `list_tabs` right after reads `active: true`. Not an error when it does not
@@ -1055,7 +1090,13 @@ impl Host for DevMcp {
     async fn close_tab(&self, tab_id: &str) -> Result<(), String> {
         let label = label_of_tab(tab_id).ok_or_else(|| format!("tab {tab_id} does not exist or is not shared with AI"))?;
         self.webview(tab_id)?;
-        self.emit(EVENT_CLOSE_TAB, serde_json::json!({ "tabId": tab_id }));
+        // An agent window has no canvas panel to ask: close the tab itself. A detached panel is
+        // still a canvas panel (hidden), and the canvas closes it.
+        if crate::tabwin::kind_of_tab(tab_id) == Some(crate::tabwin::WinKind::Agent) {
+            crate::commands::browser::browser_tab_close(self.app.clone(), tab_id.to_owned()).await?;
+        } else {
+            self.emit(EVENT_CLOSE_TAB, serde_json::json!({ "tabId": tab_id }));
+        }
         for _ in 0..50 {
             if self.app.get_webview(&label).is_none() {
                 return Ok(());
@@ -1316,7 +1357,7 @@ impl Host for DevMcp {
 
 impl InProcessHost for DevMcp {
     async fn open_tab_for(&self, caller: &Caller, url: Url) -> Result<String, String> {
-        self.open_tab_as(url, Some(caller)).await
+        self.open_tab_as(url, Some(caller), &OpenTabRequest::default()).await
     }
 }
 
@@ -1678,6 +1719,17 @@ pub async fn apply_settings(settings: Settings) -> Result<DevMcpStatus, String> 
 #[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned values
 pub fn devmcp_set_tab_shared(webview: tauri::Webview, tab_id: String, shared: bool) -> Result<(), String> {
     main_only(&webview)?;
+    set_tab_shared(&tab_id, shared)
+}
+
+/// What [`devmcp_set_tab_shared`] does, for a caller that has already been
+/// checked (the main window, or a tab window's own chrome).
+///
+/// # Errors
+///
+/// For an id that is not a tab, or before Developer mode is initialised.
+pub fn set_tab_shared(tab_id: &str, shared: bool) -> Result<(), String> {
+    let tab_id = tab_id.to_owned();
     let st = state()?;
     if label_of_tab(&tab_id).is_none() {
         return Err(format!("{tab_id} is not a tab"));
@@ -1736,6 +1788,34 @@ pub fn apply_auto_share(auto_share: &autoshare::AutoShare) -> Result<autoshare::
     *st.auto_share.write().unwrap_or_else(std::sync::PoisonError::into_inner) = clean.clone();
     tracing::info!(enabled = clean.enabled, rules = clean.rules.len(), "devmcp: auto-share rules changed");
     Ok(clean)
+}
+
+/// Is this tab shared with AI right now?
+#[must_use]
+pub fn is_tab_shared(tab_id: &str) -> bool {
+    state().is_ok_and(|st| st.is_shared(tab_id))
+}
+
+/// Did an agent open this tab with `open_tab`?
+#[must_use]
+pub fn opened_by_agent_tab(tab_id: &str) -> bool {
+    state().is_ok_and(|st| lock(&st.agent_tabs).contains(tab_id))
+}
+
+/// Is Developer mode on?
+#[must_use]
+pub fn developer_mode_on() -> bool {
+    state().is_ok_and(|st| st.settings.read().is_ok_and(|s| s.enabled))
+}
+
+/// The names of the MCP clients connected right now (Astral's own chat is not one).
+#[must_use]
+pub fn connected_client_names() -> Vec<String> {
+    let Ok(st) = state() else { return Vec::new() };
+    let mut v: Vec<String> = lock(&st.clients_cache).iter().filter_map(|c| c.name.clone()).collect();
+    v.sort();
+    v.dedup();
+    v
 }
 
 /// Is this webview (by label) a tab an agent is driving, which is parked

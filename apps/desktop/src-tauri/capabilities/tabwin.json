@@ -1,0 +1,27 @@
+{
+  "$schema": "https://raw.githubusercontent.com/tauri-apps/tauri/dev/crates/tauri-utils/schema.json",
+  "identifier": "tabwin",
+  "description": "What the chrome bar of a tab window may ask for (#165): the windows a panel is detached to (`astral-tabwin-<n>`) and an MCP agent's own windows (`astral-agentwin-*`). A capability of its own, as for the PiP window, so the chrome holds none of the main window's commands (`secret_set`, `byok_llm_complete`, `agent_send_text`, `devmcp_*`, the other `browser_tab_*`...). `webviews` names only the windows' own chrome webviews, whose label is the window's: the page the window hosts is a child webview called `astral-tab-<id>` and gets nothing, and being a remote URL it would get nothing from a capability without `remote` anyway. Every command here re-checks in Rust that the calling window is the one holding the tab it names. No `core:window:allow-start-dragging`: these windows have their native title bar.",
+  "windows": [
+    "astral-tabwin-*",
+    "astral-agentwin-*"
+  ],
+  "webviews": [
+    "astral-tabwin-*",
+    "astral-agentwin-*"
+  ],
+  "permissions": [
+    "core:default",
+    "allow-tabwin-info",
+    "allow-tabwin-set-chrome-height",
+    "allow-tabwin-nav",
+    "allow-tabwin-activate-tab",
+    "allow-tabwin-close-tab",
+    "allow-tabwin-set-shared",
+    "allow-browser-attach",
+    "allow-browser-tab-set-zoom",
+    "allow-browser-find",
+    "allow-browser-find-go",
+    "allow-browser-find-clear"
+  ]
+}

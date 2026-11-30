@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-tabwin-nav"
+description = "Enables the tabwin_nav command without any pre-configured scope."
+commands.allow = ["tabwin_nav"]
+
+[[permission]]
+identifier = "deny-tabwin-nav"
+description = "Denies the tabwin_nav command without any pre-configured scope."
+commands.deny = ["tabwin_nav"]

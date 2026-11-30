@@ -28,6 +28,14 @@
 //!   or with the rule off is not. `AGENT_E2E_HIDE_WINDOW=1` also minimises
 //!   Astral's window and prints the animation's pace with and without the
 //!   keep-active setting (information only; it flashes the window).
+//! * #165 a panel is detached into its own window and attached back without a
+//!   reload (same `performance.timeOrigin`, same page state), a window saved
+//!   by a previous run comes back where it was, two MCP clients with different
+//!   `clientInfo` names open tabs at the same time and each lands in a window
+//!   of its own (titled with its name and project), both take screenshots in
+//!   parallel, `window: "new" | "main" | <id>` and `profile: "ephemeral"` are
+//!   honoured, `activate_tab` raises a window, and closing a window's last tab
+//!   closes the window.
 //! * #148 the bridge answers again after its connection to the app drops (the
 //!   bridge talks to the app through a proxy this example can cut).
 //!
@@ -93,7 +101,10 @@ impl Mcp {
         }
     }
     async fn init(&mut self) -> Value {
-        let init = self.request("initialize", json!({"protocolVersion": "2025-06-18", "capabilities": {"roots": {}}, "clientInfo": {"name": "agent-tools-e2e", "version": "1"}})).await;
+        self.init_named("agent-tools-e2e").await
+    }
+    async fn init_named(&mut self, name: &str) -> Value {
+        let init = self.request("initialize", json!({"protocolVersion": "2025-06-18", "capabilities": {"roots": {}}, "clientInfo": {"name": name, "version": "1"}})).await;
         self.stdin.write_all(b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n").await.unwrap();
         init
     }
@@ -136,7 +147,7 @@ fn check(name: &str, ok: bool, detail: &str) {
 fn settings(upload: bool) -> astral_mcp::policy::Settings {
     serde_json::from_value(json!({
         "enabled": true, "scope": "browser",
-        "groups": {"evaluate": true, "script": true, "tests": true, "upload": upload}
+        "agentWindows": false, "groups": {"evaluate": true, "script": true, "tests": true, "upload": upload}
     }))
     .expect("settings")
 }
@@ -381,6 +392,8 @@ async fn scenario(app: tauri::AppHandle, home: PathBuf) {
 
     tab_control(&mut mcp, &app, &base).await;
 
+    tab_windows(&mut mcp, &app, &base, &bridge, &home).await;
+
     // #148: the bridge answers again after the app connection drops.
     reconnect_check(&bridge, &dev_dir).await;
 
@@ -397,7 +410,7 @@ async fn tab_states(mcp: &mut Mcp) -> Vec<(String, bool)> {
 fn tab_settings(tabs_manage: bool) -> astral_mcp::policy::Settings {
     serde_json::from_value(json!({
         "enabled": true, "scope": "shared",
-        "groups": {"evaluate": true, "script": true, "tests": true, "tabsManage": tabs_manage}
+        "agentWindows": false, "groups": {"evaluate": true, "script": true, "tests": true, "tabsManage": tabs_manage}
     }))
     .expect("settings")
 }
@@ -456,7 +469,7 @@ async fn tab_control(mcp: &mut Mcp, app: &tauri::AppHandle, base: &str) {
 
     if std::env::var("AGENT_E2E_HIDE_WINDOW").is_ok_and(|v| v == "1") {
         use tauri::Manager as _;
-        if let Some(win) = app.get_webview_window("main") {
+        if let Some(win) = app.get_window("main") {
             let wv = app.get_webview(&format!("astral-tab-{agent}")).expect("agent webview");
             for (name, keep) in [("keep-active on ", true), ("keep-active off", false)] {
                 let _ = astral_desktop::devmcp::engine::keep_active(&wv, keep).await;
@@ -532,6 +545,192 @@ async fn tab_control(mcp: &mut Mcp, app: &tauri::AppHandle, base: &str) {
     }
 }
 
+fn windows_settings() -> astral_mcp::policy::Settings {
+    serde_json::from_value(json!({
+        "enabled": true, "scope": "shared", "agentWindows": true,
+        "groups": {"evaluate": true, "script": true, "tests": true}
+    }))
+    .expect("settings")
+}
+
+/// A folder that qualifies as a project root, named `name`.
+fn project(home: &Path, name: &str) -> PathBuf {
+    let root = home.join(name);
+    std::fs::create_dir_all(root.join(".astral")).unwrap();
+    std::fs::write(root.join(".astral/config.json"), json!({"project": name}).to_string()).unwrap();
+    std::fs::canonicalize(&root).unwrap()
+}
+
+/// `{tabId: window}` of what `list_tabs` shows.
+async fn windows_of(mcp: &mut Mcp) -> std::collections::BTreeMap<String, String> {
+    let b = body(&mcp.call("list_tabs", json!({})).await);
+    b["tabs"].as_array().map(|a| a.iter().map(|t| (t["id"].as_str().unwrap_or_default().to_owned(), t["window"].as_str().unwrap_or("?").to_owned())).collect()).unwrap_or_default()
+}
+
+fn tab_id_of(r: &Value) -> String {
+    text(r).split('"').find(|s| s.starts_with("panel-mcp-")).unwrap_or_default().to_owned()
+}
+
+fn png_len(r: &Value) -> usize {
+    r["content"].as_array().and_then(|a| a.iter().find(|c| c["mimeType"] == "image/png")).and_then(|c| c["data"].as_str()).map_or(0, str::len)
+}
+
+/// #165: detach and attach without a reload, a restored window, one window per agent.
+#[allow(clippy::too_many_lines)] // one scenario, one check per line
+async fn tab_windows(mcp: &mut Mcp, app: &tauri::AppHandle, base: &str, bridge: &str, home: &Path) {
+    use astral_desktop::commands::browser::{browser_tab_close, browser_tab_open};
+    use tauri::Manager as _;
+
+    for (label, _) in app.webviews() {
+        if let Some(id) = label.strip_prefix("astral-tab-") {
+            let _ = browser_tab_close(app.clone(), id.to_owned()).await;
+        }
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    astral_desktop::devmcp::apply_settings(windows_settings()).await.expect("apply_settings");
+    let detached_events: Arc<Mutex<Vec<(String, Value)>>> = Arc::default();
+    for ev in [astral_desktop::tabwin::EVENT_DETACHED, astral_desktop::tabwin::EVENT_ATTACHED] {
+        let sink = Arc::clone(&detached_events);
+        app.listen_any(ev, move |e| {
+            if let Ok(v) = serde_json::from_str::<Value>(e.payload()) {
+                sink.lock().unwrap().push((ev.to_owned(), v));
+            }
+        });
+    }
+
+    // ── a window saved by a previous run comes back where it was ──
+    let restore = "panel-restore-e2e";
+    browser_tab_open(app.clone(), restore.to_owned(), Some(format!("{base}/")), 0.0, 40.0, 1000.0, 760.0, None).await.expect("the restored tab");
+    astral_desktop::devmcp::set_shared_for_test(restore, true).expect("share");
+    let win = astral_desktop::tabwin::window_of(restore);
+    check("#165 a saved detached panel reopens in its own window", win == "astral-tabwin-7" && app.get_window(&win).is_some(), &win);
+    let at = app.get_window(&win).and_then(|w| w.outer_position().ok().map(|p| (p.x, p.y)));
+    println!("      restored window {win} at {at:?}");
+    let seen = detached_events.lock().unwrap().clone();
+    check("#165 …and the canvas is told (browser:detached, restored)", seen.iter().any(|(e, v)| e == "browser:detached" && v["tabId"] == restore && v["restored"] == true), &format!("{seen:?}"));
+    check("#165 list_tabs reports that window", windows_of(mcp).await.get(restore).is_some_and(|w| w == "astral-tabwin-7"), "");
+    let _ = astral_desktop::tabwin::attach(app, restore).await;
+    let _ = browser_tab_close(app.clone(), restore.to_owned()).await;
+
+    // ── detach and attach: the page is moved, never reloaded ──
+    let tab = "panel-detach-e2e";
+    browser_tab_open(app.clone(), tab.to_owned(), Some(format!("{base}/login")), 0.0, 40.0, 1000.0, 760.0, None).await.expect("the panel");
+    astral_desktop::devmcp::set_shared_for_test(tab, true).expect("share");
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let origin = mcp.eval(tab, "String(performance.timeOrigin)").await.trim().trim_matches('"').to_owned();
+    mcp.eval(tab, "window.__e2eState = 'kept'; document.querySelector('#login-email').value = 'half-typed'; 'ok'").await;
+    check("#165 the panel starts on the canvas (window main)", windows_of(mcp).await.get(tab).is_some_and(|w| w == "main"), "");
+
+    let label = astral_desktop::tabwin::detach(app, tab).await.expect("detach");
+    check("#165 browser_detach makes a window labelled astral-tabwin-<n>", label.starts_with("astral-tabwin-") && app.get_window(&label).is_some(), &label);
+    check("#165 …the page's webview is now a child of that window", app.get_webview(&format!("astral-tab-{tab}")).is_some_and(|w| w.window().label() == label), "");
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    let after = mcp.eval(tab, "String(performance.timeOrigin)").await.trim().trim_matches('"').to_owned();
+    check("#165 detached: same performance.timeOrigin (no reload)", after == origin, &format!("{origin} -> {after}"));
+    let kept = mcp.eval(tab, "window.__e2eState + '|' + document.querySelector('#login-email').value").await;
+    check("#165 detached: page state and the half-typed field survive", kept.contains("kept|half-typed"), &kept);
+    check("#165 list_tabs reports the window", windows_of(mcp).await.get(tab).is_some_and(|w| *w == label), "");
+    let geometry = mcp.eval(tab, "JSON.stringify([innerWidth, innerHeight])").await;
+    let win_inner = app.get_window(&label).and_then(|w| w.inner_size().ok().map(|s| (s.to_logical::<f64>(w.scale_factor().unwrap_or(1.0)).width, s.to_logical::<f64>(w.scale_factor().unwrap_or(1.0)).height)));
+    println!("      page viewport {geometry}, window inner {win_inner:?}");
+    let shot = mcp.call("screenshot", json!({"tabId": tab})).await;
+    check("#165 a screenshot of a detached tab works", shot["isError"] != true && png_len(&shot) > 2000, &text(&shot));
+    let saved = std::fs::read_to_string(dirs::data_dir().unwrap().join("astral").join("tabwin.json")).unwrap_or_default();
+    check("#165 the window is written down (tabwin.json)", saved.contains(tab) && saved.contains(&label), &saved);
+    // The canvas does not move a tab that is in a window.
+    astral_desktop::commands::browser::browser_tab_hide(app.clone(), tab.to_owned()).await.unwrap();
+    astral_desktop::commands::browser::browser_tabs_hide_all(app.clone()).await.unwrap();
+    astral_desktop::commands::browser::browser_tab_set_bounds(app.clone(), tab.to_owned(), 5.0, 5.0, 300.0, 300.0).await.unwrap();
+    let still = mcp.eval(tab, "String(performance.timeOrigin) + '|' + (innerWidth > 400)").await;
+    check("#165 hide, hide_all and set_bounds from the canvas leave a detached page alone", still.contains(&origin) && still.contains("true"), &still);
+    let r = mcp.call("activate_tab", json!({"tabId": tab})).await;
+    check("#165 activate_tab on a detached tab raises its window", r["isError"] != true, &text(&r));
+
+    astral_desktop::tabwin::attach(app, tab).await.expect("attach");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    check("#165 attach closes the window", app.get_window(&label).is_none(), &label);
+    check("#165 …the page's webview is a child of the main window again", app.get_webview(&format!("astral-tab-{tab}")).is_some_and(|w| w.window().label() == "main"), "");
+    let back = mcp.eval(tab, "String(performance.timeOrigin) + '|' + window.__e2eState + '|' + document.querySelector('#login-email').value").await;
+    check("#165 attached back: same performance.timeOrigin and state (no reload)", back.contains(&origin) && back.contains("kept|half-typed"), &format!("{origin} -> {back}"));
+    check("#165 list_tabs says main again", windows_of(mcp).await.get(tab).is_some_and(|w| w == "main"), "");
+    let ev = detached_events.lock().unwrap().clone();
+    check("#165 the canvas saw browser:detached then browser:attached", ev.iter().any(|(e, v)| e == "browser:detached" && v["tabId"] == tab) && ev.iter().any(|(e, v)| e == "browser:attached" && v["tabId"] == tab), &format!("{ev:?}"));
+    let _ = browser_tab_close(app.clone(), tab.to_owned()).await;
+
+    // ── one window per agent, two clients at once ──
+    let (alice_root, bob_root) = (project(home, "alice-proj"), project(home, "bob-proj"));
+    let (mut alice, _a) = Mcp::spawn(bridge, None, vec![alice_root]).await;
+    let (mut bob, _b) = Mcp::spawn(bridge, None, vec![bob_root]).await;
+    alice.init_named("Alice Agent").await;
+    bob.init_named("Bob Agent").await;
+    let (ra, rb) = tokio::join!(alice.call("open_tab", json!({"url": format!("{base}/login")})), bob.call("open_tab", json!({"url": format!("{base}/article.html")})));
+    let (ta, tb) = (tab_id_of(&ra), tab_id_of(&rb));
+    check("#165 two clients open a tab at the same time", ra["isError"] != true && rb["isError"] != true && !ta.is_empty() && !tb.is_empty(), &format!("{} / {}", text(&ra), text(&rb)));
+    let w = windows_of(mcp).await;
+    let (wa, wb) = (w.get(&ta).cloned().unwrap_or_default(), w.get(&tb).cloned().unwrap_or_default());
+    println!("      alice's tab {ta} in {wa}; bob's tab {tb} in {wb}");
+    check("#165 each lands in a window named after it and its project", wa == "astral-agentwin-alice-agent-alice-proj" && wb == "astral-agentwin-bob-agent-bob-proj", &format!("{wa} / {wb}"));
+    let title = |label: &str| app.get_window(label).and_then(|w| w.title().ok()).unwrap_or_default();
+    check("#165 the windows are titled \"<client> · <project>\"", title(&wa) == "Alice Agent · alice-proj" && title(&wb) == "Bob Agent · bob-proj", &format!("{} / {}", title(&wa), title(&wb)));
+    check("#165 neither tab is on the canvas", app.get_webview(&format!("astral-tab-{ta}")).is_some_and(|w| w.window().label() == wa) && app.get_webview(&format!("astral-tab-{tb}")).is_some_and(|w| w.window().label() == wb), "");
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    let (sa, sb) = tokio::join!(alice.call("screenshot", json!({"tabId": ta})), bob.call("screenshot", json!({"tabId": tb})));
+    check("#165 both take a screenshot in parallel", sa["isError"] != true && sb["isError"] != true && png_len(&sa) > 2000 && png_len(&sb) > 2000, &format!("{} / {}", text(&sa), text(&sb)));
+    check("#165 …and they are different pictures", sa["content"] != sb["content"], "");
+    let (pa, pb) = tokio::join!(alice.eval(&ta, "location.pathname"), bob.eval(&tb, "location.pathname"));
+    check("#165 each drives its own page", pa.contains("/login") && pb.contains("/article.html"), &format!("{pa} / {pb}"));
+
+    // The same client again: same window, a second tab, one visible at a time.
+    let r2 = alice.call("open_tab", json!({"url": format!("{base}/")})).await;
+    let ta2 = tab_id_of(&r2);
+    check("#165 the same client's next tab goes to the same window", windows_of(mcp).await.get(&ta2).is_some_and(|w| *w == wa), &text(&r2));
+    let listed = body(&mcp.call("list_tabs", json!({})).await);
+    let active_of = |id: &str| listed["tabs"].as_array().and_then(|a| a.iter().find(|t| t["id"] == id)).map(|t| t["active"] == true);
+    check("#165 only the newest of its tabs is visible", active_of(&ta2) == Some(true) && active_of(&ta) == Some(false), &listed.to_string());
+    let r = alice.call("activate_tab", json!({"tabId": ta})).await;
+    let listed = body(&mcp.call("list_tabs", json!({})).await);
+    let active_of = |id: &str| listed["tabs"].as_array().and_then(|a| a.iter().find(|t| t["id"] == id)).map(|t| t["active"] == true);
+    check("#165 activate_tab shows the other tab of that window", r["isError"] != true && active_of(&ta) == Some(true) && active_of(&ta2) == Some(false), &listed.to_string());
+    let shot = alice.call("screenshot", json!({"tabId": ta})).await;
+    check("#165 …and the activated tab can be photographed", shot["isError"] != true && png_len(&shot) > 2000, &text(&shot));
+
+    // window and profile.
+    let r = alice.call("open_tab", json!({"url": format!("{base}/"), "window": "new", "profile": "ephemeral"})).await;
+    let tn = tab_id_of(&r);
+    let wn = windows_of(mcp).await.get(&tn).cloned().unwrap_or_default();
+    check("#165 window: \"new\" opens another window of that agent", r["isError"] != true && wn.starts_with("astral-agentwin-alice-agent-alice-proj-") && wn != wa, &format!("{} / {wn}", text(&r)));
+    let b = body(&mcp.call("list_tabs", json!({})).await);
+    let profile = b["tabs"].as_array().and_then(|a| a.iter().find(|t| t["id"] == tn.as_str())).map(|t| t["profile"]["kind"].clone());
+    check("#165 profile: \"ephemeral\" is honoured", profile == Some(json!("ephemeral")), &b.to_string());
+    let r = bob.call("open_tab", json!({"url": format!("{base}/"), "window": wa})).await;
+    let tj = tab_id_of(&r);
+    check("#165 window: <id> opens in that existing window", windows_of(mcp).await.get(&tj).is_some_and(|w| *w == wa), &text(&r));
+    let r = bob.call("open_tab", json!({"url": format!("{base}/"), "window": "astral-agentwin-nobody"})).await;
+    check("#165 an unknown window id is refused", r["isError"] == true, &text(&r));
+    let r = bob.call("open_tab", json!({"url": format!("{base}/"), "window": "main"})).await;
+    let tm = tab_id_of(&r);
+    check("#165 window: \"main\" opens on the canvas", r["isError"] != true && windows_of(mcp).await.get(&tm).is_some_and(|w| w == "main"), &text(&r));
+
+    // Closing a window's last tab closes the window; the user closing a window closes its tabs.
+    let r = bob.call("close_tab", json!({"tabId": tb})).await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    check("#165 closing the last tab of an agent window closes the window", r["isError"] != true && app.get_window(&wb).is_none(), &format!("{} / {:?}", text(&r), app.get_window(&wb).map(|w| w.label().to_owned())));
+    check("#165 …and the other agent's window is untouched", app.get_window(&wa).is_some() && windows_of(mcp).await.contains_key(&ta), "");
+
+    // Stop / Developer mode off: the windows stay.
+    let mut off = windows_settings();
+    off.enabled = false;
+    astral_desktop::devmcp::apply_settings(off).await.expect("apply_settings");
+    check("#165 with Developer mode off the agent windows stay open", app.get_window(&wa).is_some(), "");
+    astral_desktop::devmcp::apply_settings(windows_settings()).await.expect("apply_settings");
+
+    for id in [&ta, &ta2, &tn, &tj, &tm] {
+        let _ = browser_tab_close(app.clone(), id.clone()).await;
+    }
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    check("#165 every agent window is gone with its tabs", app.windows().keys().all(|l| !l.starts_with("astral-agentwin-")), &format!("{:?}", app.windows().keys().collect::<Vec<_>>()));
+}
+
 /// A proxy the example can cut stands between a second bridge and the app.
 async fn reconnect_check(bridge: &str, dev_dir: &Path) {
     use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
@@ -590,10 +789,17 @@ fn main() {
     let home = PathBuf::from(std::env::var("HOME").expect("HOME"));
     let settings_dir = dirs::data_dir().expect("a data directory under HOME").join("astral");
     std::fs::create_dir_all(&settings_dir).unwrap();
-    std::fs::write(settings_dir.join("devmcp-settings.json"), r#"{"enabled":true,"scope":"browser","groups":{"evaluate":true,"script":true,"tests":true}}"#).unwrap();
+    std::fs::write(settings_dir.join("devmcp-settings.json"), r#"{"enabled":true,"scope":"browser","agentWindows":false,"groups":{"evaluate":true,"script":true,"tests":true}}"#).unwrap();
 
     tauri::Builder::default()
         .setup(move |app| {
+            // A window a previous run left detached (#165): written before `init` reads it.
+            std::fs::write(
+                dirs::data_dir().expect("a data directory under HOME").join("astral").join("tabwin.json"),
+                json!({"version": 1, "windows": [{"tabId": "panel-restore-e2e", "windowLabel": "astral-tabwin-7", "title": "Restored", "x": 120.0, "y": 120.0, "w": 900.0, "h": 640.0}]}).to_string(),
+            )
+            .unwrap();
+            astral_desktop::tabwin::init(app.handle());
             astral_desktop::devmcp::init(app.handle());
             // Stand in for the UI: open the tab an agent asked for.
             let h = app.handle().clone();

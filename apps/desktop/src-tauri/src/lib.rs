@@ -19,3 +19,4 @@ pub mod passwords;
 pub mod pip;
 pub mod reports;
 pub mod sentinel;
+pub mod tabwin;

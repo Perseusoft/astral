@@ -23,6 +23,7 @@ mod passwords;
 mod pip;
 mod reports;
 mod sentinel;
+mod tabwin;
 mod zoom_menu;
 
 use agent_runtime::commands::{
@@ -319,6 +320,8 @@ fn main() {
         // top-level call because the main window does not exist until here.
         .setup(|app| {
             pip::init(app.handle());
+            // Tab windows (#165): saved detached panels, and the main window's close hook.
+            tabwin::init(app.handle());
             #[cfg(target_os = "macos")]
             zoom_menu::install(app.handle());
             os_media::init(app.handle());
@@ -372,6 +375,15 @@ fn main() {
             commands::browser_find::browser_find_go,
             commands::browser_find::browser_find_clear,
             commands::browser::browser_tab_toggle_devtools,
+            tabwin::browser_detach,
+            tabwin::browser_attach,
+            tabwin::tabwin_list,
+            tabwin::tabwin_info,
+            tabwin::tabwin_set_chrome_height,
+            tabwin::tabwin_nav,
+            tabwin::tabwin_activate_tab,
+            tabwin::tabwin_close_tab,
+            tabwin::tabwin_set_shared,
             commands::reader::browser_tab_reader,
             // Per-panel data profiles and site data (`commands/browser_profile.rs`,
             // `commands/browser_site_data.rs`). The profile list/delete and the
@@ -591,6 +603,10 @@ fn main() {
             }
             #[cfg(not(target_os = "macos"))]
             let _ = app;
+            // Detached windows are written down before any window starts to go (#165).
+            if let tauri::RunEvent::ExitRequested { .. } = &event {
+                tabwin::set_quitting();
+            }
             // No socket or token may outlive the app.
             if let tauri::RunEvent::Exit = event {
                 devmcp::shutdown();

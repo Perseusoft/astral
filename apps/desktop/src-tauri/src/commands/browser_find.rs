@@ -124,9 +124,10 @@ pub enum FindTarget {
     Step(FindStep),
 }
 
-fn check_caller(caller: &tauri::Webview, name: &str) -> Result<(), String> {
+fn check_caller(caller: &tauri::Webview, name: &str, tab_id: &str) -> Result<(), String> {
     // Tab webviews are children of the main window: check the webview label.
-    if caller.label() == MAIN_WINDOW {
+    // The chrome of a tab's own window (#165) may also search that tab.
+    if caller.label() == MAIN_WINDOW || crate::tabwin::caller_hosts(caller.label(), tab_id) {
         Ok(())
     } else {
         Err(format!("{name} is only available to the main window"))
@@ -231,7 +232,7 @@ pub async fn browser_find(
     query: String,
     options: Option<FindOptions>,
 ) -> Result<FindResult, String> {
-    check_caller(&caller, "browser_find")?;
+    check_caller(&caller, "browser_find", &tab_id)?;
     find(&app, &tab_id, &query, options.unwrap_or_default()).await
 }
 
@@ -242,7 +243,7 @@ pub async fn browser_find(
 /// A caller that is not the main window, or as [`find`].
 #[tauri::command]
 pub async fn browser_find_go(caller: tauri::Webview, app: AppHandle, tab_id: String, target: FindTarget) -> Result<FindMove, String> {
-    check_caller(&caller, "browser_find_go")?;
+    check_caller(&caller, "browser_find_go", &tab_id)?;
     go(&app, &tab_id, target).await
 }
 
@@ -253,7 +254,7 @@ pub async fn browser_find_go(caller: tauri::Webview, app: AppHandle, tab_id: Str
 /// A caller that is not the main window, or as [`find`].
 #[tauri::command]
 pub async fn browser_find_clear(caller: tauri::Webview, app: AppHandle, tab_id: String) -> Result<(), String> {
-    check_caller(&caller, "browser_find_clear")?;
+    check_caller(&caller, "browser_find_clear", &tab_id)?;
     clear(&app, &tab_id).await
 }
 
