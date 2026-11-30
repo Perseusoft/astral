@@ -109,19 +109,23 @@ fn try_install(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Forward a zoom or find menu click to the main window.
+/// Forward a zoom or find menu click to the key tab window, else the main window.
 #[cfg(target_os = "macos")]
 pub fn on_menu_event(app: &AppHandle, event: &MenuEvent) {
+    // A tab window being the key window gets the shortcut instead of the main
+    // window: its chrome acts on that window's active tab (#165).
+    let target = crate::tabwin::focused_tabwin_label(app)
+        .unwrap_or_else(|| crate::commands::browser::MAIN_WINDOW.to_string());
     if let Some(action) = find_action_for(event.id().as_ref()) {
         let _ = app.emit_to(
-            tauri::EventTarget::webview(crate::commands::browser::MAIN_WINDOW),
+            tauri::EventTarget::webview(&target),
             "browser:find-shortcut",
             serde_json::json!({ "action": action }),
         );
     }
     if let Some(action) = action_for(event.id().as_ref()) {
         let _ = app.emit_to(
-            tauri::EventTarget::webview(crate::commands::browser::MAIN_WINDOW),
+            tauri::EventTarget::webview(&target),
             "browser:zoom-shortcut",
             serde_json::json!({ "action": action }),
         );

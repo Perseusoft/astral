@@ -16,10 +16,12 @@ const { render } = await import('solid-js/web');
 
 const invoke = vi.fn();
 let onState: ((e: { payload: unknown }) => void) | undefined;
+const handlers = new Map<string, (e: { payload: unknown }) => void>();
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
 vi.mock('@tauri-apps/api/event', () => ({
-  listen: vi.fn(async (_name: string, cb: (e: { payload: unknown }) => void) => {
-    onState = cb;
+  listen: vi.fn(async (name: string, cb: (e: { payload: unknown }) => void) => {
+    handlers.set(name, cb);
+    if (name === 'tabwin:state') onState = cb;
     return () => {};
   }),
 }));
@@ -92,6 +94,7 @@ function key(init: KeyboardEventInit): void {
 beforeEach(() => {
   setLanguage('en');
   onState = undefined;
+  handlers.clear();
   barHeight = 48;
   localStorage.clear();
   invoke.mockReset();
@@ -268,6 +271,35 @@ describe('find in page', () => {
     q<HTMLButtonElement>('[data-tabwin-find-prev]')!.click();
     await settle();
     expect(calls('browser_find_go').at(-1)![1]).toEqual({ tabId: 'panel-a', target: 'prev' });
+  });
+});
+
+describe('native menu shortcuts (page webview has the focus)', () => {
+  it('browser:find-shortcut opens find, steps matches, and browser:zoom-shortcut zooms the active tab', async () => {
+    await mount(detached());
+    handlers.get('browser:find-shortcut')!({ payload: { action: 'open' } });
+    await settle();
+    expect(q('[data-tabwin-find]')).not.toBeNull();
+    const input = q<HTMLInputElement>('[data-tabwin-find-input]')!;
+    input.value = 'needle';
+    input.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 400));
+    handlers.get('browser:find-shortcut')!({ payload: { action: 'next' } });
+    await settle();
+    expect(calls('browser_find_go').at(-1)![1]).toEqual({ tabId: 'panel-a', target: 'next' });
+    handlers.get('browser:zoom-shortcut')!({ payload: { action: 'in' } });
+    await settle();
+    expect((calls('browser_tab_set_zoom').at(-1)![1] as { factor: number }).factor).toBeGreaterThan(1);
+    handlers.get('browser:zoom-shortcut')!({ payload: { action: 'reset' } });
+    await settle();
+    expect(calls('browser_tab_set_zoom').at(-1)![1]).toEqual({ tabId: 'panel-a', factor: 1 });
+  });
+
+  it('find next with find closed does nothing', async () => {
+    await mount(detached());
+    handlers.get('browser:find-shortcut')!({ payload: { action: 'next' } });
+    await settle();
+    expect(calls('browser_find_go')).toEqual([]);
   });
 });
 

@@ -35,7 +35,7 @@ import {
   browserFind, browserFindClear, browserFindGo, browserTabSetZoom, type FindResult,
 } from '../lib/commands';
 import { counterParts, findActionForKey } from '../lib/browser-find';
-import { loadZoomFor, saveZoomFor, stepZoom, zoomActionForKey, zoomPercent } from '../lib/browser-zoom';
+import { loadZoomFor, saveZoomFor, stepZoom, zoomActionForKey, zoomPercent, type ZoomAction } from '../lib/browser-zoom';
 import { POLL_MS, activeTabOf, normalizeAddress, tabLabel } from './chrome-logic';
 import { TABWIN_STATE_EVENT, type TabWinNavAction, type TabWinState } from './types';
 
@@ -188,22 +188,32 @@ export default function TabwinApp() {
     if (findOpen()) void runFind();
   }, { defer: true }));
 
+  function doFind(action: 'open' | 'next' | 'prev'): boolean {
+    if (action === 'open') {
+      openFind();
+      return true;
+    }
+    if (findOpen()) {
+      void findMove(action);
+      return true;
+    }
+    return false;
+  }
+
+  function doZoom(action: ZoomAction) {
+    void applyZoom(stepZoom(zoom(), action));
+  }
+
   function onKeyDown(e: KeyboardEvent) {
     const find = findActionForKey(e);
-    if (find === 'open') {
+    if (find && doFind(find)) {
       e.preventDefault();
-      openFind();
-      return;
-    }
-    if (find && findOpen()) {
-      e.preventDefault();
-      void findMove(find);
       return;
     }
     const z = zoomActionForKey(e);
     if (z) {
       e.preventDefault();
-      void applyZoom(stepZoom(zoom(), z));
+      doZoom(z);
       return;
     }
     if (e.key === 'Escape' && findOpen()) closeFind();
@@ -245,8 +255,26 @@ export default function TabwinApp() {
       if (gone) fn();
       else unlisten = fn;
     });
+    // The native menu accelerators (Cmd+F/G, Cmd +/-/0) arrive here when the
+    // page webview, not this bar, has the focus.
+    const menuUnlisten: Array<() => void> = [];
+    const track = (p: Promise<() => void>) => {
+      void p.then((fn) => {
+        if (gone) fn();
+        else menuUnlisten.push(fn);
+      });
+    };
+    track(listen<{ action: string }>('browser:find-shortcut', (e) => {
+      const a = e.payload?.action;
+      if (a === 'open' || a === 'next' || a === 'prev') doFind(a);
+    }));
+    track(listen<{ action: string }>('browser:zoom-shortcut', (e) => {
+      const a = e.payload?.action;
+      if (a === 'in' || a === 'out' || a === 'reset') doZoom(a);
+    }));
     onCleanup(() => {
       gone = true;
+      menuUnlisten.forEach((fn) => fn());
       clearInterval(timer);
       if (findTimer) clearTimeout(findTimer);
       document.removeEventListener('visibilitychange', onVisible);

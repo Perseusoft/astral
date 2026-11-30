@@ -200,6 +200,21 @@ fn require_main_or_host(caller: &tauri::Webview, tab_id: &str, command: &str) ->
     }
 }
 
+/// True for the label of a tab window's own window (`astral-tabwin-*` or `astral-agentwin-*`).
+pub fn is_tabwin_label(label: &str) -> bool {
+    label.starts_with("astral-tabwin-") || label.starts_with("astral-agentwin-")
+}
+
+/// The label of the tab window that is the key window right now, if one is.
+/// Menu accelerators use it to reach that window's chrome even when its page
+/// webview holds the keyboard focus (#165).
+pub fn focused_tabwin_label(app: &AppHandle) -> Option<String> {
+    app.webview_windows()
+        .into_iter()
+        .find(|(label, w)| is_tabwin_label(label) && w.is_focused().unwrap_or(false))
+        .map(|(label, _)| label)
+}
+
 pub fn set_quitting() {
     if !QUITTING.swap(true, Ordering::SeqCst) {
         persist_now();
@@ -1031,6 +1046,14 @@ pub fn init(app: &AppHandle) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn tabwin_labels_are_recognised() {
+        assert!(super::is_tabwin_label("astral-tabwin-3"));
+        assert!(super::is_tabwin_label("astral-agentwin-claude-code-x"));
+        assert!(!super::is_tabwin_label("main"));
+        assert!(!super::is_tabwin_label("panel-a"));
+    }
+
     use super::*;
 
     #[test]
