@@ -52,6 +52,37 @@ const PAGE_TIMEOUT: Duration = Duration::from_secs(8);
 /// The prefix of a stream id that only the `DevTools` protocol reported.
 pub const NATIVE_PREFIX: &str = "nws";
 
+// ── What the agent really sent ───────────────────────────────────────────────
+
+/// Agent sends remembered at most (stream id, message number), oldest first.
+const SENT_KEEP: usize = 4096;
+static AGENT_SENDS: Mutex<std::collections::VecDeque<(String, u64)>> = Mutex::new(std::collections::VecDeque::new());
+
+fn remember_agent_send(stream: &str, n: u64) {
+    let mut q = AGENT_SENDS.lock().unwrap_or_else(PoisonError::into_inner);
+    if q.len() >= SENT_KEEP {
+        q.pop_front();
+    }
+    q.push_back((stream.to_owned(), n));
+}
+
+fn sent_by_agent(stream: &str, n: u64) -> bool {
+    AGENT_SENDS.lock().unwrap_or_else(PoisonError::into_inner).iter().any(|(s, i)| s == stream && *i == n)
+}
+
+/// A WebSocket URL as the http(s) URL of the same origin (ws to http, wss to https).
+fn socket_as_http(url: &str) -> Option<String> {
+    let mut u = Url::parse(url).ok()?;
+    let scheme = match u.scheme() {
+        "ws" | "http" => "http",
+        "wss" | "https" => "https",
+        _ => return None,
+    };
+    u.set_scheme(scheme).ok()?;
+    u.host_str()?;
+    Some(u.to_string())
+}
+
 // ── Validation of what the page sent ─────────────────────────────────────────
 
 fn str_of(v: &Value, k: &str, max: usize) -> Option<String> {
@@ -139,7 +170,10 @@ pub fn shape_message(raw: &Value, bodies: bool) -> Option<Value> {
     o.insert("type".into(), json!(ty));
     o.insert("size".into(), json!(uint(raw, "size", 1_000_000_000_000)));
     if dir == "out" {
-        o.insert("initiator".into(), json!(if raw.get("initiator").and_then(Value::as_str) == Some("agent") { "agent" } else { "page" }));
+        // The page's claim is ignored: a message is the agent's only when this process sent it.
+        let n = uint(raw, "n", u64::MAX / 2);
+        let stream = o.get("stream").and_then(Value::as_str).unwrap_or_default();
+        o.insert("initiator".into(), json!(if sent_by_agent(stream, n) { "agent" } else { "page" }));
     }
     put(&mut o, "event", str_of(raw, "event", 100));
     put(&mut o, "id", str_of(raw, "id", 200));
@@ -859,6 +893,16 @@ impl<H: Host> Handler<H> {
         if s.get("canSend").and_then(Value::as_bool) != Some(true) {
             return Err(format!("the WebSocket {sid} is not open (state {}): it cannot be sent on", s.get("state").and_then(Value::as_str).unwrap_or("unknown")));
         }
+        // The socket may live on another origin than the page: its own env counts too.
+        let socket_url = s.get("url").and_then(Value::as_str).unwrap_or_default();
+        let socket_http = socket_as_http(socket_url).ok_or("refused: the socket's URL is not a ws(s) URL, so its env cannot be checked")?;
+        let (socket_protected, socket_unreadable) = self.protected_env(&socket_http).await;
+        if socket_protected {
+            return Err(format!("refused: the socket {} is in a protected env in a project's .astral/config.json, and stream_send never sends messages into a protected env's services", clean_text(&redact_url(&socket_http), 200, false)));
+        }
+        if socket_unreadable {
+            return Err("refused: the .astral/config.json of a project this session knows could not be read, so a protected env cannot be ruled out; stream_send is refused until it is fixed".into());
+        }
         let preview = (!binary).then(|| redact_body_capped(data, 200).0);
         // The durable record and the app-side notice, before the message goes.
         self.record_stream_send(&StreamSendNotice {
@@ -879,6 +923,10 @@ impl<H: Host> Handler<H> {
             return Err(format!("refused: the tab left {origin} before the message was sent"));
         }
         let v = self.streams_call(id, &json!({ "op": "send", "id": sid, "data": data, "binary": binary, "expectOrigin": origin })).await?;
+        // Only now is the message ours: the page's own claim of "agent" is never believed.
+        if let Some(n) = v.get("n").and_then(Value::as_u64) {
+            remember_agent_send(&sid, n);
+        }
         Ok(Out::Page(
             format!("the result of stream_send on {sid} in tab {id}"),
             json!({
@@ -904,11 +952,11 @@ mod tests {
 
     #[test]
     fn a_stream_is_validated_and_its_url_redacted() {
-        let raw = json!({ "id": "ws1-ab12", "kind": "websocket", "url": "wss://api.example.com/v1?token=abcdefghijklmnop1234567890&room=7", "state": "open", "openedAt": 100, "canSend": true,
+        let raw = json!({ "id": "ws1-ab12", "kind": "websocket", "url": "wss://api.example.com/v1?token=FAKE-TOKEN-FOR-REDACTION-TEST&room=7", "state": "open", "openedAt": 100, "canSend": true,
             "messages": 3, "sent": 1, "received": 2, "bytes": 40, "buffered": 3, "dropped": 0, "next": 4, "protocols": ["chat"], "evil": "x" });
         let s = shape_stream(&raw).unwrap();
         let url = s["url"].as_str().unwrap();
-        assert!(url.contains("room=7") && !url.contains("abcdefghijklmnop"), "{url}");
+        assert!(url.contains("room=7") && !url.contains("FAKE-TOKEN-FOR"), "{url}");
         assert_eq!(s["canSend"], true);
         assert!(s.get("evil").is_none());
         // An EventSource can never be sent on, whatever the page says.
@@ -922,10 +970,10 @@ mod tests {
 
     #[test]
     fn a_message_is_redacted_capped_and_loses_its_data_without_bodies() {
-        let raw = json!({ "stream": "ws1-ab12", "n": 2, "ts": 9, "dir": "in", "type": "text", "size": 60, "data": "{\"user\":\"ana\",\"token\":\"abcdefghijklmnop1234567890\",\"password\":\"hunter2\"}", "evil": 1 });
+        let raw = json!({ "stream": "ws1-ab12", "n": 2, "ts": 9, "dir": "in", "type": "text", "size": 60, "data": "{\"user\":\"ana\",\"token\":\"FAKE-TOKEN-FOR-REDACTION-TEST\",\"password\":\"hunter2\"}", "evil": 1 });
         let m = shape_message(&raw, true).unwrap();
         let data = m["data"].as_str().unwrap();
-        assert!(data.contains("ana") && !data.contains("abcdefghijklmnop") && !data.contains("hunter2"), "{data}");
+        assert!(data.contains("ana") && !data.contains("FAKE-TOKEN-FOR") && !data.contains("hunter2"), "{data}");
         assert!(m.get("evil").is_none() && m.get("initiator").is_none(), "an incoming message has no initiator");
         let off = shape_message(&raw, false).unwrap();
         assert!(off.get("data").is_none() && off["size"] == 60);
@@ -938,7 +986,28 @@ mod tests {
     }
 
     #[test]
+    fn the_page_cannot_claim_a_message_for_the_agent() {
+        let forged = json!({ "stream": "ws9-zzzz", "n": 3, "ts": 1, "dir": "out", "type": "text", "size": 1, "data": "x", "initiator": "agent" });
+        assert_eq!(shape_message(&forged, true).unwrap()["initiator"], "page");
+        remember_agent_send("ws9-zzzz", 4);
+        assert_eq!(shape_message(&forged, true).unwrap()["initiator"], "page", "another number of the same stream is still the page's");
+        let mut real = forged.clone();
+        real["n"] = json!(4);
+        real["initiator"] = json!("page");
+        assert_eq!(shape_message(&real, true).unwrap()["initiator"], "agent", "what Rust sent is the agent's whatever the page says");
+    }
+
+    #[test]
+    fn a_socket_url_maps_to_the_http_origin_of_its_env() {
+        assert_eq!(socket_as_http("wss://a.test/x?y=1").as_deref(), Some("https://a.test/x?y=1"));
+        assert_eq!(socket_as_http("ws://127.0.0.1:4555/echo").as_deref(), Some("http://127.0.0.1:4555/echo"));
+        assert_eq!(socket_as_http("ftp://a.test/"), None);
+        assert_eq!(socket_as_http("nonsense"), None);
+    }
+
+    #[test]
     fn lines_say_who_sent_what() {
+        remember_agent_send("ws1-ab12", 7);
         let m = shape_message(&json!({ "stream": "ws1-ab12", "n": 7, "ts": 3_723_004, "dir": "out", "type": "text", "size": 14, "data": "{\"cmd\":\"ping\"}", "initiator": "agent" }), true).unwrap();
         assert_eq!(line(&m), "7 01:02:03.004 out(agent) text 14B {\"cmd\":\"ping\"}");
         let c = shape_message(&json!({ "stream": "ws1-ab12", "n": 8, "ts": 1, "dir": "meta", "type": "close", "code": 1011, "reason": "bye", "size": 0 }), true).unwrap();
@@ -1053,15 +1122,15 @@ mod tests {
         assert_eq!(ui_request(None, None, None).unwrap(), json!({ "op": "list" }));
         assert_eq!(ui_request(Some("ws1-ab12"), Some(4), Some(9999)).unwrap()["limit"], 500);
         assert!(ui_request(Some("../x"), None, None).is_err());
-        let list = r#"{"streams":[{"id":"ws1-ab12","kind":"websocket","state":"open","url":"wss://x.test/s?token=abcdefghijklmnop1234567890","evil":1},{"id":"BAD ID","kind":"websocket"}]}"#;
+        let list = r#"{"streams":[{"id":"ws1-ab12","kind":"websocket","state":"open","url":"wss://x.test/s?token=FAKE-TOKEN-FOR-REDACTION-TEST","evil":1},{"id":"BAD ID","kind":"websocket"}]}"#;
         let v = ui_answer(list, None, None).unwrap();
         assert_eq!(v["streams"].as_array().unwrap().len(), 1, "an invalid stream is dropped");
-        assert!(!v.to_string().contains("abcdefghijklmnop1234567890") && v["streams"][0].get("evil").is_none(), "{v}");
-        let msgs = r#"{"messages":[{"stream":"ws1-ab12","n":7,"ts":9,"dir":"in","type":"text","size":60,"data":"{\"token\":\"abcdefghijklmnop1234567890\",\"password\":\"hunter2\"}"}],"cursors":{"ws1-ab12":7},"more":true}"#;
+        assert!(!v.to_string().contains("FAKE-TOKEN-FOR-REDACTION-TEST") && v["streams"][0].get("evil").is_none(), "{v}");
+        let msgs = r#"{"messages":[{"stream":"ws1-ab12","n":7,"ts":9,"dir":"in","type":"text","size":60,"data":"{\"token\":\"FAKE-TOKEN-FOR-REDACTION-TEST\",\"password\":\"hunter2\"}"}],"cursors":{"ws1-ab12":7},"more":true}"#;
         let v = ui_answer(msgs, Some("ws1-ab12"), Some(3)).unwrap();
         assert_eq!((v["nextSince"].clone(), v["more"].clone()), (json!(7), json!(true)));
         let data = v["messages"][0]["data"].as_str().unwrap();
-        assert!(!data.contains("abcdefghijklmnop1234567890") && !data.contains("hunter2"), "{data}");
+        assert!(!data.contains("FAKE-TOKEN-FOR-REDACTION-TEST") && !data.contains("hunter2"), "{data}");
         assert_eq!(ui_answer(r#"{"messages":[]}"#, Some("ws1-ab12"), Some(3)).unwrap()["nextSince"], 3, "no cursor keeps since");
         assert!(ui_answer("not json", None, None).is_err());
     }

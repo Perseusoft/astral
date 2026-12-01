@@ -41,7 +41,7 @@ struct Fake {
 
 fn streams() -> Vec<Value> {
     vec![
-        json!({ "id": "ws1-ab12", "kind": "websocket", "url": "wss://fake.test/echo?token=abcdefghijklmnop1234567890&room=7", "state": "open", "openedAt": 1000, "canSend": true,
+        json!({ "id": "ws1-ab12", "kind": "websocket", "url": "wss://fake.test/echo?token=FAKE-TOKEN-FOR-REDACTION-TEST&room=7", "state": "open", "openedAt": 1000, "canSend": true,
             "messages": 0, "sent": 0, "received": 0, "bytes": 0, "buffered": 0, "dropped": 0, "next": 0, "protocols": ["chat"] }),
         json!({ "id": "es1-ab12", "kind": "eventsource", "url": "https://fake.test/sse", "state": "open", "openedAt": 1001, "canSend": false, "messages": 0, "sent": 0, "received": 0, "bytes": 0, "buffered": 0, "dropped": 0, "next": 0 }),
         json!({ "id": "fx1-ab12", "kind": "fetch", "url": "https://fake.test/stream", "state": "closed", "openedAt": 1002, "method": "POST", "status": 200, "contentType": "application/x-ndjson", "messages": 0, "sent": 0, "received": 0, "bytes": 0, "buffered": 0, "dropped": 0, "next": 0 }),
@@ -244,7 +244,7 @@ async fn the_three_kinds_are_listed_with_their_url_redacted() {
     let kinds: Vec<&str> = v["streams"].as_array().unwrap().iter().map(|s| s["kind"].as_str().unwrap()).collect();
     assert_eq!(kinds, ["websocket", "eventsource", "fetch"]);
     let url = v["streams"][0]["url"].as_str().unwrap();
-    assert!(url.contains("room=7") && !url.contains("abcdefghijklmnop"), "{url}");
+    assert!(url.contains("room=7") && !url.contains("FAKE-TOKEN-FOR"), "{url}");
     assert_eq!(v["streams"][0]["canSend"], true);
     assert_eq!(v["streams"][1]["canSend"], false);
     assert!(text(&r).contains("untrusted"), "page data is wrapped as untrusted");
@@ -254,12 +254,12 @@ async fn the_three_kinds_are_listed_with_their_url_redacted() {
 async fn messages_come_both_ways_with_a_cursor_and_redacted() {
     let (host, mut c, _dir, _s) = connect(settings(false), None).await;
     host.push("ws1-ab12", "out", "text", r#"{"subscribe":"prices"}"#);
-    host.push("ws1-ab12", "in", "text", r#"{"event":"price","token":"abcdefghijklmnop1234567890","px":10}"#);
+    host.push("ws1-ab12", "in", "text", r#"{"event":"price","token":"FAKE-TOKEN-FOR-REDACTION-TEST","px":10}"#);
     host.push("ws1-ab12", "in", "text", r#"{"event":"price","px":11}"#);
     let r = c.call("stream_messages", json!({"tabId": "p1", "streamId": "ws1-ab12"})).await;
     let all = text(&r);
     assert!(all.contains("1 ") && all.contains(" out text") && all.contains("subscribe") && all.contains("nextSince=3"), "{all}");
-    assert!(!all.contains("abcdefghijklmnop"), "a token in a message is redacted: {all}");
+    assert!(!all.contains("FAKE-TOKEN-FOR"), "a token in a message is redacted: {all}");
     // Only the newer ones, only one direction, and a limit that does not skip.
     let one = text(&c.call("stream_messages", json!({"tabId": "p1", "streamId": "ws1-ab12", "since": 2})).await);
     assert!(one.contains("1 shown") && one.contains("\"px\":11"), "{one}");
@@ -344,16 +344,16 @@ async fn send_is_off_by_default_everywhere() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn send_goes_out_marked_agent_and_the_person_is_told_first() {
     let (host, mut c, _dir, _s) = connect(settings(true), None).await;
-    let r = c.call("stream_send", json!({"tabId": "p1", "streamId": "ws1-ab12", "data": r#"{"cmd":"ping","token":"abcdefghijklmnop1234567890"}"#})).await;
+    let r = c.call("stream_send", json!({"tabId": "p1", "streamId": "ws1-ab12", "data": r#"{"cmd":"ping","token":"FAKE-TOKEN-FOR-REDACTION-TEST"}"#})).await;
     assert_ne!(r["isError"], true, "{r}");
     let v = body(&r);
-    assert_eq!((v["sent"].clone(), v["initiator"].clone(), v["size"].clone()), (json!(true), json!("agent"), json!(51)));
+    assert_eq!((v["sent"].clone(), v["initiator"].clone(), v["size"].clone()), (json!(true), json!("agent"), json!(54)));
     // The notice names the socket (credentials in its URL redacted), the kind, the size and a redacted preview.
     let n = host.notices.lock().unwrap().clone();
     assert_eq!(n.len(), 1);
     assert_eq!((n[0].tab_id.as_str(), n[0].stream_id.as_str(), n[0].kind, n[0].origin.as_str()), ("p1", "ws1-ab12", "text", "https://fake.test"));
-    assert!(n[0].url.contains("room=7") && !n[0].url.contains("abcdefghijklmnop"), "{}", n[0].url);
-    assert!(n[0].preview.as_deref().is_some_and(|p| p.contains("ping") && !p.contains("abcdefghijklmnop")), "{:?}", n[0].preview);
+    assert!(n[0].url.contains("room=7") && !n[0].url.contains("FAKE-TOKEN-FOR"), "{}", n[0].url);
+    assert!(n[0].preview.as_deref().is_some_and(|p| p.contains("ping") && !p.contains("FAKE-TOKEN-FOR")), "{:?}", n[0].preview);
     // The activity list has it too, with no data in it beyond the preview.
     assert!(host.activity.lock().unwrap().iter().any(|a| a.tool == "stream_send_message" && a.detail.is_some()));
     // And the message list shows it as the agent's.
@@ -406,11 +406,11 @@ async fn send_is_refused_on_a_protected_env_and_when_that_cannot_be_ruled_out() 
     // Reading is fine there.
     assert_ne!(c.call("streams_list", json!({"tabId": "p1"})).await["isError"], true);
     assert!(host.sim.lock().unwrap().sent.is_empty() && host.notices.lock().unwrap().is_empty());
-    // Another origin is not protected by that config.
+    // A page on a free origin (dev) whose socket goes to the protected env is refused too: the socket's own env counts.
     *host.url.lock().unwrap() = "http://127.0.0.1:4555/".into();
-    // (The fake page only accepts the fake.test origin: the refusal is then the page's, after the notice.)
     let r = c.call("stream_send", json!({"tabId": "p1", "streamId": "ws1-ab12", "data": "x"})).await;
-    assert!(!text(&r).contains("protected env"), "{}", text(&r));
+    assert!(r["isError"] == true && text(&r).contains("socket") && text(&r).contains("protected env"), "{}", text(&r));
+    assert!(host.sim.lock().unwrap().sent.is_empty() && host.notices.lock().unwrap().is_empty());
     let (_h, mut c2, _d2, _s2) = connect(settings(true), Some("{ not json")).await;
     let r = c2.call("stream_send", json!({"tabId": "p1", "streamId": "ws1-ab12", "data": "x"})).await;
     assert!(r["isError"] == true && text(&r).contains("could not be read"), "{}", text(&r));

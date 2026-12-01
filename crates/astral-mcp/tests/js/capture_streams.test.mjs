@@ -106,7 +106,7 @@ test('a WebSocket is recorded: open with url and protocol, both directions, clos
   const ws = new p.ctx.WebSocket('ws://localhost:4567/echo?room=7', 'chat');
   ws._open('chat');
   ws.send('{"hello":"world"}');
-  ws._msg('{"echo":"hello","token":"abcdefghijklmnop1234567890"}');
+  ws._msg('{"echo":"hello","token":"FAKE-TOKEN-FOR-REDACTION-TEST"}');
   ws._error();
   ws._close(1011, 'server restart');
   const [s] = p.list();

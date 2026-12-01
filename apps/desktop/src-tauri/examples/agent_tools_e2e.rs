@@ -1298,10 +1298,10 @@ async fn streams(mcp: &mut Mcp, app: &tauri::AppHandle, base: &str, root: &Path)
     let b = base.to_owned();
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_millis(600)).await;
-        devlab_push(&b, r#"{"event":"pushed","n":1,"token":"abcdefghijklmnop1234567890"}"#).await;
+        devlab_push(&b, r#"{"event":"pushed","n":1,"token":"FAKE-TOKEN-FOR-REDACTION-TEST"}"#).await;
     });
     let w = body(&mcp.call("stream_wait", json!({"tabId": tab, "streamId": ws_id, "match": {"jsonPath": "$.event", "equals": "pushed"}, "timeoutMs": 8000})).await);
-    check("#161 stream_wait finds the pushed message (redacted) after it was sent", w["matched"] == true && w["waitedMs"].as_u64().unwrap_or(0) >= 300 && w["message"]["data"].as_str().is_some_and(|d| d.contains("pushed") && !d.contains("abcdefghijklmnop")), &w.to_string());
+    check("#161 stream_wait finds the pushed message (redacted) after it was sent", w["matched"] == true && w["waitedMs"].as_u64().unwrap_or(0) >= 300 && w["message"]["data"].as_str().is_some_and(|d| d.contains("pushed") && !d.contains("FAKE-TOKEN-FOR")), &w.to_string());
     let w = body(&mcp.call("stream_wait", json!({"tabId": tab, "match": {"text": "never-sent"}, "timeoutMs": 500})).await);
     check("#161 a wait that finds nothing says matched: false, not an error", w["matched"] == false && w["checked"].as_u64().unwrap_or(0) > 0, &w.to_string());
 
