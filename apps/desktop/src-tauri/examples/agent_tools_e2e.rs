@@ -550,7 +550,7 @@ async fn animation(mcp: &mut Mcp, tab: &str) -> (u64, u64, String) {
 /// #162: activate_tab, an animation in a hidden agent tab, close_tab, auto-share.
 #[allow(clippy::too_many_lines)] // one scenario, one check per line
 async fn tab_control(mcp: &mut Mcp, app: &tauri::AppHandle, base: &str) {
-    use astral_desktop::commands::browser::{browser_tab_close, browser_tab_hide, browser_tab_open};
+    use astral_desktop::commands::browser::{browser_tab_close, browser_tab_hide, browser_tab_navigate, browser_tab_open};
     use astral_desktop::devmcp::autoshare::{AutoShare, AutoShareRule};
 
     // Start from no tabs: the earlier sections' tab would be one more "other tab".
@@ -671,12 +671,30 @@ async fn tab_control(mcp: &mut Mcp, app: &tauri::AppHandle, base: &str) {
     let other = if base.contains("127.0.0.1") { base.replace("127.0.0.1", "localhost") } else { base.replace("localhost", "127.0.0.1") };
     open_plain("panel-user-otherhost", format!("{other}/")).await;
     check("#162 a tab on another host (same port) is not shared", !astral_desktop::devmcp::tab_reachable_by_agent("panel-user-otherhost"), &other);
+    // A tab a rule shared stops being shared when it navigates to an origin no rule lists; one the person shared by hand does not.
+    open_plain("panel-user-manual", format!("{base}/")).await;
+    check("#162 a second tab on the rule's origin is shared by the rule", astral_desktop::devmcp::tab_reachable_by_agent("panel-user-manual"), "");
+    astral_desktop::devmcp::set_tab_shared("panel-user-manual", true).expect("share by hand");
+    check("#162 (the second tab is now shared by hand, still on the rule's origin)", astral_desktop::devmcp::tab_reachable_by_agent("panel-user-manual"), "");
+    browser_tab_navigate(app.clone(), "panel-user-rule".to_owned(), format!("{other}/")).await.expect("navigate away");
+    browser_tab_navigate(app.clone(), "panel-user-manual".to_owned(), format!("{other}/")).await.expect("navigate away");
+    let mut left = false;
+    for _ in 0..40 {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        if !astral_desktop::devmcp::tab_reachable_by_agent("panel-user-rule") {
+            left = true;
+            break;
+        }
+    }
+    check("#162 a rule-shared tab that navigated to another origin is unshared", left, "still shared");
+    check("#162 …and list_tabs no longer shows it shared", !tab_states(mcp).await.iter().any(|(id, _)| id == "panel-user-rule"), "");
+    check("#162 a tab the person shared by hand stays shared after navigating away", astral_desktop::devmcp::tab_reachable_by_agent("panel-user-manual"), "");
     let off = AutoShare { enabled: false, ..rule(&origin, false) };
     astral_desktop::devmcp::apply_auto_share(&off).expect("off");
     open_plain("panel-user-ruleoff", format!("{base}/")).await;
     check("#162 with the switch off the same origin is not shared", !astral_desktop::devmcp::tab_reachable_by_agent("panel-user-ruleoff"), "");
     astral_desktop::devmcp::apply_auto_share(&AutoShare::default()).expect("reset");
-    for id in ["panel-user-norule", "panel-user-rule", "panel-user-otherhost", "panel-user-ruleoff", &second] {
+    for id in ["panel-user-norule", "panel-user-rule", "panel-user-otherhost", "panel-user-ruleoff", "panel-user-manual", &second] {
         let _ = browser_tab_close(app.clone(), id.to_owned()).await;
     }
 }
@@ -766,6 +784,12 @@ async fn live_layers(mcp: &mut Mcp, app: &tauri::AppHandle, base: &str) {
     };
     let r = sync(vec![&back, &front], vec![(&back, vec![front_panel, menu]), (&front, vec![])]).await;
     check("#166 browser_layer_sync applies order and masks", r.is_ok(), &format!("{r:?}"));
+    // Only the main window may drive the layers: a panel's own webview is refused.
+    if let Some(panel_wv) = app.get_webview(&format!("astral-tab-{back}")) {
+        check("#166 browser_layer_sync and browser_layer_caps refuse a caller that is not the main window", browser_layer_sync(panel_wv.clone(), app.clone(), vec![], HashMap::new()).await.is_err() && browser_layer_caps(panel_wv).is_err(), "");
+    } else {
+        check("#166 a panel webview exists to try the main-only check", false, "no astral-tab webview");
+    }
 
     // Points (viewport): in the menu, in the front panel's header, where both
     // webviews are, and where only the back one is.
@@ -784,12 +808,6 @@ async fn live_layers(mcp: &mut Mcp, app: &tauri::AppHandle, base: &str) {
 
     // The covered page keeps running. While a client is connected a shared tab
     // is kept un-throttled (#162), so the tab is unshared while it is measured:
-    // Only the main window may drive the layers: a panel's own webview is refused.
-    if let Some(panel_wv) = app.get_webview(&format!("astral-tab-{back}")) {
-        check("#166 browser_layer_sync and browser_layer_caps refuse a caller that is not the main window", browser_layer_sync(panel_wv.clone(), app.clone(), vec![], HashMap::new()).await.is_err() && browser_layer_caps(panel_wv).is_err(), "");
-    } else {
-        check("#166 a panel webview exists to try the main-only check", false, "no astral-tab webview");
-    }
     // what runs then runs on its own, not because an agent holds it. A window
     // that other apps' windows cover entirely is occluded for macOS, and WebKit
     // then pauses every page in it, covered panel or not: the window is kept

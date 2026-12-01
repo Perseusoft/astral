@@ -353,6 +353,9 @@ pub struct DevMcp {
     /// Agent tabs the person turned sharing on for (the share toggle) after the
     /// agent opened them: other agents may read these, never drive them (#165).
     person_shared: Mutex<HashSet<String>>,
+    /// Tabs an auto-share rule shared (#162), so a navigation to an origin no
+    /// rule lists can unshare them. A tab the person shared is not in here.
+    auto_shared: Mutex<HashSet<String>>,
     /// Tabs whose webview is told not to throttle itself while hidden (#162).
     kept_active: Mutex<HashSet<String>>,
     /// Auto-share by exact origin (#162); persisted in `auto_share_path`.
@@ -662,6 +665,7 @@ impl DevMcp {
             return;
         }
         lock(&self.shared_tabs).insert(tab_id.to_owned());
+        lock(&self.auto_shared).insert(tab_id.to_owned());
         tracing::info!(tab = %tab_id, origin = %url.origin().ascii_serialization(), "devmcp: tab shared automatically by an origin rule");
         self.sync_capture();
         self.notify_resources_changed();
@@ -680,6 +684,32 @@ impl DevMcp {
                 tracing::warn!(error = %e, "devmcp: background service");
             }
         });
+    }
+
+    /// A navigation of `tab_id` committed on `url` (#162). A tab an auto-share
+    /// rule shared stays shared only while its origin still matches a rule:
+    /// a page that sends it elsewhere must not carry the share along. A tab
+    /// the person shared by hand is left alone.
+    fn recheck_auto_shared(&self, tab_id: &str, url: &Url) {
+        if !lock(&self.auto_shared).contains(tab_id) {
+            return;
+        }
+        let by_person = lock(&self.person_shared).contains(tab_id);
+        let keep = autoshare::keeps_share(&self.auto_share.read().unwrap_or_else(std::sync::PoisonError::into_inner), by_person, url);
+        if keep {
+            if by_person {
+                lock(&self.auto_shared).remove(tab_id);
+            }
+            return;
+        }
+        lock(&self.auto_shared).remove(tab_id);
+        lock(&self.shared_tabs).remove(tab_id);
+        tracing::info!(tab = %tab_id, origin = %url.origin().ascii_serialization(), "devmcp: tab unshared, it left the origins of the auto-share rules");
+        self.sync_capture();
+        self.notify_resources_changed();
+        self.emit(EVENT_TAB_SHARED, serde_json::json!({ "tabId": tab_id, "shared": false, "auto": true }));
+        self.emit_status();
+        self.sync_keep_active();
     }
 
     /// Start or stop the socket to match `enabled`, and tell connected clients
@@ -1470,6 +1500,7 @@ pub fn init(app: &AppHandle) {
         pending_opens: Mutex::new(HashMap::new()),
         agent_tabs: Mutex::new(HashSet::new()),
         person_shared: Mutex::new(HashSet::new()),
+        auto_shared: Mutex::new(HashSet::new()),
         kept_active: Mutex::new(HashSet::new()),
         auto_share: RwLock::new(load_auto_share(auto_share_path.as_ref())),
         auto_share_path,
@@ -1553,6 +1584,14 @@ pub fn tab_created(tab_id: &str) {
         st.sync_capture();
     }
     st.auto_share_new_tab(tab_id);
+}
+
+/// A navigation of a browser tab committed (`PageLoadEvent::Started`, and
+/// `Finished` for the address after redirects): unshare a tab an auto-share
+/// rule shared when its new origin no longer matches one (#162).
+pub fn page_committed(tab_id: &str, url: &Url) {
+    let Ok(st) = state() else { return };
+    st.recheck_auto_shared(tab_id, url);
 }
 
 /// A navigation started in a tab (`PageLoadEvent::Started`): drain it now,
@@ -1654,6 +1693,7 @@ pub fn tab_closed(tab_id: &str) {
     lock(&st.watched).remove(tab_id);
     lock(&st.agent_tabs).remove(tab_id);
     lock(&st.person_shared).remove(tab_id);
+    lock(&st.auto_shared).remove(tab_id);
     lock(&st.kept_active).remove(tab_id);
     if st.is_shared(tab_id) {
         // So list_tabs can say a shared tab is gone and a new one is not shared.
@@ -1798,6 +1838,8 @@ pub fn set_tab_shared(tab_id: &str, shared: bool) -> Result<(), String> {
         let mut set = lock(&st.shared_tabs);
         // The person's own toggle is what lets another agent read a tab an agent opened (#165).
         let mut by_person = lock(&st.person_shared);
+        // Either way the person has decided: no rule decides for this tab any more.
+        lock(&st.auto_shared).remove(&tab_id);
         if shared {
             set.insert(tab_id.clone());
             by_person.insert(tab_id.clone());

@@ -593,6 +593,7 @@ pub(crate) async fn browser_tab_open_in(
                 // Developer mode / DevTools drawer: drain the capture while
                 // the old document is still there.
                 crate::devmcp::page_load_started(&tab_id_for_handler);
+                crate::devmcp::page_committed(&tab_id_for_handler, payload.url());
                 // Lets the UI apply a site's zoom before the page paints.
                 let _ = app_for_handler.emit_to(
                     EventTarget::webview(MAIN_WINDOW),
@@ -602,6 +603,8 @@ pub(crate) async fn browser_tab_open_in(
             }
             if matches!(payload.event(), PageLoadEvent::Finished) {
                 let url = payload.url().to_string();
+                // The address after redirects (some platforms report Started before them).
+                crate::devmcp::page_committed(&tab_id_for_handler, payload.url());
                 // Password manager: saved logins exist for this page (no secret in the event).
                 crate::passwords::tabs::on_page_loaded(&app_for_handler, wv.clone(), tab_id_for_handler.clone(), &url);
                 // Local history (#132): only normal user tabs, filtered in Rust.

@@ -113,6 +113,14 @@ impl AutoShare {
     }
 }
 
+/// Does a tab an auto-share rule shared stay shared after it navigated to
+/// `url`? A tab the person has shared by hand always does; any other only
+/// while a rule still matches the new origin.
+#[must_use]
+pub fn keeps_share(rules: &AutoShare, shared_by_person: bool, url: &Url) -> bool {
+    shared_by_person || rules.matches(url)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -178,5 +186,20 @@ mod tests {
         assert_eq!(s.rules, vec![rule("https://example.com", true)]);
         let many = AutoShare { enabled: true, rules: (0..=MAX_RULES).map(|i| rule(&format!("http://localhost:{}", 3000 + i), false)).collect() };
         assert!(many.validated().is_err());
+    }
+
+    #[test]
+    fn a_rule_shared_tab_is_unshared_when_it_leaves_the_listed_origins() {
+        let rules = AutoShare { enabled: true, rules: vec![rule("http://localhost:4574", false)] }.validated().unwrap();
+        assert!(keeps_share(&rules, false, &u("http://localhost:4574/other-page")), "same origin, another path");
+        assert!(!keeps_share(&rules, false, &u("http://127.0.0.1:4574/")), "another host");
+        assert!(!keeps_share(&rules, false, &u("http://localhost:4575/")), "another port");
+        assert!(!keeps_share(&rules, false, &u("https://example.com/")), "a public site");
+        assert!(!keeps_share(&rules, false, &u("about:blank")), "not http");
+        // A tab the person shared by hand is left alone wherever it goes.
+        assert!(keeps_share(&rules, true, &u("https://example.com/")));
+        // Turning the feature off or removing the rule revokes it too.
+        let off = AutoShare { enabled: false, rules: rules.rules.clone() };
+        assert!(!keeps_share(&off, false, &u("http://localhost:4574/")));
     }
 }
