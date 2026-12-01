@@ -96,7 +96,10 @@ impl Registry {
         }
     }
 
-    fn register(&self, id: &Value) -> mpsc::UnboundedReceiver<Vec<u8>> {
+    /// Make the call `id` routable now, before its task runs, so a
+    /// cancellation sent right after the request is not missed.
+    #[must_use]
+    pub fn register(&self, id: &Value) -> mpsc::UnboundedReceiver<Vec<u8>> {
         let (tx, rx) = mpsc::unbounded_channel();
         self.calls.lock().unwrap_or_else(PoisonError::into_inner).insert(id.to_string(), tx);
         rx
@@ -259,8 +262,16 @@ pub async fn run_call<S>(stream: S, call: Call, out: mpsc::UnboundedSender<Vec<u
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
+    let ctl = reg.register(&call.id);
+    run_registered(stream, call, out, reg, ctl).await;
+}
+
+/// [`run_call`] for a call already [`Registry::register`]ed (with its receiver).
+pub async fn run_registered<S>(stream: S, call: Call, out: mpsc::UnboundedSender<Vec<u8>>, reg: Registry, ctl: mpsc::UnboundedReceiver<Vec<u8>>)
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
     let id = call.id.clone();
-    let ctl = reg.register(&id);
     let res = exchange(stream, &call, &out, &reg.waiters, ctl).await;
     reg.unregister(&id);
     let answer = match res {

@@ -972,7 +972,9 @@ impl Away {
                     self.bg_seq += 1;
                     let call = bg::Call { id, line, init: rp.init.clone(), initialized: rp.initialized.clone(), seq: self.bg_seq };
                     crate::bridge_log::log("INFO", "Astral is closed: running the call in the background service");
-                    tokio::spawn(bg::run_call(conn, call, self.bg_out.clone(), self.bg.clone()));
+                    // Routable before the task runs: a cancellation right after the request is not missed.
+                    let ctl = self.bg.register(&call.id);
+                    tokio::spawn(bg::run_registered(conn, call, self.bg_out.clone(), self.bg.clone(), ctl));
                 }
                 return Ok(());
             }
