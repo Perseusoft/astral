@@ -122,6 +122,25 @@ describe('BrowserPanelBody with live layers (#166)', () => {
     expect(syncs().length).toBe(n);
   });
 
+  it('is idle when nothing moves: no layer sync, no queued frame and no timer over ten seconds', async () => {
+    nativeLayers.setMasksForTests(true);
+    mountWithSibling();
+    await settle();
+    await new Promise((r) => setTimeout(r, 300)); // the trailing sync (250 ms) has run
+    await settle();
+    invoke.mockClear();
+    frames = [];
+    vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval'] });
+    try {
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(frames.length).toBe(0);
+    expect(invoke.mock.calls.length).toBe(0);
+  });
+
   it('never has two layer syncs in flight: a change made meanwhile is sent, newest state only, after the answer', async () => {
     nativeLayers.setMasksForTests(true);
     const id = dataStore.spawnBrowserPanel('https://example.test/');

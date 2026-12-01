@@ -308,6 +308,12 @@ async fn scenario(app: tauri::AppHandle, home: PathBuf) {
         std::process::exit(0);
     }
 
+    // AGENT_E2E_ONLY=166cpu: CPU of four panels in several layouts, per process kind (#166).
+    if std::env::var("AGENT_E2E_ONLY").is_ok_and(|v| v == "166cpu") {
+        layers_cpu_bench(&app, &base).await;
+        std::process::exit(0);
+    }
+
     // AGENT_E2E_ONLY=165: just the windows, tab ownership and reconnect sections (#165, #148).
     if std::env::var("AGENT_E2E_ONLY").is_ok_and(|v| v == "165") {
         astral_desktop::devmcp::apply_settings(windows_settings()).await.expect("apply_settings");
@@ -895,11 +901,101 @@ async fn live_layers(mcp: &mut Mcp, app: &tauri::AppHandle, base: &str) {
     sync(vec![&ids[3]], vec![]).await.expect("sync");
     tokio::time::sleep(Duration::from_millis(800)).await;
     let parked = cpu().await;
-    println!("NOTE #166 CPU (Astral + its WebKit processes, 4 animated panels): all four live and masked {live:.1}%, three parked {parked:.1}%");
+    println!("NOTE #166 CPU (Astral + its WebKit processes): four animated panels live and masked {live:.1}%, one animated and three parked {parked:.1}%. The gap is the three pages animating, not the masks: AGENT_E2E_ONLY=166cpu measures that");
     for id in &ids {
         let _ = browser_tab_close(app.clone(), id.clone()).await;
     }
     sync(vec![], vec![]).await.expect("sync");
+}
+
+/// `AGENT_E2E_ONLY=166cpu`: four panels in several layouts, CPU per process kind,
+/// `AGENT_E2E_RUNS` windows of `AGENT_E2E_WINDOW` seconds each (defaults 5 and 5).
+/// Measurement only: it asserts nothing.
+async fn layers_cpu_bench(app: &tauri::AppHandle, base: &str) {
+    use astral_desktop::commands::browser::{browser_tab_close, browser_tab_hide, browser_tab_open};
+    use astral_desktop::commands::browser_layers::{browser_layer_sync, LayerRect};
+    use astral_desktop::commands::resources::ProcessKind;
+    use std::collections::HashMap;
+    use tauri::Manager as _;
+
+    let env_n = |k: &str, d: u64| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+    let (runs, window) = (env_n("AGENT_E2E_RUNS", 5), env_n("AGENT_E2E_WINDOW", 5));
+    let main_wv = app.get_webview("main").expect("main webview");
+    if let Some(w) = app.get_window("main") {
+        let _ = w.set_always_on_top(true);
+    }
+    astral_desktop::devmcp::apply_settings(tab_settings(false)).await.expect("apply_settings");
+    // (name, page, overlapping, masked, parked-but-one)
+    let layouts: [(&str, &str, bool, bool, bool); 7] = [
+        ("raf overlapping masked (live)", "raf.html", true, true, false),
+        ("raf overlapping unmasked", "raf.html", true, false, false),
+        ("raf side by side", "raf.html", false, false, false),
+        ("raf overlapping, three parked", "raf.html", true, false, true),
+        ("static overlapping masked", "", true, true, false),
+        ("static side by side", "", false, false, false),
+        ("raf single panel", "raf.html", false, false, true),
+    ];
+    let rounds = env_n("AGENT_E2E_ROUNDS", 1) as usize;
+    let only = std::env::var("AGENT_E2E_LAYOUTS").ok();
+    let mut all: Vec<(&str, Vec<[f64; 5]>)> = layouts.iter().map(|l| (l.0, vec![])).collect();
+    // Each round walks the layouts from a different start, so a drift in the machine
+    // (heat, other apps) is not attributed to whichever layout always runs first.
+    for round in 0..rounds {
+    for k in 0..layouts.len() {
+        let idx = (k + round) % layouts.len();
+        let (name, page, overlap, masked, parked) = layouts[idx];
+        if only.as_deref().is_some_and(|o| !o.split(',').any(|n| name.starts_with(n))) {
+            continue;
+        }
+        let ids: Vec<String> = (0..4).map(|i| format!("panel-user-bench-{i}")).collect();
+        for (i, id) in ids.iter().enumerate() {
+            let (x, y) = if overlap { (60.0 * i as f64, 40.0 + 60.0 * i as f64) } else { (310.0 * i as f64, 40.0) };
+            let w = if overlap { 600.0 } else { 300.0 };
+            browser_tab_open(app.clone(), id.clone(), Some(format!("{base}/{page}")), x, y, w, 450.0, None).await.expect("tab");
+        }
+        let masks: HashMap<String, Vec<LayerRect>> = if masked {
+            ids.iter().enumerate().map(|(i, id)| (id.clone(), ((i + 1)..4).map(|j| { let o = 60.0 * j as f64; LayerRect::new(o, o, 600.0, 490.0) }).collect())).collect()
+        } else {
+            HashMap::new()
+        };
+        browser_layer_sync(main_wv.clone(), app.clone(), ids.clone(), masks).await.expect("sync");
+        if parked {
+            for id in &ids[..3] {
+                browser_tab_hide(app.clone(), id.clone()).await.expect("hide");
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(2500)).await;
+        let mut rows: Vec<[f64; 5]> = vec![];
+        for _ in 0..runs {
+            let _ = astral_desktop::commands::resources::sample(app).await;
+            tokio::time::sleep(Duration::from_secs(window)).await;
+            let s = astral_desktop::commands::resources::sample(app).await;
+            let by = |k: ProcessKind| s.processes.iter().filter(|p| p.kind == k).filter_map(|p| p.cpu_percent).sum::<f64>();
+            rows.push([s.totals.cpu_percent.unwrap_or(-1.0), by(ProcessKind::Ui), by(ProcessKind::Webcontent), by(ProcessKind::Networking), by(ProcessKind::Gpu)]);
+        }
+        all[idx].1.extend(rows);
+        for id in &ids {
+            let _ = browser_tab_close(app.clone(), id.clone()).await;
+        }
+        browser_layer_sync(main_wv.clone(), app.clone(), vec![], HashMap::new()).await.expect("sync");
+        tokio::time::sleep(Duration::from_millis(800)).await;
+    }
+    }
+    for (name, rows) in &all {
+        if rows.is_empty() {
+            continue;
+        }
+        let f = |c: usize| {
+            let v: Vec<f64> = rows.iter().map(|r| r[c]).collect();
+            let m = v.iter().sum::<f64>() / v.len() as f64;
+            let sd = (v.iter().map(|x| (x - m).powi(2)).sum::<f64>() / (v.len().max(2) - 1) as f64).sqrt();
+            format!("{m:5.1}±{sd:4.1}")
+        };
+        println!("BENCH {name:34} total {} | ui {} web {} gpu {} (n={}, {window}s)", f(0), f(1), f(2), f(4), rows.len());
+    }
+    if let Some(w) = app.get_window("main") {
+        let _ = w.set_always_on_top(false);
+    }
 }
 
 /// Capture the window and check, at viewport points, whether the back page's
