@@ -764,7 +764,7 @@ pub async fn open_routed(
                 (w.clamp(MIN_WINDOW.0, DEFAULT_AGENT_WINDOW.0), h.clamp(MIN_WINDOW.1, DEFAULT_AGENT_WINDOW.1))
             });
             build_window(app, Spec { label: label.clone(), title: title.clone(), size, pos: cascade_origin(app, nth + 1), focused: false }).await?;
-            lock(registry()).insert_window(&label, WinRec::new(WinKind::Agent, title, client, project).with_owner_tag(owner));
+            lock(registry()).insert_window(&label, WinRec::new(WinKind::Agent, title, client, project).with_owner(owner));
             (label, true)
         }
     };
