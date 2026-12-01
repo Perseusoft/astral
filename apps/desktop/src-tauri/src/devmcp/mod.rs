@@ -690,7 +690,7 @@ impl DevMcp {
     /// rule shared stays shared only while its origin still matches a rule:
     /// a page that sends it elsewhere must not carry the share along. A tab
     /// the person shared by hand is left alone.
-    fn recheck_auto_shared(&self, tab_id: &str, url: &Url) {
+    fn recheck_auto_shared(self: &Arc<Self>, tab_id: &str, url: &Url) {
         if !lock(&self.auto_shared).contains(tab_id) {
             return;
         }
@@ -705,11 +705,17 @@ impl DevMcp {
         lock(&self.auto_shared).remove(tab_id);
         lock(&self.shared_tabs).remove(tab_id);
         tracing::info!(tab = %tab_id, origin = %url.origin().ascii_serialization(), "devmcp: tab unshared, it left the origins of the auto-share rules");
-        self.sync_capture();
-        self.notify_resources_changed();
-        self.emit(EVENT_TAB_SHARED, serde_json::json!({ "tabId": tab_id, "shared": false, "auto": true }));
-        self.emit_status();
-        self.sync_keep_active();
+        // The share is already gone above. The rest tells clients and needs the async
+        // runtime, which the webview's page-load callback (the main thread) does not have.
+        let st = Arc::clone(self);
+        let tab_id = tab_id.to_owned();
+        tauri::async_runtime::spawn(async move {
+            st.sync_capture();
+            st.notify_resources_changed();
+            st.emit(EVENT_TAB_SHARED, serde_json::json!({ "tabId": tab_id, "shared": false, "auto": true }));
+            st.emit_status();
+            st.sync_keep_active();
+        });
     }
 
     /// Start or stop the socket to match `enabled`, and tell connected clients

@@ -1019,6 +1019,38 @@ async fn tab_windows(mcp: &mut Mcp, app: &tauri::AppHandle, base: &str, bridge: 
     check("#165 the canvas saw browser:detached then browser:attached", ev.iter().any(|(e, v)| e == "browser:detached" && v["tabId"] == tab) && ev.iter().any(|(e, v)| e == "browser:attached" && v["tabId"] == tab), &format!("{ev:?}"));
     let _ = browser_tab_close(app.clone(), tab.to_owned()).await;
 
+    // ── two sessions of one client in one project each get their own window (#165) ──
+    let shared_root = project(home, "shared-proj");
+    let (mut c1, _c1) = Mcp::spawn(bridge, None, vec![shared_root.clone()]).await;
+    let (mut c2, _c2) = Mcp::spawn(bridge, None, vec![shared_root]).await;
+    c1.init_named("Carol Agent").await;
+    c2.init_named("Carol Agent").await;
+    let (r1, r2) = tokio::join!(c1.call("open_tab", json!({"url": format!("{base}/login")})), c2.call("open_tab", json!({"url": format!("{base}/article.html")})));
+    let (t1, t2) = (tab_id_of(&r1), tab_id_of(&r2));
+    let w = windows_of(mcp).await;
+    let (w1, w2) = (w.get(&t1).cloned().unwrap_or_default(), w.get(&t2).cloned().unwrap_or_default());
+    println!("      carol#1's tab {t1} in {w1}; carol#2's tab {t2} in {w2}");
+    check("#165 two sessions with the same name and project get two different windows", r1["isError"] != true && r2["isError"] != true && w1.starts_with("astral-agentwin-carol-agent-shared-proj-") && w2.starts_with("astral-agentwin-carol-agent-shared-proj-") && w1 != w2, &format!("{w1} / {w2} / {} / {}", text(&r1), r2));
+    let t = |l: &str| app.get_window(l).and_then(|w| w.title().ok()).unwrap_or_default();
+    let mut titles = [t(&w1), t(&w2)];
+    titles.sort();
+    check("#165 …titled apart (\"(2)\" on the second)", titles == ["Carol Agent · shared-proj".to_owned(), "Carol Agent · shared-proj (2)".to_owned()], &format!("{titles:?}"));
+    let again = c1.call("open_tab", json!({"url": format!("{base}/")})).await;
+    let t1b = tab_id_of(&again);
+    check("#165 a session's next tab goes to its own window, not the other's", windows_of(mcp).await.get(&t1b).is_some_and(|w| *w == w1), &text(&again));
+    let r = c2.call("open_tab", json!({"url": format!("{base}/"), "window": w1})).await;
+    check("#165 a session cannot open a tab in another session's window by id", r["isError"] == true && text(&r).contains("not one of your"), &text(&r));
+    let r = c2.call("close_tab", json!({"tabId": t1})).await;
+    check("#165 …nor close its tab", r["isError"] == true && text(&r).contains("belongs to another agent"), &text(&r));
+    for id in [&t1, &t1b, &t2] {
+        let _ = browser_tab_close(app.clone(), id.clone()).await;
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    check("#165 …and closing their tabs closes both windows", app.get_window(&w1).is_none() && app.get_window(&w2).is_none(), "");
+    // An app serves at most four MCP sessions at once (server::MAX_SESSIONS): free these two for Alice and Bob.
+    drop((c1, _c1, c2, _c2));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
     // ── one window per agent, two clients at once ──
     let (alice_root, bob_root) = (project(home, "alice-proj"), project(home, "bob-proj"));
     let (mut alice, _a) = Mcp::spawn(bridge, None, vec![alice_root]).await;
@@ -1031,7 +1063,7 @@ async fn tab_windows(mcp: &mut Mcp, app: &tauri::AppHandle, base: &str, bridge: 
     let w = windows_of(mcp).await;
     let (wa, wb) = (w.get(&ta).cloned().unwrap_or_default(), w.get(&tb).cloned().unwrap_or_default());
     println!("      alice's tab {ta} in {wa}; bob's tab {tb} in {wb}");
-    check("#165 each lands in a window named after it and its project", wa == "astral-agentwin-alice-agent-alice-proj" && wb == "astral-agentwin-bob-agent-bob-proj", &format!("{wa} / {wb}"));
+    check("#165 each lands in a window named after it and its project", wa.starts_with("astral-agentwin-alice-agent-alice-proj-") && wb.starts_with("astral-agentwin-bob-agent-bob-proj-"), &format!("{wa} / {wb}"));
     let title = |label: &str| app.get_window(label).and_then(|w| w.title().ok()).unwrap_or_default();
     check("#165 the windows are titled \"<client> · <project>\"", title(&wa) == "Alice Agent · alice-proj" && title(&wb) == "Bob Agent · bob-proj", &format!("{} / {}", title(&wa), title(&wb)));
     check("#165 neither tab is on the canvas", app.get_webview(&format!("astral-tab-{ta}")).is_some_and(|w| w.window().label() == wa) && app.get_webview(&format!("astral-tab-{tb}")).is_some_and(|w| w.window().label() == wb), "");
@@ -1126,7 +1158,7 @@ async fn tab_windows(mcp: &mut Mcp, app: &tauri::AppHandle, base: &str, bridge: 
     let b = body(&mcp.call("list_tabs", json!({})).await);
     let profile = b["tabs"].as_array().and_then(|a| a.iter().find(|t| t["id"] == tn.as_str())).map(|t| t["profile"]["kind"].clone());
     check("#165 profile: \"ephemeral\" is honoured", profile == Some(json!("ephemeral")), &b.to_string());
-    let r = bob.call("open_tab", json!({"url": format!("{base}/"), "window": wa})).await;
+    let r = alice.call("open_tab", json!({"url": format!("{base}/"), "window": wa})).await;
     let tj = tab_id_of(&r);
     check("#165 window: <id> opens in that existing window", windows_of(mcp).await.get(&tj).is_some_and(|w| *w == wa), &text(&r));
     let r = bob.call("open_tab", json!({"url": format!("{base}/"), "window": "astral-agentwin-nobody"})).await;
