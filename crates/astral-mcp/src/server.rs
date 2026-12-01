@@ -1221,6 +1221,10 @@ pub fn instructions(outdated: bool) -> String {
 
 impl<H: Host> ServerHandler for Handler<H> {
     fn get_info(&self) -> ServerConfig {
+        // The name is copied out and the lock released before the host is asked:
+        // `agent_files_outdated` reads files, and every session takes this lock.
+        let client = self.shared.sessions.lock().get(&self.session).and_then(|s| s.init_name.clone());
+        let outdated = client.is_some_and(|n| self.shared.host.agent_files_outdated(&n));
         ServerConfig::new(
             ServerCapabilities::builder()
                 .enable_resources()
@@ -1232,7 +1236,7 @@ impl<H: Host> ServerHandler for Handler<H> {
                 .build(),
         )
             .with_server_info(Implementation::new("astral", env!("CARGO_PKG_VERSION")))
-            .with_instructions(instructions(self.shared.sessions.lock().get(&self.session).and_then(|s| s.init_name.clone()).is_some_and(|n| self.shared.host.agent_files_outdated(&n))))
+            .with_instructions(instructions(outdated))
     }
 
     /// Up to the newest revision that still has an `initialize` handshake.
