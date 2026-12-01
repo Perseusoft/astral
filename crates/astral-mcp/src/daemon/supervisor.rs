@@ -278,6 +278,7 @@ impl Supervisor {
     /// not running). Nothing is done elsewhere: the file is replaced and the
     /// running service keeps its old copy until the idle exit, then launchd or
     /// systemd start the new one. Not verified on Windows.
+    #[must_use]
     pub fn stop_for_update(&self) -> Vec<Cmd> {
         let mut ran = Vec::new();
         if self.kind == Kind::TaskScheduler {

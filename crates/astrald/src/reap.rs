@@ -109,6 +109,7 @@ pub fn matches(entry: &Entry, command: &str, started: &str) -> bool {
 /// writes `running: false`, and Restart deletes the state): end the browsers a
 /// previous process left. Safe on a clean exit too, as the list is then empty
 /// and an entry is only signalled when its pid, start time and profile match.
+#[must_use]
 pub fn on_start(dir: &Path) -> Vec<u32> {
     let reaped = reap(dir);
     if !reaped.is_empty() {
