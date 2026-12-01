@@ -198,13 +198,23 @@ pub fn refresh(rec: &Record, home: &Path, now: SystemTime) -> Refreshed {
 /// backup's path onto `backups`. `Ok(false)`: nothing to do (current, missing
 /// or not ours).
 fn refresh_instructions(file: &Path, stamp: &str, backups: &mut Vec<PathBuf>) -> Result<bool, SetupError> {
-    let Some(text) = fsops::read_existing(file)? else { return Ok(false) };
+    // Nothing here follows a symlink or writes into a folder others can write (see `fsops::refresh_file`).
+    let text = match fsops::probe(file) {
+        fsops::Probe::Text(t) => t,
+        _ => return Ok(false),
+    };
     if instructions_outdated(&text) != Some(true) {
         return Ok(false);
     }
     let Ok(instructions::Outcome::Changed(new)) = instructions::merge(Some(&text), instructions::SECTION) else { return Ok(false) };
-    backups.extend(fsops::write_with_backup(file, true, &new, stamp)?);
-    Ok(true)
+    let backup = fsops::backup_path(file, stamp);
+    match fsops::refresh_file(file, &text, &new, Some(&backup))? {
+        fsops::Refresh::Written(b) => {
+            backups.extend(b);
+            Ok(true)
+        }
+        fsops::Refresh::Skipped(why) => Err(SetupError::Usage(why)),
+    }
 }
 
 #[cfg(test)]
@@ -276,6 +286,43 @@ mod tests {
         let text = fs::read_to_string(&agents).unwrap();
         assert!(text.starts_with("# Mine\n") && !text.contains("old text") && text.contains("astral://whats-new"), "{text}");
         assert!(r.backups.iter().any(|b| fs::read_to_string(b).is_ok_and(|t| t.contains("old text"))));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_automatic_refresh_skips_a_symlinked_or_shared_file_and_says_so() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let home = tempfile::tempdir().unwrap();
+        let old = format!("# Mine\n\n{}\n{}\n{}", instructions::BEGIN, OLD_SECTION, instructions::END);
+        // A symlinked AGENTS.md (swapped in after it was recorded): the target is not written.
+        let proj = home.path().join("proj");
+        fs::create_dir_all(&proj).unwrap();
+        let elsewhere = home.path().join("elsewhere.md");
+        fs::write(&elsewhere, &old).unwrap();
+        let link = proj.join("AGENTS.md");
+        std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
+        // A real file in a folder the group can write.
+        let shared = home.path().join("shared");
+        fs::create_dir_all(&shared).unwrap();
+        let agents = shared.join("AGENTS.md");
+        fs::write(&agents, &old).unwrap();
+        fs::set_permissions(&shared, fs::Permissions::from_mode(0o775)).unwrap();
+        // A skill whose file is a symlink to a managed, outdated one.
+        let skill_dir = home.path().join(".claude/skills/astral-testing");
+        fs::create_dir_all(&skill_dir).unwrap();
+        let real_skill = home.path().join("dot-skill.md");
+        old_managed(&real_skill);
+        let before = fs::read_to_string(&real_skill).unwrap();
+        std::os::unix::fs::symlink(&real_skill, skill_dir.join("SKILL.md")).unwrap();
+
+        let rec = Record { agents_files: vec![link.clone(), agents.clone()], ..Record::default() };
+        let r = refresh(&rec, home.path(), at());
+        assert!(r.updated.is_empty(), "{r:?}");
+        assert_eq!(r.failed.len(), 3, "each skip is reported: {r:?}");
+        assert_eq!(fs::read_to_string(&elsewhere).unwrap(), old, "a symlink's target is never written");
+        assert_eq!(fs::read_to_string(&agents).unwrap(), old, "a folder others can write is never written to");
+        assert_eq!(fs::read_to_string(&real_skill).unwrap(), before);
+        assert!(r.backups.is_empty());
     }
 
     #[test]

@@ -263,13 +263,16 @@ pub fn refresh(claude_dir: &Path, stamp: &str) -> (Vec<Change>, Vec<(PathBuf, St
             continue;
         }
         let old = if let fsops::Probe::Text(t) = &p { Some(t.clone()) } else { None };
-        match fsops::write_public(&path, true, &new, Some(&backup_to(claude_dir, &path, stamp))) {
-            Ok(backup) => {
+        // Not `write_public`: this runs unattended and must not follow a symlink or write where others can.
+        let current = old.clone().unwrap_or_default();
+        match fsops::refresh_file(&path, &current, &new, Some(&backup_to(claude_dir, &path, stamp))) {
+            Ok(fsops::Refresh::Written(backup)) => {
                 if backup.is_some() {
                     prune(claude_dir, &path);
                 }
                 done.push(Change { path, action: Action::Updated, backup, old, new });
             }
+            Ok(fsops::Refresh::Skipped(why)) => failed.push((path, why)),
             Err(e) => failed.push((path, e.to_string())),
         }
     }
