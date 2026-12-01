@@ -185,18 +185,14 @@ fn untrusted(meta: &fs::Metadata) -> Option<&'static str> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt as _;
-        // SAFETY: `geteuid` takes no arguments, touches no memory and cannot fail.
-        let me = unsafe { libc::geteuid() };
-        if meta.uid() != me {
-            return Some("it is not owned by you");
-        }
-        if meta.mode() & 0o022 != 0 {
-            return Some("it is writable by group or others");
-        }
+        // Not writable by others; by the group only when it is the user's private one (umask 002).
+        crate::fstrust::Trust::current().problem(meta.uid(), meta.gid(), meta.mode(), false, false)
     }
     #[cfg(not(unix))]
-    let _ = meta;
-    None
+    {
+        let _ = meta;
+        None
+    }
 }
 
 /// (device, inode) of a file, to tell a swapped file from the one that was checked.
@@ -426,9 +422,9 @@ mod tests {
         fs::create_dir(&sub).unwrap();
         let p = sub.join("AGENTS.md");
         fs::write(&p, "old\n").unwrap();
-        fs::set_permissions(&sub, fs::Permissions::from_mode(0o775)).unwrap();
+        fs::set_permissions(&sub, fs::Permissions::from_mode(0o777)).unwrap();
         let r = refresh_file(&p, "old\n", "new\n", None).unwrap();
-        assert!(matches!(&r, Refresh::Skipped(why) if why.contains("folder")), "group-writable folder: {r:?}");
+        assert!(matches!(&r, Refresh::Skipped(why) if why.contains("folder")), "world-writable folder: {r:?}");
         fs::set_permissions(&sub, fs::Permissions::from_mode(0o700)).unwrap();
         fs::set_permissions(&p, fs::Permissions::from_mode(0o666)).unwrap();
         let r = refresh_file(&p, "old\n", "new\n", None).unwrap();
@@ -437,6 +433,22 @@ mod tests {
         fs::set_permissions(&p, fs::Permissions::from_mode(0o600)).unwrap();
         assert!(matches!(refresh_file(&p, "old\n", "new\n", None).unwrap(), Refresh::Written(None)));
         assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600, "the file keeps its mode");
+    }
+
+    /// Linux with `umask 002` and a user-private group: a group-writable file is still ours.
+    #[cfg(unix)]
+    #[test]
+    fn group_write_is_accepted_only_in_the_users_private_group() {
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("AGENTS.md");
+        fs::write(&p, "old\n").unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o664)).unwrap();
+        let m = fs::metadata(&p).unwrap();
+        let private = crate::fstrust::private_group_gid() == Some(m.gid());
+        assert_eq!(untrusted(&m).is_none(), private, "private group: {private}");
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o666)).unwrap();
+        assert!(untrusted(&fs::metadata(&p).unwrap()).is_some(), "world-writable is never accepted");
     }
 
     #[cfg(unix)]

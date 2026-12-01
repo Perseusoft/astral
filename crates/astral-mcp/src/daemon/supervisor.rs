@@ -174,8 +174,8 @@ impl Supervisor {
     /// A path that cannot go into a unit, an unwritable folder, or a
     /// supervisor command that failed (with its output).
     pub fn install(&self, spec: &Spec) -> Result<Vec<Cmd>, String> {
-        check_path(&spec.binary)?;
-        check_path(&spec.dev_dir)?;
+        check_path(self.kind, &spec.binary)?;
+        check_path(self.kind, &spec.dev_dir)?;
         std::fs::create_dir_all(&self.unit_dir).map_err(|e| format!("could not create {}: {e}", self.unit_dir.display()))?;
         let mut ran = Vec::new();
         let files = self.rendered(spec);
@@ -337,20 +337,23 @@ fn write_file(path: &Path, data: &[u8]) -> Result<(), String> {
     })
 }
 
-/// Characters no path in a unit may hold: quoting and expansion in systemd's
-/// `ExecStart` (`"` `'` `\` `$` `%` `;` and the backquote) and in the Task
-/// Scheduler's `Arguments` (`"`, `%VAR%`). The backslash is the separator on
-/// Windows, so it is only refused elsewhere.
-const UNIT_UNSAFE: &[char] = &['"', '\'', '$', '%', ';', '`'];
-
-/// A path that goes into a unit file: absolute, valid UTF-8, no control
-/// characters (a newline would add a line to the unit) and none of
-/// [`UNIT_UNSAFE`].
-fn check_path(p: &Path) -> Result<(), String> {
+/// A path that goes into a unit file of `kind`: absolute, valid UTF-8 and with
+/// no control character (a newline would add a line to the unit). Beyond that
+/// only what cannot be quoted for that unit is refused, so `O'Brien` works:
+///
+/// * launchd: nothing more (XML-escaped inside a `<string>`);
+/// * systemd: nothing more (`ExecStart` words are quoted and `\`, `"`, `$`, `%`
+///   escaped, see `systemd_arg`);
+/// * Task Scheduler: no `"` (it closes the quoted `--dir` argument) and no `%`
+///   (a `%VAR%` would be expanded); both are impossible in a Windows path or
+///   rare. XML-escaped inside the element.
+fn check_path(kind: Kind, p: &Path) -> Result<(), String> {
     let Some(s) = p.to_str() else { return Err(format!("{} cannot be used in a service definition (not valid UTF-8)", p.display())) };
-    let bad = |c: char| c.is_control() || UNIT_UNSAFE.contains(&c) || (c == '\\' && !cfg!(windows));
-    if !p.is_absolute() || s.chars().any(bad) {
-        return Err(format!("{} cannot be used in a service definition: it must be an absolute path without quotes, $, %, ;, backslashes or control characters", p.display()));
+    if !p.is_absolute() || s.chars().any(char::is_control) {
+        return Err(format!("{} cannot be used in a service definition: it must be an absolute path without control characters", p.display()));
+    }
+    if kind == Kind::TaskScheduler && s.contains(['"', '%']) {
+        return Err(format!("{} cannot be used in a scheduled task: it must not hold \" or %", p.display()));
     }
     Ok(())
 }
@@ -437,9 +440,11 @@ pub fn stage_binary(plan: &BinaryPlan) -> Result<PathBuf, String> {
         BinaryPlan::Copy { from, to } => {
             let dir = to.parent().ok_or("the private folder has no parent")?;
             make_private_dir(dir)?;
-            let same = std::fs::metadata(to).ok().zip(std::fs::metadata(from).ok()).is_some_and(|(a, b)| a.len() == b.len()) && std::fs::read(to).ok() == std::fs::read(from).ok();
+            // Open once without following a symlink and judge the handle, so the
+            // bytes copied are the bytes checked (no swap between a check and a read by path).
+            let data = read_source(from)?;
+            let same = std::fs::read(to).ok().as_deref() == Some(data.as_slice());
             if !same {
-                let data = std::fs::read(from).map_err(|e| format!("could not read {}: {e}", from.display()))?;
                 let tmp = dir.join(".astrald.tmp");
                 let _ = std::fs::remove_file(&tmp);
                 let mut opts = std::fs::OpenOptions::new();
@@ -458,6 +463,33 @@ pub fn stage_binary(plan: &BinaryPlan) -> Result<PathBuf, String> {
             Ok(to.clone())
         }
     }
+}
+
+/// The largest binary the service may be copied from.
+const MAX_BINARY_BYTES: u64 = 512 * 1024 * 1024;
+
+/// Open `from` once (no symlink at the last component), check the open file
+/// (regular, owner, mode, size) and read it from that handle.
+fn read_source(from: &Path) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut opts, libc::O_NOFOLLOW);
+    let mut f = opts.open(from).map_err(|e| format!("could not read {}: {e}", from.display()))?;
+    let m = f.metadata().map_err(|e| format!("could not read {}: {e}", from.display()))?;
+    if let Some(why) = file_meta_problem(&m) {
+        return Err(format!("{} cannot be used by the background service: {why}", from.display()));
+    }
+    if m.len() > MAX_BINARY_BYTES {
+        return Err(format!("{} is too large to copy", from.display()));
+    }
+    let mut data = Vec::with_capacity(usize::try_from(m.len()).unwrap_or(0));
+    f.by_ref().take(MAX_BINARY_BYTES + 1).read_to_end(&mut data).map_err(|e| format!("could not read {}: {e}", from.display()))?;
+    if data.len() as u64 > MAX_BINARY_BYTES {
+        return Err(format!("{} is too large to copy", from.display()));
+    }
+    Ok(data)
 }
 
 /// Create `dir` (and missing parents) owner-only, and check it is ours and 0700.
@@ -488,49 +520,52 @@ fn euid() -> u32 {
 }
 
 /// Why the file itself cannot be trusted, if it cannot: not a regular file,
-/// owned by someone other than this user or root, or writable by group/others.
-#[cfg(unix)]
+/// owned by someone other than this user or root, or writable by others (or by
+/// a group that is not the user's private one, see `crate::fstrust`).
 fn file_problem(p: &Path) -> Option<String> {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    let m = match std::fs::symlink_metadata(p) {
-        Ok(m) => m,
-        Err(e) => return Some(e.to_string()),
-    };
+    match std::fs::symlink_metadata(p) {
+        Ok(m) => file_meta_problem(&m),
+        Err(e) => Some(e.to_string()),
+    }
+}
+
+#[cfg(unix)]
+fn file_meta_problem(m: &std::fs::Metadata) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
     if !m.is_file() {
         return Some("it is not a regular file".to_owned());
     }
-    if m.uid() != 0 && m.uid() != euid() {
-        return Some("it is owned by another user".to_owned());
-    }
-    if m.permissions().mode() & 0o022 != 0 {
-        return Some("it is writable by other users".to_owned());
-    }
-    None
+    crate::fstrust::Trust::current().problem(m.uid(), m.gid(), m.mode(), true, false).map(str::to_owned)
 }
 
 #[cfg(not(unix))]
-fn file_problem(p: &Path) -> Option<String> {
-    (!p.is_file()).then(|| "it is not a regular file".to_owned())
+fn file_meta_problem(m: &std::fs::Metadata) -> Option<String> {
+    (!m.is_file()).then(|| "it is not a regular file".to_owned())
 }
 
-/// Why a folder on the way to the binary cannot be trusted, if one cannot:
-/// owned by someone other than this user or root, or writable by group/others
-/// (unless it is root's and sticky, as `/tmp`: no one else can replace an entry there).
+/// Why a folder on the way to the binary cannot be trusted, if one cannot: see
+/// [`dirs_problem`].
 #[cfg(unix)]
 fn ancestors_problem(dir: &Path) -> Option<String> {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    use std::os::unix::fs::MetadataExt;
+    let trust = crate::fstrust::Trust::current();
+    dirs_problem(dir, &trust, |d| std::fs::metadata(d).map(|m| (m.uid(), m.gid(), m.mode())))
+}
+
+/// Every folder from `dir` up to the root must be owned by this user or root
+/// and not writable by others, nor by a group other than the user's private
+/// one, nor (unless root's and sticky, as `/tmp`) at all; root's `admin`-group
+/// folders on macOS (`/Applications`, `root:admin 0775`) are accepted.
+/// `meta` gives `(uid, gid, mode)` of a folder (injected for tests).
+#[cfg(unix)]
+fn dirs_problem(dir: &Path, trust: &crate::fstrust::Trust, meta: impl Fn(&Path) -> std::io::Result<(u32, u32, u32)>) -> Option<String> {
     for d in dir.ancestors() {
-        let m = match std::fs::metadata(d) {
+        let (uid, gid, mode) = match meta(d) {
             Ok(m) => m,
             Err(e) => return Some(format!("{}: {e}", d.display())),
         };
-        let mode = m.permissions().mode();
-        let sticky_root = m.uid() == 0 && mode & 0o1000 != 0;
-        if m.uid() != 0 && m.uid() != euid() {
-            return Some(format!("{} is owned by another user", d.display()));
-        }
-        if mode & 0o022 != 0 && !sticky_root {
-            return Some(format!("{} is writable by other users", d.display()));
+        if let Some(why) = trust.problem(uid, gid, mode, true, true) {
+            return Some(format!("{}: {why}", d.display()));
         }
     }
     None
@@ -542,7 +577,7 @@ fn ancestors_problem(_dir: &Path) -> Option<String> {
 }
 
 fn xml_escape(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&apos;")
 }
 
 /// The `LaunchAgent`: socket activation, relaunch on a crash (not on a clean
@@ -596,10 +631,12 @@ pub fn launchd_plist(spec: &Spec) -> String {
     )
 }
 
-/// A value for a systemd unit: `%` doubled, quoted when it has spaces.
+/// A word of an `ExecStart=` line: `%` doubled (specifiers), `$` doubled
+/// (variable expansion), and quoted, with `\` and `"` escaped, when it holds
+/// anything the splitter reads: space, quote, backslash, `$`, `;`.
 fn systemd_arg(s: &str) -> String {
-    let s = s.replace('%', "%%");
-    if s.contains([' ', '"', '\\', '\'']) {
+    let s = s.replace('%', "%%").replace('$', "$$");
+    if s.contains([' ', '\t', '"', '\\', '\'', ';']) {
         format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
     } else {
         s
@@ -732,17 +769,80 @@ mod tests {
         assert!(sup.install(&Spec { binary: PathBuf::from("relative/astrald"), dev_dir: PathBuf::from("/d") }).is_err());
     }
 
-    /// Security L8: characters that change the meaning of `ExecStart` or the task's `Arguments`.
-    #[test]
-    fn quoting_and_expansion_characters_never_reach_a_unit() {
-        for bad in ["/a$HOME/astrald", "/a\"b/astrald", "/a'b/astrald", "/a%h/astrald", "/a;b/astrald", "/a`id`/astrald"] {
-            assert!(check_path(Path::new(bad)).is_err(), "{bad} was accepted");
-            let sup = Supervisor { kind: Kind::Systemd, unit_dir: tempfile::tempdir().unwrap().path().to_path_buf(), dry_run: true };
-            assert!(sup.install(&Spec { binary: PathBuf::from("/ok/astrald"), dev_dir: PathBuf::from(bad) }).is_err(), "dev dir {bad} was accepted");
+    /// An absolute path on this OS (`C:` is put in front on Windows).
+    fn abs(p: &str) -> PathBuf {
+        if cfg!(windows) {
+            PathBuf::from(format!("C:{p}"))
+        } else {
+            PathBuf::from(p)
         }
-        #[cfg(not(windows))]
-        assert!(check_path(Path::new("/a\\b/astrald")).is_err());
-        assert!(check_path(Path::new("/Users/a b/Library/Application Support/astral/dev")).is_ok(), "spaces are fine");
+    }
+
+    /// Security L8: what cannot be quoted for a unit never reaches it; what can, does.
+    #[test]
+    fn only_what_a_unit_cannot_quote_is_refused() {
+        // Task Scheduler: a `"` closes the quoted argument, `%VAR%` is expanded.
+        for bad in ["/a\"b/astrald", "/a%h/astrald"] {
+            assert!(check_path(Kind::TaskScheduler, &abs(bad)).is_err(), "{bad} accepted by the task");
+        }
+        // launchd and systemd quote or escape everything but control characters.
+        for kind in [Kind::Launchd, Kind::Systemd] {
+            for odd in ["/a$HOME/astrald", "/a\"b/astrald", "/a'b/astrald", "/a%h/astrald", "/a;b/astrald", "/a`id`/astrald", "/O'Brien/Library/astral/dev"] {
+                assert!(check_path(kind, &abs(odd)).is_ok(), "{odd} refused for {kind:?}");
+            }
+        }
+        for kind in [Kind::Launchd, Kind::Systemd, Kind::TaskScheduler] {
+            assert!(check_path(kind, &abs("/a\nb")).is_err(), "newline for {kind:?}");
+            assert!(check_path(kind, Path::new("relative/astrald")).is_err());
+            assert!(check_path(kind, &abs("/Users/a b/Library/Application Support/astral/dev")).is_ok(), "spaces are fine");
+            assert!(check_path(kind, &abs("/Users/O'Brien/astral/dev")).is_ok(), "an apostrophe is fine for {kind:?}");
+        }
+    }
+
+    #[test]
+    fn an_odd_path_is_quoted_for_each_unit() {
+        let odd = Spec { binary: abs("/O'Brien/a$b;c%d/astrald"), dev_dir: abs("/d \"x\"") };
+        let svc = systemd_service(&odd);
+        let exec = svc.lines().find(|l| l.starts_with("ExecStart=")).unwrap();
+        let bin = &abs("/O'Brien/a$b;c%d/astrald").display().to_string().replace('$', "$$").replace('%', "%%");
+        assert!(exec.contains(&format!("\"{bin}\"")), "{exec}");
+        assert!(exec.contains(r#""C:/d \"x\"""#) || exec.contains(r#""/d \"x\"""#), "{exec}");
+        assert!(launchd_plist(&odd).contains("/O&apos;Brien/a$b;c%d/astrald"));
+        let plain = Spec { binary: abs("/O'Brien/astrald"), dev_dir: abs("/O'Brien/dev") };
+        assert!(task_xml(&plain).contains("O&apos;Brien"));
+        let sup = Supervisor { kind: Kind::Systemd, unit_dir: tempfile::tempdir().unwrap().path().to_path_buf(), dry_run: true };
+        assert!(sup.install(&plain).is_ok(), "O'Brien installs");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_root_admin_applications_folder_is_trusted_and_another_shared_one_is_not() {
+        use crate::fstrust::Trust;
+        let mac = Trust { euid: 501, private_gid: None, admin_gid: Some(80) };
+        let dir = Path::new("/Applications/Astral.app/Contents/MacOS");
+        let meta = |applications: (u32, u32, u32)| {
+            move |d: &Path| -> std::io::Result<(u32, u32, u32)> {
+                Ok(if d == Path::new("/Applications") { applications } else { (0, 0, 0o755) })
+            }
+        };
+        assert_eq!(dirs_problem(dir, &mac, meta((0, 80, 0o775))), None, "/Applications is root:admin 0775");
+        let why = dirs_problem(dir, &mac, meta((0, 81, 0o775))).unwrap();
+        assert!(why.contains("/Applications") && why.contains("group"), "{why}");
+        assert!(dirs_problem(dir, &mac, meta((0, 80, 0o777))).is_some(), "world-writable");
+        assert!(dirs_problem(dir, &mac, meta((502, 80, 0o755))).is_some(), "another user's");
+        let linux = Trust { admin_gid: None, ..mac };
+        assert!(dirs_problem(dir, &linux, meta((0, 80, 0o775))).is_some(), "admin is a macOS rule");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_private_group_folder_is_trusted_on_the_way() {
+        use crate::fstrust::Trust;
+        let t = Trust { euid: 1000, private_gid: Some(1000), admin_gid: None };
+        let dir = Path::new("/home/u/app");
+        let ok = |_: &Path| -> std::io::Result<(u32, u32, u32)> { Ok((1000, 1000, 0o775)) };
+        assert_eq!(dirs_problem(dir, &t, |d| if d == Path::new("/") || d == Path::new("/home") { Ok((0, 0, 0o755)) } else { ok(d) }), None, "umask 002");
+        assert!(dirs_problem(dir, &Trust { private_gid: None, ..t }, ok).is_some());
     }
 
     #[cfg(unix)]
@@ -802,6 +902,21 @@ mod tests {
         assert!(stage_binary(&BinaryPlan::Refuse("no".into())).is_err());
     }
 
+    /// The copy reads the handle it checked: a source swapped for a symlink is refused.
+    #[cfg(unix)]
+    #[test]
+    fn staging_refuses_a_source_that_became_a_symlink() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let real = exe_like(&root.join("app"));
+        let link = root.join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let plan = BinaryPlan::Copy { from: link, to: root.join("priv").join("astrald") };
+        assert!(stage_binary(&plan).is_err());
+        let plan = BinaryPlan::Copy { from: real, to: root.join("priv").join("astrald") };
+        assert!(stage_binary(&plan).is_ok());
+    }
+
     #[cfg(unix)]
     #[test]
     fn the_test_binary_in_the_build_folder_is_used_in_place() {
@@ -813,6 +928,7 @@ mod tests {
     #[test]
     fn temporary_folders_and_the_appimage_mount_are_untrusted() {
         let roots = untrusted_roots();
+        #[cfg(not(windows))]
         assert!(roots.contains(&PathBuf::from("/tmp")));
         assert!(roots.contains(&std::env::temp_dir()));
     }

@@ -59,6 +59,8 @@ pub mod collections;
 pub mod errors;
 pub mod evidence_export;
 pub mod feed;
+#[cfg(unix)]
+pub mod fstrust;
 pub mod gitstate;
 pub mod guide;
 pub mod guide_export;
