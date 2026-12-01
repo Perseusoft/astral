@@ -199,10 +199,7 @@ pub fn refresh(rec: &Record, home: &Path, now: SystemTime) -> Refreshed {
 /// or not ours).
 fn refresh_instructions(file: &Path, stamp: &str, backups: &mut Vec<PathBuf>) -> Result<bool, SetupError> {
     // Nothing here follows a symlink or writes into a folder others can write (see `fsops::refresh_file`).
-    let text = match fsops::probe(file) {
-        fsops::Probe::Text(t) => t,
-        _ => return Ok(false),
-    };
+    let fsops::Probe::Text(text) = fsops::probe(file) else { return Ok(false) };
     if instructions_outdated(&text) != Some(true) {
         return Ok(false);
     }

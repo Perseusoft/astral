@@ -18,6 +18,9 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
+/// What records an owner for a tab id.
+type ClaimFn = Arc<dyn Fn(&str) + Send + Sync>;
+
 /// Who is opening a tab, handed to the host inside `OpenTabRequest` (#165).
 ///
 /// `key` is the caller's ownership key (see the module doc); a host that gives
@@ -28,12 +31,12 @@ use std::sync::{Arc, Mutex};
 #[derive(Clone, Default)]
 pub struct TabClaim {
     key: Option<String>,
-    hook: Option<Arc<dyn Fn(&str) + Send + Sync>>,
+    hook: Option<ClaimFn>,
 }
 
 impl TabClaim {
     #[must_use]
-    pub fn new(key: Option<String>, hook: Option<Arc<dyn Fn(&str) + Send + Sync>>) -> Self {
+    pub fn new(key: Option<String>, hook: Option<ClaimFn>) -> Self {
         Self { key, hook }
     }
 
