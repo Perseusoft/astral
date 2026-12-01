@@ -192,6 +192,22 @@ apagar cualquiera de los dos lo detiene y borra sus archivos:
 - Windows: tarea del Programador de tareas al iniciar sesión con reinicio en fallo
   (`schtasks /Create /XML`). Solo compilado en CI, **no verificado en Windows**.
 
+**Qué binario nombra la unidad** (`supervisor::plan_binary`). La unidad
+sobrevive a la app, así que el archivo que nombra se ejecuta en cada arranque.
+Se rechaza (y Ajustes → Desarrollador muestra el motivo) si la app corre desde
+una imagen de disco (`/Volumes/…`) o desde App Translocation (sin mover a
+Aplicaciones), o si el propio binario no es un archivo normal del usuario o de
+root, o lo pueden escribir el grupo u otros. Si el binario es fiable pero su
+sitio no (bajo `/tmp`, `/var/tmp` o la carpeta temporal del usuario, dentro del
+montaje de un AppImage, `$APPDIR`, o bajo una carpeta de otro usuario o escribible
+por otros), se copia antes a una carpeta privada 0700
+(`~/Library/Application Support/astral/bin/` en macOS, `~/.local/lib/astral/` en
+Linux) y la unidad apunta a la copia, que se rehace cuando sus bytes cambian (otra
+versión). Las rutas que van a una unidad no pueden llevar comillas, `$`, `%`, `;`,
+acento grave, barra invertida (salvo en Windows) ni caracteres de control. Las
+comprobaciones de propietario y permisos son solo Unix; en Windows no se copia
+nada (no verificado en Windows).
+
 `ASTRALD_SUPERVISOR_DIR` cambia la carpeta de las unidades y
 `ASTRALD_SUPERVISOR_DRY_RUN=1` escribe los archivos sin llamar a
 `launchctl`/`systemctl`/`schtasks`: así lo prueban los tests y los e2e, siempre
@@ -225,7 +241,8 @@ guarda con `devmcp_set_settings`, que instala o desinstala.
 **Distribución.** `astrald` viaja dentro del instalador junto a `astral-mcp`
 (`externalBin` en `tauri.sidecar.conf.json`, compilado por
 `scripts/ci/build-sidecar.sh`). Las unidades apuntan al binario de la app
-instalada, así que el updater lo actualiza con ella; la app reinstala el servicio
+instalada (o a su copia privada, que la app rehace al arrancar), así que el
+updater lo actualiza con ella; la app reinstala el servicio
 al arrancar y avisa si la versión del servicio en marcha no coincide.
 
 **Verificado** (macOS, 30 nov 2026): `crates/astrald/tests/devlab_e2e.rs` con el

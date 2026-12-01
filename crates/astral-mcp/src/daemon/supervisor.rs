@@ -11,6 +11,28 @@
 //! without running `launchctl` / `systemctl` / `schtasks`: tests and the e2e
 //! examples use both, under a temporary `HOME`, and never touch the real
 //! `~/Library/LaunchAgents`.
+//!
+//! ## Which binary a unit may point at
+//!
+//! A unit outlives the app run that wrote it, so whatever file it names runs at
+//! every start. [`plan_binary`] decides:
+//!
+//! * **Refused**: a macOS app that runs from a disk image (`/Volumes/…`) or
+//!   from App Translocation (not moved to Applications yet), and a source file
+//!   that is not a regular file owned by the user or root, or is writable by
+//!   group or others. Settings → Developer shows the reason.
+//! * **Copied** into a private folder ([`private_bin_dir`], 0700:
+//!   `~/Library/Application Support/astral/bin/` on macOS,
+//!   `~/.local/lib/astral/` on Linux) when the source is sound but its place is
+//!   not: under a temporary folder (`/tmp`, `/var/tmp`, the user's temp dir),
+//!   inside an AppImage's mount (`$APPDIR`), or below a folder that is not
+//!   owned by the user or root or is writable by group or others (a sticky,
+//!   root-owned folder such as `/tmp` itself is accepted as an ancestor). The
+//!   copy is refreshed whenever its bytes differ (a new version).
+//! * **Used in place** otherwise (an installed app).
+//!
+//! The ownership checks are Unix only; on Windows only the location rules
+//! apply and nothing is copied (not verified on Windows).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -313,14 +335,208 @@ fn write_file(path: &Path, data: &[u8]) -> Result<(), String> {
     })
 }
 
-/// A path that goes into a unit file: absolute, no control characters (a
-/// newline would add a line to the unit).
+/// Characters no path in a unit may hold: quoting and expansion in systemd's
+/// `ExecStart` (`"` `'` `\` `$` `%` `;` and the backquote) and in the Task
+/// Scheduler's `Arguments` (`"`, `%VAR%`). The backslash is the separator on
+/// Windows, so it is only refused elsewhere.
+const UNIT_UNSAFE: &[char] = &['"', '\'', '$', '%', ';', '`'];
+
+/// A path that goes into a unit file: absolute, valid UTF-8, no control
+/// characters (a newline would add a line to the unit) and none of
+/// [`UNIT_UNSAFE`].
 fn check_path(p: &Path) -> Result<(), String> {
-    let s = p.to_string_lossy();
-    if !p.is_absolute() || s.chars().any(char::is_control) {
-        return Err(format!("{} cannot be used in a service definition", p.display()));
+    let Some(s) = p.to_str() else { return Err(format!("{} cannot be used in a service definition (not valid UTF-8)", p.display())) };
+    let bad = |c: char| c.is_control() || UNIT_UNSAFE.contains(&c) || (c == '\\' && !cfg!(windows));
+    if !p.is_absolute() || s.chars().any(bad) {
+        return Err(format!("{} cannot be used in a service definition: it must be an absolute path without quotes, $, %, ;, backslashes or control characters", p.display()));
     }
     Ok(())
+}
+
+/// What to do with the `astrald` next to the app before a unit names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BinaryPlan {
+    /// Sound where it is: the unit names it.
+    Use(PathBuf),
+    /// Sound, in a place a unit must not point at: copy it to `to` (a private folder) first.
+    Copy { from: PathBuf, to: PathBuf },
+    /// Not installable; the reason, for Settings → Developer.
+    Refuse(String),
+}
+
+/// The folder an untrusted-place binary is copied into (0700): macOS
+/// `~/Library/Application Support/astral/bin`, Linux `~/.local/lib/astral`.
+/// `None` on Windows (nothing is copied there) and without a home folder.
+#[must_use]
+pub fn private_bin_dir() -> Option<PathBuf> {
+    if cfg!(target_os = "macos") {
+        dirs::data_dir().map(|d| d.join("astral").join("bin"))
+    } else if cfg!(windows) {
+        None
+    } else {
+        dirs::home_dir().map(|h| h.join(".local").join("lib").join("astral"))
+    }
+}
+
+/// Folders a unit must never point into: temporary folders and, inside an
+/// AppImage, its mount (`$APPDIR`). Canonical where they exist.
+#[must_use]
+pub fn untrusted_roots() -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = vec![PathBuf::from("/tmp"), PathBuf::from("/var/tmp"), PathBuf::from("/private/tmp"), PathBuf::from("/private/var/tmp"), PathBuf::from("/dev/shm"), std::env::temp_dir()];
+    if let Some(d) = std::env::var_os("TMPDIR").filter(|d| !d.is_empty()) {
+        v.push(PathBuf::from(d));
+    }
+    if let Some(d) = std::env::var_os("APPDIR").filter(|d| !d.is_empty()) {
+        v.push(PathBuf::from(d));
+    }
+    let canon: Vec<PathBuf> = v.iter().filter_map(|p| p.canonicalize().ok()).collect();
+    v.extend(canon);
+    v.retain(|p| p.is_absolute() && p.parent().is_some());
+    v.sort();
+    v.dedup();
+    v
+}
+
+/// Where a unit's binary comes from, decided without touching anything (see
+/// the module docs). `roots`: [`untrusted_roots`]; `private`: [`private_bin_dir`].
+#[must_use]
+pub fn plan_binary(src: &Path, roots: &[PathBuf], private: Option<&Path>) -> BinaryPlan {
+    let Ok(real) = src.canonicalize() else { return BinaryPlan::Refuse(format!("{} was not found", src.display())) };
+    if real.components().any(|c| c.as_os_str() == "AppTranslocation") {
+        return BinaryPlan::Refuse("Astral is running from a temporary, translocated copy (macOS App Translocation). Move Astral to the Applications folder and open it from there to turn on the background service.".to_owned());
+    }
+    if cfg!(target_os = "macos") && real.starts_with("/Volumes") {
+        return BinaryPlan::Refuse("Astral is running from a disk image. Copy it to the Applications folder and open it from there to turn on the background service.".to_owned());
+    }
+    if let Some(why) = file_problem(&real) {
+        return BinaryPlan::Refuse(format!("{} cannot be used by the background service: {why}. Reinstall Astral.", real.display()));
+    }
+    let misplaced = roots.iter().any(|r| real.starts_with(r)) || real.parent().and_then(ancestors_problem).is_some();
+    if !misplaced {
+        return BinaryPlan::Use(real);
+    }
+    match private {
+        Some(dir) => BinaryPlan::Copy { from: real, to: dir.join(super::BINARY_NAME) },
+        None => BinaryPlan::Refuse(format!("{} is in a temporary or shared folder and this system has no private folder to copy it to.", real.display())),
+    }
+}
+
+/// Carry out [`plan_binary`]: the path the unit names. A copy is written to a
+/// temporary file in the private folder and renamed over the old copy only
+/// when the bytes differ (a running service keeps its old file until it exits).
+///
+/// # Errors
+///
+/// The plan refused, or the copy could not be made safely.
+pub fn stage_binary(plan: &BinaryPlan) -> Result<PathBuf, String> {
+    match plan {
+        BinaryPlan::Use(p) => Ok(p.clone()),
+        BinaryPlan::Refuse(why) => Err(why.clone()),
+        BinaryPlan::Copy { from, to } => {
+            let dir = to.parent().ok_or("the private folder has no parent")?;
+            make_private_dir(dir)?;
+            let same = std::fs::metadata(to).ok().zip(std::fs::metadata(from).ok()).is_some_and(|(a, b)| a.len() == b.len()) && std::fs::read(to).ok() == std::fs::read(from).ok();
+            if !same {
+                let data = std::fs::read(from).map_err(|e| format!("could not read {}: {e}", from.display()))?;
+                let tmp = dir.join(".astrald.tmp");
+                let _ = std::fs::remove_file(&tmp);
+                let mut opts = std::fs::OpenOptions::new();
+                opts.write(true).create_new(true);
+                #[cfg(unix)]
+                std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o700);
+                let written = opts.open(&tmp).and_then(|mut f| std::io::Write::write_all(&mut f, &data).and_then(|()| f.sync_all())).and_then(|()| std::fs::rename(&tmp, to));
+                if let Err(e) = written {
+                    let _ = std::fs::remove_file(&tmp);
+                    return Err(format!("could not copy the background service to {}: {e}", to.display()));
+                }
+            }
+            if let Some(why) = file_problem(to).or_else(|| ancestors_problem(dir)) {
+                return Err(format!("the private copy {} is not safe: {why}", to.display()));
+            }
+            Ok(to.clone())
+        }
+    }
+}
+
+/// Create `dir` (and missing parents) owner-only, and check it is ours and 0700.
+fn make_private_dir(dir: &Path) -> Result<(), String> {
+    let mut b = std::fs::DirBuilder::new();
+    b.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+    b.create(dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let m = std::fs::symlink_metadata(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        if !m.is_dir() || m.uid() != euid() {
+            return Err(format!("{} is not a folder owned by this user", dir.display()));
+        }
+        if m.permissions().mode() & 0o077 != 0 {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(|e| format!("could not restrict {}: {e}", dir.display()))?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn euid() -> u32 {
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    unsafe { libc::geteuid() }
+}
+
+/// Why the file itself cannot be trusted, if it cannot: not a regular file,
+/// owned by someone other than this user or root, or writable by group/others.
+#[cfg(unix)]
+fn file_problem(p: &Path) -> Option<String> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let m = match std::fs::symlink_metadata(p) {
+        Ok(m) => m,
+        Err(e) => return Some(e.to_string()),
+    };
+    if !m.is_file() {
+        return Some("it is not a regular file".to_owned());
+    }
+    if m.uid() != 0 && m.uid() != euid() {
+        return Some("it is owned by another user".to_owned());
+    }
+    if m.permissions().mode() & 0o022 != 0 {
+        return Some("it is writable by other users".to_owned());
+    }
+    None
+}
+
+#[cfg(not(unix))]
+fn file_problem(p: &Path) -> Option<String> {
+    (!p.is_file()).then(|| "it is not a regular file".to_owned())
+}
+
+/// Why a folder on the way to the binary cannot be trusted, if one cannot:
+/// owned by someone other than this user or root, or writable by group/others
+/// (unless it is root's and sticky, as `/tmp`: no one else can replace an entry there).
+#[cfg(unix)]
+fn ancestors_problem(dir: &Path) -> Option<String> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    for d in dir.ancestors() {
+        let m = match std::fs::metadata(d) {
+            Ok(m) => m,
+            Err(e) => return Some(format!("{}: {e}", d.display())),
+        };
+        let mode = m.permissions().mode();
+        let sticky_root = m.uid() == 0 && mode & 0o1000 != 0;
+        if m.uid() != 0 && m.uid() != euid() {
+            return Some(format!("{} is owned by another user", d.display()));
+        }
+        if mode & 0o022 != 0 && !sticky_root {
+            return Some(format!("{} is writable by other users", d.display()));
+        }
+    }
+    None
+}
+
+#[cfg(not(unix))]
+fn ancestors_problem(_dir: &Path) -> Option<String> {
+    None
 }
 
 fn xml_escape(s: &str) -> String {
@@ -512,6 +728,91 @@ mod tests {
         let bad = Spec { binary: PathBuf::from("/x\n<key>Evil</key>"), dev_dir: PathBuf::from("/d") };
         assert!(sup.install(&bad).is_err());
         assert!(sup.install(&Spec { binary: PathBuf::from("relative/astrald"), dev_dir: PathBuf::from("/d") }).is_err());
+    }
+
+    /// Security L8: characters that change the meaning of `ExecStart` or the task's `Arguments`.
+    #[test]
+    fn quoting_and_expansion_characters_never_reach_a_unit() {
+        for bad in ["/a$HOME/astrald", "/a\"b/astrald", "/a'b/astrald", "/a%h/astrald", "/a;b/astrald", "/a`id`/astrald"] {
+            assert!(check_path(Path::new(bad)).is_err(), "{bad} was accepted");
+            let sup = Supervisor { kind: Kind::Systemd, unit_dir: tempfile::tempdir().unwrap().path().to_path_buf(), dry_run: true };
+            assert!(sup.install(&Spec { binary: PathBuf::from("/ok/astrald"), dev_dir: PathBuf::from(bad) }).is_err(), "dev dir {bad} was accepted");
+        }
+        #[cfg(not(windows))]
+        assert!(check_path(Path::new("/a\\b/astrald")).is_err());
+        assert!(check_path(Path::new("/Users/a b/Library/Application Support/astral/dev")).is_ok(), "spaces are fine");
+    }
+
+    #[cfg(unix)]
+    fn exe_like(dir: &Path) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::create_dir_all(dir).unwrap();
+        let p = dir.join("astrald");
+        std::fs::write(&p, b"#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        p
+    }
+
+    /// Security H1: what a unit may point at.
+    #[cfg(unix)]
+    #[test]
+    fn a_binary_in_a_temporary_or_shared_place_is_copied_and_a_tampered_one_refused() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let private = root.join("home").join("private").join("bin");
+        let src = exe_like(&root.join("app"));
+
+        // Not in an untrusted root, every folder on the way sound: used in place.
+        assert_eq!(plan_binary(&src, &[], Some(&private)), BinaryPlan::Use(src.clone()));
+        // Under a temporary folder or an AppImage mount: copied.
+        let plan = plan_binary(&src, &[root.clone()], Some(&private));
+        assert_eq!(plan, BinaryPlan::Copy { from: src.clone(), to: private.join("astrald") });
+        assert!(matches!(plan_binary(&src, &[root.clone()], None), BinaryPlan::Refuse(_)), "nowhere to copy it");
+        // A folder on the way writable by others: copied too.
+        let shared = root.join("shared");
+        let src2 = exe_like(&shared);
+        std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(matches!(plan_binary(&src2, &[], Some(&private)), BinaryPlan::Copy { .. }));
+        // The file itself writable by others: refused, never copied.
+        let loose = exe_like(&root.join("loose"));
+        std::fs::set_permissions(&loose, std::fs::Permissions::from_mode(0o777)).unwrap();
+        let BinaryPlan::Refuse(why) = plan_binary(&loose, &[], Some(&private)) else { panic!("refused") };
+        assert!(why.contains("writable by other users"), "{why}");
+        // A translocated or disk-image app: refused with what to do.
+        let transloc = exe_like(&root.join("AppTranslocation").join("x"));
+        let BinaryPlan::Refuse(why) = plan_binary(&transloc, &[], Some(&private)) else { panic!("refused") };
+        assert!(why.contains("Applications"), "{why}");
+        assert!(matches!(plan_binary(&root.join("missing"), &[], Some(&private)), BinaryPlan::Refuse(_)));
+
+        // Staging: a 0700 folder, a 0700 copy, re-copied only when the bytes change.
+        let staged = stage_binary(&plan).unwrap();
+        assert_eq!(staged, private.join("astrald"));
+        assert_eq!(std::fs::metadata(&private).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(std::fs::metadata(&staged).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(std::fs::read(&staged).unwrap(), std::fs::read(&src).unwrap());
+        let ino = std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(&staged).unwrap());
+        stage_binary(&plan).unwrap();
+        assert_eq!(std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(&staged).unwrap()), ino, "the same bytes: not copied again");
+        std::fs::write(&src, b"#!/bin/sh\necho new version\n").unwrap();
+        stage_binary(&plan).unwrap();
+        assert_eq!(std::fs::read(&staged).unwrap(), b"#!/bin/sh\necho new version\n", "a new version is copied over");
+        assert!(stage_binary(&BinaryPlan::Refuse("no".into())).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_test_binary_in_the_build_folder_is_used_in_place() {
+        // A real, sound location (the build folder of this repository).
+        let me = std::env::current_exe().unwrap();
+        assert!(matches!(plan_binary(&me, &[], None), BinaryPlan::Use(_)), "{:?}", plan_binary(&me, &[], None));
+    }
+
+    #[test]
+    fn temporary_folders_and_the_appimage_mount_are_untrusted() {
+        let roots = untrusted_roots();
+        assert!(roots.contains(&PathBuf::from("/tmp")));
+        assert!(roots.contains(&std::env::temp_dir()));
     }
 
     fn installs_and_uninstalls(kind: Kind) -> (Vec<Cmd>, Vec<Cmd>) {

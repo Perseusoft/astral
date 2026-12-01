@@ -15,6 +15,11 @@
 //! `ASTRALD_SUPERVISOR_DIR` (tests: units go to that folder) or
 //! `ASTRAL_DEV_BACKGROUND_SERVICE=1` is set, so a development app never leaves
 //! a LaunchAgent pointing into `target/debug`.
+//!
+//! The unit never names a binary in a temporary, shared or removable place
+//! (`supervisor::plan_binary`): an AppImage's `astrald` (inside its `/tmp`
+//! mount) is copied to `~/.local/lib/astral/` first, and an app that runs from
+//! a disk image or App Translocation is refused, with the reason in the status.
 
 use std::path::PathBuf;
 
@@ -51,6 +56,24 @@ fn binary() -> Result<PathBuf, String> {
     }
 }
 
+/// What the unit will name, decided without touching anything.
+fn binary_plan() -> Result<supervisor::BinaryPlan, String> {
+    Ok(supervisor::plan_binary(&binary()?, &supervisor::untrusted_roots(), supervisor::private_bin_dir().as_deref()))
+}
+
+/// Why the binary cannot be installed, if it cannot.
+fn binary_problem() -> Option<String> {
+    match binary_plan() {
+        Err(e) | Ok(supervisor::BinaryPlan::Refuse(e)) => Some(e),
+        Ok(_) => None,
+    }
+}
+
+/// The binary the unit names: in place, or a private copy (see the module docs).
+fn installable_binary() -> Result<PathBuf, String> {
+    supervisor::stage_binary(&binary_plan()?)
+}
+
 fn wanted(settings: &Settings) -> bool {
     settings.enabled && settings.background_service
 }
@@ -69,7 +92,7 @@ pub fn sync(settings: &Settings, paths: Option<&DevPaths>) -> Result<(), String>
     let sup = Supervisor::for_user().ok_or("this system has no per-user service manager Astral can use")?;
     if wanted(settings) {
         astral_mcp::transport::prepare_dir(paths).map_err(|e| e.to_string())?;
-        let spec = Spec { binary: binary()?, dev_dir: paths.dir.clone() };
+        let spec = Spec { binary: installable_binary()?, dev_dir: paths.dir.clone() };
         let ran = sup.ensure(&spec)?;
         if !ran.is_empty() {
             tracing::info!(units = ?sup.unit_files(), "devmcp: background service installed");
@@ -91,7 +114,7 @@ pub fn status(settings: &Settings, paths: Option<&DevPaths>) -> Status {
         None => daemon::status(std::path::Path::new(""), false, env!("CARGO_PKG_VERSION"), |_| false),
     };
     if wanted(settings) && !installed {
-        st.note = not_here().or_else(|| binary().err()).or_else(|| sup.is_none().then(|| "this system has no per-user service manager Astral can use".to_owned()));
+        st.note = not_here().or_else(binary_problem).or_else(|| sup.is_none().then(|| "this system has no per-user service manager Astral can use".to_owned()));
     }
     st
 }
@@ -111,7 +134,7 @@ pub fn restart(settings: &Settings, paths: Option<&DevPaths>) -> Result<(), Stri
     let paths = paths.ok_or("no data directory for the background service")?;
     let sup = Supervisor::for_user().ok_or("this system has no per-user service manager Astral can use")?;
     astral_mcp::transport::prepare_dir(paths).map_err(|e| e.to_string())?;
-    sup.restart(&Spec { binary: binary()?, dev_dir: paths.dir.clone() }).map(|_| ())
+    sup.restart(&Spec { binary: installable_binary()?, dev_dir: paths.dir.clone() }).map(|_| ())
 }
 
 /// The background service's status.
