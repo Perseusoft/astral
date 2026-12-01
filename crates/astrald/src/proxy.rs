@@ -12,6 +12,11 @@
 //! * to the bridge: `tools/list` is cut down to the headless tools, and each
 //!   `tools/call` answer says `ranBy: "background service"` (a text block and
 //!   `_meta.ranBy`).
+//!
+//! A revoked grant (Stop, Developer mode off; see `host`) ends the connection
+//! at once: the calls in flight are answered with `host::REVOKED`, the session
+//! is aborted and the browser closed. While a connection is open its grant is
+//! also re-checked every `host::GRANT_RECHECK`; an idle service arms nothing.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -21,7 +26,7 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
 
-use crate::host::DaemonHost;
+use crate::host::{DaemonHost, GRANT_RECHECK, REVOKED};
 
 /// What the service tells an agent that asked for a tool it does not run.
 pub const NEEDS_APP: &str = "Astral is closed and the background service only runs saved tests and collections (test_list, test_get, test_run, collections_list, collection_run, test_runs_list, test_run_get, test_history). Open Astral to use this tool.";
@@ -112,9 +117,11 @@ where
     let (our_r, mut our_w) = tokio::io::split(ours);
     let pending: Arc<Mutex<HashMap<String, Pending>>> = Arc::default();
     let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
+    let last_tx = tx.clone();
+    let last_pending = Arc::clone(&pending);
 
-    // To the bridge: one writer.
-    let writer = async move {
+    // To the bridge: one writer, which drains what is queued before it closes.
+    let writer = tokio::spawn(async move {
         let mut write = write;
         while let Some(line) = rx.recv().await {
             if write.write_all(&line).await.is_err() || write.flush().await.is_err() {
@@ -122,7 +129,7 @@ where
             }
         }
         let _ = write.shutdown().await;
-    };
+    });
 
     let up_tx = tx.clone();
     let up_pending = Arc::clone(&pending);
@@ -163,14 +170,71 @@ where
         }
     };
 
-    tokio::join!(writer, up, down);
+    let work = async move {
+        tokio::join!(up, down);
+    };
+    // While the connection is open: a timer for a step that waits without
+    // calling the host. Nothing is armed once it ends.
+    let recheck = async {
+        loop {
+            tokio::time::sleep(GRANT_RECHECK).await;
+            if host.check_grant().is_err() {
+                return;
+            }
+        }
+    };
+    let revoked = tokio::select! {
+        () = work => false,
+        () = host.revoked() => true,
+        () = recheck => true,
+    };
+    if revoked {
+        // Stop or Developer mode off: end the run now, answering what was asked.
+        session.abort();
+        let calls: Vec<String> = last_pending.lock().unwrap_or_else(PoisonError::into_inner).iter().filter(|(_, p)| **p == Pending::Call).map(|(k, _)| k.clone()).collect();
+        for k in calls {
+            if let Ok(id) = serde_json::from_str::<Value>(&k) {
+                let _ = last_tx.send(line_of(&json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32000, "message": REVOKED } })));
+            }
+        }
+    }
+    drop(last_tx);
     let _ = session.await;
     host.shutdown().await;
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), writer).await;
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Security L2: Stop while a connection is open ends it (the timer re-check:
+    /// no page call happens here).
+    #[tokio::test]
+    async fn a_revoked_grant_ends_an_open_connection() {
+        use astral_mcp::transport::{self, DevPaths};
+        let tmp = tempfile::tempdir().unwrap();
+        let dev = DevPaths::in_dir(tmp.path().join("dev"));
+        transport::prepare_dir(&dev).unwrap();
+        let token = transport::load_credentials(&dev).unwrap();
+        let settings = astral_mcp::policy::Settings { enabled: true, ..astral_mcp::policy::Settings::default() };
+        let host = Arc::new(DaemonHost::with_data_dir(settings, Some(tmp.path().to_path_buf())).with_grant(crate::host::Grant::new(dev.clone(), token)));
+        let (bridge, svc) = tokio::io::duplex(1 << 16);
+        let (sr, sw) = tokio::io::split(svc);
+        let task = tokio::spawn(serve(BufReader::new(sr), sw, host, None));
+        let (br, mut bw) = tokio::io::split(bridge);
+        let mut lines = BufReader::new(br).lines();
+        bw.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}}}\n").await.unwrap();
+        let init: Value = serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+        assert_eq!(init["id"], 1);
+        transport::write_credentials(&dev, &transport::new_token().unwrap()).unwrap();
+        let ended = tokio::time::timeout(GRANT_RECHECK * 3, async {
+            while let Ok(Some(_)) = lines.next_line().await {}
+        })
+        .await;
+        assert!(ended.is_ok(), "the connection was closed after Stop");
+        tokio::time::timeout(std::time::Duration::from_secs(5), task).await.expect("serve returned").unwrap();
+    }
 
     #[test]
     fn only_the_headless_tools_pass() {

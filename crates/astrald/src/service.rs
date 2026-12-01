@@ -113,7 +113,9 @@ pub async fn handle(stream: Stream, dev: DevPaths, audit: Option<astral_mcp::aud
     let settings = crate::host::app_settings();
     let expected = if settings.enabled && settings.background_service { current_token(&dev) } else { String::new() };
     let Ok((reader, _bridge_id)) = transport::accept_handshake_ident(read, &mut write, &expected).await else { return };
-    let host = Arc::new(crate::host::DaemonHost::new(settings, dev.dir.clone()));
+    // The grant this connection holds: Stop or Developer mode off ends it mid-run.
+    let grant = crate::host::Grant::new(dev.clone(), expected);
+    let host = Arc::new(crate::host::DaemonHost::new(settings, dev.dir.clone()).with_grant(grant));
     crate::proxy::serve(reader, write, host, audit).await;
 }
 

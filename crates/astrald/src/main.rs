@@ -68,7 +68,9 @@ fn now_ms() -> i64 {
 
 async fn serve(dev: DevPaths, idle: Option<Duration>) -> ExitCode {
     // Crash accounting first: a previous process that never exited cleanly is a crash.
-    let state = match daemon::account_start(daemon::read_state(&dev.dir), now_ms(), std::process::id(), env!("CARGO_PKG_VERSION")) {
+    let prev = daemon::read_state(&dev.dir);
+    let crashed = prev.as_ref().is_some_and(|s| s.running);
+    let state = match daemon::account_start(prev, now_ms(), std::process::id(), env!("CARGO_PKG_VERSION")) {
         StartDecision::Run(s) => s,
         StartDecision::GiveUp(s) => {
             let _ = daemon::write_state(&dev.dir, &s);
@@ -82,10 +84,15 @@ async fn serve(dev: DevPaths, idle: Option<Duration>) -> ExitCode {
         }
     };
     let _ = daemon::write_state(&dev.dir, &state);
-    // After a crash: end the browsers the previous process left running.
-    let reaped = astrald::reap::reap(&dev.dir);
-    if !reaped.is_empty() {
-        eprintln!("astrald: ended {} browser(s) left by a crashed run", reaped.len());
+    // Only after a crash: end the browsers the previous process left running.
+    // After a clean exit there are none of ours; the list is just dropped.
+    if crashed {
+        let reaped = astrald::reap::reap(&dev.dir);
+        if !reaped.is_empty() {
+            eprintln!("astrald: ended {} browser(s) left by a crashed run", reaped.len());
+        }
+    } else {
+        astrald::reap::discard(&dev.dir);
     }
     let dir = dev.dir.clone();
     let previous = std::panic::take_hook();
