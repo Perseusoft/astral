@@ -202,7 +202,9 @@
     if (b instanceof URLSearchParams) return b.toString().slice(0, MAX_BODY);
     return '[non-text body]';
   }
-  async function readCapped(res) {
+  // `tap` (optional): the body is an open-ended one the page may cancel; the
+  // read then stops when the page cancels (see stopTap) and after PROBE_MS.
+  async function readCapped(res, tap) {
     const type = res.headers.get('content-type') || '';
     if (!TEXTY.test(type)) return { body: null, note: type ? 'non-text (' + type.slice(0, 60) + ')' : 'no content-type' };
     if (!res.body || !res.body.getReader) return { body: null, note: 'unreadable' };
@@ -210,6 +212,11 @@
     const dec = new TextDecoder();
     let out = '';
     let truncated = false;
+    let timer = null;
+    if (tap) {
+      tap.others.push(reader);
+      if (typeof setTimeout === 'function') { try { timer = setTimeout(() => { truncated = true; try { reader.cancel().catch(() => {}); } catch (_) {} }, PROBE_MS); } catch (_) {} }
+    }
     try {
       for (;;) {
         const { done, value } = await reader.read();
@@ -217,7 +224,10 @@
         out += dec.decode(value, { stream: true });
         if (out.length >= MAX_BODY) { out = out.slice(0, MAX_BODY); truncated = true; break; }
       }
-    } finally { try { reader.cancel(); } catch (_) {} }
+    } finally {
+      try { if (timer && typeof clearTimeout === 'function') clearTimeout(timer); } catch (_) {}
+      try { reader.cancel().catch(() => {}); } catch (_) {}
+    }
     return { body: out, truncated };
   }
 
@@ -689,8 +699,15 @@
   }
 
   // The body of a fetch response, read from a copy (`clone` is a tee: the page
-  // reads its own). A declared stream is registered at once; another text body
-  // only when its chunks turn out to be spread out in time.
+  // reads its own). A declared stream is registered at once and read to its
+  // end. Another text body is only probed, and the probe is bounded: it stops
+  // when the page cancels its own branch, after PROBE_BYTES or PROBE_MS, or once
+  // the body ended. A tee only releases the connection when BOTH branches are
+  // cancelled, so the page's cancel is passed on to the tap (below).
+  const PROBE_BYTES = 256 * 1024;
+  const PROBE_MS = 2000;
+  const tapOfBody = new WeakMap();   // the page's response.body -> its tap
+  const tapOfReader = new WeakMap(); // a reader the page took of that body -> the tap
   function tapFetch(res, info) {
     try {
       if (!enabled || !full || !res || !res.body || typeof res.clone !== 'function' || info.method === 'HEAD') return null;
@@ -700,21 +717,38 @@
       const copy = res.clone();
       const base = { method: info.method, status: res.status, contentType: type.slice(0, 100), at: info.at, state: 'open' };
       const s = declared ? openStream('fetch', info.url, base) : null;
-      readTap(copy, s, info, base, TEXTY.test(type) || declared);
+      const tap = { reader: copy.body.getReader(), others: [], cancelled: false, probe: !declared, started: Date.now(), timer: null };
+      tapOfBody.set(res.body, tap);
+      if (tap.probe && typeof setTimeout === 'function') {
+        try { tap.timer = setTimeout(() => stopTap(tap, false), PROBE_MS); } catch (_) {}
+      }
+      readTap(tap, s, info, base, TEXTY.test(type) || declared);
       return s ? s.id : null;
     } catch (_) { return null; }
   }
-  async function readTap(copy, s, info, base, text) {
-    const reader = copy.body.getReader();
+  function stopTap(tap, byPage) {
+    if (tap.cancelled) return;
+    tap.cancelled = true;
+    tap.byPage = byPage;
+    try { if (tap.timer && typeof clearTimeout === 'function') clearTimeout(tap.timer); } catch (_) {}
+    try { const r = tap.reader.cancel(); if (r && typeof r.catch === 'function') r.catch(() => {}); } catch (_) {}
+    // Other copies read for the net entry hold the connection too once the page let go.
+    if (byPage) for (const o of tap.others) { try { o.cancel().catch(() => {}); } catch (_) {} }
+  }
+  async function readTap(tap, s, info, base, text) {
+    const reader = tap.reader;
     const dec = new TextDecoder();
     const held = [];
     let first = 0;
+    let bytes = 0;
     try {
       for (;;) {
-        if (!enabled || !full) { try { await reader.cancel(); } catch (_) {} break; }
+        if (!enabled || !full) { stopTap(tap, false); break; }
         const r = await reader.read();
         if (r.done) break;
         const now = Date.now();
+        bytes += r.value.byteLength;
+        if (!s && (bytes > PROBE_BYTES || now - tap.started > PROBE_MS)) { stopTap(tap, false); break; }
         const m = text
           ? textMessage('in', dec.decode(r.value, { stream: true }), { type: 'chunk', size: r.value.byteLength })
           : binaryMessage('in', r.value, { type: 'chunk' });
@@ -724,19 +758,62 @@
         if (held.length < 20) held.push([now, m]);
         if (now - first >= SPREAD_MS) {
           s = openStream('fetch', info.url, base);
-          if (!s) break;
+          if (!s) { stopTap(tap, false); break; }
+          tap.probe = false;
+          try { if (tap.timer && typeof clearTimeout === 'function') clearTimeout(tap.timer); } catch (_) {}
           for (const [t, h] of held) { note(s, h); s.msgs[s.msgs.length - 1].ts = t; }
           held.length = 0;
         }
       }
-      if (s) { s.state = 'closed'; s.closedAt = Date.now(); note(s, { dir: 'meta', type: 'close', size: 0, reason: 'end of body' }); }
+      try { if (tap.timer && typeof clearTimeout === 'function') clearTimeout(tap.timer); } catch (_) {}
+      if (s) { s.state = 'closed'; s.closedAt = Date.now(); note(s, { dir: 'meta', type: 'close', size: 0, reason: tap.byPage ? 'cancelled by the page' : tap.cancelled ? 'capture stopped' : 'end of body' }); }
     } catch (e) {
+      try { if (tap.timer && typeof clearTimeout === 'function') clearTimeout(tap.timer); } catch (_) {}
       if (s) {
-        s.state = 'closed'; s.closedAt = Date.now(); s.error = true;
-        note(s, { dir: 'meta', type: 'error', size: 0, reason: String((e && e.message) || e).slice(0, 200) });
+        s.state = 'closed'; s.closedAt = Date.now(); s.error = !tap.cancelled;
+        note(s, tap.cancelled ? { dir: 'meta', type: 'close', size: 0, reason: 'capture stopped' } : { dir: 'meta', type: 'error', size: 0, reason: String((e && e.message) || e).slice(0, 200) });
       }
     }
   }
+  // The page cancelling its own branch (`response.body.cancel()` or the cancel
+  // of a reader it took) must cancel the tap too, or the connection stays open.
+  (function hookCancel() {
+    const RS = window.ReadableStream;
+    const RD = window.ReadableStreamDefaultReader;
+    const pass = (tap) => { try { stopTap(tap, true); } catch (_) {} };
+    if (typeof RS === 'function' && RS.prototype && typeof Proxy === 'function') {
+      const nativeCancel = RS.prototype.cancel;
+      if (typeof nativeCancel === 'function') {
+        defineMethod(RS.prototype, 'cancel', new Proxy(nativeCancel, {
+          apply(target, self, args) {
+            try { const t = tapOfBody.get(self); if (t && !self.locked) pass(t); } catch (_) {}
+            return Reflect.apply(target, self, args);
+          },
+        }));
+      }
+      const nativeGet = RS.prototype.getReader;
+      if (typeof nativeGet === 'function') {
+        defineMethod(RS.prototype, 'getReader', new Proxy(nativeGet, {
+          apply(target, self, args) {
+            const r = Reflect.apply(target, self, args);
+            try { const t = tapOfBody.get(self); if (t && r && typeof r === 'object') tapOfReader.set(r, t); } catch (_) {}
+            return r;
+          },
+        }));
+      }
+    }
+    if (typeof RD === 'function' && RD.prototype && typeof Proxy === 'function') {
+      const nativeCancel = RD.prototype.cancel;
+      if (typeof nativeCancel === 'function') {
+        defineMethod(RD.prototype, 'cancel', new Proxy(nativeCancel, {
+          apply(target, self, args) {
+            try { const t = tapOfReader.get(self); if (t) pass(t); } catch (_) {}
+            return Reflect.apply(target, self, args);
+          },
+        }));
+      }
+    }
+  })();
 
   function streamInfo(s) {
     return {
@@ -833,7 +910,7 @@
           entry.streamId = streamId;
           if (bodies) entry.responseBodyNote = 'streamed: read it with stream_messages (' + streamId + ')';
         } else if (bodies) {
-          try { const r = await readCapped(res.clone()); entry.responseBody = r.body; entry.responseBodyNote = r.note || null; entry.responseBodyTruncated = !!r.truncated; }
+          try { const tap = res.body ? tapOfBody.get(res.body) : null; const copy = res.clone(); if (tap) tapOfBody.set(res.body, tap); /* clone replaced the page's branch */ const r = await readCapped(copy, tap); entry.responseBody = r.body; entry.responseBodyNote = r.note || null; entry.responseBodyTruncated = !!r.truncated; }
           catch (e) { entry.responseBodyNote = 'unreadable'; }
         }
         push(net, entry, 'net');

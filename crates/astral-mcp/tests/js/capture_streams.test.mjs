@@ -47,7 +47,7 @@ function page(cfg = { bodies: true, full: true, slowApiMs: 1500 }, origin = 'htt
     performance: { now: () => clock, timeOrigin: clock, getEntriesByType: () => [] },
     Date: { now: () => clock },
     TextDecoder, TextEncoder, Headers, Request, Response, URL, URLSearchParams, JSON, Error, TypeError, Object, Array, String, Number, Math, WeakMap, Promise, Uint32Array,
-    EventTarget, Event, Blob, atob,
+    EventTarget, Event, Blob, atob, ReadableStream, ReadableStreamDefaultReader, setTimeout, clearTimeout,
     location: loc,
     history: { pushState() {} },
     document: { getElementById: () => null },
@@ -307,6 +307,95 @@ test('a text body without a length is a stream only when its chunks are spread o
   await (await p.ctx.fetch('/api/small')).text();
   await settle();
   assert.equal(p.list().length, 1);
+});
+
+// A fetch whose body the test feeds by hand; `src.cancelled` says whether the
+// connection (the source of the tee) was released.
+function feed(p, type, extra = {}) {
+  const src = { cancelled: false, ctl: null };
+  const body = new ReadableStream({ start(c) { src.ctl = c; }, cancel() { src.cancelled = true; } });
+  p.queue(async () => new Response(body, { status: 200, headers: Object.assign({ 'content-type': type }, extra) }));
+  return src;
+}
+
+test('the page cancelling its own body or reader cancels the tap, so the connection is released', async () => {
+  for (const how of ['body', 'reader']) {
+    const p = page();
+    const src = feed(p, 'text/event-stream');
+    const res = await p.ctx.fetch('/events');
+    await settle();
+    src.ctl.enqueue(new TextEncoder().encode('data: 1\n\n'));
+    await settle();
+    assert.equal(src.cancelled, false, 'a page that has not cancelled keeps the connection');
+    if (how === 'body') await res.body.cancel(); else await res.body.getReader().cancel();
+    await settle();
+    assert.equal(src.cancelled, true, how + ': the tap let go too');
+    const [s] = p.list();
+    assert.equal(s.state, 'closed');
+    assert.equal(p.msgs({ id: s.id }).messages.at(-1).reason, 'cancelled by the page');
+  }
+});
+
+test('a page that keeps reading is untouched: the tap does not cancel the shared connection', async () => {
+  const p = page();
+  const src = feed(p, 'text/event-stream');
+  const res = await p.ctx.fetch('/events');
+  const rd = res.body.getReader();
+  src.ctl.enqueue(new TextEncoder().encode('data: 1\n\n'));
+  await rd.read();
+  await settle();
+  src.ctl.enqueue(new TextEncoder().encode('data: 2\n\n'));
+  assert.equal(new TextDecoder().decode((await rd.read()).value), 'data: 2\n\n');
+  assert.equal(src.cancelled, false);
+  assert.equal(p.list()[0].state, 'open');
+});
+
+test('an undeclared text body is probed within bounds: by bytes, by time, and never as a stream when it ends quickly', async () => {
+  const enc = new TextEncoder();
+  // Bytes: past 256 KB the probe is over, so a later spread-out chunk registers nothing.
+  let p = page();
+  let src = feed(p, 'application/json');
+  let res = await p.ctx.fetch('/api/big');
+  let rd = res.body.getReader();
+  src.ctl.enqueue(enc.encode('x'.repeat(300 * 1024)));
+  await rd.read(); await settle();
+  p.tick(500);
+  src.ctl.enqueue(enc.encode('y\n'));
+  assert.equal((await rd.read()).value.length, 2, 'the page still gets everything');
+  await settle();
+  assert.deepEqual(p.list(), []);
+  // Time: a chunk after PROBE_MS on the clock ends the probe before it can see a spread.
+  p = page();
+  src = feed(p, 'application/json');
+  res = await p.ctx.fetch('/api/late');
+  rd = res.body.getReader();
+  p.tick(2500);
+  src.ctl.enqueue(enc.encode('a\n'));
+  await rd.read(); await settle();
+  p.tick(500);
+  src.ctl.enqueue(enc.encode('b\n'));
+  await rd.read(); await settle();
+  assert.deepEqual(p.list(), []);
+  // Timer: nothing arrives for PROBE_MS, then the probe is cancelled by its own timer.
+  p = page();
+  src = feed(p, 'application/json');
+  res = await p.ctx.fetch('/api/silent');
+  rd = res.body.getReader();
+  await new Promise((r) => setTimeout(r, 2200));
+  src.ctl.enqueue(enc.encode('a\n'));
+  await rd.read(); await settle();
+  p.tick(500);
+  src.ctl.enqueue(enc.encode('b\n'));
+  await rd.read(); await settle();
+  assert.deepEqual(p.list(), [], 'the probe is over');
+  assert.equal(src.cancelled, false, 'and the page keeps its connection');
+  // A page cancel on a probe is passed on as well.
+  p = page();
+  src = feed(p, 'application/json');
+  res = await p.ctx.fetch('/api/x');
+  await settle();
+  await res.body.cancel(); await settle();
+  assert.equal(src.cancelled, true);
 });
 
 test('a tab nobody can reach records nothing, and turning full off drops what was kept', () => {
