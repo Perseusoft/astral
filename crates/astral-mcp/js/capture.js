@@ -706,6 +706,10 @@
   // cancelled, so the page's cancel is passed on to the tap (below).
   const PROBE_BYTES = 256 * 1024;
   const PROBE_MS = 2000;
+  // A declared stream whose page branch nobody reads (no read in flight, no
+  // pipe, no body method running) for this long is let go: only the tap is
+  // cancelled, the page's own branch is never touched.
+  const IDLE_MS = Math.max(1, Number(CFG && CFG.streamIdleMs) || 30000);
   const tapOfBody = new WeakMap();   // the page's response.body -> its tap
   const tapOfReader = new WeakMap(); // a reader the page took of that body -> the tap
   function tapFetch(res, info) {
@@ -717,19 +721,63 @@
       const copy = res.clone();
       const base = { method: info.method, status: res.status, contentType: type.slice(0, 100), at: info.at, state: 'open' };
       const s = declared ? openStream('fetch', info.url, base) : null;
-      const tap = { reader: copy.body.getReader(), others: [], cancelled: false, probe: !declared, started: Date.now(), timer: null };
+      const tap = { reader: copy.body.getReader(), others: [], cancelled: false, probe: !declared, started: Date.now(), timer: null, lastRead: Date.now(), pending: 0, busy: false, idle: null, ended: false };
       tapOfBody.set(res.body, tap);
       if (tap.probe && typeof setTimeout === 'function') {
         try { tap.timer = setTimeout(() => stopTap(tap, false), PROBE_MS); } catch (_) {}
       }
+      if (s) armIdle(tap);
       readTap(tap, s, info, base, TEXTY.test(type) || declared);
       return s ? s.id : null;
     } catch (_) { return null; }
   }
-  function stopTap(tap, byPage) {
+  // Cancel the tap when the page has not touched its branch for IDLE_MS. The
+  // clock is Date.now(); the timer only wakes the check up.
+  function armIdle(tap) {
+    if (typeof setTimeout !== 'function') return;
+    const step = Math.max(10, Math.floor(IDLE_MS / 3));
+    const check = () => {
+      if (tap.cancelled || tap.ended) return;
+      if (!tap.busy && tap.pending === 0 && Date.now() - tap.lastRead >= IDLE_MS) { stopTap(tap, false, 'the page stopped reading'); return; }
+      arm();
+    };
+    const arm = () => {
+      try {
+        tap.idle = setTimeout(check, step);
+        if (tap.idle && typeof tap.idle.unref === 'function') tap.idle.unref();
+      } catch (_) {}
+    };
+    arm();
+  }
+  function endTap(tap) {
+    tap.ended = true;
+    try { if (tap.idle && typeof clearTimeout === 'function') clearTimeout(tap.idle); } catch (_) {}
+  }
+  // The page started a read (or a body method, or a pipe) on its branch.
+  function pageReads(tap, p, whole) {
+    tap.lastRead = Date.now();
+    if (whole) tap.busy = true; else tap.pending++;
+    const done = () => { tap.lastRead = Date.now(); if (whole) tap.busy = false; else tap.pending = Math.max(0, tap.pending - 1); };
+    try { if (p && typeof p.then === 'function') p.then(done, done); else done(); } catch (_) { done(); }
+  }
+  // An abort signal handed to pipeTo / pipeThrough cancels the source unless
+  // `preventCancel`: the page's branch is cancelled by the engine, not by a
+  // JS call, so the tap hears about it here.
+  function guardPipe(tap, opts) {
+    try {
+      if (opts && opts.preventCancel) return;
+      const sig = opts && opts.signal;
+      if (!sig || typeof sig.addEventListener !== 'function') return;
+      if (sig.aborted) stopTap(tap, true);
+      else sig.addEventListener('abort', () => stopTap(tap, true), { once: true });
+    } catch (_) {}
+  }
+  function stopTap(tap, byPage, why) {
     if (tap.cancelled) return;
     tap.cancelled = true;
     tap.byPage = byPage;
+    tap.why = why;
+    endTap(tap);
     try { if (tap.timer && typeof clearTimeout === 'function') clearTimeout(tap.timer); } catch (_) {}
     try { const r = tap.reader.cancel(); if (r && typeof r.catch === 'function') r.catch(() => {}); } catch (_) {}
     // Other copies read for the net entry hold the connection too once the page let go.
@@ -760,14 +808,17 @@
           s = openStream('fetch', info.url, base);
           if (!s) { stopTap(tap, false); break; }
           tap.probe = false;
+          armIdle(tap);
           try { if (tap.timer && typeof clearTimeout === 'function') clearTimeout(tap.timer); } catch (_) {}
           for (const [t, h] of held) { note(s, h); s.msgs[s.msgs.length - 1].ts = t; }
           held.length = 0;
         }
       }
+      endTap(tap);
       try { if (tap.timer && typeof clearTimeout === 'function') clearTimeout(tap.timer); } catch (_) {}
-      if (s) { s.state = 'closed'; s.closedAt = Date.now(); note(s, { dir: 'meta', type: 'close', size: 0, reason: tap.byPage ? 'cancelled by the page' : tap.cancelled ? 'capture stopped' : 'end of body' }); }
+      if (s) { s.state = 'closed'; s.closedAt = Date.now(); note(s, { dir: 'meta', type: 'close', size: 0, reason: tap.byPage ? 'cancelled by the page' : tap.cancelled ? (tap.why || 'capture stopped') : 'end of body' }); }
     } catch (e) {
+      endTap(tap);
       try { if (tap.timer && typeof clearTimeout === 'function') clearTimeout(tap.timer); } catch (_) {}
       if (s) {
         s.state = 'closed'; s.closedAt = Date.now(); s.error = !tap.cancelled;
@@ -791,6 +842,70 @@
           },
         }));
       }
+      // `for await (const c of body)` and `body.values()`: leaving the loop calls
+      // the iterator's `return()`, which cancels the stream inside the engine.
+      const nativeValues = RS.prototype.values;
+      if (typeof nativeValues === 'function') {
+        const values = new Proxy(nativeValues, {
+          apply(target, self, args) {
+            let t = null;
+            try { t = self && !self.locked ? tapOfBody.get(self) : null; } catch (_) {}
+            const it = Reflect.apply(target, self, args);
+            if (t && it && typeof it === 'object') {
+              try {
+                const keep = args[0] && args[0].preventCancel;
+                const next = it.next;
+                const ret = it.return;
+                if (typeof next === 'function') {
+                  Object.defineProperty(it, 'next', { value: function () { const p = Reflect.apply(next, it, arguments); pageReads(t, p, false); return p; }, writable: true, configurable: true });
+                }
+                if (typeof ret === 'function') {
+                  Object.defineProperty(it, 'return', { value: function () { if (!keep) pass(t); return Reflect.apply(ret, it, arguments); }, writable: true, configurable: true });
+                }
+              } catch (_) {}
+            }
+            return it;
+          },
+        });
+        defineMethod(RS.prototype, 'values', values);
+        try { if (typeof Symbol === 'function' && Symbol.asyncIterator && RS.prototype[Symbol.asyncIterator] === nativeValues) defineMethod(RS.prototype, Symbol.asyncIterator, values); } catch (_) {}
+      }
+      // `body.pipeTo(dest, { signal })` and `body.pipeThrough(t, { signal })`: an
+      // abort, or a destination that fails, cancels the source in the engine.
+      const nativePipeTo = RS.prototype.pipeTo;
+      if (typeof nativePipeTo === 'function') {
+        defineMethod(RS.prototype, 'pipeTo', new Proxy(nativePipeTo, {
+          apply(target, self, args) {
+            let t = null;
+            try { t = self && !self.locked ? tapOfBody.get(self) : null; } catch (_) {}
+            const p = Reflect.apply(target, self, args);
+            if (t) {
+              let keep = false;
+              try { keep = !!(args[1] && args[1].preventCancel); } catch (_) {}
+              guardPipe(t, args[1]);
+              pageReads(t, p, true);
+              try { if (p && typeof p.then === 'function') p.then(null, () => { if (!keep) pass(t); }); } catch (_) {}
+            }
+            return p;
+          },
+        }));
+      }
+      const nativePipeThrough = RS.prototype.pipeThrough;
+      if (typeof nativePipeThrough === 'function') {
+        defineMethod(RS.prototype, 'pipeThrough', new Proxy(nativePipeThrough, {
+          apply(target, self, args) {
+            let t = null;
+            try { t = self && !self.locked ? tapOfBody.get(self) : null; } catch (_) {}
+            const r = Reflect.apply(target, self, args);
+            if (t) {
+              guardPipe(t, args[1]);
+              // The end of the pipe is not observable: it counts as being read until the tap ends.
+              t.busy = true;
+            }
+            return r;
+          },
+        }));
+      }
       const nativeGet = RS.prototype.getReader;
       if (typeof nativeGet === 'function') {
         defineMethod(RS.prototype, 'getReader', new Proxy(nativeGet, {
@@ -809,6 +924,31 @@
           apply(target, self, args) {
             try { const t = tapOfReader.get(self); if (t) pass(t); } catch (_) {}
             return Reflect.apply(target, self, args);
+          },
+        }));
+      }
+      const nativeRead = RD.prototype.read;
+      if (typeof nativeRead === 'function') {
+        defineMethod(RD.prototype, 'read', new Proxy(nativeRead, {
+          apply(target, self, args) {
+            const p = Reflect.apply(target, self, args);
+            try { const t = tapOfReader.get(self); if (t) pageReads(t, p, false); } catch (_) {}
+            return p;
+          },
+        }));
+      }
+    }
+    // `await response.text()` and friends read the page's branch inside the engine.
+    const RP = window.Response;
+    if (typeof RP === 'function' && RP.prototype && typeof Proxy === 'function') {
+      for (const name of ['text', 'json', 'arrayBuffer', 'blob', 'formData', 'bytes']) {
+        const native = RP.prototype[name];
+        if (typeof native !== 'function') continue;
+        defineMethod(RP.prototype, name, new Proxy(native, {
+          apply(target, self, args) {
+            const p = Reflect.apply(target, self, args);
+            try { const t = self && self.body ? tapOfBody.get(self.body) : null; if (t) pageReads(t, p, true); } catch (_) {}
+            return p;
           },
         }));
       }

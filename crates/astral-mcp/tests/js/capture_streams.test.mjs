@@ -47,7 +47,7 @@ function page(cfg = { bodies: true, full: true, slowApiMs: 1500 }, origin = 'htt
     performance: { now: () => clock, timeOrigin: clock, getEntriesByType: () => [] },
     Date: { now: () => clock },
     TextDecoder, TextEncoder, Headers, Request, Response, URL, URLSearchParams, JSON, Error, TypeError, Object, Array, String, Number, Math, WeakMap, Promise, Uint32Array,
-    EventTarget, Event, Blob, atob, ReadableStream, ReadableStreamDefaultReader, setTimeout, clearTimeout,
+    EventTarget, Event, Blob, atob, ReadableStream, ReadableStreamDefaultReader, WritableStream, TransformStream, AbortController, setTimeout, clearTimeout,
     location: loc,
     history: { pushState() {} },
     document: { getElementById: () => null },
@@ -334,6 +334,93 @@ test('the page cancelling its own body or reader cancels the tap, so the connect
     assert.equal(s.state, 'closed');
     assert.equal(p.msgs({ id: s.id }).messages.at(-1).reason, 'cancelled by the page');
   }
+});
+
+test('leaving a for-await loop over the body cancels the tap; preventCancel does not', async () => {
+  for (const keep of [false, true]) {
+    const p = page();
+    const src = feed(p, 'text/event-stream');
+    const res = await p.ctx.fetch('/events');
+    await settle();
+    src.ctl.enqueue(new TextEncoder().encode('data: 1\n\n'));
+    await settle();
+    const it = keep ? res.body.values({ preventCancel: true }) : res.body;
+    for await (const chunk of it) { assert.ok(chunk.byteLength > 0); break; }
+    await settle();
+    const [s] = p.list();
+    if (keep) { assert.equal(s.state, 'open', 'preventCancel keeps the connection'); continue; }
+    assert.equal(src.cancelled, true, 'the iterator return() let go of the connection');
+    assert.equal(s.state, 'closed');
+    assert.equal(p.msgs({ id: s.id }).messages.at(-1).reason, 'cancelled by the page');
+  }
+});
+
+test('an aborted pipeTo or pipeThrough cancels the tap; a pipe that is fine does not', async () => {
+  for (const how of ['pipeTo', 'pipeThrough', 'pipeTo-done']) {
+    const p = page();
+    const src = feed(p, 'text/event-stream');
+    const res = await p.ctx.fetch('/events');
+    await settle();
+    src.ctl.enqueue(new TextEncoder().encode('data: 1\n\n'));
+    await settle();
+    const ac = new AbortController();
+    if (how === 'pipeTo') {
+      const pr = res.body.pipeTo(new WritableStream(), { signal: ac.signal }).catch(() => {});
+      await settle(); ac.abort(); await pr;
+    } else if (how === 'pipeThrough') {
+      res.body.pipeThrough(new TransformStream(), { signal: ac.signal });
+      await settle(); ac.abort();
+    } else {
+      src.ctl.close();
+      await res.body.pipeTo(new WritableStream());
+    }
+    await settle();
+    const [s] = p.list();
+    assert.equal(s.state, 'closed', how);
+    if (how === 'pipeTo-done') assert.equal(p.msgs({ id: s.id }).messages.at(-1).reason, 'end of body');
+    else { if (how !== 'pipeThrough') assert.equal(src.cancelled, true, how + ': connection released'); // a pipeThrough waits for its in-flight write before the engine cancels the source
+       assert.equal(p.msgs({ id: s.id }).messages.at(-1).reason, 'cancelled by the page'); }
+  }
+});
+
+test('a declared stream the page stopped reading is let go; a page that reads, or waits on a read, is not', async () => {
+  const cfg = { bodies: true, full: true, slowApiMs: 1500, streamIdleMs: 30 };
+  // Nobody reads the page's branch: the tap is cancelled after the idle time, the page's branch is untouched.
+  const p = page(cfg);
+  const src = feed(p, 'text/event-stream');
+  const res = await p.ctx.fetch('/events');
+  await settle();
+  assert.equal(p.list()[0].state, 'open');
+  p.tick(40);
+  await settle(); await settle();
+  const [s] = p.list();
+  assert.equal(s.state, 'closed');
+  assert.equal(p.msgs({ id: s.id }).messages.at(-1).reason, 'the page stopped reading');
+  assert.equal(src.cancelled, false, 'the page still holds its own branch');
+  assert.equal(res.bodyUsed, false);
+
+  // A page parked on a pending read is reading.
+  const q = page(cfg);
+  feed(q, 'text/event-stream');
+  const res2 = await q.ctx.fetch('/events');
+  const rd = res2.body.getReader();
+  const pending = rd.read();
+  await settle();
+  q.tick(500);
+  await settle(); await settle();
+  assert.equal(q.list()[0].state, 'open', 'a read in flight is not idle');
+  void pending;
+
+  // So is one consuming the body through a Response method.
+  const r = page(cfg);
+  feed(r, 'text/event-stream');
+  const res3 = await r.ctx.fetch('/events');
+  const whole = res3.text();
+  await settle();
+  r.tick(500);
+  await settle(); await settle();
+  assert.equal(r.list()[0].state, 'open', 'text() in flight is not idle');
+  void whole;
 });
 
 test('a page that keeps reading is untouched: the tap does not cancel the shared connection', async () => {
