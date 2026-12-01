@@ -203,10 +203,14 @@ servicio sale solo tras 5 minutos sin conexiones (idle exit). Según el sistema:
   que launchd o systemd lancen el binario nuevo. Si la unidad apunta a la copia
   privada (`~/.local/lib/astral/astrald` en un AppImage, o una app fuera de un
   sitio fiable), la app la rehace al arrancar cuando sus bytes cambian.
-- **Windows:** un `astrald.exe` en marcha no se puede reemplazar. El instalador
-  NSIS (también el de una actualización) ejecuta antes `schtasks /End` sobre la
-  tarea; el MSI no tiene ese paso y depende de la salida por inactividad. El
-  puente vuelve a arrancar la tarea con `schtasks /Run` cuando la necesita.
+- **Windows:** un `astrald.exe` en marcha no se puede reemplazar. El
+  actualizador de la app (que instala el MSI) ejecuta antes `schtasks /End /TN
+  \Astral\astrald` (`Supervisor::stop_for_update`, errores ignorados), y el
+  instalador NSIS hace lo mismo en su gancho (`installer-hooks.nsh`). Un MSI
+  lanzado a mano, fuera de la app, no tiene ese paso y depende de la salida
+  por inactividad. El puente vuelve a arrancar la tarea con `schtasks /Run`
+  cuando la necesita. No verificado en Windows (#34): sólo se compila y se
+  prueba la orden en CI.
 
 Por eso `astrald` y `astral-mcp` se versionan juntos con la app (`cargo xtask
 bump` no tiene nada extra que tocar: ambos usan la versión del workspace).

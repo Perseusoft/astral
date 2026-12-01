@@ -271,12 +271,31 @@ impl Supervisor {
         self.install(spec)
     }
 
+    /// Before an update replaces the app's files (the in-app updater, which
+    /// installs the MSI on Windows: only the NSIS installer has its own hook).
+    /// Windows cannot replace a running `astrald.exe`, so the task is ended; the
+    /// bridge starts it again with `schtasks /Run`. Errors are ignored (no task,
+    /// not running). Nothing is done elsewhere: the file is replaced and the
+    /// running service keeps its old copy until the idle exit, then launchd or
+    /// systemd start the new one. Not verified on Windows.
+    pub fn stop_for_update(&self) -> Vec<Cmd> {
+        let mut ran = Vec::new();
+        if self.kind == Kind::TaskScheduler {
+            self.run_quiet(&mut ran, &["schtasks", "/End", "/TN", TASK_NAME]);
+        }
+        ran
+    }
+
     fn run(&self, ran: &mut Vec<Cmd>, argv: &[&str]) -> Result<(), String> {
         ran.push(argv.iter().map(|s| (*s).to_owned()).collect());
         if self.dry_run {
             return Ok(());
         }
-        let out = Command::new(argv[0]).args(&argv[1..]).output().map_err(|e| format!("{}: {e}", argv[0]))?;
+        let mut cmd = Command::new(argv[0]);
+        cmd.args(&argv[1..]);
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000); // CREATE_NO_WINDOW
+        let out = cmd.output().map_err(|e| format!("{}: {e}", argv[0]))?;
         if out.status.success() {
             Ok(())
         } else {
@@ -976,6 +995,16 @@ mod tests {
         assert!(ran.contains(&vec!["systemctl".into(), "--user".into(), "enable".into(), "--now".into(), "astrald.socket".into()]));
         assert!(ran.iter().any(|c| c.join(" ") == "systemctl --user daemon-reload"));
         assert!(gone.iter().any(|c| c.join(" ") == "systemctl --user disable --now astrald.socket"));
+    }
+
+    #[test]
+    fn only_the_task_scheduler_is_stopped_before_an_update() {
+        let dir = tempfile::tempdir().unwrap().path().to_path_buf();
+        let task = Supervisor { kind: Kind::TaskScheduler, unit_dir: dir.clone(), dry_run: true };
+        assert_eq!(task.stop_for_update(), vec![vec!["schtasks".to_owned(), "/End".into(), "/TN".into(), TASK_NAME.into()]]);
+        for kind in [Kind::Launchd, Kind::Systemd] {
+            assert!(Supervisor { kind, unit_dir: dir.clone(), dry_run: true }.stop_for_update().is_empty());
+        }
     }
 
     #[test]
