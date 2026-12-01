@@ -160,8 +160,23 @@ impl Supervisor {
                 let plist = &files[0].0;
                 // Unload first: a changed plist (moved app, new version) is only read on bootstrap.
                 self.run_quiet(&mut ran, &["launchctl", "bootout", &launchd_target()]);
+                // `bootout` can return before launchd has dropped the job; a
+                // `bootstrap` in that window fails ("Input/output error").
+                self.wait_launchd_gone();
                 write_file(plist, &files[0].1)?;
-                self.run(&mut ran, &["launchctl", "bootstrap", &launchd_domain(), &plist.display().to_string()])?;
+                let argv = ["launchctl", "bootstrap", &launchd_domain(), &plist.display().to_string()];
+                let mut tries = 0;
+                loop {
+                    tries += 1;
+                    match self.run(&mut ran, &argv) {
+                        Ok(()) => break,
+                        Err(e) if tries >= BOOTSTRAP_TRIES => return Err(e),
+                        Err(_) => {
+                            std::thread::sleep(LAUNCHD_POLL * 5);
+                            self.wait_launchd_gone();
+                        }
+                    }
+                }
             }
             Kind::Systemd => {
                 for (p, data) in &files {
@@ -251,7 +266,30 @@ impl Supervisor {
     fn run_quiet(&self, ran: &mut Vec<Cmd>, argv: &[&str]) {
         let _ = self.run(ran, argv);
     }
+
+    /// Wait, at most [`LAUNCHD_GONE_WAIT`], until launchd no longer knows the
+    /// job (`launchctl print` fails). Nothing is run in a dry run.
+    fn wait_launchd_gone(&self) {
+        if self.dry_run {
+            return;
+        }
+        let target = launchd_target();
+        let deadline = std::time::Instant::now() + LAUNCHD_GONE_WAIT;
+        loop {
+            let known = Command::new("launchctl").args(["print", &target]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success());
+            if !known || std::time::Instant::now() >= deadline {
+                return;
+            }
+            std::thread::sleep(LAUNCHD_POLL);
+        }
+    }
 }
+
+/// How long to wait for launchd to drop a job after `bootout`.
+const LAUNCHD_GONE_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+const LAUNCHD_POLL: std::time::Duration = std::time::Duration::from_millis(100);
+/// `bootstrap` attempts (a slow `bootout` can still be finishing).
+const BOOTSTRAP_TRIES: u32 = 3;
 
 /// `gui/<uid>`.
 fn launchd_domain() -> String {
