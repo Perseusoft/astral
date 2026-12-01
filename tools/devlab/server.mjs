@@ -1032,6 +1032,7 @@ function pushToStreams(text) {
   return { websockets: wsClients.size, sse: sseClients.size };
 }
 
+let openFetches = 0;
 const streamRoutes = {
   // Server-sent events: a hello, a named `price` event, then whatever is pushed.
   'GET /api/streams/sse': async (req, res) => {
@@ -1052,6 +1053,15 @@ const streamRoutes = {
     }
     res.end();
   },
+  // An NDJSON body that never ends, a line every 100 ms: for a page that cancels
+  // its reader. `openFetches` in /api/streams/state says how many are still open.
+  'GET /api/streams/open': async (req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store', 'X-Request-Id': req.devlabId });
+    openFetches++;
+    let seq = 0;
+    const timer = setInterval(() => res.write(JSON.stringify({ seq: ++seq }) + '\n'), 100);
+    res.on('close', () => { clearInterval(timer); openFetches--; });
+  },
   // Pushes `{text}` (any text; JSON is typical) to every WebSocket and SSE client.
   'POST /api/streams/push': async (req, res) => {
     const body = await readJsonBody(req);
@@ -1059,7 +1069,7 @@ const streamRoutes = {
     sendJson(req, res, 200, { pushed: true, ...pushToStreams(text.slice(0, 10_000)) });
   },
   'GET /api/streams/state': async (req, res) => {
-    sendJson(req, res, 200, { websockets: wsClients.size, sse: sseClients.size, connections: wsSeq });
+    sendJson(req, res, 200, { websockets: wsClients.size, sse: sseClients.size, connections: wsSeq, openFetches });
   },
 };
 Object.assign(routes, streamRoutes);

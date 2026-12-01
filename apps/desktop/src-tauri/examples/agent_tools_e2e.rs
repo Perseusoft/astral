@@ -1275,6 +1275,19 @@ async fn streams(mcp: &mut Mcp, app: &tauri::AppHandle, base: &str, root: &Path)
         if let Ok(v) = serde_json::from_str::<Value>(e.payload()) {
             sink.lock().unwrap().push(v);
         }
+/// How many `/api/streams/open` responses DevLab still has open.
+async fn devlab_open_fetches(base: &str) -> i64 {
+    use tokio::io::AsyncReadExt as _;
+    let host = base.trim_start_matches("http://").trim_end_matches('/').to_owned();
+    let mut sock = tokio::net::TcpStream::connect(&host).await.expect("DevLab");
+    let req = format!("GET /api/streams/state HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n");
+    sock.write_all(req.as_bytes()).await.unwrap();
+    let mut out = String::new();
+    let _ = sock.read_to_string(&mut out).await;
+    let json = out.split("\r\n\r\n").nth(1).unwrap_or("{}");
+    serde_json::from_str::<Value>(json.trim()).ok().and_then(|v| v["openFetches"].as_i64()).unwrap_or(-1)
+}
+
     });
     astral_desktop::devmcp::apply_settings(stream_settings(false)).await.expect("apply_settings");
     let list = mcp.request("tools/list", json!({})).await.to_string();
@@ -1350,6 +1363,26 @@ async fn streams(mcp: &mut Mcp, app: &tauri::AppHandle, base: &str, root: &Path)
     let r = mcp.call("run_script", json!({"code": script})).await;
     let initiators = body(&r)["result"].clone();
     check("#161 the message list marks who sent: agent first, then page", initiators.as_array().is_some_and(|a| a.len() == 2 && a[0].as_str().unwrap_or_default().starts_with("agent:") && a[1].as_str().unwrap_or_default().starts_with("page:")), &initiators.to_string());
+    // The page cancels its own reader: the tap must let go of the connection too.
+    let before = devlab_open_fetches(base).await;
+    let c = mcp.call("click", json!({"tabId": tab, "locator": {"role": "button", "name": "Open a stream that never ends"}})).await;
+    check("#161 the page opens a stream that never ends", c["isError"] != true, &text(&c));
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    let held = devlab_open_fetches(base).await;
+    check("#161 an open streamed fetch is held while the page reads it", held == before + 1, &format!("before {before}, held {held}"));
+    let c = mcp.call("click", json!({"tabId": tab, "locator": {"role": "button", "name": "Cancel its reader"}})).await;
+    check("#161 the page cancels its own reader", c["isError"] != true, &text(&c));
+    let mut after = held;
+    for _ in 0..20 {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        after = devlab_open_fetches(base).await;
+        if after == before {
+            break;
+        }
+    }
+    let diag = text(&mcp.call("streams_list", json!({"tabId": tab})).await);
+    check("#161 …and the connection is released when the page cancels its reader (the tap does not keep it open)", after == before, &format!("before {before}, after {after}\n{diag}"));
+
     check("#161 …and a password in what the agent sent is redacted in the list", !initiators.to_string().contains("hunter2"), &initiators.to_string());
     tokio::time::sleep(Duration::from_millis(300)).await;
     let seen = notices.lock().unwrap().clone();

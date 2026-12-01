@@ -37,6 +37,9 @@
     <button type="button" class="btn" id="fx-start" data-testid="fx-start">Start the stream</button>
     <p data-testid="fx-state" id="fx-state">idle</p>
     <ul class="log" id="fx-log" data-testid="fx-log" aria-label="Streamed fetch lines"></ul>
+    <button type="button" class="btn" id="fx-open" data-testid="fx-open">Open a stream that never ends</button>
+    <button type="button" class="btn" id="fx-cancel" data-testid="fx-cancel">Cancel its reader</button>
+    <p data-testid="fx-open-state" id="fx-open-state">idle</p>
   </section>
 </main>
 <script>
@@ -72,6 +75,20 @@
       add('fx-log', dec.decode(value).trim());
     }
     $('fx-state').textContent = 'done';
+  });
+
+  // A body that never ends, then the page cancelling its own reader: the
+  // connection must close (DevLab's /api/streams/state openFetches goes down).
+  let openReader = null;
+  $('fx-open').addEventListener('click', async () => {
+    const res = await fetch('/api/streams/open');
+    openReader = res.body.getReader();
+    await openReader.read();
+    $('fx-open-state').textContent = 'reading';
+  });
+  $('fx-cancel').addEventListener('click', async () => {
+    if (openReader) await openReader.cancel();
+    $('fx-open-state').textContent = 'cancelled';
   });
 })();
 </script>
