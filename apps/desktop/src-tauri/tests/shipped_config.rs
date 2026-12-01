@@ -1720,8 +1720,10 @@ fn the_tab_window_chrome_is_granted_only_its_own_commands() {
 
     let granted = granted_by("capabilities/tabwin.json");
     let mut expected: BTreeSet<String> = TABWIN_ONLY.iter().map(|c| (*c).to_owned()).collect();
-    expected.extend(["browser-attach", "browser-tab-set-zoom", "browser-find", "browser-find-go", "browser-find-clear", "core:default"].map(str::to_owned));
+    expected.extend(["browser-attach", "browser-tab-set-zoom", "browser-find", "browser-find-go", "browser-find-clear", "core:event:allow-listen", "core:event:allow-unlisten"].map(str::to_owned));
     assert_eq!(granted, expected, "the tab window chrome is granted exactly these");
+    // `core:default` would let the chrome emit app-wide events (forge `devmcp:*` or tab-shared events) and read window state; it only listens.
+    assert!(!granted.iter().any(|g| g == "core:default" || g.starts_with("core:window") || g.starts_with("core:webview") || g.starts_with("core:app") || g == "core:event:allow-emit" || g == "core:event:allow-emit-to"), "{granted:?}");
 
     let default = granted_by("capabilities/default.json");
     for cmd in TABWIN_ONLY {
