@@ -39,6 +39,12 @@ let disposeRoot: (() => void) | undefined;
 let frameQueued = false;
 let trailing: ReturnType<typeof setTimeout> | undefined;
 let lastSent = '';
+/** A `browser_layer_sync` is in flight: the next one waits for it (see `flush`). */
+let sending = false;
+/** A change came in while one was in flight; send the newest state when it ends. */
+let again = false;
+/** Bumped by `resetForTests`, so an answer from before it is ignored. */
+let epoch = 0;
 
 function askCaps(): void {
   if (capsAsked) return;
@@ -66,18 +72,40 @@ function snapshot(): LayerPanel[] {
   return out;
 }
 
-/** Compute and send, if anything changed since the last call that went out. */
+/**
+ * Compute and send, if anything changed since the last call that went out.
+ * One sync is in flight at a time: Rust applies each on the main thread, and
+ * two overlapping calls could be applied in the wrong order, leaving an older
+ * stacking on screen. A change made meanwhile is sent, as the state it is then,
+ * once the answer is in.
+ */
 function flush(): void {
   if (!masks()) return;
+  if (sending) {
+    again = true;
+    return;
+  }
   const payload: LayerSync = computeLayers(snapshot(), nativeOcclusion.popupRects());
   const key = JSON.stringify(payload);
   if (key === lastSent) return;
   lastSent = key;
-  invoke('browser_layer_sync', { order: payload.order, masks: payload.masks }).catch((e) => {
-    // Send it again on the next change rather than believe it is in place.
-    lastSent = '';
-    console.warn('[browser] layer sync failed:', e);
-  });
+  sending = true;
+  const mine = epoch;
+  invoke('browser_layer_sync', { order: payload.order, masks: payload.masks })
+    .catch((e) => {
+      if (mine !== epoch) return;
+      // Send it again on the next change rather than believe it is in place.
+      lastSent = '';
+      console.warn('[browser] layer sync failed:', e);
+    })
+    .finally(() => {
+      if (mine !== epoch) return;
+      sending = false;
+      if (again) {
+        again = false;
+        flush();
+      }
+    });
 }
 
 function schedule(): void {
@@ -162,6 +190,9 @@ export const nativeLayers = {
     if (trailing !== undefined) clearTimeout(trailing);
     trailing = undefined;
     lastSent = '';
+    sending = false;
+    again = false;
+    epoch++;
     setMasks(false);
     setSurfaces(new Map());
   },

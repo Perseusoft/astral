@@ -122,6 +122,43 @@ describe('BrowserPanelBody with live layers (#166)', () => {
     expect(syncs().length).toBe(n);
   });
 
+  it('never has two layer syncs in flight: a change made meanwhile is sent, newest state only, after the answer', async () => {
+    nativeLayers.setMasksForTests(true);
+    const id = dataStore.spawnBrowserPanel('https://example.test/');
+    const own = document.createElement('div');
+    own.setAttribute('data-panel-id', id);
+    document.body.appendChild(own);
+    // Hold every layer sync until the test releases it.
+    const releases: (() => void)[] = [];
+    let inFlight = 0;
+    let maxInFlight = 0;
+    invoke.mockImplementation((cmd: string) => {
+      if (cmd !== 'browser_layer_sync') return Promise.resolve(null);
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      return new Promise<void>((resolve) => releases.push(() => { inFlight--; resolve(); }));
+    });
+    dispose = render(() => <BrowserPanelBody panelId={id} initialUrl="https://example.test/" minimized={false} onResizeStart={() => {}} />, host);
+    await settle();
+    expect(syncs().length).toBe(1);
+    // Two changes while the first is unanswered: nothing is sent yet.
+    nativeOcclusion.coverPopup('menu', { x: 10, y: 120, w: 50, h: 50 });
+    await settle();
+    nativeOcclusion.coverPopup('menu', { x: 20, y: 130, w: 60, h: 60 });
+    await settle();
+    expect(syncs().length).toBe(1);
+    expect(maxInFlight).toBe(1);
+    releases.shift()?.();
+    await settle();
+    // One follow-up, carrying the newest popup rect (the intermediate one is skipped).
+    expect(syncs().length).toBe(2);
+    expect(syncs()[1].masks[id]).toEqual([{ x: 20, y: 130, w: 60, h: 60 }]);
+    expect(maxInFlight).toBe(1);
+    releases.shift()?.();
+    await settle();
+    expect(syncs().length).toBe(2);
+  });
+
   it('without masks, keeps the old path: hidden with reason "sibling", no layer sync', async () => {
     const { id } = mountWithSibling();
     await settle();

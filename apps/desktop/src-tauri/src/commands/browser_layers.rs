@@ -69,6 +69,7 @@
 //! is no Windows machine to verify the first (#34). Not verified on Windows.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
@@ -254,6 +255,19 @@ fn last_plan() -> &'static Mutex<Option<LayerPlan>> {
     &LAST
 }
 
+/// Syncs handed out so far, numbered in the order their plans were recorded.
+static ISSUED: AtomicU64 = AtomicU64::new(0);
+/// The newest sync a main-thread job has applied.
+static APPLIED: AtomicU64 = AtomicU64::new(0);
+
+/// Whether a plan numbered `seq` should still be applied. Run on the main
+/// thread, where jobs run one at a time: an older plan that got there after a
+/// newer one is dropped, so the stacking never goes back to a stale state.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn admit(applied: &AtomicU64, seq: u64) -> bool {
+    applied.fetch_max(seq, Ordering::SeqCst) < seq
+}
+
 /// The holes of a label, for re-deriving its mask after a move.
 #[must_use]
 pub fn holes_of(label: &str) -> Vec<LayerRect> {
@@ -266,9 +280,18 @@ pub fn holes_of(label: &str) -> Vec<LayerRect> {
 }
 
 /// Whether overlapping panels can stay live on this platform.
+///
+/// # Errors
+///
+/// When called from anything but the main window.
 #[tauri::command]
-#[must_use]
-pub fn browser_layer_caps() -> LayerCaps {
+#[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned values
+pub fn browser_layer_caps(webview: tauri::Webview) -> Result<LayerCaps, String> {
+    crate::devmcp::main_only(&webview)?;
+    Ok(caps())
+}
+
+fn caps() -> LayerCaps {
     LayerCaps { masks: cfg!(target_os = "macos") }
 }
 
@@ -280,31 +303,44 @@ pub fn browser_layer_caps() -> LayerCaps {
 ///
 /// # Errors
 ///
-/// An invalid request (see [`plan`]), or the main window's webview not being
-/// reachable.
+/// A caller that is not the main window, an invalid request (see [`plan`]), or
+/// the main window's webview not being reachable.
 #[tauri::command]
-pub async fn browser_layer_sync(app: AppHandle, order: Vec<String>, masks: HashMap<String, Vec<LayerRect>>) -> Result<(), String> {
+pub async fn browser_layer_sync(webview: tauri::Webview, app: AppHandle, order: Vec<String>, masks: HashMap<String, Vec<LayerRect>>) -> Result<(), String> {
+    crate::devmcp::main_only(&webview)?;
     let plan = plan(&order, &masks, crate::tabwin::in_own_window)?;
-    {
+    // Recording the plan and numbering it happen together, so the number says
+    // which plan is newer however the main-thread jobs end up ordered.
+    let seq = {
         let mut last = last_plan().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if last.as_ref() == Some(&plan) {
             return Ok(());
         }
         *last = Some(plan.clone());
-    }
-    let applied = apply(&app, plan).await;
+        ISSUED.fetch_add(1, Ordering::SeqCst) + 1
+    };
+    let applied = apply(&app, plan, seq).await;
     if applied.is_err() {
-        // Send it again next time rather than believe it is in place.
-        *last_plan().lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        // Send it again next time rather than believe it is in place; but not
+        // over a newer plan that was recorded while this one was failing.
+        let mut last = last_plan().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if ISSUED.load(Ordering::SeqCst) == seq {
+            *last = None;
+        }
     }
     applied
 }
 
 #[cfg(target_os = "macos")]
-async fn apply(app: &AppHandle, plan: LayerPlan) -> Result<(), String> {
+async fn apply(app: &AppHandle, plan: LayerPlan, seq: u64) -> Result<(), String> {
     let main = app.get_webview(super::browser::MAIN_WINDOW).ok_or("the main webview is not available")?;
     let (tx, rx) = tokio::sync::oneshot::channel();
     main.with_webview(move |pv| {
+        // A newer plan may have been applied while this job waited for the main thread.
+        if !admit(&APPLIED, seq) {
+            let _ = tx.send(Ok(()));
+            return;
+        }
         let _ = tx.send(mac::apply_plan(pv.ns_window(), &plan));
     })
     .map_err(|e| format!("browser_layer_sync: {e}"))?;
@@ -317,7 +353,7 @@ async fn apply(app: &AppHandle, plan: LayerPlan) -> Result<(), String> {
 
 #[cfg(not(target_os = "macos"))]
 #[allow(clippy::unused_async)]
-async fn apply(_app: &AppHandle, _plan: LayerPlan) -> Result<(), String> {
+async fn apply(_app: &AppHandle, _plan: LayerPlan, _seq: u64) -> Result<(), String> {
     Ok(())
 }
 
@@ -802,6 +838,17 @@ mod mac {
 mod tests {
     use super::*;
 
+    #[test]
+    fn an_older_plan_arriving_after_a_newer_one_is_dropped() {
+        let applied = AtomicU64::new(0);
+        assert!(admit(&applied, 1));
+        assert!(admit(&applied, 3), "a newer plan is applied");
+        assert!(!admit(&applied, 2), "plan 2 reached the main thread after plan 3");
+        assert!(!admit(&applied, 3), "the same plan is not applied twice");
+        assert!(admit(&applied, 4));
+        assert_eq!(applied.load(Ordering::SeqCst), 4);
+    }
+
     fn r(x: f64, y: f64, w: f64, h: f64) -> LayerRect {
         LayerRect::new(x, y, w, h)
     }
@@ -887,6 +934,6 @@ mod tests {
 
     #[test]
     fn caps_say_masks_on_macos_only() {
-        assert_eq!(browser_layer_caps().masks, cfg!(target_os = "macos"));
+        assert_eq!(caps().masks, cfg!(target_os = "macos"));
     }
 }
