@@ -194,13 +194,22 @@ AppImage (`scripts/ci/check-linux-bundles.sh`), y en el MSI y el NSIS.
 
 **Actualizar con el servicio instalado.** La app registra `astrald` como
 LaunchAgent (macOS), unidad systemd de usuario (Linux) o tarea programada
-(Windows, no verificado en una máquina real, #34). Al actualizar, el servicio
-antiguo **sigue ejecutándose** hasta su salida por inactividad (idle exit); no se
-mata durante la actualización. La siguiente vez que arranca, el LaunchAgent o la
-unidad systemd lanzan el binario nuevo, que es el mismo archivo ya reemplazado
-dentro de la app. Por eso `astrald` y `astral-mcp` se versionan juntos con la
-app (`cargo xtask bump` no tiene nada extra que tocar: ambos usan la versión del
-workspace).
+(Windows, no verificado en una máquina real, #34). En los tres sistemas el
+servicio sale solo tras 5 minutos sin conexiones (idle exit). Según el sistema:
+
+- **macOS y Linux:** al actualizar, un servicio en marcha **sigue ejecutándose**
+  con el binario antiguo (el archivo se reemplaza, el proceso conserva el
+  suyo) hasta su salida por inactividad; no se mata. La siguiente conexión hace
+  que launchd o systemd lancen el binario nuevo. Si la unidad apunta a la copia
+  privada (`~/.local/lib/astral/astrald` en un AppImage, o una app fuera de un
+  sitio fiable), la app la rehace al arrancar cuando sus bytes cambian.
+- **Windows:** un `astrald.exe` en marcha no se puede reemplazar. El instalador
+  NSIS (también el de una actualización) ejecuta antes `schtasks /End` sobre la
+  tarea; el MSI no tiene ese paso y depende de la salida por inactividad. El
+  puente vuelve a arrancar la tarea con `schtasks /Run` cuando la necesita.
+
+Por eso `astrald` y `astral-mcp` se versionan juntos con la app (`cargo xtask
+bump` no tiene nada extra que tocar: ambos usan la versión del workspace).
 
 ### Texto «What's new» del MCP (#167)
 

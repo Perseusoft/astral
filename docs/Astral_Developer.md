@@ -165,15 +165,36 @@ directorio `dev` (0700) que `mcp.sock`; en Windows, tubería con nombre derivada
 del directorio (`\\.\pipe\astral-astrald-…`) con la misma comprobación de
 usuario. Sin puerto TCP. Mismo saludo y mismo token que la app (#159): `astrald`
 relee `token` en cada conexión, así que **Stop** (token y epoch nuevos) y apagar el
-modo Desarrollador (sin token) cortan también el servicio. Comprueba además el uid
+modo Desarrollador (sin token) cortan también el servicio. También cortan una
+ejecución en curso: cada llamada a la página, apertura de pestaña y lectura del
+llavero comprueba antes que el token de la conexión sigue siendo el del disco, y
+mientras hay una conexión abierta se vuelve a comprobar cada 2 s (sin conexiones
+no hay temporizador). Al detectarlo, las llamadas en curso reciben un error que
+lo explica, la sesión se aborta y el navegador se cierra. Comprueba además el uid
 del otro extremo, como la app.
+
+**Navegador sin puerto.** En macOS y Linux `astrald` lanza Chrome con
+`--remote-debugging-pipe`: el protocolo DevTools va por dos tuberías con el
+proceso y no se abre ningún puerto, así que ningún otro proceso local puede
+controlar ese navegador. `astral-test` (la CLI) sigue usando el puerto local.
+En Windows y con Lightpanda (solo con `ASTRAL_LIGHTPANDA`) se mantiene el puerto
+de loopback.
+
+**Cancelación y reconexión.** Mientras una llamada corre en `astrald`, el puente
+retiene cada línea del cliente hasta que termina y se la ofrece primero a esa
+llamada: la respuesta a `roots/list` y un `notifications/cancelled` de la llamada
+llegan al servicio aunque Astral se haya abierto entretanto. Una cancelación se
+reenvía a `astrald`, que detiene la ejecución; la llamada termina sin respuesta
+(como pide MCP) y su conexión se cierra, con lo que se cierra el navegador.
 
 **Coste en reposo.** Runtime tokio de un solo hilo, sin sondeos. Sin conexiones,
 un único temporizador: a los 5 minutos sin trabajo (`IDLE_EXIT`) el proceso sale
 con código 0. Con activación por socket (launchd `Sockets`, systemd `.socket`) el
 proceso no existe hasta que un agente conecta; el sistema mantiene el socket y lo
-arranca de nuevo. En Windows no hay activación por socket: el proceso arranca al
-iniciar sesión y no sale por inactividad.
+arranca de nuevo. En Windows no hay activación por socket: la tarea arranca al
+iniciar sesión, también sale por inactividad (así un `astrald.exe` en marcha no
+bloquea una actualización) y el puente la vuelve a lanzar con `schtasks /Run`
+cuando la necesita (no verificado en Windows).
 
 **Supervisor** (`daemon/supervisor.rs`), instalado solo si el modo Desarrollador
 está activado y el ajuste `backgroundService` (por defecto activado) también;
@@ -225,9 +246,13 @@ conexiones que esperaban en el socket (así el puente abre Astral sin esperar y
 launchd no vuelve a arrancarlo por ellas) y sale con código 0, lo que también
 detiene el `KeepAlive` de launchd (launchd nunca se rinde solo; systemd sí, con
 `StartLimitBurst`). Un `kill -9` no deja navegadores huérfanos: el servicio anota
-en `astrald-browsers` el pid de cada navegador que lanza y el siguiente arranque
-termina los que sigan vivos (solo si su línea de órdenes sigue siendo la de un
-navegador sin interfaz con puerto DevTools, o Lightpanda). Ajustes → Desarrollador muestra entonces «Background
+en `astrald-browsers` el pid, la hora de arranque del proceso y la carpeta de
+perfil de cada navegador que lanza, y el siguiente arranque, **solo si el anterior
+se cayó** (su estado seguía en `running`), termina los que sigan vivos. Solo se
+mata un pid si coinciden las tres cosas: la hora de arranque (`ps -o lstart`), una
+línea de órdenes de navegador sin interfaz con tubería o puerto DevTools (o
+Lightpanda) y, en Chrome, el `--user-data-dir` anotado; después se borra esa
+carpeta de perfil temporal. Tras una salida limpia la lista solo se descarta. Ajustes → Desarrollador muestra entonces «Background
 service stopped after repeated crashes» con el último error, y el botón
 **Restart** borra la cuenta y reinstala el servicio. Mientras está rendido, el
 puente abre la app como en #159.

@@ -5,7 +5,9 @@
 //! |---|---|---|---|
 //! | macOS | `~/Library/LaunchAgents/tech.perseusoft.astrald.plist` | launchd `Sockets` | `KeepAlive {SuccessfulExit: false}`, `ThrottleInterval` 10 |
 //! | Linux | `~/.config/systemd/user/astrald.{socket,service}` | systemd socket unit | `Restart=on-failure`, `RestartSec=2`, `StartLimitBurst=5` in 60 s |
-//! | Windows | Task Scheduler `\Astral\astrald`, at logon | no (always running) | `RestartOnFailure` 1 min × 5 (not verified on Windows) |
+//! | Windows | Task Scheduler `\Astral\astrald`, at logon | the bridge runs `schtasks /Run` (no socket activation) | `RestartOnFailure` 1 min × 5 (not verified on Windows) |
+//!
+//! On every OS the service exits after `IDLE_EXIT` without a connection.
 //!
 //! [`ENV_DIR`] moves the unit files elsewhere and [`ENV_DRY_RUN`] writes them
 //! without running `launchctl` / `systemctl` / `schtasks`: tests and the e2e

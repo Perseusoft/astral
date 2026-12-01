@@ -11,12 +11,15 @@ use astrald::service::{self, Exit};
 const HELP: &str = "astrald — Astral's background service: runs saved tests and collections for paired agents while Astral is closed.\n\n\
 Usage: astrald [--dir <dev dir>] [--idle-secs <n>]\n\n\
 Astral installs it (Settings → Developer → Keep agents available in the background); you do not start it yourself.\n\
---idle-secs 0 never exits for lack of work (the default is 300 seconds; on Windows, never).\n";
+--idle-secs 0 never exits for lack of work (the default is 300 seconds).\n";
 
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
     let mut dir: Option<String> = None;
-    let mut idle = if cfg!(windows) { None } else { Some(daemon::IDLE_EXIT) };
+    // Every OS: an idle service holds no file open (on Windows a running
+    // astrald.exe cannot be replaced by an update). The supervisor's socket
+    // (macOS, Linux) or the bridge's `schtasks /Run` (Windows) starts it again.
+    let mut idle = Some(daemon::IDLE_EXIT);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--help" | "-h" => {

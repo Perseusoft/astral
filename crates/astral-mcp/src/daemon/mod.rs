@@ -31,7 +31,8 @@ pub const HEADLESS_TOOLS: &[&str] = &["test_list", "test_get", "test_run", "coll
 pub const RAN_BY: &str = "background service";
 
 /// No connection for this long: the service exits (code 0) and the supervisor's
-/// socket starts it again on the next connection.
+/// socket starts it again on the next connection (on Windows, the bridge's
+/// `schtasks /Run`, see `client::connect`). Every OS.
 pub const IDLE_EXIT: Duration = Duration::from_mins(5);
 
 /// This many unclean exits within [`CRASH_WINDOW`] and the service gives up.

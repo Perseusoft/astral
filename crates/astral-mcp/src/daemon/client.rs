@@ -119,8 +119,17 @@ pub type Conn = tokio::io::DuplexStream;
 
 /// Connect to the service at `paths` (see `daemon_paths`) and authenticate
 /// with `token`. `None`: not installed, not running, gave up, or refused.
+///
+/// Windows has no socket activation: a service that exited when idle is
+/// started with `schtasks /Run` (a no-op when the task is not installed) and
+/// connected to once its pipe appears, within [`CONNECT_TIMEOUT`]. Not
+/// verified on Windows.
 pub async fn connect(paths: &DevPaths, token: &str) -> Option<Conn> {
-    match tokio::time::timeout(CONNECT_TIMEOUT, open(paths, token)).await {
+    #[cfg(windows)]
+    let attempt = start_and_open(paths, token);
+    #[cfg(not(windows))]
+    let attempt = open(paths, token);
+    match tokio::time::timeout(CONNECT_TIMEOUT, attempt).await {
         Ok(Ok(c)) => Some(c),
         Ok(Err(e)) => {
             crate::bridge_log::log("INFO", &format!("background service not available: {e}"));
@@ -138,6 +147,39 @@ async fn open(paths: &DevPaths, token: &str) -> Result<Conn, TransportError> {
     let mut s = tokio::net::UnixStream::connect(&paths.socket).await?;
     transport::client_handshake_as(&mut s, token, paths.bridge_id.as_deref()).await?;
     Ok(s)
+}
+
+/// Open; if the pipe is not there, run the scheduled task and retry until it is.
+#[cfg(windows)]
+async fn start_and_open(paths: &DevPaths, token: &str) -> Result<Conn, TransportError> {
+    match open(paths, token).await {
+        Ok(c) => return Ok(c),
+        // Refused (a bad token) is final; only a missing pipe means "not running".
+        Err(TransportError::Auth(m)) => return Err(TransportError::Auth(m)),
+        Err(_) => {}
+    }
+    // CREATE_NO_WINDOW: no console flashes up.
+    let started = tokio::process::Command::new("schtasks")
+        .args(["/Run", "/TN", super::supervisor::TASK_NAME])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .creation_flags(0x0800_0000)
+        .status()
+        .await
+        .is_ok_and(|s| s.success());
+    if !started {
+        return Err(TransportError::Insecure("the background service's task is not installed".into()));
+    }
+    crate::bridge_log::log("INFO", "background service started with schtasks /Run");
+    loop {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        match open(paths, token).await {
+            Ok(c) => return Ok(c),
+            Err(TransportError::Auth(m)) => return Err(TransportError::Auth(m)),
+            Err(_) => {}
+        }
+    }
 }
 
 #[cfg(windows)]
