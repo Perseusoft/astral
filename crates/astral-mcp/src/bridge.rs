@@ -341,6 +341,8 @@ impl IdScan {
 /// forwarded but never looked at beyond its first bytes and its top-level id
 /// (a screenshot result is megabytes).
 #[derive(Default)]
+// The flags are the states of one line in flight, not independent options.
+#[allow(clippy::struct_excessive_bools)]
 struct Tap {
     buf: Vec<u8>,
     head: Vec<u8>,
@@ -724,8 +726,7 @@ impl BgOut {
     /// Finish the line a cancelled write left half written, if any. Cancel-safe.
     async fn finish<O: AsyncWrite + Unpin>(&mut self, stdout: &mut O) -> std::io::Result<()> {
         let mut wrote = false;
-        loop {
-            let Some((line, pos)) = self.cur.as_mut() else { break };
+        while let Some((line, pos)) = self.cur.as_mut() {
             if *pos >= line.len() {
                 self.cur = None;
                 break;

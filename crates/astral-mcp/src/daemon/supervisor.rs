@@ -25,7 +25,7 @@
 //!   `~/Library/Application Support/astral/bin/` on macOS,
 //!   `~/.local/lib/astral/` on Linux) when the source is sound but its place is
 //!   not: under a temporary folder (`/tmp`, `/var/tmp`, the user's temp dir),
-//!   inside an AppImage's mount (`$APPDIR`), or below a folder that is not
+//!   inside an `AppImage` mount (`$APPDIR`), or below a folder that is not
 //!   owned by the user or root or is writable by group or others (a sticky,
 //!   root-owned folder such as `/tmp` itself is accepted as an ancestor). The
 //!   copy is refreshed whenever its bytes differ (a new version).
@@ -379,7 +379,7 @@ pub fn private_bin_dir() -> Option<PathBuf> {
 }
 
 /// Folders a unit must never point into: temporary folders and, inside an
-/// AppImage, its mount (`$APPDIR`). Canonical where they exist.
+/// `AppImage`, its mount (`$APPDIR`). Canonical where they exist.
 #[must_use]
 pub fn untrusted_roots() -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = vec![PathBuf::from("/tmp"), PathBuf::from("/var/tmp"), PathBuf::from("/private/tmp"), PathBuf::from("/private/var/tmp"), PathBuf::from("/dev/shm"), std::env::temp_dir()];
