@@ -23,8 +23,13 @@
 //!   the reason, as before. See `transport.rs` for the reasoning.
 //! * With Astral closed, a call to a saved-test tool (`daemon::HEADLESS_TOOLS`)
 //!   goes to the background service `astrald` when it answers (#160), in a task
-//!   of its own; its answer is written between the bridge's other lines. Without
-//!   the service, the bridge opens Astral as above.
+//!   of its own; its answer is written between the bridge's other lines, always
+//!   whole (a write cut by a dropped connection is finished before anything
+//!   else goes out, [`BgOut`]). Without the service, the bridge opens Astral as above.
+//! * While such a call runs, each client line is held until it ends and offered
+//!   to the call first (`bg::Registry::route`): the client's answer to the
+//!   service's `roots/list` and a `notifications/cancelled` for the call go to
+//!   the service even if Astral came back meanwhile. Other lines go on to Astral.
 
 use std::collections::{HashSet, VecDeque};
 use std::sync::Mutex;
@@ -138,11 +143,6 @@ where
 async fn write_error<O: AsyncWrite + Unpin>(stdout: &mut O, id: &Value, message: &str) -> std::io::Result<()> {
     let reply = json!({ "jsonrpc": "2.0", "id": id, "error": { "code": UNAVAILABLE_CODE, "message": message } });
     write_value(stdout, &reply).await
-}
-
-async fn write_raw<O: AsyncWrite + Unpin>(stdout: &mut O, line: &[u8]) -> std::io::Result<()> {
-    stdout.write_all(line).await?;
-    stdout.flush().await
 }
 
 async fn write_value<O: AsyncWrite + Unpin>(stdout: &mut O, v: &Value) -> std::io::Result<()> {
@@ -350,6 +350,9 @@ struct Tap {
     started: bool,
     /// The line is a `tools/list` answer: kept up to `LIST_BYTES` to refresh the cache.
     list_cap: Option<usize>,
+    /// Client → Astral only: the line is being held, not forwarded, until it
+    /// ends, because it may be meant for a background call (#160).
+    held: bool,
     scan: IdScan,
 }
 
@@ -423,8 +426,9 @@ impl Tap {
     }
 
     /// The app connection died: a half-forwarded line can never be completed.
+    /// A held line was not forwarded at all: it is kept.
     fn on_drop(&mut self) {
-        if self.started {
+        if self.started && !self.held {
             self.skip = true;
             self.buf.clear();
         }
@@ -434,7 +438,8 @@ impl Tap {
     /// disconnected, if it was kept, goes first. (A line that is being
     /// discarded has been read to its end by then, see `reconnect`.)
     fn on_reconnect(&mut self) -> Option<Vec<u8>> {
-        if !self.skip && !self.overflow && !self.buf.is_empty() {
+        // A held line goes out whole once it ends (`pump_up`).
+        if !self.held && !self.skip && !self.overflow && !self.buf.is_empty() {
             return Some(self.buf.clone());
         }
         None
@@ -456,11 +461,13 @@ struct Shared {
     /// The ids among them that are `tools/list`: their answer refreshes the offline cache.
     lists: Mutex<HashSet<String>>,
     paths: DevPaths,
+    /// The background calls in flight (#160): client lines meant for them go there.
+    bg: bg::Registry,
 }
 
 impl Shared {
-    fn new(paths: DevPaths) -> Self {
-        Self { pending: Mutex::default(), lists: Mutex::default(), paths }
+    fn new(paths: DevPaths, bg: bg::Registry) -> Self {
+        Self { pending: Mutex::default(), lists: Mutex::default(), paths, bg }
     }
 
     fn pending(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
@@ -552,6 +559,40 @@ where
             Some(i) => (i + 1, true),
             None => (chunk.len(), false),
         };
+        // A background call is running: a new line may be its answer to the
+        // service's `roots/list` or its cancellation. Held until it ends (#160).
+        if !tap.mid_line() && shared.bg.busy() {
+            tap.held = true;
+        }
+        if tap.held {
+            if tap.buf.len() + take <= PEEK_BYTES {
+                tap.push(&chunk[..take]);
+                client.consume(take);
+                if line_done {
+                    let done = tap.finish();
+                    let Some(line) = done.line else { continue };
+                    if shared.bg.route(&line) {
+                        continue;
+                    }
+                    // Recorded first: if the write fails, the drop answers it.
+                    if let Some((id, method)) = note_client_line(&line, rp) {
+                        shared.sent(&id, &method);
+                    }
+                    if let Err(e) = sock_w.write_all(&line).await {
+                        crate::bridge_log::log("ERROR", &format!("writing to Astral failed: {e}"));
+                        return UpEnd::App;
+                    }
+                }
+                continue;
+            }
+            // Too long to be meant for the call: what was held goes now, the rest streams.
+            tap.held = false;
+            let head = tap.buf.clone();
+            if let Err(e) = sock_w.write_all(&head).await {
+                crate::bridge_log::log("ERROR", &format!("writing to Astral failed: {e}"));
+                return UpEnd::App;
+            }
+        }
         if !tap.skip {
             if let Err(e) = sock_w.write_all(&chunk[..take]).await {
                 crate::bridge_log::log("ERROR", &format!("writing to Astral failed: {e}"));
@@ -583,19 +624,24 @@ enum DownEnd {
 /// Astral → client, line-aware only to know which requests are answered.
 /// `tap` is the caller's, so it can tell afterwards whether a response line was
 /// left half written, whichever side ended the session.
-async fn pump_down<R, O>(sock_r: &mut BufReader<R>, stdout: &mut O, shared: &Shared, tap: &mut Tap, bg_out: &mut mpsc::UnboundedReceiver<Vec<u8>>) -> DownEnd
+async fn pump_down<R, O>(sock_r: &mut BufReader<R>, stdout: &mut O, shared: &Shared, tap: &mut Tap, bg_out: &mut BgOut) -> DownEnd
 where
     R: AsyncRead + Unpin,
     O: AsyncWrite + Unpin,
 {
     loop {
         // Between two lines from Astral: a background-service answer may go out.
-        // Both futures are cancel-safe (`fill_buf` consumes nothing).
+        // Both futures are cancel-safe (`fill_buf` consumes nothing), and so is
+        // the write: a line cut by this task being cancelled is finished first
+        // by whoever writes next.
         if !tap.mid_line() {
+            if let Err(e) = bg_out.finish(stdout).await {
+                return DownEnd::Stdout(format!("writing to the client failed: {e}"));
+            }
             tokio::select! {
                 biased;
-                Some(line) = bg_out.recv() => {
-                    if let Err(e) = write_raw(stdout, &line).await {
+                Some(line) = bg_out.rx.recv() => {
+                    if let Err(e) = bg_out.write(line, stdout).await {
                         return DownEnd::Stdout(format!("writing to the client failed: {e}"));
                     }
                     continue;
@@ -654,6 +700,50 @@ where
     }
 }
 
+/// Lines from background-service calls, for the client (#160). Each is written
+/// whole: how much of the current one went out is kept, so a write cut short
+/// by its task being cancelled (the app connection dropped) is finished by
+/// [`Self::finish`] before anything else is written to the client.
+struct BgOut {
+    rx: mpsc::UnboundedReceiver<Vec<u8>>,
+    cur: Option<(Vec<u8>, usize)>,
+}
+
+impl BgOut {
+    fn new(rx: mpsc::UnboundedReceiver<Vec<u8>>) -> Self {
+        Self { rx, cur: None }
+    }
+
+    /// Write `line` (after finishing one that was cut).
+    async fn write<O: AsyncWrite + Unpin>(&mut self, line: Vec<u8>, stdout: &mut O) -> std::io::Result<()> {
+        self.finish(stdout).await?;
+        self.cur = Some((line, 0));
+        self.finish(stdout).await
+    }
+
+    /// Finish the line a cancelled write left half written, if any. Cancel-safe.
+    async fn finish<O: AsyncWrite + Unpin>(&mut self, stdout: &mut O) -> std::io::Result<()> {
+        let mut wrote = false;
+        loop {
+            let Some((line, pos)) = self.cur.as_mut() else { break };
+            if *pos >= line.len() {
+                self.cur = None;
+                break;
+            }
+            let n = stdout.write(&line[*pos..]).await?;
+            if n == 0 {
+                return Err(std::io::ErrorKind::WriteZero.into());
+            }
+            *pos += n;
+            wrote = true;
+        }
+        if wrote {
+            stdout.flush().await?;
+        }
+        Ok(())
+    }
+}
+
 enum SessionEnd {
     ClientClosed,
     Client,
@@ -662,7 +752,7 @@ enum SessionEnd {
 
 /// One connected stretch: copy both ways until either side ends.
 #[allow(clippy::too_many_arguments)]
-async fn session<I, O>(link: &mut Link, client: &mut BufReader<I>, tap: &mut Tap, down: &mut Tap, rp: &mut Replay, shared: &Shared, stdout: &mut O, bg_out: &mut mpsc::UnboundedReceiver<Vec<u8>>) -> SessionEnd
+async fn session<I, O>(link: &mut Link, client: &mut BufReader<I>, tap: &mut Tap, down: &mut Tap, rp: &mut Replay, shared: &Shared, stdout: &mut O, bg_out: &mut BgOut) -> SessionEnd
 where
     I: AsyncRead + Unpin,
     O: AsyncWrite + Unpin,
@@ -817,14 +907,14 @@ struct Away {
     wait: Duration,
     /// Lines from background-service calls, for the client (#160).
     bg_out: mpsc::UnboundedSender<Vec<u8>>,
-    /// The service's requests to the client that wait for an answer.
-    waiters: bg::Waiters,
+    /// The background calls in flight (shared with `Shared::bg`).
+    bg: bg::Registry,
     bg_seq: u64,
 }
 
 impl Away {
-    fn new(paths: &DevPaths, creds: Option<Credentials>, wait: Duration, bg_out: mpsc::UnboundedSender<Vec<u8>>) -> Self {
-        Self { paths: paths.clone(), creds, launcher: Launcher::new(paths), held: VecDeque::new(), wait, bg_out, waiters: bg::Waiters::default(), bg_seq: 0 }
+    fn new(paths: &DevPaths, creds: Option<Credentials>, wait: Duration, bg_out: mpsc::UnboundedSender<Vec<u8>>, bg: bg::Registry) -> Self {
+        Self { paths: paths.clone(), creds, launcher: Launcher::new(paths), held: VecDeque::new(), wait, bg_out, bg, bg_seq: 0 }
     }
 
     fn next_deadline(&self) -> Option<Instant> {
@@ -841,8 +931,9 @@ impl Away {
                 None => Ok(()),
             };
         };
-        // The client answering a background-service request (roots/list).
-        if bg::deliver(&self.waiters, line) {
+        // The client answering a background-service request (roots/list), or
+        // cancelling a background call.
+        if self.bg.route(line) {
             return Ok(());
         }
         let Some((id, method)) = note_client_line(line, rp) else { return Ok(()) };
@@ -880,7 +971,7 @@ impl Away {
                     self.bg_seq += 1;
                     let call = bg::Call { id, line, init: rp.init.clone(), initialized: rp.initialized.clone(), seq: self.bg_seq };
                     crate::bridge_log::log("INFO", "Astral is closed: running the call in the background service");
-                    tokio::spawn(bg::run_call(conn, call, self.bg_out.clone(), std::sync::Arc::clone(&self.waiters)));
+                    tokio::spawn(bg::run_call(conn, call, self.bg_out.clone(), self.bg.clone()));
                 }
                 return Ok(());
             }
@@ -979,11 +1070,14 @@ async fn attempt(paths: DevPaths, creds: Option<Credentials>, init: Option<Vec<u
 /// Retry with backoff until Astral takes the bridge back, while still answering
 /// the client: what needs no Astral is answered, what needs it opens it and
 /// waits, the rest gets an error, so nothing hangs.
-async fn reconnect<I, O>(away: &mut Away, client: &mut BufReader<I>, tap: &mut Tap, rp: &mut Replay, stdout: &mut O, backoff: Backoff, bg_out: &mut mpsc::UnboundedReceiver<Vec<u8>>) -> ReconnectEnd
+async fn reconnect<I, O>(away: &mut Away, client: &mut BufReader<I>, tap: &mut Tap, rp: &mut Replay, stdout: &mut O, backoff: Backoff, bg_out: &mut BgOut) -> ReconnectEnd
 where
     I: AsyncRead + Unpin,
     O: AsyncWrite + Unpin,
 {
+    if bg_out.finish(stdout).await.is_err() {
+        return ReconnectEnd::Client("writing to the client failed".into());
+    }
     let mut delay = backoff.initial;
     let mut attempt_no = 0u32;
     loop {
@@ -1005,7 +1099,7 @@ where
                 () = until(away.next_deadline()) => if away.expire(stdout).await.is_err() {
                     return ReconnectEnd::Client("writing to the client failed".into());
                 },
-                Some(line) = bg_out.recv() => if write_raw(stdout, &line).await.is_err() {
+                Some(line) = bg_out.rx.recv() => if bg_out.write(line, stdout).await.is_err() {
                     return ReconnectEnd::Client("writing to the client failed".into());
                 },
             }
@@ -1061,7 +1155,7 @@ where
                 () = until(away.next_deadline()) => if away.expire(stdout).await.is_err() {
                     return ReconnectEnd::Client("writing to the client failed".into());
                 },
-                Some(line) = bg_out.recv() => if write_raw(stdout, &line).await.is_err() {
+                Some(line) = bg_out.rx.recv() => if bg_out.write(line, stdout).await.is_err() {
                     return ReconnectEnd::Client("writing to the client failed".into());
                 },
             }
@@ -1114,8 +1208,10 @@ where
     // The grant is taken now, when there is one: a bridge started while Astral is
     // closed still holds the grant that was current then, so a later Stop ends it.
     let creds = transport::read_credentials(paths).ok();
-    let (bg_tx, mut bg_rx) = mpsc::unbounded_channel::<Vec<u8>>();
-    let mut away = Away::new(paths, creds.clone(), backoff.app_wait, bg_tx);
+    let (bg_tx, bg_rx) = mpsc::unbounded_channel::<Vec<u8>>();
+    let mut bg_out = BgOut::new(bg_rx);
+    let registry = bg::Registry::default();
+    let mut away = Away::new(paths, creds.clone(), backoff.app_wait, bg_tx, registry.clone());
     let first = match &creds {
         Some(c) => open(paths, &c.token).await,
         None => Err(BridgeError::NotRunning),
@@ -1132,10 +1228,10 @@ where
         }
     };
     let mut client = BufReader::new(stdin);
-    let (mut tap, mut down, mut rp, shared) = (Tap::default(), Tap::default(), Replay::default(), Shared::new(paths.clone()));
+    let (mut tap, mut down, mut rp, shared) = (Tap::default(), Tap::default(), Replay::default(), Shared::new(paths.clone(), registry));
     loop {
         let Some(current) = link.as_mut() else {
-            match reconnect(&mut away, &mut client, &mut tap, &mut rp, &mut stdout, backoff, &mut bg_rx).await {
+            match reconnect(&mut away, &mut client, &mut tap, &mut rp, &mut stdout, backoff, &mut bg_out).await {
                 ReconnectEnd::Up(mut new_link, list_changed, held) => {
                     if list_changed {
                         let note = json!({ "jsonrpc": "2.0", "method": "notifications/tools/list_changed" });
@@ -1174,11 +1270,15 @@ where
             }
             continue;
         };
-        match session(current, &mut client, &mut tap, &mut down, &mut rp, &shared, &mut stdout, &mut bg_rx).await {
+        match session(current, &mut client, &mut tap, &mut down, &mut rp, &shared, &mut stdout, &mut bg_out).await {
             SessionEnd::ClientClosed => return Ok(()),
             SessionEnd::Client => return Err(BridgeError::Closed),
             SessionEnd::AppDropped => {
                 crate::bridge_log::log("WARN", "lost the connection to Astral; reconnecting");
+                // A background answer cut mid-line goes out whole before anything else.
+                if bg_out.finish(&mut stdout).await.is_err() {
+                    return Err(BridgeError::Closed);
+                }
                 tap.on_drop();
                 // A half-written response line must not run into the error lines
                 // below, whichever side noticed the drop first.
@@ -1246,6 +1346,52 @@ mod client_tests {
         assert_eq!(scan(r#"{"id":"abc-1","method":"x"}"#), Scan { id: Some(json!("abc-1")), method: true });
         assert_eq!(scan(r#"{"id":7}"#), Scan { id: Some(json!(7)), method: false }, "a bare id with no method is not a request");
         assert_eq!(scan(r#"{"method":"notifications/initialized"}"#), Scan { id: None, method: true });
+    }
+
+    /// Finding 3: a background answer whose write is cancelled half-way is
+    /// finished, once, before anything else is written.
+    #[tokio::test]
+    async fn a_background_line_cut_by_cancellation_is_finished_first() {
+        use tokio::io::AsyncReadExt;
+        let (mut w, mut r) = tokio::io::duplex(8);
+        let (tx, rx) = mpsc::unbounded_channel();
+        let mut out = BgOut::new(rx);
+        let line = b"{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{}}\n".to_vec();
+        // The pipe takes 8 bytes and blocks: the write is cancelled there.
+        assert!(tokio::time::timeout(Duration::from_millis(50), out.write(line.clone(), &mut w)).await.is_err());
+        let mut first = [0u8; 8];
+        r.read_exact(&mut first).await.unwrap();
+        assert_eq!(&first, &line[..8]);
+        // The next line waits for the rest of the cut one.
+        tx.send(b"{\"next\":1}\n".to_vec()).unwrap();
+        let next = out.rx.recv().await.unwrap();
+        let reader = tokio::spawn(async move {
+            let mut all = Vec::new();
+            let mut buf = [0u8; 64];
+            while all.iter().filter(|b| **b == b'\n').count() < 2 {
+                let n = r.read(&mut buf).await.unwrap();
+                all.extend_from_slice(&buf[..n]);
+            }
+            all
+        });
+        out.write(next, &mut w).await.unwrap();
+        let rest = reader.await.unwrap();
+        let mut want = line[8..].to_vec();
+        want.extend_from_slice(b"{\"next\":1}\n");
+        assert_eq!(rest, want, "the cut line is finished once, then the next one");
+        assert!(out.cur.is_none());
+    }
+
+    #[test]
+    fn a_held_line_survives_a_drop_and_is_not_sent_twice() {
+        let mut t = Tap { held: true, ..Tap::default() };
+        t.push(b"{\"jsonrpc\":\"2.0\",\"id\":\"astral-bg-1-1\",");
+        t.on_drop();
+        assert!(!t.skip && !t.discarding(), "never forwarded: kept");
+        assert_eq!(t.on_reconnect(), None, "a held line goes out whole when it ends");
+        t.push(b"\"result\":{}}\n");
+        let done = t.finish();
+        assert!(done.line.is_some_and(|l| l.ends_with(b"}}\n")));
     }
 
     #[test]

@@ -11,6 +11,14 @@
 //! The call runs in its own task: the bridge keeps answering the client while
 //! a test runs. What it has to say goes through `out` (lines for the client's
 //! stdout), which the bridge writes between its own lines.
+//!
+//! Client lines meant for a running call reach it through [`Registry::route`],
+//! whether Astral is connected meanwhile or not: the client's answer to the
+//! service's `roots/list` (a bridge-owned `astral-bg-…` id), and a
+//! `notifications/cancelled` for the call's request id. A cancellation is
+//! forwarded to the service, which stops the run; the call then ends without an
+//! answer (the client gave the request up) and its connection is closed, so the
+//! service closes the browser.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -40,6 +48,64 @@ pub const DIED: &str = "The background service stopped while running this call (
 
 /// Answers the client gave to the service's requests, by the bridge-owned id.
 pub type Waiters = Arc<Mutex<HashMap<String, oneshot::Sender<Value>>>>;
+
+/// How long a cancelled call waits for the service to acknowledge before its
+/// connection is closed anyway.
+const CANCEL_GRACE: Duration = Duration::from_secs(2);
+
+/// The background calls in flight, shared by the bridge's reader (which routes
+/// client lines here) and the call tasks.
+#[derive(Clone, Default)]
+pub struct Registry {
+    waiters: Waiters,
+    /// Lines for a running call's connection (its cancellation), by the client's request id.
+    calls: Arc<Mutex<HashMap<String, mpsc::UnboundedSender<Vec<u8>>>>>,
+}
+
+impl Registry {
+    /// A background call is running: client lines may be meant for it.
+    #[must_use]
+    pub fn busy(&self) -> bool {
+        !self.calls.lock().unwrap_or_else(PoisonError::into_inner).is_empty()
+    }
+
+    /// A client line for a running call: its answer to the service's request,
+    /// or the cancellation of the call. `true` when it was one (and must go
+    /// nowhere else).
+    #[must_use]
+    pub fn route(&self, line: &[u8]) -> bool {
+        if deliver(&self.waiters, line) {
+            return true;
+        }
+        let Ok(v) = serde_json::from_slice::<Value>(line) else { return false };
+        if v.get("method").and_then(Value::as_str) != Some("notifications/cancelled") || v.get("id").is_some() {
+            return false;
+        }
+        let Some(key) = v.pointer("/params/requestId").map(Value::to_string) else { return false };
+        let tx = self.calls.lock().unwrap_or_else(PoisonError::into_inner).get(&key).cloned();
+        match tx {
+            Some(tx) => {
+                let mut l = line.to_vec();
+                if !l.ends_with(b"\n") {
+                    l.push(b'\n');
+                }
+                let _ = tx.send(l);
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn register(&self, id: &Value) -> mpsc::UnboundedReceiver<Vec<u8>> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        self.calls.lock().unwrap_or_else(PoisonError::into_inner).insert(id.to_string(), tx);
+        rx
+    }
+
+    fn unregister(&self, id: &Value) {
+        self.calls.lock().unwrap_or_else(PoisonError::into_inner).remove(&id.to_string());
+    }
+}
 
 /// The connection to the service.
 #[cfg(unix)]
@@ -118,10 +184,16 @@ fn line_of(v: &Value) -> Vec<u8> {
 
 async fn read_line<R: AsyncRead + Unpin>(r: &mut BufReader<R>) -> std::io::Result<Option<Vec<u8>>> {
     let mut line = Vec::new();
+    Ok(read_line_into(r, &mut line).await?.then_some(line))
+}
+
+/// Read into `line` until it holds a whole line (`true`) or the stream ends
+/// (`false`). Cancel-safe: what was read so far stays in `line`.
+async fn read_line_into<R: AsyncRead + Unpin>(r: &mut BufReader<R>, line: &mut Vec<u8>) -> std::io::Result<bool> {
     loop {
         let chunk = r.fill_buf().await?;
         if chunk.is_empty() {
-            return Ok(None);
+            return Ok(false);
         }
         let (take, done) = match chunk.iter().position(|b| *b == b'\n') {
             Some(i) => (i + 1, true),
@@ -130,7 +202,7 @@ async fn read_line<R: AsyncRead + Unpin>(r: &mut BufReader<R>) -> std::io::Resul
         line.extend_from_slice(&chunk[..take]);
         r.consume(take);
         if done {
-            return Ok(Some(line));
+            return Ok(true);
         }
         if line.len() > MAX_LINE {
             return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "the background service sent an overlong line"));
@@ -139,14 +211,22 @@ async fn read_line<R: AsyncRead + Unpin>(r: &mut BufReader<R>) -> std::io::Resul
 }
 
 /// Run `call` on an authenticated connection and send everything the client
-/// must see to `out`. Always ends with exactly one answer to `call.id`.
-pub async fn run_call<S>(stream: S, call: Call, out: mpsc::UnboundedSender<Vec<u8>>, waiters: Waiters)
+/// must see to `out`. Ends with exactly one answer to `call.id`, unless the
+/// client cancelled the call (then with none, as MCP asks).
+pub async fn run_call<S>(stream: S, call: Call, out: mpsc::UnboundedSender<Vec<u8>>, reg: Registry)
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     let id = call.id.clone();
-    let answer = match exchange(stream, &call, &out, &waiters).await {
-        Ok(line) => line,
+    let ctl = reg.register(&id);
+    let res = exchange(stream, &call, &out, &reg.waiters, ctl).await;
+    reg.unregister(&id);
+    let answer = match res {
+        Ok(Some(line)) => line,
+        Ok(None) => {
+            crate::bridge_log::log("INFO", "background call cancelled by the client");
+            return;
+        }
         Err(e) => {
             crate::bridge_log::log("WARN", &format!("background call failed: {e}"));
             error_line(&id, &e)
@@ -155,7 +235,8 @@ where
     let _ = out.send(answer);
 }
 
-async fn exchange<S>(stream: S, call: &Call, out: &mpsc::UnboundedSender<Vec<u8>>, waiters: &Waiters) -> Result<Vec<u8>, String>
+/// `Ok(None)`: the client cancelled the call.
+async fn exchange<S>(stream: S, call: &Call, out: &mpsc::UnboundedSender<Vec<u8>>, waiters: &Waiters, mut ctl: mpsc::UnboundedReceiver<Vec<u8>>) -> Result<Option<Vec<u8>>, String>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -191,8 +272,28 @@ where
     wr.flush().await.map_err(io)?;
 
     let mut asked = 0u64;
+    let mut buf = Vec::new();
+    // Set once the client cancelled: the call ends at the service's answer or then.
+    let mut cancelled: Option<tokio::time::Instant> = None;
     loop {
-        let Some(line) = read_line(&mut rd).await.map_err(io)? else { return Err(DIED.to_owned()) };
+        let more = tokio::select! {
+            r = read_line_into(&mut rd, &mut buf) => r,
+            Some(note) = ctl.recv(), if cancelled.is_none() => {
+                // The client gave the request up: tell the service, which stops the run.
+                wr.write_all(&note).await.map_err(io)?;
+                wr.flush().await.map_err(io)?;
+                cancelled = Some(tokio::time::Instant::now() + CANCEL_GRACE);
+                continue;
+            }
+            () = until(cancelled) => {
+                let _ = wr.shutdown().await;
+                return Ok(None);
+            }
+        };
+        let line = std::mem::take(&mut buf);
+        if !more.map_err(io)? {
+            return if cancelled.is_some() { Ok(None) } else { Err(DIED.to_owned()) };
+        }
         let Ok(msg) = serde_json::from_slice::<Value>(&line) else { continue };
         match (msg.get("method").and_then(Value::as_str), msg.get("id")) {
             // The service asks the client something (roots/list).
@@ -221,10 +322,20 @@ where
             }
             (None, Some(rid)) if *rid == call.id => {
                 let _ = wr.shutdown().await;
-                return Ok(if line.ends_with(b"\n") { line } else { line_of(&msg) });
+                if cancelled.is_some() {
+                    return Ok(None);
+                }
+                return Ok(Some(if line.ends_with(b"\n") { line } else { line_of(&msg) }));
             }
             _ => {}
         }
+    }
+}
+
+async fn until(at: Option<tokio::time::Instant>) {
+    match at {
+        Some(at) => tokio::time::sleep_until(at).await,
+        None => std::future::pending().await,
     }
 }
 
@@ -254,7 +365,8 @@ mod tests {
     async fn a_call_replays_the_handshake_forwards_roots_and_returns_the_answer() {
         let (bridge_side, svc_side) = tokio::io::duplex(1 << 16);
         let (out_tx, mut out_rx) = mpsc::unbounded_channel();
-        let waiters: Waiters = Arc::default();
+        let reg = Registry::default();
+        let waiters = reg.waiters.clone();
         let call = Call {
             id: json!(7),
             line: br#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"test_list","arguments":{}}}"#.to_vec(),
@@ -262,8 +374,7 @@ mod tests {
             initialized: None,
             seq: 3,
         };
-        let w2 = Arc::clone(&waiters);
-        let task = tokio::spawn(run_call(bridge_side, call, out_tx, w2));
+        let task = tokio::spawn(run_call(bridge_side, call, out_tx, reg.clone()));
 
         let (sr, mut sw) = tokio::io::split(svc_side);
         let mut sr = BufReader::new(sr).lines();
@@ -303,7 +414,7 @@ mod tests {
         let (bridge_side, svc_side) = tokio::io::duplex(1 << 16);
         let (out_tx, mut out_rx) = mpsc::unbounded_channel();
         let call = Call { id: json!("q"), line: br#"{"jsonrpc":"2.0","id":"q","method":"tools/call","params":{"name":"test_run"}}"#.to_vec(), init: None, initialized: None, seq: 1 };
-        let task = tokio::spawn(run_call(bridge_side, call, out_tx, Arc::default()));
+        let task = tokio::spawn(run_call(bridge_side, call, out_tx, Registry::default()));
         let (sr, mut sw) = tokio::io::split(svc_side);
         let mut sr = BufReader::new(sr).lines();
         let _init = sr.next_line().await.unwrap().unwrap();
@@ -317,5 +428,36 @@ mod tests {
         assert_eq!(err["id"], "q");
         assert!(err["error"]["message"].as_str().unwrap().contains("background service stopped"));
         assert!(out_rx.try_recv().is_err(), "exactly one answer");
+    }
+
+    /// A cancellation reaches the service; the call ends without an answer and
+    /// its connection closes (the service then closes the browser).
+    #[tokio::test]
+    async fn a_cancelled_call_is_forwarded_and_ends_without_an_answer() {
+        let (bridge_side, svc_side) = tokio::io::duplex(1 << 16);
+        let (out_tx, mut out_rx) = mpsc::unbounded_channel();
+        let reg = Registry::default();
+        let call = Call { id: json!(9), line: br#"{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"test_run"}}"#.to_vec(), init: None, initialized: None, seq: 2 };
+        assert!(!reg.busy());
+        let task = tokio::spawn(run_call(bridge_side, call, out_tx, reg.clone()));
+        let (sr, mut sw) = tokio::io::split(svc_side);
+        let mut sr = BufReader::new(sr).lines();
+        let _init = sr.next_line().await.unwrap().unwrap();
+        sw.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":\"astral-bg-init-2\",\"result\":{}}\n").await.unwrap();
+        let _initialized = sr.next_line().await.unwrap().unwrap();
+        let _req = sr.next_line().await.unwrap().unwrap();
+        assert!(reg.busy());
+        // Not this call's: left alone.
+        assert!(!reg.route(br#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":8}}"#));
+        assert!(reg.route(br#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":9,"reason":"user"}}"#));
+        let fwd: Value = serde_json::from_str(&sr.next_line().await.unwrap().unwrap()).unwrap();
+        assert_eq!(fwd["method"], "notifications/cancelled");
+        assert_eq!(fwd["params"]["requestId"], 9);
+        // The service never answers: after the grace the connection is closed.
+        let eof = tokio::time::timeout(CANCEL_GRACE + Duration::from_secs(3), sr.next_line()).await.expect("closed in time");
+        assert!(matches!(eof, Ok(None)), "{eof:?}");
+        task.await.unwrap();
+        assert!(out_rx.try_recv().is_err(), "no answer to a cancelled request");
+        assert!(!reg.busy());
     }
 }
