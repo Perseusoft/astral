@@ -41,7 +41,10 @@
 //! so persisting it adds no new reader. What persistence must not do is outlive a
 //! revocation, and it does not: every revocation changes the epoch, a value no
 //! bridge can predict, written before the token so a reader never sees a new
-//! token under an old epoch.
+//! token under an old epoch. A revocation fails closed: the old token file is
+//! deleted before the new epoch and token are written, and [`load_credentials`]
+//! never keeps a token older than its epoch, so a rotation that fails half-way
+//! leaves no usable old token behind.
 //!
 //! ## Who may connect
 //!
@@ -384,31 +387,53 @@ fn write_private(path: &Path, tmp_name: &str, data: &str) -> Result<(), Transpor
     Err(last.map_or_else(|| TransportError::Insecure("could not write the file".into()), TransportError::from))
 }
 
-/// Start a new grant: a fresh random epoch, then `token`. The epoch goes first,
-/// so a bridge that reads between the two writes sees a new epoch and ends
-/// rather than adopting a token it should not.
+/// Start a new grant. Fails closed: the old token file is deleted **first**,
+/// then a fresh random epoch is written, then `token`. A write that fails or is
+/// interrupted at any point leaves no token on disk (the next start makes a new
+/// grant), never the old token under any epoch. The epoch goes before the
+/// token, so a bridge that reads between the two writes sees a new epoch and
+/// ends rather than adopting a token it should not.
 ///
 /// # Errors
 ///
-/// I/O errors, or the system RNG failing.
+/// The old token could not be deleted (nothing else is written then), I/O
+/// errors, or the system RNG failing.
 pub fn write_credentials(paths: &DevPaths, token: &str) -> Result<(), TransportError> {
     let epoch = new_token()?;
+    match std::fs::remove_file(&paths.token) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
     write_private(&paths.epoch_path(), ".epoch.tmp", &epoch[..16])?;
     write_token(paths, token)
 }
 
+/// The token file was written after the epoch file (or at the same time). A
+/// token older than the epoch belongs to an earlier grant that a rotation
+/// failed to replace: it must not be served again.
+fn token_not_older_than_epoch(paths: &DevPaths) -> bool {
+    let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    match (modified(&paths.token), modified(&paths.epoch_path())) {
+        (Some(t), Some(e)) => t >= e,
+        _ => false,
+    }
+}
+
 /// The token to listen with: the one on disk when it is a sound one (64 hex
-/// characters, a regular file, owner-only on Unix) **and** has an epoch, so a
-/// plain restart of Astral keeps every bridge's grant. Otherwise a new token
-/// with a new epoch is written (first run, Developer mode was turned off and on,
-/// a damaged or loosened file).
+/// characters, a regular file, owner-only on Unix), has an epoch, and is not
+/// older than that epoch (a rotation that wrote the epoch and then failed must
+/// not bring the revoked token back), so a plain restart of Astral keeps every
+/// bridge's grant. Otherwise a new token with a new epoch is written (first
+/// run, Developer mode was turned off and on, a damaged or loosened file, an
+/// interrupted rotation).
 ///
 /// # Errors
 ///
 /// I/O errors, or the system RNG failing.
 pub fn load_credentials(paths: &DevPaths) -> Result<String, TransportError> {
     if let Some(token) = sound_persisted_token(paths) {
-        if read_epoch(paths).is_some() {
+        if read_epoch(paths).is_some() && token_not_older_than_epoch(paths) {
             return Ok(token);
         }
     }
@@ -786,6 +811,34 @@ mod tests {
         let on_again = load_credentials(&paths).unwrap();
         assert_ne!(on_again, rotated);
         assert_ne!(read_epoch(&paths).unwrap(), before_off);
+    }
+
+    /// Security L1: a rotation that fails half-way must not leave the old token usable.
+    #[test]
+    fn a_failed_rotation_leaves_no_usable_old_token() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = DevPaths::in_dir(tmp.path().join("dev"));
+        prepare_dir(&paths).unwrap();
+        let old = load_credentials(&paths).unwrap();
+
+        // The token write fails (its temp path is taken by a folder): the old token is already gone.
+        std::fs::create_dir(paths.dir.join(".token.tmp")).unwrap();
+        assert!(write_credentials(&paths, &new_token().unwrap()).is_err());
+        assert!(!paths.token.exists(), "the old token was deleted before anything else");
+        std::fs::remove_dir(paths.dir.join(".token.tmp")).unwrap();
+        let next = load_credentials(&paths).unwrap();
+        assert_ne!(next, old, "the next start makes a new grant");
+
+        // An old token next to a newer epoch (a rotation interrupted between the
+        // two writes by an older build): not served again.
+        let epoch_before = read_epoch(&paths).unwrap();
+        let past = std::time::SystemTime::now() - Duration::from_secs(3600);
+        std::fs::File::options().write(true).open(&paths.token).unwrap().set_modified(past).unwrap();
+        let fresh = load_credentials(&paths).unwrap();
+        assert_ne!(fresh, next, "a token older than its epoch is replaced");
+        assert_ne!(read_epoch(&paths).unwrap(), epoch_before, "with a new epoch");
+        // A sound pair is kept.
+        assert_eq!(load_credentials(&paths).unwrap(), fresh);
     }
 
     #[test]

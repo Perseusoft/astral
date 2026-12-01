@@ -1031,9 +1031,11 @@ impl<H: Host> McpServer<H> {
     ///
     /// # Errors
     ///
-    /// When the new token cannot be written to disk (the sessions are killed and
-    /// the old token is refused anyway; only a bridge that reads the token file
-    /// has nothing new to read until the next successful rotation).
+    /// When the new token cannot be written to disk. Stop still holds: the
+    /// sessions are killed, the old token is refused in memory, and the old
+    /// token file was deleted before anything was written
+    /// (`transport::write_credentials`), so the next start makes a new grant
+    /// rather than serving the revoked one.
     #[cfg(any(unix, windows))]
     pub fn disconnect_all(&self) -> Result<(), TransportError> {
         // Rotate first, then cut: a bridge that reconnects the instant its
