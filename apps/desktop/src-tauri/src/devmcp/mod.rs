@@ -668,8 +668,6 @@ impl DevMcp {
         self.sync_keep_active();
     }
 
-    /// Start or stop the socket to match `enabled`, and tell connected clients
-    /// their tool list may have changed.
     /// Install or remove the background service to match the settings (#160),
     /// off the async runtime (it may run `launchctl` / `systemctl`).
     fn sync_background(&self) {
@@ -682,6 +680,8 @@ impl DevMcp {
         });
     }
 
+    /// Start or stop the socket to match `enabled`, and tell connected clients
+    /// their tool list may have changed.
     async fn apply_server(self: &Arc<Self>) {
         let enabled = self.settings.read().is_ok_and(|s| s.enabled);
         if enabled && self.paths.is_some() {
