@@ -246,12 +246,6 @@ fn the_window_may_be_dragged_by_its_title_bar() {
     );
 }
 
-/// The command names `build.rs` declares, in Rust spelling.
-///
-/// Read out of the file as text rather than from a list kept here, for the
-/// reason the module note gives: the file is the artifact, and a second copy of
-/// its contents in a test is a copy that drifts in exactly the direction that
-/// makes the test pass while the app refuses its own commands.
 /// Commands only a tab window's chrome (`capabilities/tabwin.json`) is granted.
 const TABWIN_ONLY: &[&str] = &[
     "tabwin-info",
@@ -262,6 +256,12 @@ const TABWIN_ONLY: &[&str] = &[
     "tabwin-set-shared",
 ];
 
+/// The command names `build.rs` declares, in Rust spelling.
+///
+/// Read out of the file as text rather than from a list kept here, for the
+/// reason the module note gives: the file is the artifact, and a second copy of
+/// its contents in a test is a copy that drifts in exactly the direction that
+/// makes the test pass while the app refuses its own commands.
 fn allowlisted_commands() -> BTreeSet<String> {
     let build_rs = std::fs::read_to_string(src_tauri().join("build.rs")).expect("build.rs");
     let commands_block = build_rs
