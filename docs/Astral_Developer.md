@@ -87,9 +87,12 @@ nada; si Astral está cerrado, se abre solo.
   de la ruta del propio `astral-mcp`), Windows y Linux el `astral-desktop` junto
   a `astral-mcp`; 3) macOS `open -b tech.perseusoft.astral` y luego
   `open -a Astral`; Linux `astral-desktop`, `astral` y `gtk-launch` en el `PATH`;
-  Windows las carpetas de instalación por usuario y por máquina. Con `--dir` o
-  `ASTRAL_DEV_DIR` distintos del predeterminado no se prueban los pasos 2 y 3
-  (esa app no escucharía allí). El identificador de macOS lo vigila un test de
+  Windows las carpetas de instalación por usuario y por máquina. Los pasos 2 y
+  3 solo se prueban si el puente busca exactamente en la carpeta de la app
+  instalada, `<carpeta de datos>/astral/dev`. Con `--dir` o `ASTRAL_DEV_DIR`
+  apuntando a otra carpeta no se prueban: la app que abren no ve el entorno del
+  puente y no escucharía allí (solo cuenta la carpeta, no el id de proceso del
+  puente). El identificador de macOS lo vigila un test de
   `shipped_config.rs` contra `tauri.conf.json`. **No verificado en Windows ni en
   una instalación real de Linux.**
 - **Reiniciar Astral no hace falta reiniciar el agente.** El token ya no se
