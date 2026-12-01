@@ -85,6 +85,18 @@ fn bad_env(found: &discover::Found) -> String {
     }
 }
 
+/// How a launched Chrome is talked to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Transport {
+    /// A DevTools WebSocket on a loopback port (`--remote-debugging-port=0`).
+    #[default]
+    WebSocket,
+    /// A pipe pair (`--remote-debugging-pipe`): no port at all. Unix only; on
+    /// other systems it falls back to [`Transport::WebSocket`]. Only for a
+    /// launched Chrome: Lightpanda and `--cdp-url` keep their socket.
+    Pipe,
+}
+
 /// A browser answering CDP.
 pub struct Engine {
     pub kind: EngineKind,
@@ -100,7 +112,29 @@ impl Engine {
     ///
     /// The browser did not start, or does not answer (exit 3).
     pub async fn start(plan: &Plan, env: discover::Env<'_>) -> Result<Self, Fatal> {
+        Self::start_with(plan, env, Transport::WebSocket).await
+    }
+
+    /// [`Self::start`], choosing how a launched Chrome is talked to.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::start`].
+    pub async fn start_with(plan: &Plan, env: discover::Env<'_>, transport: Transport) -> Result<Self, Fatal> {
         let t0 = Instant::now();
+        #[cfg(unix)]
+        if let (Plan::Launch(bin), Transport::Pipe) = (plan, transport) {
+            let (l, conn) = launch::chrome_piped(bin, launch::chrome_needs_no_sandbox(env)).map_err(Fatal::engine)?;
+            // A piped Chrome has no "listening" line: its first answer is the sign it is up.
+            let version = match tokio::time::timeout(launch::START_TIMEOUT, conn.call("Browser.getVersion", json!({}), None)).await {
+                Ok(Ok(v)) => v,
+                Ok(Err(e)) => return Err(Fatal::engine(format!("{} does not answer the DevTools protocol on its pipe: {e}\n{}", bin.display(), l.stderr_tail()))),
+                Err(_) => return Err(Fatal::engine(format!("{} did not answer on its DevTools pipe within {} s:\n{}", bin.display(), launch::START_TIMEOUT.as_secs(), l.stderr_tail()))),
+            };
+            return Ok(Self::assemble(plan, conn, Some(l), &version, t0));
+        }
+        #[cfg(not(unix))]
+        let _ = transport;
         let (launched, url) = match plan {
             Plan::Lite(bin) => {
                 let l = launch::lightpanda(bin, env).await.map_err(|e| Fatal::engine(e).with_hint("check that `lightpanda serve` works on this machine (astral-test doctor)"))?;
@@ -130,16 +164,20 @@ impl Engine {
             }
         };
         let version = conn.call("Browser.getVersion", json!({}), None).await.map_err(|e| Fatal::engine(format!("the browser does not answer the DevTools protocol: {e}")))?;
+        Ok(Self::assemble(plan, conn, launched, &version, t0))
+    }
+
+    fn assemble(plan: &Plan, conn: Arc<ws::Conn>, launched: Option<launch::Launched>, version: &Value, t0: Instant) -> Self {
         let kind = plan.kind();
         let info = EngineRef {
             kind: kind.as_str().to_owned(),
-            product: product_of(&version),
+            product: product_of(version),
             launched: launched.is_some(),
             binary: launched.as_ref().map(|l| l.binary.display().to_string()),
             start_ms: u64::try_from(t0.elapsed().as_millis()).unwrap_or(u64::MAX),
             screenshots: kind == EngineKind::Cdp,
         };
-        Ok(Self { kind, conn, launched, info })
+        Self { kind, conn, launched, info }
     }
 
     /// Close the browser (only one this run launched; a `--cdp-url` browser

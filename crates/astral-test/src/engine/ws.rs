@@ -1,4 +1,6 @@
-//! One WebSocket to a browser's DevTools endpoint, shared by every tab.
+//! One WebSocket to a browser's DevTools endpoint, shared by every tab, or the
+//! same protocol over a pipe pair (`--remote-debugging-pipe`: JSON messages
+//! separated by a NUL byte, [`Conn::over_pipe`]), which opens no port at all.
 //!
 //! Tabs are attached with `Target.attachToTarget { flatten: true }`, so
 //! their commands go over this same socket carrying a `sessionId`. A reader
@@ -16,6 +18,7 @@ use std::time::Duration;
 use astral_mcp::cdp::SessionState;
 use futures_util::{SinkExt as _, StreamExt as _};
 use serde_json::{json, Value};
+use tokio::io::{AsyncBufReadExt as _, AsyncRead, AsyncWrite, AsyncWriteExt as _, BufReader};
 use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::Message;
@@ -71,16 +74,7 @@ impl Conn {
             .map_err(|_| format!("the DevTools endpoint {url} did not answer the WebSocket handshake within {} ms", limit.as_millis()))?
             .map_err(|e| format!("could not connect to the DevTools endpoint {url}: {e}"))?;
         let (mut sink, mut stream) = ws.split();
-        let (tx, mut rx) = mpsc::unbounded_channel::<String>();
-        let conn = Arc::new(Self {
-            out: tx,
-            pending: Mutex::new(HashMap::new()),
-            next: AtomicU64::new(1),
-            sessions: Mutex::new(HashMap::new()),
-            workers: Mutex::new(HashMap::new()),
-            detached: Mutex::new(HashSet::new()),
-            closed: Mutex::new(None),
-        });
+        let (conn, mut rx) = Self::shell();
         tokio::spawn(async move {
             while let Some(m) = rx.recv().await {
                 if sink.send(Message::text(m)).await.is_err() {
@@ -107,6 +101,66 @@ impl Conn {
             }
         });
         Ok(conn)
+    }
+
+    /// A connection whose transport is still to be attached: the sender side
+    /// of its outgoing queue is in it, the receiver is returned.
+    fn shell() -> (Arc<Self>, mpsc::UnboundedReceiver<String>) {
+        let (tx, rx) = mpsc::unbounded_channel::<String>();
+        let conn = Arc::new(Self {
+            out: tx,
+            pending: Mutex::new(HashMap::new()),
+            next: AtomicU64::new(1),
+            sessions: Mutex::new(HashMap::new()),
+            workers: Mutex::new(HashMap::new()),
+            detached: Mutex::new(HashSet::new()),
+            closed: Mutex::new(None),
+        });
+        (conn, rx)
+    }
+
+    /// The protocol over a pipe pair (`--remote-debugging-pipe`): `write` is the
+    /// browser's fd 3, `read` its fd 4, each message ends with a NUL byte. No
+    /// port is opened, so nothing else on the machine can reach the browser.
+    pub fn over_pipe<R, W>(read: R, write: W) -> Arc<Self>
+    where
+        R: AsyncRead + Unpin + Send + 'static,
+        W: AsyncWrite + Unpin + Send + 'static,
+    {
+        let (conn, mut rx) = Self::shell();
+        tokio::spawn(async move {
+            let mut w = write;
+            while let Some(m) = rx.recv().await {
+                if w.write_all(m.as_bytes()).await.is_err() || w.write_all(&[0]).await.is_err() || w.flush().await.is_err() {
+                    break;
+                }
+            }
+            let _ = w.shutdown().await;
+        });
+        let weak = Arc::downgrade(&conn);
+        tokio::spawn(async move {
+            let mut r = BufReader::new(read);
+            let mut frame = Vec::new();
+            let reason = loop {
+                match read_frame(&mut r, &mut frame).await {
+                    Ok(true) => match weak.upgrade() {
+                        Some(c) => {
+                            if let Ok(t) = std::str::from_utf8(&frame) {
+                                c.dispatch(t);
+                            }
+                            frame.clear();
+                        }
+                        None => return,
+                    },
+                    Ok(false) => break "the browser closed the DevTools pipe".to_owned(),
+                    Err(e) => break format!("the DevTools pipe failed: {e}"),
+                }
+            };
+            if let Some(c) = weak.upgrade() {
+                c.fail_all(&reason);
+            }
+        });
+        conn
     }
 
     /// Why the connection is closed, if it is.
@@ -239,6 +293,29 @@ impl Conn {
     }
 }
 
+/// Read one NUL-terminated message into `frame` (without the NUL): `true`
+/// when one is complete, `false` at the end of the stream.
+async fn read_frame<R: AsyncRead + Unpin>(r: &mut BufReader<R>, frame: &mut Vec<u8>) -> std::io::Result<bool> {
+    loop {
+        let chunk = r.fill_buf().await?;
+        if chunk.is_empty() {
+            return Ok(false);
+        }
+        let (take, done) = match chunk.iter().position(|b| *b == 0) {
+            Some(i) => (i + 1, true),
+            None => (chunk.len(), false),
+        };
+        frame.extend_from_slice(&chunk[..take - usize::from(done)]);
+        r.consume(take);
+        if done {
+            return Ok(true);
+        }
+        if frame.len() > MAX_MESSAGE {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "a DevTools message is too large"));
+        }
+    }
+}
+
 /// A reply's `result`.
 ///
 /// # Errors
@@ -319,6 +396,39 @@ mod tests {
             }
         });
         (format!("ws://{addr}"), h)
+    }
+
+    /// The pipe transport: NUL-separated JSON both ways; the end of the pipe fails every call.
+    #[tokio::test]
+    async fn calls_go_over_a_nul_separated_pipe() {
+        let (ours, theirs) = tokio::io::duplex(1 << 16);
+        let (r, w) = tokio::io::split(ours);
+        let c = Conn::over_pipe(r, w);
+        let browser = tokio::spawn(async move {
+            let (br, mut bw) = tokio::io::split(theirs);
+            let mut br = BufReader::new(br);
+            let mut frame = Vec::new();
+            // Two calls, answered in reverse order, with an event in between.
+            let mut asked = Vec::new();
+            for _ in 0..2 {
+                assert!(read_frame(&mut br, &mut frame).await.unwrap());
+                asked.push(serde_json::from_slice::<Value>(&frame).unwrap());
+                frame.clear();
+            }
+            for v in asked.iter().rev() {
+                bw.write_all(json!({ "method": "Page.loadEventFired", "params": {} }).to_string().as_bytes()).await.unwrap();
+                bw.write_all(&[0]).await.unwrap();
+                bw.write_all(json!({ "id": v["id"], "result": { "method": v["method"] } }).to_string().as_bytes()).await.unwrap();
+                bw.write_all(&[0]).await.unwrap();
+            }
+            // Then the browser exits.
+        });
+        let (a, b) = tokio::join!(c.call("Browser.getVersion", json!({}), None), c.call("Target.getTargets", json!({}), None));
+        assert_eq!(a.unwrap()["method"], "Browser.getVersion");
+        assert_eq!(b.unwrap()["method"], "Target.getTargets");
+        browser.await.unwrap();
+        let e = c.call("Browser.getVersion", json!({}), None).await.unwrap_err();
+        assert!(e.contains("closed the DevTools pipe"), "{e}");
     }
 
     #[tokio::test]
