@@ -105,9 +105,20 @@ pub fn matches(entry: &Entry, command: &str, started: &str) -> bool {
     }
 }
 
-/// End the browsers a crashed service left (call only after a crash: the
-/// previous state said `running`). Returns the pids that were signalled. The
-/// list is cleared either way.
+/// At every start, whatever the state file said (a crash loop that gave up
+/// writes `running: false`, and Restart deletes the state): end the browsers a
+/// previous process left. Safe on a clean exit too, as the list is then empty
+/// and an entry is only signalled when its pid, start time and profile match.
+pub fn on_start(dir: &Path) -> Vec<u32> {
+    let reaped = reap(dir);
+    if !reaped.is_empty() {
+        eprintln!("astrald: ended {} browser(s) left by an earlier run", reaped.len());
+    }
+    reaped
+}
+
+/// End the browsers a previous service left. Returns the pids that were
+/// signalled. The list is cleared either way.
 pub fn reap(dir: &Path) -> Vec<u32> {
     let _g = FILE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut done = Vec::new();
@@ -238,6 +249,26 @@ mod tests {
         use std::os::unix::process::CommandExt;
         // `; :` keeps the shell (and so these arguments) as the process.
         std::process::Command::new("sh").args(["-c", "sleep 30; :", "--headless", "--remote-debugging-pipe", &format!("--user-data-dir={profile}")]).process_group(0).spawn().unwrap()
+    }
+
+    /// A crash loop that gave up leaves `running: false`, and Restart deletes the
+    /// state: the browsers it left are still ended at the next start.
+    #[cfg(unix)]
+    #[test]
+    fn browsers_left_by_a_crash_loop_are_reaped_whatever_the_state_says() {
+        let tmp = tempfile::tempdir().unwrap();
+        let give_up = astral_mcp::daemon::State { running: false, gave_up: true, ..Default::default() };
+        astral_mcp::daemon::write_state(tmp.path(), &give_up).unwrap();
+        let mut b = spawn_fake("/tmp/astral-test-chrome-loop");
+        record(tmp.path(), b.id(), Some(Path::new("/tmp/astral-test-chrome-loop")));
+        assert_eq!(on_start(tmp.path()), vec![b.id()]);
+        assert!(!b.wait().unwrap().success(), "killed");
+        // After Restart (no state at all) too.
+        let _ = std::fs::remove_file(astral_mcp::daemon::state_path(tmp.path()));
+        let mut c = spawn_fake("/tmp/astral-test-chrome-loop2");
+        record(tmp.path(), c.id(), Some(Path::new("/tmp/astral-test-chrome-loop2")));
+        assert_eq!(on_start(tmp.path()), vec![c.id()]);
+        assert!(!c.wait().unwrap().success());
     }
 
     #[cfg(unix)]

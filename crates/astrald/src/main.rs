@@ -72,11 +72,12 @@ fn now_ms() -> i64 {
 async fn serve(dev: DevPaths, idle: Option<Duration>) -> ExitCode {
     // Crash accounting first: a previous process that never exited cleanly is a crash.
     let prev = daemon::read_state(&dev.dir);
-    let crashed = prev.as_ref().is_some_and(|s| s.running);
     let state = match daemon::account_start(prev, now_ms(), std::process::id(), env!("CARGO_PKG_VERSION")) {
         StartDecision::Run(s) => s,
         StartDecision::GiveUp(s) => {
             let _ = daemon::write_state(&dev.dir, &s);
+            // The crash loop that got us here left browsers behind: end them now, we will not run.
+            astrald::reap::on_start(&dev.dir);
             eprintln!("astrald: stopped after repeated crashes; Restart it in Astral → Settings → Developer");
             // Started for a waiting connection: refuse it (and any other) now.
             if let Ok((listener, _)) = astrald::activation::listener(&daemon::daemon_paths(&dev)) {
@@ -87,16 +88,9 @@ async fn serve(dev: DevPaths, idle: Option<Duration>) -> ExitCode {
         }
     };
     let _ = daemon::write_state(&dev.dir, &state);
-    // Only after a crash: end the browsers the previous process left running.
-    // After a clean exit there are none of ours; the list is just dropped.
-    if crashed {
-        let reaped = astrald::reap::reap(&dev.dir);
-        if !reaped.is_empty() {
-            eprintln!("astrald: ended {} browser(s) left by a crashed run", reaped.len());
-        }
-    } else {
-        astrald::reap::discard(&dev.dir);
-    }
+    // Every start, not only after a crash: a crash loop that gave up writes
+    // `running: false` and Restart deletes the state, yet its browsers may still run.
+    astrald::reap::on_start(&dev.dir);
     let dir = dev.dir.clone();
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
