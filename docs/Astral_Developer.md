@@ -817,8 +817,11 @@ Límites que no se pueden hacer cumplir:
   coincide sale compartida, con Developer mode activo, y emite el mismo
   `devmcp:tab-shared` (con `auto: true`) para que salga el indicador de IA y se pueda
   dejar de compartir con un clic. No se aplica a pestañas del chat de Astral ni a una
-  pestaña que ya existe y navega a ese origen. Compartir no da acceso al gestor de
-  contraseñas.
+  pestaña que ya existe y navega a ese origen. Una pestaña que compartió una regla deja
+  de estar compartida en cuanto una navegación confirmada (`Started`, y `Finished` para
+  la dirección tras las redirecciones) la lleva a un origen que ninguna regla lista,
+  o si se apaga el interruptor; una que la persona compartió a mano no se toca.
+  Compartir no da acceso al gestor de contraseñas.
 - Interfaz: el interruptor `tabsManage` está en la lista de grupos de Ajustes. La fila
   **Compartir pestañas con la IA automáticamente** (Ajustes → Developer, bajo "Carpetas
   de subida"; `components/settings/AutoShareCard.tsx`) lee y guarda con
@@ -852,19 +855,22 @@ sesión y lo que estuviera a medias se conservan).
   desacopladas se guardan en `tabwin.json` (etiqueta y posición, validado al leer, sin
   datos de la página) y la siguiente vez el lienzo, al reabrir ese panel con
   `browser_tab_open` como siempre, lo recibe de vuelta en su ventana.
-- **De un agente** (`astral-agentwin-<agente>[-<proyecto>][-<n>]`, sólo Developer mode):
+- **De un agente** (`astral-agentwin-<agente>[-<proyecto>]-<dueño>[-<n>]`, sólo Developer mode; `<dueño>` es una
+  etiqueta corta de la clave de propiedad del agente, la del puente):
   con el ajuste `agentWindows` (por defecto **activado**, `AGENT_WINDOWS_DEFAULT` en
   `crates/astral-mcp/src/policy.rs`; se guarda con los demás ajustes de
   `devmcp-settings.json`), `open_tab` de un cliente MCP abre la pestaña en la ventana de
   ese cliente, titulada `<nombre del cliente> · <carpeta del proyecto>` (el
   `clientInfo.name` del MCP y el nombre de la carpeta raíz del proyecto si se conoce).
   Si ese cliente ya tiene ventana, la pestaña va a ella (varias pestañas, una visible a
-  la vez; la nueva pasa al frente). Dos clientes con nombre distinto, o el mismo en dos
-  proyectos, tienen ventanas distintas y pueden probar a la vez. No se recuerdan al
+  la vez; la nueva pasa al frente). Dos clientes con nombre distinto, el mismo en dos
+  proyectos, o dos sesiones del mismo cliente en el mismo proyecto, tienen ventanas
+  distintas y pueden probar a la vez (la segunda con título `… (2)`). La ventana es de
+  quien la creó: el id de la ventana de otro agente no se acepta como `window`. No se recuerdan al
   reiniciar: la sesión MCP no sobrevive.
   - `open_tab {url, window?, profile?}`: `window` es `"main"` (el lienzo, como antes),
-    `"new"` (otra ventana del agente) o el id de una ventana de agente que dio
-    `list_tabs`; un id desconocido, o el de una ventana desacoplada del usuario, es un
+    `"new"` (otra ventana del agente) o el id de una ventana **propia** que dio
+    `list_tabs`; un id desconocido, el de otro agente, o el de una ventana desacoplada del usuario, es un
     error. `profile: "ephemeral"` abre la pestaña con un almacén de cookies propio y
     privado (el mismo mecanismo de "Abrir esta página en un perfil"), para que dos
     agentes prueben la misma app con usuarios distintos sin compartir sesión. Sin
@@ -1054,8 +1060,8 @@ sigue abierta por la copia). El cajón de DevTools lee las conexiones con el com
 política de agentes porque es la persona; las mismas formas y la misma redacción que
 `streams_list` y `stream_messages`): sin `streamId` devuelve `{streams}`, con `streamId`
 devuelve `{messages, nextSince, more}` (`since` es el cursor `n`, `limit` 1 a 500, por
-defecto 100). La pestaña «Streams», la fila de Ajustes y el aviso en el panel están por
-hacer en la interfaz.
+defecto 100). La pestaña «Streams» del cajón, la fila de Ajustes (grupo de envío a
+streams) y el aviso en el panel ya están en la interfaz.
 
 DevLab tiene la página `/streams.html` para probarlo (ver su README).
 
@@ -1069,7 +1075,10 @@ DevLab tiene la página `/streams.html` para probarlo (ver su README).
   nueva, Astral renueva la skill, el subagente y las secciones de `AGENTS.md`
   que instaló y siguen llevando su marca, con copia de seguridad. Con el ajuste
   apagado, o si falla, el agente recibe en `instructions` una línea que le pide
-  avisar a la persona, y la app muestra un aviso con botón Actualizar.
+  avisar a la persona, y la app muestra un aviso con botón Actualizar. Esa
+  renovación automática no sigue enlaces simbólicos y se salta, con el motivo, un
+  archivo o carpeta que no es del usuario o que el grupo u otros pueden escribir;
+  `astral-mcp setup` sigue escribiendo a través de un enlace de dotfiles.
 - Detalle y reglas: `docs/Astral_Integrations.md`, "Los agentes se enteran de lo
   nuevo".
 
