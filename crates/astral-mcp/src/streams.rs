@@ -54,20 +54,22 @@ pub const NATIVE_PREFIX: &str = "nws";
 
 // ── What the agent really sent ───────────────────────────────────────────────
 
-/// Agent sends remembered at most (stream id, message number), oldest first.
+/// Agent sends remembered at most (tab id, stream id, message number), oldest
+/// first. Stream ids are per page, so two tabs can both have `ws1-ab12`: the
+/// tab is part of the key.
 const SENT_KEEP: usize = 4096;
-static AGENT_SENDS: Mutex<std::collections::VecDeque<(String, u64)>> = Mutex::new(std::collections::VecDeque::new());
+static AGENT_SENDS: Mutex<std::collections::VecDeque<(String, String, u64)>> = Mutex::new(std::collections::VecDeque::new());
 
-fn remember_agent_send(stream: &str, n: u64) {
+fn remember_agent_send(tab: &str, stream: &str, n: u64) {
     let mut q = AGENT_SENDS.lock().unwrap_or_else(PoisonError::into_inner);
     if q.len() >= SENT_KEEP {
         q.pop_front();
     }
-    q.push_back((stream.to_owned(), n));
+    q.push_back((tab.to_owned(), stream.to_owned(), n));
 }
 
-fn sent_by_agent(stream: &str, n: u64) -> bool {
-    AGENT_SENDS.lock().unwrap_or_else(PoisonError::into_inner).iter().any(|(s, i)| s == stream && *i == n)
+fn sent_by_agent(tab: &str, stream: &str, n: u64) -> bool {
+    AGENT_SENDS.lock().unwrap_or_else(PoisonError::into_inner).iter().any(|(t, s, i)| t == tab && s == stream && *i == n)
 }
 
 /// A WebSocket URL as the http(s) URL of the same origin (ws to http, wss to https).
@@ -159,7 +161,7 @@ pub fn shape_stream(raw: &Value) -> Option<Value> {
 /// One message of a page's `messages`, validated and redacted. Data and hex
 /// are dropped when `bodies` is false (the tab keeps no bodies for agents).
 #[must_use]
-pub fn shape_message(raw: &Value, bodies: bool) -> Option<Value> {
+pub fn shape_message(tab: &str, raw: &Value, bodies: bool) -> Option<Value> {
     let dir = raw.get("dir")?.as_str().filter(|d| matches!(*d, "in" | "out" | "meta"))?;
     let ty = raw.get("type")?.as_str().filter(|t| matches!(*t, "text" | "binary" | "chunk" | "event" | "open" | "close" | "error"))?;
     let mut o = Map::new();
@@ -173,7 +175,7 @@ pub fn shape_message(raw: &Value, bodies: bool) -> Option<Value> {
         // The page's claim is ignored: a message is the agent's only when this process sent it.
         let n = uint(raw, "n", u64::MAX / 2);
         let stream = o.get("stream").and_then(Value::as_str).unwrap_or_default();
-        o.insert("initiator".into(), json!(if sent_by_agent(stream, n) { "agent" } else { "page" }));
+        o.insert("initiator".into(), json!(if sent_by_agent(tab, stream, n) { "agent" } else { "page" }));
     }
     put(&mut o, "event", str_of(raw, "event", 100));
     put(&mut o, "id", str_of(raw, "id", 200));
@@ -737,7 +739,7 @@ pub fn ui_request(stream_id: Option<&str>, since: Option<u64>, limit: Option<u64
 /// # Errors
 ///
 /// The answer is too large or is not the capture's JSON.
-pub fn ui_answer(raw: &str, stream_id: Option<&str>, since: Option<u64>) -> Result<Value, String> {
+pub fn ui_answer(tab: &str, raw: &str, stream_id: Option<&str>, since: Option<u64>) -> Result<Value, String> {
     if raw.len() > MAX_RAW {
         return Err("the page returned more stream data than Astral accepts".into());
     }
@@ -746,7 +748,7 @@ pub fn ui_answer(raw: &str, stream_id: Option<&str>, since: Option<u64>) -> Resu
         let streams: Vec<Value> = v.get("streams").and_then(Value::as_array).map(|a| a.iter().filter_map(shape_stream).take(200).collect()).unwrap_or_default();
         return Ok(json!({ "streams": streams }));
     };
-    let messages: Vec<Value> = v.get("messages").and_then(Value::as_array).map(|a| a.iter().filter_map(|m| shape_message(m, true)).take(500).collect()).unwrap_or_default();
+    let messages: Vec<Value> = v.get("messages").and_then(Value::as_array).map(|a| a.iter().filter_map(|m| shape_message(tab, m, true)).take(500).collect()).unwrap_or_default();
     let next = v.pointer(&format!("/cursors/{sid}")).and_then(Value::as_u64).unwrap_or_else(|| since.unwrap_or(0));
     let more = v.get("more").and_then(Value::as_bool).unwrap_or(false);
     Ok(json!({ "messages": messages, "nextSince": next, "more": more }))
@@ -794,7 +796,7 @@ impl<H: Host> Handler<H> {
         let limit = arg_u64(args, "limit").unwrap_or(100).clamp(1, 500);
         let bodies = self.shared.host.capture_bodies(id);
         let v = self.streams_call(id, &json!({ "op": "messages", "id": sid, "since": since, "dir": dir.page(), "limit": limit })).await?;
-        let msgs: Vec<Value> = v.get("messages").and_then(Value::as_array).map(|a| a.iter().filter_map(|m| shape_message(m, bodies)).take(500).collect()).unwrap_or_default();
+        let msgs: Vec<Value> = v.get("messages").and_then(Value::as_array).map(|a| a.iter().filter_map(|m| shape_message(id, m, bodies)).take(500).collect()).unwrap_or_default();
         let next = v.pointer(&format!("/cursors/{sid}")).and_then(Value::as_u64).unwrap_or(since);
         let more = v.get("more").and_then(Value::as_bool).unwrap_or(false);
         let body = if msgs.is_empty() { "(no messages after that cursor)".to_owned() } else { msgs.iter().map(line).collect::<Vec<_>>().join("\n") };
@@ -823,7 +825,7 @@ impl<H: Host> Handler<H> {
         loop {
             let since = if sid.is_some() { json!(single) } else { Value::Object(cursors.clone()) };
             let v = self.streams_call(id, &json!({ "op": "messages", "id": sid, "since": since, "dir": dir.page(), "limit": 200 })).await?;
-            let found = v.get("messages").and_then(Value::as_array).into_iter().flatten().filter_map(|m| shape_message(m, true)).inspect(|_| checked += 1).find(|m| spec.matches(m));
+            let found = v.get("messages").and_then(Value::as_array).into_iter().flatten().filter_map(|m| shape_message(id, m, true)).inspect(|_| checked += 1).find(|m| spec.matches(m));
             let new_cursors = v.get("cursors").and_then(Value::as_object).cloned().unwrap_or_default();
             if let Some(m) = found {
                 let stream = m.get("stream").cloned().unwrap_or(Value::Null);
@@ -925,7 +927,7 @@ impl<H: Host> Handler<H> {
         let v = self.streams_call(id, &json!({ "op": "send", "id": sid, "data": data, "binary": binary, "expectOrigin": origin })).await?;
         // Only now is the message ours: the page's own claim of "agent" is never believed.
         if let Some(n) = v.get("n").and_then(Value::as_u64) {
-            remember_agent_send(&sid, n);
+            remember_agent_send(id, &sid, n);
         }
         Ok(Out::Page(
             format!("the result of stream_send on {sid} in tab {id}"),
@@ -971,30 +973,31 @@ mod tests {
     #[test]
     fn a_message_is_redacted_capped_and_loses_its_data_without_bodies() {
         let raw = json!({ "stream": "ws1-ab12", "n": 2, "ts": 9, "dir": "in", "type": "text", "size": 60, "data": "{\"user\":\"ana\",\"token\":\"FAKE-TOKEN-FOR-REDACTION-TEST\",\"password\":\"hunter2\"}", "evil": 1 });
-        let m = shape_message(&raw, true).unwrap();
+        let m = shape_message("t1", &raw, true).unwrap();
         let data = m["data"].as_str().unwrap();
         assert!(data.contains("ana") && !data.contains("FAKE-TOKEN-FOR") && !data.contains("hunter2"), "{data}");
         assert!(m.get("evil").is_none() && m.get("initiator").is_none(), "an incoming message has no initiator");
-        let off = shape_message(&raw, false).unwrap();
+        let off = shape_message("t1", &raw, false).unwrap();
         assert!(off.get("data").is_none() && off["size"] == 60);
         // The page cannot invent an agent initiator on a message that is not outgoing, or a new kind of message.
-        assert!(shape_message(&json!({ "stream": "ws1-ab12", "n": 1, "dir": "sideways", "type": "text" }), true).is_none());
-        let out = shape_message(&json!({ "stream": "ws1-ab12", "n": 1, "ts": 1, "dir": "out", "type": "binary", "size": 3, "hex": "0a0B zz ff", "initiator": "robot" }), true).unwrap();
+        assert!(shape_message("t1", &json!({ "stream": "ws1-ab12", "n": 1, "dir": "sideways", "type": "text" }), true).is_none());
+        let out = shape_message("t1", &json!({ "stream": "ws1-ab12", "n": 1, "ts": 1, "dir": "out", "type": "binary", "size": 3, "hex": "0a0B zz ff", "initiator": "robot" }), true).unwrap();
         assert_eq!((out["initiator"].as_str(), out["hex"].as_str()), (Some("page"), Some("0a0bff")));
-        let cut = shape_message(&msg(&"x".repeat(200_000)), true).unwrap();
+        let cut = shape_message("t1", &msg(&"x".repeat(200_000)), true).unwrap();
         assert!(cut["data"].as_str().unwrap().chars().count() <= DATA_CAP + 1 && cut["truncated"] == true);
     }
 
     #[test]
     fn the_page_cannot_claim_a_message_for_the_agent() {
         let forged = json!({ "stream": "ws9-zzzz", "n": 3, "ts": 1, "dir": "out", "type": "text", "size": 1, "data": "x", "initiator": "agent" });
-        assert_eq!(shape_message(&forged, true).unwrap()["initiator"], "page");
-        remember_agent_send("ws9-zzzz", 4);
-        assert_eq!(shape_message(&forged, true).unwrap()["initiator"], "page", "another number of the same stream is still the page's");
+        assert_eq!(shape_message("t1", &forged, true).unwrap()["initiator"], "page");
+        remember_agent_send("t1", "ws9-zzzz", 4);
+        assert_eq!(shape_message("t2", &{ let mut o = forged.clone(); o["n"] = json!(4); o }, true).unwrap()["initiator"], "page", "another tab with the same stream id is not the agent's");
+        assert_eq!(shape_message("t1", &forged, true).unwrap()["initiator"], "page", "another number of the same stream is still the page's");
         let mut real = forged.clone();
         real["n"] = json!(4);
         real["initiator"] = json!("page");
-        assert_eq!(shape_message(&real, true).unwrap()["initiator"], "agent", "what Rust sent is the agent's whatever the page says");
+        assert_eq!(shape_message("t1", &real, true).unwrap()["initiator"], "agent", "what Rust sent is the agent's whatever the page says");
     }
 
     #[test]
@@ -1007,17 +1010,17 @@ mod tests {
 
     #[test]
     fn lines_say_who_sent_what() {
-        remember_agent_send("ws1-ab12", 7);
-        let m = shape_message(&json!({ "stream": "ws1-ab12", "n": 7, "ts": 3_723_004, "dir": "out", "type": "text", "size": 14, "data": "{\"cmd\":\"ping\"}", "initiator": "agent" }), true).unwrap();
+        remember_agent_send("t1", "ws1-ab12", 7);
+        let m = shape_message("t1", &json!({ "stream": "ws1-ab12", "n": 7, "ts": 3_723_004, "dir": "out", "type": "text", "size": 14, "data": "{\"cmd\":\"ping\"}", "initiator": "agent" }), true).unwrap();
         assert_eq!(line(&m), "7 01:02:03.004 out(agent) text 14B {\"cmd\":\"ping\"}");
-        let c = shape_message(&json!({ "stream": "ws1-ab12", "n": 8, "ts": 1, "dir": "meta", "type": "close", "code": 1011, "reason": "bye", "size": 0 }), true).unwrap();
+        let c = shape_message("t1", &json!({ "stream": "ws1-ab12", "n": 8, "ts": 1, "dir": "meta", "type": "close", "code": 1011, "reason": "bye", "size": 0 }), true).unwrap();
         assert_eq!(line(&c), "8 00:00:00.001 meta close code=1011 \"bye\"");
     }
 
     #[test]
     fn match_text_regex_and_json_path() {
         let spec = |v: Value| MatchSpec::parse(Some(&v)).unwrap();
-        let m = shape_message(&msg(r#"{"event":"price","items":[{"id":7,"sym":"ACME"}],"a-b":true}"#), true).unwrap();
+        let m = shape_message("t1", &msg(r#"{"event":"price","items":[{"id":7,"sym":"ACME"}],"a-b":true}"#), true).unwrap();
         assert!(spec(json!({ "text": "ACME" })).matches(&m));
         assert!(!spec(json!({ "text": "NOPE" })).matches(&m));
         assert!(spec(json!({ "regex": r#""id":\d+"# })).matches(&m));
@@ -1030,10 +1033,10 @@ mod tests {
         assert!(spec(json!({ "text": "price", "jsonPath": "$.items[0].id", "equals": 7 })).matches(&m), "all conditions must hold");
         assert!(!spec(json!({ "text": "price", "jsonPath": "$.items[0].id", "equals": 8 })).matches(&m));
         // A streamed body chunk in server-sent format is read as JSON.
-        let sse = shape_message(&json!({ "stream": "fx1-ab12", "n": 1, "ts": 1, "dir": "in", "type": "chunk", "size": 20, "data": "event: x\ndata: {\"done\":true}\n\n" }), true).unwrap();
+        let sse = shape_message("t1", &json!({ "stream": "fx1-ab12", "n": 1, "ts": 1, "dir": "in", "type": "chunk", "size": 20, "data": "event: x\ndata: {\"done\":true}\n\n" }), true).unwrap();
         assert!(spec(json!({ "jsonPath": "$.done", "equals": true })).matches(&sse));
         // A message without data (bodies off, binary, meta) matches nothing.
-        assert!(!spec(json!({ "text": "" .to_owned() + "a" })).matches(&shape_message(&msg("b"), false).unwrap()));
+        assert!(!spec(json!({ "text": "" .to_owned() + "a" })).matches(&shape_message("t1", &msg("b"), false).unwrap()));
     }
 
     #[test]
@@ -1123,16 +1126,16 @@ mod tests {
         assert_eq!(ui_request(Some("ws1-ab12"), Some(4), Some(9999)).unwrap()["limit"], 500);
         assert!(ui_request(Some("../x"), None, None).is_err());
         let list = r#"{"streams":[{"id":"ws1-ab12","kind":"websocket","state":"open","url":"wss://x.test/s?token=FAKE-TOKEN-FOR-REDACTION-TEST","evil":1},{"id":"BAD ID","kind":"websocket"}]}"#;
-        let v = ui_answer(list, None, None).unwrap();
+        let v = ui_answer("t1", list, None, None).unwrap();
         assert_eq!(v["streams"].as_array().unwrap().len(), 1, "an invalid stream is dropped");
         assert!(!v.to_string().contains("FAKE-TOKEN-FOR-REDACTION-TEST") && v["streams"][0].get("evil").is_none(), "{v}");
         let msgs = r#"{"messages":[{"stream":"ws1-ab12","n":7,"ts":9,"dir":"in","type":"text","size":60,"data":"{\"token\":\"FAKE-TOKEN-FOR-REDACTION-TEST\",\"password\":\"hunter2\"}"}],"cursors":{"ws1-ab12":7},"more":true}"#;
-        let v = ui_answer(msgs, Some("ws1-ab12"), Some(3)).unwrap();
+        let v = ui_answer("t1", msgs, Some("ws1-ab12"), Some(3)).unwrap();
         assert_eq!((v["nextSince"].clone(), v["more"].clone()), (json!(7), json!(true)));
         let data = v["messages"][0]["data"].as_str().unwrap();
         assert!(!data.contains("FAKE-TOKEN-FOR-REDACTION-TEST") && !data.contains("hunter2"), "{data}");
-        assert_eq!(ui_answer(r#"{"messages":[]}"#, Some("ws1-ab12"), Some(3)).unwrap()["nextSince"], 3, "no cursor keeps since");
-        assert!(ui_answer("not json", None, None).is_err());
+        assert_eq!(ui_answer("t1", r#"{"messages":[]}"#, Some("ws1-ab12"), Some(3)).unwrap()["nextSince"], 3, "no cursor keeps since");
+        assert!(ui_answer("t1", "not json", None, None).is_err());
     }
 
     #[test]
