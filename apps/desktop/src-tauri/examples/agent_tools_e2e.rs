@@ -743,7 +743,8 @@ async fn live_layers(mcp: &mut Mcp, app: &tauri::AppHandle, base: &str) {
     }
     tokio::time::sleep(Duration::from_millis(500)).await;
     astral_desktop::devmcp::apply_settings(tab_settings(false)).await.expect("apply_settings");
-    check("#166 browser_layer_caps says masks on macOS", browser_layer_caps().masks, "");
+    let main_wv = app.get_webview("main").expect("main webview");
+    check("#166 browser_layer_caps says masks on macOS", browser_layer_caps(main_wv.clone()).is_ok_and(|c| c.masks), "");
 
     // The person's two panels: the back one animates, the front one overlaps it.
     let (back, front) = ("panel-user-layer-back".to_owned(), "panel-user-layer-front".to_owned());
@@ -761,7 +762,7 @@ async fn live_layers(mcp: &mut Mcp, app: &tauri::AppHandle, base: &str) {
     let sync = |order: Vec<&String>, masks: Vec<(&String, Vec<LayerRect>)>| {
         let order: Vec<String> = order.into_iter().cloned().collect();
         let masks: HashMap<String, Vec<LayerRect>> = masks.into_iter().map(|(k, v)| (k.clone(), v)).collect();
-        browser_layer_sync(app.clone(), order, masks)
+        browser_layer_sync(main_wv.clone(), app.clone(), order, masks)
     };
     let r = sync(vec![&back, &front], vec![(&back, vec![front_panel, menu]), (&front, vec![])]).await;
     check("#166 browser_layer_sync applies order and masks", r.is_ok(), &format!("{r:?}"));
@@ -783,6 +784,12 @@ async fn live_layers(mcp: &mut Mcp, app: &tauri::AppHandle, base: &str) {
 
     // The covered page keeps running. While a client is connected a shared tab
     // is kept un-throttled (#162), so the tab is unshared while it is measured:
+    // Only the main window may drive the layers: a panel's own webview is refused.
+    if let Some(panel_wv) = app.get_webview(&format!("astral-tab-{back}")) {
+        check("#166 browser_layer_sync and browser_layer_caps refuse a caller that is not the main window", browser_layer_sync(panel_wv.clone(), app.clone(), vec![], HashMap::new()).await.is_err() && browser_layer_caps(panel_wv).is_err(), "");
+    } else {
+        check("#166 a panel webview exists to try the main-only check", false, "no astral-tab webview");
+    }
     // what runs then runs on its own, not because an agent holds it. A window
     // that other apps' windows cover entirely is occluded for macOS, and WebKit
     // then pauses every page in it, covered panel or not: the window is kept
