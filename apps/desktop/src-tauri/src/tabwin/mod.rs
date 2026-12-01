@@ -756,7 +756,7 @@ pub async fn open_routed(
             }
             (label, false)
         }
-        Route::Create { label, title, client, project } => {
+        Route::Create { label, title, client, project, owner } => {
             let nth = lock(registry()).windows().count();
             let main = app.get_window(MAIN_WINDOW);
             let size = main.as_ref().map_or(DEFAULT_AGENT_WINDOW, |m| {
@@ -764,7 +764,7 @@ pub async fn open_routed(
                 (w.clamp(MIN_WINDOW.0, DEFAULT_AGENT_WINDOW.0), h.clamp(MIN_WINDOW.1, DEFAULT_AGENT_WINDOW.1))
             });
             build_window(app, Spec { label: label.clone(), title: title.clone(), size, pos: cascade_origin(app, nth + 1), focused: false }).await?;
-            lock(registry()).insert_window(&label, WinRec::new(WinKind::Agent, title, client, project));
+            lock(registry()).insert_window(&label, WinRec::new(WinKind::Agent, title, client, project).with_owner_tag(owner));
             (label, true)
         }
     };

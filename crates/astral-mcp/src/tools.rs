@@ -294,7 +294,7 @@ pub(crate) fn open_request(args: &Map<String, Value>, client: Option<String>, pr
         Some(Value::String(p)) if p == "ephemeral" => Some(TabProfile::Ephemeral),
         Some(_) => return Err("`profile` can only be \"ephemeral\" (a private cookie jar that is gone when the tab closes)".into()),
     };
-    Ok(OpenTabRequest { client, project, window, profile })
+    Ok(OpenTabRequest { client, project, window, profile, owner: crate::TabClaim::default() })
 }
 
 fn ms(d: Duration) -> u64 {
@@ -306,7 +306,12 @@ impl<H: Host> Handler<H> {
     async fn open_request(&self, args: &Map<String, Value>) -> Result<OpenTabRequest, String> {
         let client = self.shared.client_name(self.session);
         let project = self.shared.session_roots(self.session).await.first().and_then(|r| r.file_name()).map(|n| n.to_string_lossy().into_owned());
-        open_request(args, client, project)
+        let mut req = open_request(args, client, project)?;
+        // The host claims the new tab itself, before it is reachable by anyone else.
+        let shared = std::sync::Arc::clone(&self.shared);
+        let session = self.session;
+        req.owner = crate::TabClaim::new(self.shared.caller_key(session), Some(std::sync::Arc::new(move |tab_id: &str| shared.claim_tab(session, tab_id))));
+        Ok(req)
     }
 
     /// Run an authorized tool. Boxed because `batch` runs tools.

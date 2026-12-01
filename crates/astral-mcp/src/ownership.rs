@@ -16,7 +16,54 @@
 //!   They behave as before (shared means usable by any connected agent).
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+
+/// Who is opening a tab, handed to the host inside `OpenTabRequest` (#165).
+///
+/// `key` is the caller's ownership key (see the module doc); a host that gives
+/// each agent its own window folds it into the window's identity. `claim`
+/// records the caller as the owner: a host calls [`TabClaim::claim`] with the
+/// new tab's id *before* the tab can be listed or reached, so there is no
+/// moment where an agent's tab is nobody's. Both are `None` for the app.
+#[derive(Clone, Default)]
+pub struct TabClaim {
+    key: Option<String>,
+    hook: Option<Arc<dyn Fn(&str) + Send + Sync>>,
+}
+
+impl TabClaim {
+    #[must_use]
+    pub fn new(key: Option<String>, hook: Option<Arc<dyn Fn(&str) + Send + Sync>>) -> Self {
+        Self { key, hook }
+    }
+
+    /// The caller's ownership key.
+    #[must_use]
+    pub fn key(&self) -> Option<&str> {
+        self.key.as_deref()
+    }
+
+    /// Record the caller as the owner of `tab_id` (idempotent).
+    pub fn claim(&self, tab_id: &str) {
+        if let Some(h) = &self.hook {
+            h(tab_id);
+        }
+    }
+}
+
+impl std::fmt::Debug for TabClaim {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TabClaim").field("key", &self.key).finish_non_exhaustive()
+    }
+}
+
+/// Equal when the keys are (the hook is behaviour, not identity).
+impl PartialEq for TabClaim {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key
+    }
+}
+impl Eq for TabClaim {}
 
 /// Who opened a tab.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -553,6 +553,8 @@ impl DevMcp {
         // Only an ephemeral jar can be asked for; anything else was refused upstream.
         let ephemeral = share && matches!(req.profile, Some(TabProfile::Ephemeral));
         if share {
+            // The caller owns the tab from the moment it has an id, before any other agent can list it (#165).
+            req.owner.claim(&tab_id);
             lock(&self.shared_tabs).insert(tab_id.clone());
             // In a window of the agent's own (or `new`, or a named one): no canvas panel.
             let agent_windows = self.settings.read().is_ok_and(|s| s.agent_windows);

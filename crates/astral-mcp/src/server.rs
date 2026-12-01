@@ -93,6 +93,11 @@ pub struct OpenTabRequest {
     pub window: Option<String>,
     /// `None` is the default store; only `ephemeral` can be asked for.
     pub profile: Option<TabProfile>,
+    /// Who is asking, as an ownership key, and the hook that records them as
+    /// the tab's owner. The host calls `owner.claim(tab_id)` as soon as it has
+    /// the id and before the tab is reachable; the server claims again after
+    /// the call, which is harmless.
+    pub owner: crate::TabClaim,
 }
 
 /// A tab's website data profile, on the wire as
@@ -347,7 +352,9 @@ pub trait Host: Send + Sync + 'static {
             if req.window.is_some() || req.profile.is_some() {
                 return Err("this host cannot choose a window or a profile for a new tab".to_owned());
             }
-            self.open_tab(url).await
+            let id = self.open_tab(url).await?;
+            req.owner.claim(&id);
+            Ok(id)
         }
     }
     /// Bring the tab's panel to the front of Astral's canvas (restore it if it

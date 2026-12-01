@@ -25,6 +25,11 @@ struct Fake {
     by_person: Mutex<HashSet<String>>,
     n: Mutex<u32>,
     closed: Mutex<Vec<String>>,
+    /// When set, `open_tab_with` hands the new id to the test once the tab is
+    /// listed, and waits to be released: the window in which the tab exists
+    /// but `open_tab` has not returned.
+    reached: Mutex<Option<tokio::sync::oneshot::Sender<String>>>,
+    release: tokio::sync::Notify,
 }
 
 impl Fake {
@@ -36,6 +41,8 @@ impl Fake {
             by_person: Mutex::default(),
             n: Mutex::new(0),
             closed: Mutex::default(),
+            reached: Mutex::default(),
+            release: tokio::sync::Notify::new(),
         })
     }
 }
@@ -76,13 +83,20 @@ impl Host for Fake {
     async fn open_tab(&self, _url: Url) -> Result<String, String> {
         Err("no".into())
     }
-    async fn open_tab_with(&self, _url: Url, _req: OpenTabRequest) -> Result<String, String> {
+    async fn open_tab_with(&self, _url: Url, req: OpenTabRequest) -> Result<String, String> {
         let id = {
             let mut n = self.n.lock().unwrap();
             *n += 1;
             format!("a{n}")
         };
+        // Like the app: the caller is recorded as the owner before the tab can be reached.
+        req.owner.claim(&id);
         self.tabs.lock().unwrap().push((id.clone(), true));
+        let tx = self.reached.lock().unwrap().take();
+        if let Some(tx) = tx {
+            let _ = tx.send(id.clone());
+            self.release.notified().await;
+        }
         Ok(id)
     }
     async fn screenshot(&self, _tab: &str, _full: bool) -> Result<Vec<u8>, String> {
@@ -326,4 +340,28 @@ async fn without_a_bridge_id_a_connection_is_its_own_agent() {
     let tab = serde_json::from_str::<Value>(&text(&opened)).unwrap()["tabId"].as_str().unwrap().to_owned();
     assert!(!a.try_tool("click", json!({"tabId": tab, "ref": "e1"})).await.1);
     assert!(b.try_tool("click", json!({"tabId": tab, "ref": "e1"})).await.1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_tab_is_owned_before_open_tab_returns() {
+    let host = Fake::new();
+    let (_dir, paths, _server) = start(&host);
+    let (mut alice, mut bob) = (via_bridge(&paths), via_bridge(&paths));
+    alice.handshake("Alice").await;
+    bob.handshake("Bob").await;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    *host.reached.lock().unwrap() = Some(tx);
+    let opening = tokio::spawn(async move {
+        let r = alice.call("open_tab", json!({"url": "http://localhost:4569/"})).await;
+        (alice, r)
+    });
+    // The tab is listed and reachable, and Alice's open_tab has not returned yet.
+    let tab = tokio::time::timeout(Duration::from_secs(10), rx).await.expect("the host was reached").unwrap();
+    let (t, refused) = bob.try_tool("click", json!({"tabId": tab, "ref": "e1"})).await;
+    assert!(refused, "Bob must not drive a tab Alice is opening: {t}");
+    let (t, refused) = bob.try_tool("snapshot", json!({"tabId": tab})).await;
+    assert!(refused, "nor read it: {t}");
+    host.release.notify_one();
+    let (_alice, r) = opening.await.unwrap();
+    assert_ne!(r["isError"], true, "{r}");
 }

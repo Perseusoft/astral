@@ -76,6 +76,7 @@ pub mod listing;
 pub mod nav;
 pub mod offline;
 pub(crate) mod ownership;
+pub use ownership::TabClaim;
 pub mod pagefetch;
 pub mod perf;
 pub mod policy;

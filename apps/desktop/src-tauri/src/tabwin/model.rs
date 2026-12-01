@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 pub const MAIN: &str = "main";
 /// Windows a user detached a panel to: `astral-tabwin-<n>`, one tab each.
 pub const DETACHED_PREFIX: &str = "astral-tabwin-";
-/// Windows of one MCP agent: `astral-agentwin-<agent>[-<project>][-<n>]`.
+/// Windows of one MCP agent: `astral-agentwin-<agent>[-<project>][-<owner>][-<n>]`.
 pub const AGENT_PREFIX: &str = "astral-agentwin-";
 
 /// Height of the chrome bar (CSS px) until the window's frontend reports its own.
@@ -79,13 +79,29 @@ pub fn clean_name(raw: &str) -> String {
     folded.chars().take(NAME_MAX).collect()
 }
 
-/// `astral-agentwin-<client>[-<project>]`: one window per agent and project.
+/// A short, stable tag of an ownership key (`crates/astral-mcp/src/ownership.rs`),
+/// so two sessions of one client in one project get two windows. It is only a
+/// name for the window; the key itself never leaves the registry's callers.
 #[must_use]
-pub fn agent_label(client: Option<&str>, project: Option<&str>) -> String {
+pub fn owner_tag(key: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    key.hash(&mut h);
+    format!("{:06x}", h.finish() & 0xff_ffff)
+}
+
+/// `astral-agentwin-<client>[-<project>][-<owner>]`: one window per agent
+/// (bridge) and project. Without an owner key (the app itself) there is no tag.
+#[must_use]
+pub fn agent_label(client: Option<&str>, project: Option<&str>, owner: Option<&str>) -> String {
     let mut label = format!("{AGENT_PREFIX}{}", slug(client.unwrap_or("")));
     if let Some(p) = project.map(str::trim).filter(|p| !p.is_empty()) {
         label.push('-');
         label.push_str(&slug(p));
+    }
+    if let Some(o) = owner {
+        label.push('-');
+        label.push_str(&owner_tag(o));
     }
     label
 }
@@ -107,6 +123,8 @@ pub struct WinRec {
     pub title: String,
     pub client: Option<String>,
     pub project: Option<String>,
+    /// The [`owner_tag`] of the agent the window belongs to (`None`: no key).
+    pub owner: Option<String>,
     /// Tab ids, oldest first.
     pub tabs: Vec<String>,
     pub active: Option<String>,
@@ -128,7 +146,21 @@ impl WinRec {
     #[must_use]
     pub fn new(kind: WinKind, title: String, client: Option<String>, project: Option<String>) -> Self {
         let chrome_h = if kind == WinKind::Agent { DEFAULT_CHROME_AGENT } else { DEFAULT_CHROME_DETACHED };
-        Self { kind, title, client, project, tabs: Vec::new(), active: None, chrome_h, bounds: None }
+        Self { kind, title, client, project, owner: None, tabs: Vec::new(), active: None, chrome_h, bounds: None }
+    }
+
+    /// The same window with an owner tag already computed by [`Registry::route`].
+    #[must_use]
+    pub fn with_owner_tag(mut self, tag: Option<String>) -> Self {
+        self.owner = tag;
+        self
+    }
+
+    /// The same window, belonging to the agent with this ownership key.
+    #[must_use]
+    pub fn owned_by(mut self, key: Option<&str>) -> Self {
+        self.owner = key.map(owner_tag);
+        self
     }
 }
 
@@ -140,7 +172,7 @@ pub enum Route {
     /// A window that already exists.
     Existing(String),
     /// A window to create first.
-    Create { label: String, title: String, client: Option<String>, project: Option<String> },
+    Create { label: String, title: String, client: Option<String>, project: Option<String>, owner: Option<String> },
 }
 
 /// Every window of ours and the tab each tab id lives in.
@@ -172,31 +204,47 @@ impl Registry {
     pub fn route(&self, req: &OpenTabRequest, agent_windows: bool, supported: bool) -> Result<Route, String> {
         let client = req.client.as_deref().map(str::trim).filter(|c| !c.is_empty());
         let project = req.project.as_deref().map(str::trim).filter(|p| !p.is_empty());
+        let key = req.owner.key();
+        let create = |label: String| Route::Create {
+            label,
+            title: self.unique_title(client, project),
+            client: client.map(clean_name),
+            project: project.map(clean_name),
+            owner: key.map(owner_tag),
+        };
         match req.window.as_deref() {
             Some("main") => Ok(Route::Main),
             Some(_) if !supported => Err("windows for tabs are not available on this platform yet: open the tab in \"main\"".to_owned()),
             Some("new") => {
-                let base = agent_label(client, project);
-                let label = (2..)
-                    .map(|n| format!("{base}-{n}"))
-                    .find(|l| !self.wins.contains_key(l))
-                    .unwrap_or_else(|| base.clone());
-                Ok(Route::Create { label, title: agent_title(client, project), client: client.map(clean_name), project: project.map(clean_name) })
+                let base = agent_label(client, project, key);
+                let label = (2..).map(|n| format!("{base}-{n}")).find(|l| !self.wins.contains_key(l)).unwrap_or_else(|| base.clone());
+                Ok(create(label))
             }
+            // Only a window of the caller's own: another agent's window is not a target.
             Some(id) => match self.wins.get(id) {
-                Some(w) if w.kind == WinKind::Agent => Ok(Route::Existing(id.to_owned())),
-                _ => Err(format!("window {id} is not an open agent window; use \"main\", \"new\" or an id from list_tabs")),
+                Some(w) if w.kind == WinKind::Agent && w.owner.as_deref() == key.map(owner_tag).as_deref() => Ok(Route::Existing(id.to_owned())),
+                _ => Err(format!("window {id} is not one of your open agent windows; use \"main\", \"new\" or an id from list_tabs that is yours")),
             },
             None if agent_windows && supported && client.is_some() => {
-                let label = agent_label(client, project);
+                let label = agent_label(client, project, key);
                 if self.wins.get(&label).is_some_and(|w| w.kind == WinKind::Agent) {
                     Ok(Route::Existing(label))
                 } else {
-                    Ok(Route::Create { label, title: agent_title(client, project), client: client.map(clean_name), project: project.map(clean_name) })
+                    Ok(create(label))
                 }
             }
             None => Ok(Route::Main),
         }
+    }
+
+    /// The window title, with ` (2)`, ` (3)` … when another agent window already has it.
+    fn unique_title(&self, client: Option<&str>, project: Option<&str>) -> String {
+        let base = agent_title(client, project);
+        let taken = |t: &str| self.wins.values().any(|w| w.kind == WinKind::Agent && w.title == t);
+        if !taken(&base) {
+            return base;
+        }
+        (2..).map(|n| format!("{base} ({n})")).find(|t| !taken(t)).unwrap_or(base)
     }
 
     pub fn insert_window(&mut self, label: &str, rec: WinRec) {
@@ -373,13 +421,34 @@ pub fn save(path: Option<&Path>, records: &[DetachedRecord]) -> Result<(), Strin
 mod tests {
     use super::*;
 
+    /// The caller of most tests: one bridge.
+    const ME: &str = "bridge-me";
+
+    fn req_as(owner: Option<&str>, client: Option<&str>, project: Option<&str>, window: Option<&str>) -> OpenTabRequest {
+        OpenTabRequest {
+            client: client.map(str::to_owned),
+            project: project.map(str::to_owned),
+            window: window.map(str::to_owned),
+            profile: None,
+            owner: astral_mcp::TabClaim::new(owner.map(str::to_owned), None),
+        }
+    }
+
     fn req(client: Option<&str>, project: Option<&str>, window: Option<&str>) -> OpenTabRequest {
-        OpenTabRequest { client: client.map(str::to_owned), project: project.map(str::to_owned), window: window.map(str::to_owned), profile: None }
+        req_as(Some(ME), client, project, window)
+    }
+
+    fn lbl(client: &str, project: Option<&str>) -> String {
+        agent_label(Some(client), project, Some(ME))
     }
 
     fn agent(reg: &mut Registry, client: &str, project: Option<&str>, tabs: &[&str]) -> String {
-        let label = agent_label(Some(client), project);
-        let mut rec = WinRec::new(WinKind::Agent, agent_title(Some(client), project), Some(client.into()), project.map(Into::into));
+        agent_for(reg, ME, client, project, tabs)
+    }
+
+    fn agent_for(reg: &mut Registry, owner: &str, client: &str, project: Option<&str>, tabs: &[&str]) -> String {
+        let label = agent_label(Some(client), project, Some(owner));
+        let mut rec = WinRec::new(WinKind::Agent, agent_title(Some(client), project), Some(client.into()), project.map(Into::into)).owned_by(Some(owner));
         rec.tabs = tabs.iter().map(|t| (*t).to_owned()).collect();
         rec.active = rec.tabs.last().cloned();
         reg.insert_window(&label, rec);
@@ -388,11 +457,17 @@ mod tests {
 
     #[test]
     fn labels_are_slugs_of_the_client_and_project() {
-        assert_eq!(agent_label(Some("Claude Code"), Some("astral")), "astral-agentwin-claude-code-astral");
-        assert_eq!(agent_label(Some("Claude Code"), None), "astral-agentwin-claude-code");
-        assert_eq!(agent_label(None, None), "astral-agentwin-agent");
-        assert_eq!(agent_label(Some("  ../../Évil  Name!! "), Some("my app")), "astral-agentwin-vil-name-my-app");
-        assert!(agent_label(Some(&"x".repeat(500)), None).len() <= AGENT_PREFIX.len() + SLUG_MAX);
+        assert_eq!(agent_label(Some("Claude Code"), Some("astral"), None), "astral-agentwin-claude-code-astral");
+        assert_eq!(agent_label(Some("Claude Code"), None, None), "astral-agentwin-claude-code");
+        assert_eq!(agent_label(None, None, None), "astral-agentwin-agent");
+        assert_eq!(agent_label(Some("  ../../Évil  Name!! "), Some("my app"), None), "astral-agentwin-vil-name-my-app");
+        assert!(agent_label(Some(&"x".repeat(500)), None, None).len() <= AGENT_PREFIX.len() + SLUG_MAX);
+        // An owner adds a short tag, and the label stays inside what `open_tab` accepts for `window` (96).
+        let tag = owner_tag(ME);
+        assert_eq!(tag.len(), 6);
+        assert_eq!(agent_label(Some("Claude Code"), Some("astral"), Some(ME)), format!("astral-agentwin-claude-code-astral-{tag}"));
+        assert!(agent_label(Some(&"x".repeat(500)), Some(&"y".repeat(500)), Some(ME)).len() <= 96 - 4);
+        assert_ne!(owner_tag("bridge-a"), owner_tag("bridge-b"));
         assert_eq!(kind_of("astral-agentwin-claude-code"), Some(WinKind::Agent));
         assert_eq!(kind_of("astral-tabwin-3"), Some(WinKind::Detached));
         assert_eq!(kind_of("astral-tabwin-x"), None);
@@ -414,14 +489,14 @@ mod tests {
         let mut reg = Registry::default();
         let r = req(Some("Claude Code"), Some("astral"), None);
         let Route::Create { label, title, .. } = reg.route(&r, true, true).unwrap() else { panic!("a window is created first") };
-        assert_eq!((label.as_str(), title.as_str()), ("astral-agentwin-claude-code-astral", "Claude Code · astral"));
+        assert_eq!((label.as_str(), title.as_str()), (lbl("Claude Code", Some("astral")).as_str(), "Claude Code · astral"));
         agent(&mut reg, "Claude Code", Some("astral"), &["t1"]);
-        assert_eq!(reg.route(&r, true, true).unwrap(), Route::Existing("astral-agentwin-claude-code-astral".into()));
+        assert_eq!(reg.route(&r, true, true).unwrap(), Route::Existing(lbl("Claude Code", Some("astral"))));
         // Another client, or the same one on another project, gets another window.
         let Route::Create { label, .. } = reg.route(&req(Some("Codex"), Some("astral"), None), true, true).unwrap() else { panic!() };
-        assert_eq!(label, "astral-agentwin-codex-astral");
+        assert_eq!(label, lbl("Codex", Some("astral")));
         let Route::Create { label, .. } = reg.route(&req(Some("Claude Code"), Some("api"), None), true, true).unwrap() else { panic!() };
-        assert_eq!(label, "astral-agentwin-claude-code-api");
+        assert_eq!(label, lbl("Claude Code", Some("api")));
     }
 
     #[test]
@@ -442,18 +517,47 @@ mod tests {
         assert_eq!(reg.route(&req(Some("Codex"), None, Some("main")), true, false).unwrap(), Route::Main);
         // new makes another window even with the setting off, numbered after the first free one.
         let Route::Create { label, .. } = reg.route(&req(Some("Codex"), None, Some("new")), false, true).unwrap() else { panic!() };
-        assert_eq!(label, "astral-agentwin-codex-2");
-        agent(&mut reg, "Codex", None, &[]);
-        reg.insert_window("astral-agentwin-codex-2", WinRec::new(WinKind::Agent, "Codex".into(), None, None));
+        assert_eq!(label, format!("{}-2", lbl("Codex", None)));
+        reg.insert_window(&label, WinRec::new(WinKind::Agent, "Codex".into(), None, None).owned_by(Some(ME)));
         let Route::Create { label, .. } = reg.route(&req(Some("Codex"), None, Some("new")), true, true).unwrap() else { panic!() };
-        assert_eq!(label, "astral-agentwin-codex-3");
+        assert_eq!(label, format!("{}-3", lbl("Codex", None)));
         // An id names an existing agent window, nothing else.
-        assert_eq!(reg.route(&req(Some("Claude"), None, Some(&existing)), true, true).unwrap(), Route::Existing(existing));
+        assert_eq!(reg.route(&req(Some("Claude"), None, Some(&existing)), true, true).unwrap(), Route::Existing(existing.clone()));
         assert!(reg.route(&req(None, None, Some("astral-agentwin-nobody")), true, true).is_err());
+        // The same id is refused for another agent (#165): a window is its owner's.
+        assert!(reg.route(&req_as(Some("bridge-other"), Some("Codex"), None, Some(&existing)), true, true).is_err());
+        assert!(reg.route(&req_as(None, Some("Codex"), None, Some(&existing)), true, true).is_err());
         assert!(reg.route(&req(None, None, Some("astral-tabwin-1")), true, true).is_err());
         assert!(reg.route(&req(None, None, Some("pip")), true, true).is_err());
         // new and ids need platform support.
         assert!(reg.route(&req(Some("Codex"), None, Some("new")), true, false).is_err());
+    }
+
+    #[test]
+    fn two_sessions_of_one_client_in_one_project_get_their_own_windows() {
+        let mut reg = Registry::default();
+        let (a, b) = ("bridge-a", "bridge-b");
+        let ra = req_as(Some(a), Some("Claude Code"), Some("astral"), None);
+        let rb = req_as(Some(b), Some("Claude Code"), Some("astral"), None);
+        let Route::Create { label: la, title: ta, owner: oa, .. } = reg.route(&ra, true, true).unwrap() else { panic!() };
+        assert_eq!((ta.as_str(), oa.as_deref()), ("Claude Code · astral", Some(owner_tag(a).as_str())));
+        reg.insert_window(&la, WinRec::new(WinKind::Agent, ta, Some("Claude Code".into()), Some("astral".into())).owned_by(Some(a)));
+        reg.add_tab(&la, "ta");
+        // A's next tab goes to A's window.
+        assert_eq!(reg.route(&ra, true, true).unwrap(), Route::Existing(la.clone()));
+        // B gets a window of its own, titled apart, and never A's.
+        let Route::Create { label: lb, title: tb, .. } = reg.route(&rb, true, true).unwrap() else { panic!("B must not share A's window") };
+        assert_ne!(la, lb);
+        assert_eq!(tb, "Claude Code · astral (2)");
+        reg.insert_window(&lb, WinRec::new(WinKind::Agent, tb, None, None).owned_by(Some(b)));
+        reg.add_tab(&lb, "tb");
+        assert_eq!(reg.route(&rb, true, true).unwrap(), Route::Existing(lb.clone()));
+        // Naming A's window does not get B in: not by id, and `new` makes B another one.
+        assert!(reg.route(&req_as(Some(b), Some("Claude Code"), Some("astral"), Some(&la)), true, true).is_err());
+        let Route::Create { label, title, .. } = reg.route(&req_as(Some(b), Some("Claude Code"), Some("astral"), Some("new")), true, true).unwrap() else { panic!() };
+        assert_eq!((label, title.as_str()), (format!("{lb}-2"), "Claude Code · astral (3)"));
+        // Each owner may name its own window by id.
+        assert_eq!(reg.route(&req_as(Some(a), None, None, Some(&la)), true, true).unwrap(), Route::Existing(la));
     }
 
     #[test]
