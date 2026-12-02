@@ -263,7 +263,7 @@ export interface FloatingPanel {
    * `'tests'` is the saved-tests panel (issue #32): one per window, drawn by
    * `TestsPanelBody` from `store/saved-tests.ts`. It carries no items.
    */
-  kind?: 'data' | 'detail' | 'synthesis' | 'note-editor' | 'webview' | 'browser' | 'streaming' | 'plugin' | 'tests';
+  kind?: 'data' | 'detail' | 'synthesis' | 'note-editor' | 'webview' | 'browser' | 'streaming' | 'plugin' | 'tests' | 'services';
   /** For `'plugin'` panels: the plugin id (`plugins_list` row). */
   pluginId?: string;
   /** For a restored legacy 'webview' panel: the URL it was showing. */
@@ -1173,6 +1173,37 @@ function createDataStore() {
     return panel.id;
   }
 
+  /** Open the Local services panel (#172), or bring the existing one forward. */
+  function openServicesPanel(title: string): string {
+    const existing = state.panels.find((p) => p.kind === 'services');
+    if (existing) {
+      if (existing.hidden) showPanel(existing.id);
+      if (existing.minimized) toggleMinimize(existing.id);
+      bringToFront(existing.id);
+      return existing.id;
+    }
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+    const w = Math.max(400, Math.min(560, Math.round(vw * 0.34)));
+    const h = Math.max(440, Math.min(760, Math.round(vh * 0.8)));
+    const box = placePanel({ width: w, height: h, minWidth: 380, minHeight: 400 });
+    const panel: FloatingPanel = {
+      id: `services-${Date.now()}`,
+      serviceId: 'astral:services',
+      title,
+      items: [],
+      viewMode: 'list',
+      hints: {},
+      x: box.x, y: box.y, width: box.width, height: box.height,
+      minimized: false,
+      zIndex: state.nextZ,
+      kind: 'services',
+    };
+    setState('panels', (prev) => [...prev, panel]);
+    setState('nextZ', (z) => z + 1);
+    return panel.id;
+  }
+
   /**
    * Bring a saved session back, with every claim of "in progress" dropped.
    *
@@ -1244,6 +1275,7 @@ function createDataStore() {
     spawnStreamingPanel,
     openPluginPanel,
     openTestsPanel,
+    openServicesPanel,
     restorePanels,
     bringToFront,
     movePanel,
