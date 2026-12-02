@@ -10,12 +10,21 @@ use std::net::IpAddr;
 
 use astral_mcp::services::{ContainerInfo, LocalService};
 
+/// The URL Open and Copy URL use. `localhost` only when the service is
+/// reachable through it either way (it listens on `::1` as well, or on a
+/// wildcard): a browser may resolve `localhost` to `::1` first, and a service
+/// that only listens on `127.0.0.1` is then reached on the address it binds.
 fn url_for(addrs: &[String], port: u16) -> String {
-    let v6_only = !addrs.is_empty() && addrs.iter().all(|a| a.parse::<IpAddr>().is_ok_and(|ip| ip.is_ipv6() && ip.is_loopback()));
+    let is = |a: &String, f: fn(&IpAddr) -> bool| a.trim_matches(|c| c == '[' || c == ']').parse::<IpAddr>().is_ok_and(|ip| f(&ip));
+    let v6_only = !addrs.is_empty() && addrs.iter().all(|a| is(a, |ip| ip.is_ipv6() && ip.is_loopback()));
+    let wildcard = addrs.iter().any(|a| a == "*" || is(a, IpAddr::is_unspecified));
+    let has_v6_loopback = addrs.iter().any(|a| is(a, |ip| ip.is_ipv6() && ip.is_loopback()));
     if v6_only {
         format!("http://[::1]:{port}/")
-    } else {
+    } else if wildcard || has_v6_loopback {
         format!("http://localhost:{port}/")
+    } else {
+        format!("http://127.0.0.1:{port}/")
     }
 }
 
@@ -116,13 +125,25 @@ mod tests {
     }
 
     #[test]
+    fn the_open_url_uses_localhost_only_when_it_is_reachable_that_way() {
+        let a = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert_eq!(url_for(&a(&["127.0.0.1"]), 80), "http://127.0.0.1:80/");
+        assert_eq!(url_for(&a(&["::1"]), 80), "http://[::1]:80/");
+        assert_eq!(url_for(&a(&["127.0.0.1", "::1"]), 80), "http://localhost:80/");
+        assert_eq!(url_for(&a(&["*"]), 80), "http://localhost:80/");
+        assert_eq!(url_for(&a(&["0.0.0.0"]), 80), "http://localhost:80/");
+        assert_eq!(url_for(&a(&["::"]), 80), "http://localhost:80/");
+        assert_eq!(url_for(&[], 80), "http://127.0.0.1:80/");
+    }
+
+    #[test]
     fn container_joins_the_socket_on_its_port() {
         let out = merge(vec![sock(5433, "com.docker.backend"), sock(3000, "node")], vec![ctr("aaa", "running", Some(5433))], false, false);
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].port, Some(3000));
         assert_eq!(out[1].port, Some(5433));
         assert!(out[1].process.is_some() && out[1].container.is_some());
-        assert_eq!(out[1].url.as_deref(), Some("http://localhost:5433/"));
+        assert_eq!(out[1].url.as_deref(), Some("http://127.0.0.1:5433/"), "the socket is bound to IPv4 loopback only");
     }
 
     #[test]

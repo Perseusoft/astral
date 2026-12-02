@@ -43,7 +43,7 @@ const snapshot = (over: Partial<LocalServicesSnapshot> = {}): LocalServicesSnaps
   ts: 1,
   services: [
     {
-      key: 'p:4561', port: 4561, addrs: ['127.0.0.1'], url: null,
+      key: 'p:4561', port: 4561, addrs: ['127.0.0.1', '::1'], url: null,
       process: { pid: 10, name: 'node', cwd: '/Users/me/dev/devlab', startedTs: null },
       container: null,
       probe: { scheme: 'http', status: 200, title: 'DevLab', ms: 4, redirect: null, error: null },
@@ -112,6 +112,21 @@ describe('LocalServicesPanel', () => {
     await mount(() => <LocalServicesPanel />);
     q<HTMLButtonElement>('[data-services-row="p:4561"] [data-services-open]')!.click();
     expect(spawn).toHaveBeenCalledWith('http://localhost:4561/');
+  });
+
+  it('Open uses 127.0.0.1 when the service is bound to IPv4 loopback only', async () => {
+    mockIpc(snapshot());
+    const spawn = vi.spyOn(dataStore, 'spawnBrowserPanel').mockReturnValue('b1');
+    await mount(() => <LocalServicesPanel />);
+    q<HTMLButtonElement>('[data-services-row="p:4562"] [data-services-open]')!.click();
+    expect(spawn).toHaveBeenCalledWith('http://127.0.0.1:4562/');
+  });
+
+  it('shows the owning process next to a page-chosen title', async () => {
+    mockIpc(snapshot());
+    await mount(() => <LocalServicesPanel />);
+    expect(q('[data-services-row="p:4561"] [data-services-name]')?.textContent?.trim()).toBe('node');
+    expect(q('[data-services-row="p:4561"] [data-services-title]')?.textContent?.trim()).toBe('DevLab');
   });
 
   it('shows the saved-login chip from the passwords list', async () => {

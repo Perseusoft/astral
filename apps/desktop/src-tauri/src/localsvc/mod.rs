@@ -215,6 +215,9 @@ pub async fn scan_with(opts: ScanOptions, env: &Env, backoff: &docker::Backoff) 
     snap
 }
 
+/// Single-row probes (`Check`) allowed at once.
+const PROBE_KEY_CONCURRENCY: usize = 4;
+
 struct CacheEntry {
     at: Instant,
     key: (bool, bool, bool),
@@ -257,7 +260,9 @@ fn last_slot() -> &'static std::sync::Mutex<Option<ServicesSnapshot>> {
 }
 
 /// Keeps the newest unfiltered snapshot so a single-row probe can be checked
-/// against what the caller was shown.
+/// against a service this user's own scan found. That includes listeners that
+/// are not `relevant` and were never shown: they are still this user's own
+/// processes on loopback, and the probe URL is built from the port alone.
 fn remember(snap: &ServicesSnapshot) {
     if let Ok(mut g) = last_slot().lock() {
         *g = Some(snap.clone());
@@ -284,11 +289,21 @@ pub fn probe_target(snap: Option<&ServicesSnapshot>, key: &str) -> Result<(u16, 
 ///
 /// See [`probe_target`].
 pub async fn probe_key(key: &str, health: &std::collections::HashMap<u16, String>) -> Result<astral_mcp::services::Probe, String> {
-    let target = {
+    // Held for the whole check: at most a few single-row probes run at once,
+    // however fast the caller clicks.
+    static GATE: OnceLock<tokio::sync::Semaphore> = OnceLock::new();
+    let gate = GATE.get_or_init(|| tokio::sync::Semaphore::new(PROBE_KEY_CONCURRENCY));
+    let _permit = gate.acquire().await.map_err(|_| "probing unavailable".to_owned())?;
+    let (port, addrs, container) = {
         let g = last_slot().lock().map_err(|_| "scan state unavailable".to_owned())?;
-        probe_target(g.as_ref(), key)?
+        let (port, addrs) = probe_target(g.as_ref(), key)?;
+        let row = g.as_ref().and_then(|s| s.services.iter().find(|r| r.key == key)).cloned().unwrap_or_default();
+        (port, addrs, row)
     };
-    Ok(probe::probe_port(target.0, &target.1, health.get(&target.0).map(String::as_str)).await)
+    if let Some(skip) = probe::skipped_for(&container, port) {
+        return Ok(skip);
+    }
+    Ok(probe::probe_port(port, &addrs, health.get(&port).map(String::as_str)).await)
 }
 
 /// Scan for the panel: probes only the rows it returns, and keeps only the

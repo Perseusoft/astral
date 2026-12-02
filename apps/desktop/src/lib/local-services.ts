@@ -31,10 +31,25 @@ export const HEALTH_COLOR: Record<HealthTone, string> = {
   unknown: 'var(--text-muted)',
 };
 
-/** The URL Open and Copy URL use: Rust's own for a v6-only service, https when the probe found TLS. */
+const stripBrackets = (a: string) => a.replace(/^\[|\]$/g, '');
+const isV6Loopback = (a: string) => stripBrackets(a) === '::1';
+const isWildcard = (a: string) => a === '*' || stripBrackets(a) === '::' || a === '0.0.0.0';
+
+/**
+ * The URL for a service on `port` bound to `addrs`, the same rule as Rust's `url_for`: `[::1]` when it listens only
+ * there, `localhost` when it also listens on `::1` or on a wildcard, `127.0.0.1` otherwise (a browser may resolve
+ * `localhost` to `::1` first, where an IPv4-only service does not answer).
+ */
+export function urlFor(addrs: readonly string[], port: number): string {
+  if (addrs.length > 0 && addrs.every(isV6Loopback)) return `http://[::1]:${port}/`;
+  if (addrs.some((a) => isWildcard(a) || isV6Loopback(a))) return `http://localhost:${port}/`;
+  return `http://127.0.0.1:${port}/`;
+}
+
+/** The URL Open and Copy URL use: Rust's own when it sent one, https when the probe found TLS. */
 export function serviceUrl(svc: LocalService, probe: LocalServiceProbe | null | undefined): string | null {
   if (svc.port === null || svc.port === undefined) return null;
-  const base = svc.url ?? `http://localhost:${svc.port}/`;
+  const base = svc.url ?? urlFor(svc.addrs, svc.port);
   if (probe?.scheme === 'https') return base.replace(/^http:/, 'https:');
   return base;
 }

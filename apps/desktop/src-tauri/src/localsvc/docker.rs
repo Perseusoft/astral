@@ -89,8 +89,12 @@ pub fn candidates(env: &Env) -> (Vec<Endpoint>, Vec<String>) {
         if let Some(p) = h.strip_prefix("npipe://") {
             return (vec![Endpoint::Pipe(p.replace('/', "\\"))], notes);
         }
-        let scheme = h.split("://").next().unwrap_or("");
-        notes.push(format!("DOCKER_HOST uses {scheme}://, which is not read: only local sockets are"));
+        // Never echo the variable: a remote address can carry a user or a token.
+        // Only a scheme name from a fixed list is shown.
+        match h.split_once("://").map(|(s, _)| s) {
+            Some(scheme @ ("tcp" | "ssh" | "http" | "https" | "fd")) => notes.push(format!("DOCKER_HOST uses {scheme}://, which is not read: only local sockets are")),
+            _ => notes.push("DOCKER_HOST is set to an unrecognised address, which is not read: only local sockets are".to_owned()),
+        }
     }
     let mut v = Vec::new();
     if cfg!(windows) {
@@ -212,7 +216,12 @@ fn decode_chunked(mut b: &[u8]) -> Option<Vec<u8>> {
         if size == 0 {
             return Some(out);
         }
-        if b.len() < size + 2 {
+        // A size the peer controls: never add to it unchecked, never accept more
+        // than the body cap in total.
+        if size > MAX_BODY || out.len().checked_add(size)? > MAX_BODY {
+            return None;
+        }
+        if b.len() < size.checked_add(2)? {
             return None;
         }
         out.extend_from_slice(&b[..size]);
@@ -403,6 +412,28 @@ mod tests {
         let chunked = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n[]\r\n0\r\n\r\n";
         assert_eq!(split_response(chunked).unwrap(), (200, b"[]".to_vec()));
         assert!(split_response(b"garbage").is_err());
+    }
+
+    #[test]
+    fn a_hostile_chunk_size_is_refused_without_overflowing() {
+        let huge = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nffffffffffffffff\r\nab\r\n0\r\n\r\n";
+        assert!(split_response(huge).is_err());
+        let over = format!("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\nab\r\n0\r\n\r\n", MAX_BODY + 1);
+        assert!(split_response(over.as_bytes()).is_err());
+        let max_minus = format!("{:x}", usize::MAX - 1);
+        let edge = format!("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n{max_minus}\r\nab\r\n0\r\n\r\n");
+        assert!(split_response(edge.as_bytes()).is_err());
+    }
+
+    #[test]
+    fn docker_host_is_never_echoed_beyond_a_known_scheme() {
+        let env = |h: &str| Env { docker_host: Some(h.into()), home: Some("/h".into()), xdg_runtime_dir: None };
+        let (_, notes) = candidates(&env("tcp://user:pa55@10.0.0.5:2375"));
+        assert!(notes[0].contains("tcp://") && !notes[0].contains("pa55") && !notes[0].contains("10.0.0.5"), "{notes:?}");
+        let (_, notes) = candidates(&env("tok3n-value@somewhere"));
+        assert!(notes[0].contains("unrecognised") && !notes[0].contains("tok3n"), "{notes:?}");
+        let (_, notes) = candidates(&env("tok3n://secret"));
+        assert!(!notes[0].contains("tok3n") && !notes[0].contains("secret"), "{notes:?}");
     }
 
     #[cfg(unix)]

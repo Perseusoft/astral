@@ -268,12 +268,20 @@ fn short_uptime(status: &str) -> Option<String> {
     Some(format!("{n}{u}"))
 }
 
-/// One-line, quote-safe text for a field: control characters become spaces
-/// and it is cut at `max` characters.
+/// Unicode format characters (category Cf) that change how text is drawn or
+/// read without showing anything: bidi overrides and isolates, zero-width
+/// characters, the byte-order mark, the soft hyphen. A page title or a
+/// container name must not carry them.
+#[must_use]
+pub fn is_invisible_format(c: char) -> bool {
+    matches!(c, '\u{00AD}' | '\u{061C}' | '\u{180E}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206F}' | '\u{FEFF}' | '\u{FFF9}'..='\u{FFFB}')
+}
+
+/// One-line, quote-safe text for a field: control characters become spaces,
+/// invisible format characters are dropped and it is cut at `max` characters.
 fn flat(s: &str, max: usize) -> String {
-    let mut out: String = s.chars().map(|c| if c.is_control() { ' ' } else { c }).take(max).collect();
-    out = out.split_whitespace().collect::<Vec<_>>().join(" ");
-    out
+    let cleaned: String = s.chars().filter(|c| !is_invisible_format(*c)).map(|c| if c.is_control() { ' ' } else { c }).take(max).collect();
+    cleaned.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// A path with the home folder shown as `~`.
@@ -540,6 +548,12 @@ mod tests {
         assert_eq!(l[0], ":4561 node ~/dev/astral 200 \"DevLab 'Test'\" agent=claude-code");
         assert_eq!(l[1], ":5433 docker shop-db-1 postgres:16 compose=shop running 1h -");
         assert!(!out.contains("pid="));
+    }
+
+    #[test]
+    fn flat_text_drops_bidi_and_zero_width_characters() {
+        assert_eq!(flat("a\u{202E}b\u{200B}c\u{2066}d\u{FEFF}e\nf", 50), "abcde f");
+        assert!(is_invisible_format('\u{2069}') && !is_invisible_format('a') && !is_invisible_format('\u{4E2D}'));
     }
 
     #[test]

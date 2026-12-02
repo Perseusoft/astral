@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { LocalService, LocalServiceProbe } from './commands';
-import { baseName, healthTone, loginChip, matchesFilter, serviceUrl } from './local-services';
+import { baseName, healthTone, loginChip, matchesFilter, serviceUrl, urlFor } from './local-services';
 
 const probe = (over: Partial<LocalServiceProbe>): LocalServiceProbe => ({
   scheme: 'http', status: 200, title: null, ms: 3, redirect: null, error: null, ...over,
@@ -23,11 +23,24 @@ describe('healthTone', () => {
 });
 
 describe('serviceUrl', () => {
-  it('defaults to localhost, keeps a v6 url, upgrades to https', () => {
-    expect(serviceUrl(svc(), null)).toBe('http://localhost:4561/');
+  it('uses localhost only when ::1 or a wildcard is bound, keeps a v6 url, upgrades to https', () => {
+    expect(serviceUrl(svc(), null)).toBe('http://127.0.0.1:4561/');
+    expect(serviceUrl(svc({ addrs: ['*'] }), null)).toBe('http://localhost:4561/');
     expect(serviceUrl(svc({ url: 'http://[::1]:4561/' }), null)).toBe('http://[::1]:4561/');
-    expect(serviceUrl(svc(), probe({ scheme: 'https' }))).toBe('https://localhost:4561/');
+    expect(serviceUrl(svc({ addrs: ['127.0.0.1', '::1'] }), probe({ scheme: 'https' }))).toBe('https://localhost:4561/');
     expect(serviceUrl(svc({ port: null }), null)).toBeNull();
+  });
+});
+
+describe('urlFor', () => {
+  it('follows the same rule as the Rust url_for', () => {
+    expect(urlFor(['127.0.0.1'], 80)).toBe('http://127.0.0.1:80/');
+    expect(urlFor(['::1'], 80)).toBe('http://[::1]:80/');
+    expect(urlFor(['[::1]'], 80)).toBe('http://[::1]:80/');
+    expect(urlFor(['127.0.0.1', '::1'], 80)).toBe('http://localhost:80/');
+    expect(urlFor(['0.0.0.0'], 80)).toBe('http://localhost:80/');
+    expect(urlFor(['::'], 80)).toBe('http://localhost:80/');
+    expect(urlFor([], 80)).toBe('http://127.0.0.1:80/');
   });
 });
 

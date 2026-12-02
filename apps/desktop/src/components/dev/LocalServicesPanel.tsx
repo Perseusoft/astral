@@ -118,11 +118,10 @@ export const LocalServicesPanel: Component = () => {
     return parts.join(' · ');
   };
 
-  const heading = (svc: LocalService) => {
-    const title = probeOf(svc)?.title;
-    const name = svc.container?.name ?? svc.process?.name ?? svc.key;
-    return title || name;
-  };
+  const nameOf = (svc: LocalService) => svc.container?.name ?? svc.process?.name ?? svc.key;
+  const heading = (svc: LocalService) => probeOf(svc)?.title || nameOf(svc);
+  /** The page chose its title, so the process or container that owns the port is always shown beside it. */
+  const showName = (svc: LocalService) => !!probeOf(svc)?.title;
 
   const dockerText = () => {
     const d = localServicesSnapshot()?.docker;
@@ -209,6 +208,11 @@ export const LocalServicesPanel: Component = () => {
                   <span data-services-title style={{ flex: '1', 'min-width': '0', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap', 'font-size': 'var(--font-ui)', 'font-weight': '500' }}>
                     {heading(svc)}
                   </span>
+                  <Show when={showName(svc)}>
+                    <span class="mono" data-services-name title={nameOf(svc)} style={{ 'flex-shrink': '0', 'max-width': '40%', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap', 'font-size': 'var(--font-caption)', color: 'var(--text-muted)' }}>
+                      {nameOf(svc)}
+                    </span>
+                  </Show>
                 </div>
                 <div data-services-meta class="mono" style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-muted)', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>
                   {secondLine(svc)}

@@ -99,7 +99,7 @@ fn clean_title(raw: &str) -> Option<String> {
         .replace("&#39;", "'");
     let words: Vec<String> = decoded
         .split_whitespace()
-        .map(|w| w.chars().filter(|c| !c.is_control()).collect::<String>())
+        .map(|w| w.chars().filter(|c| !c.is_control() && !astral_mcp::services::is_invisible_format(*c)).collect::<String>())
         .filter(|w| !w.is_empty())
         .collect();
     let t = words.join(" ");
@@ -234,6 +234,17 @@ pub async fn probe_port(port: u16, addrs: &[String], health: Option<&str>) -> Pr
     Probe { scheme: "http".into(), ms: ms(), error: Some(error.into()), ..Probe::default() }
 }
 
+/// The skipped result for a port that is not HTTP: either known to be (the
+/// published port itself) or the container's private port behind a remapped
+/// one (`5433 -> 5432`).
+pub fn skipped_for(svc: &LocalService, port: u16) -> Option<Probe> {
+    let private_non_http = svc
+        .container
+        .as_ref()
+        .is_some_and(|c| c.ports.iter().any(|p| p.public == Some(port) && NON_HTTP.contains(&p.private)));
+    (NON_HTTP.contains(&port) || private_non_http).then(|| Probe { scheme: "tcp".into(), skipped: true, ..Probe::default() })
+}
+
 /// Probes every row that has a port, six at a time, through `cache`.
 /// `health` maps a port to its configured health path.
 pub async fn probe_services(services: &mut [LocalService], cache: Option<&Cache>, health: &HashMap<u16, String>) {
@@ -244,11 +255,19 @@ pub async fn probe_services(services: &mut [LocalService], cache: Option<&Cache>
         owner: String,
         health: Option<String>,
     }
+    for s in services.iter_mut() {
+        if let Some(skip) = s.port.and_then(|p| skipped_for(s, p)) {
+            s.probe = Some(skip);
+        }
+    }
     let jobs: Vec<Job> = services
         .iter()
         .enumerate()
         .filter_map(|(idx, s)| {
             let port = s.port?;
+            if s.probe.as_ref().is_some_and(|p| p.skipped) {
+                return None;
+            }
             let owner = s
                 .container
                 .as_ref()
@@ -448,6 +467,28 @@ mod tests {
         for bad in ["healthz", "//host/x", "http://x/", "/a b", "/a\\b", "/u@h", "", "/a\n"] {
             assert!(!valid_health_path(bad), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn invisible_format_characters_are_stripped_from_titles() {
+        let t = extract_title("<title>pay\u{202E}pal\u{200B}.com \u{2066}x\u{2069}\u{FEFF}</title>").unwrap();
+        assert_eq!(t, "paypal.com x");
+        assert!(!t.chars().any(astral_mcp::services::is_invisible_format));
+    }
+
+    #[tokio::test]
+    async fn a_remapped_database_port_is_not_probed() {
+        use astral_mcp::services::{ContainerInfo, ContainerPort};
+        let mut rows = vec![LocalService {
+            key: "c:abc".into(),
+            port: Some(5433),
+            addrs: vec!["127.0.0.1".into()],
+            container: Some(ContainerInfo { ports: vec![ContainerPort { public: Some(5433), private: 5432, proto: "tcp".into(), ip: "0.0.0.0".into() }], ..ContainerInfo::default() }),
+            ..LocalService::default()
+        }];
+        probe_services(&mut rows, None, &HashMap::new()).await;
+        let p = rows[0].probe.as_ref().unwrap();
+        assert!(p.skipped && p.scheme == "tcp" && p.status.is_none(), "{p:?}");
     }
 
     #[test]
