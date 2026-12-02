@@ -189,6 +189,7 @@ ASTRAL_TEST_DEVLAB_DEMO_PASSWORD='Demo1234!' scripts/ci/astral-test-e2e.sh targe
 scripts/ci/desktop-e2e.sh collections_e2e                 # macOS
 xvfb-run -a scripts/ci/desktop-e2e.sh collections_e2e     # Linux
 
+# localsvc_e2e (#172): needs DevLab on 4561 and 4562 (LOCALSVC_E2E_PORTS=4561,4562 LOCALSVC_E2E_BRIDGE=$PWD/target/debug/astral-mcp); header has the command
 # The other examples (engine_e2e, devmcp_e2e, test_runs_e2e, devtools_feed_e2e)
 # read their own variables; the exact command is in each file's header. Build
 # first, then run the binary under the temporary HOME:
