@@ -935,7 +935,7 @@ export const devmcpBackgroundRestart = (): Promise<BackgroundStatus> => invoke<B
 /** `clients.rs` skills state: the `astral-testing` skill and `astral-tester` subagent (Claude Code only). */
 export type McpSkillsState = 'unsupported' | 'missing' | 'outdated' | 'installed' | 'conflict';
 
-export type McpClientId = 'claudeCode' | 'cursor' | 'vscode' | 'windsurf' | 'devinDesktop' | 'claudeDesktop';
+export type McpClientId = 'claudeCode' | 'cursor' | 'vscode' | 'windsurf' | 'devinDesktop' | 'claudeDesktop' | 'copilotJetbrains';
 
 /** `clients.rs` `ClientTarget`. */
 export interface McpClientTarget {
