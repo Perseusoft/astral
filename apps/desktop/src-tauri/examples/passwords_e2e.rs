@@ -42,6 +42,12 @@
 //!   field, a type changed after the focus, and a field in an iframe are all
 //!   refused and fill nothing; two saved logins are listed, never filled.
 //!
+//! * other ports (#170, with `PASSWORDS_E2E_URL2` set to a second DevLab): the
+//!   list on the second origin offers the login saved for the first, labelled
+//!   with its origin and carrying no password; nothing fills until a pick; the
+//!   own-origin key icon refuses it; a pick fills it and raises `offer-copy`;
+//!   saving copies the secret to the new origin once; the picker path fills by name.
+//!
 //! The vault here is a temp-dir database plus an in-memory keychain: under a
 //! temporary `HOME` macOS has no default keychain, and the real one is checked
 //! by `cargo test -p astral-desktop keychain_round_trip -- --ignored`. Needs a
@@ -581,6 +587,63 @@ async fn scenario(app: tauri::AppHandle, base: String) {
     tokio::time::sleep(Duration::from_millis(500)).await;
     check(js(&wv, World::Page, vals).await == "[\"\",\"\"]", "and still nothing is filled until the user picks");
     vault.delete(&second.id).await.unwrap_or_else(|e| fail(&e.to_string()));
+
+    // 7b. a login saved for another port of the loopback group (#170). Needs a
+    //     second DevLab on another port (PASSWORDS_E2E_URL2).
+    if let Ok(base2) = std::env::var("PASSWORDS_E2E_URL2") {
+        let login2 = format!("{base2}/login");
+        let origin2 = passwords::normalize_origin(&base2).unwrap_or_else(|e| fail(&e.to_string()));
+        check(origin2 != origin, "the second DevLab is another origin");
+        let (copy_tx, mut copies) = mpsc::unbounded_channel::<Value>();
+        app.listen_any(passwords::cross::EVENT_OFFER_COPY, move |e| {
+            let _ = copy_tx.send(serde_json::from_str(e.payload()).unwrap_or_default());
+        });
+        open(&app, &format!("{base2}/logout")).await;
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        open(&app, &login2).await;
+        wait_login(&wv).await;
+        check(tabs::tab_state(&app, TAB).await.unwrap_or_else(|e| fail(&e.to_string())).entries.is_empty(), "the second origin has no login of its own");
+        check(tabs::fill_tab(&app, TAB, &saved.id).await.is_err(), "the key icon's own-origin fill refuses a login saved for another port");
+        drain(&mut sug).await;
+        click_on(&wv, "#login-password").await;
+        let shown = next(&mut sug, 5).await.unwrap_or_else(|| fail("no list offering the login of the other port"));
+        check(shown["origin"] == origin2.as_str(), "the list is for the second origin");
+        check(shown["entries"].as_array().is_some_and(|a| a.len() == 1 && a[0]["origin"] == origin.as_str()), "the list offers the login saved for the first port, with its origin");
+        check(!shown.to_string().contains(DEMO_PASSWORD) && !shown.to_string().contains("Typed-5678!"), "the list carries no password");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        check(js(&wv, World::Page, vals).await == "[\"\",\"\"]", "nothing is filled until the user picks");
+        let sid = shown["suggestionId"].as_str().unwrap_or_default().to_owned();
+        passwords::suggest::pick(&app, TAB, &sid, &saved.id).await.unwrap_or_else(|e| fail(&e.to_string()));
+        let (_, secret) = vault.secret(&saved.id).await.unwrap_or_else(|e| fail(&e.to_string()));
+        let filled = js(&wv, World::Page, vals).await;
+        check(filled.contains(DEMO_USER) && filled.contains(secret.as_str()), "a pick fills the login saved for the other port");
+        let offer = next(&mut copies, 5).await.unwrap_or_else(|| fail("no passwords:offer-copy after the cross-origin fill"));
+        check(offer["origin"] == origin2.as_str() && offer["fromOrigin"] == origin.as_str() && offer["username"] == DEMO_USER, "offer-copy: this origin, where it came from, the username");
+        check(!offer.to_string().contains(secret.as_str()), "offer-copy carries no password");
+        let offer_id = offer["offerId"].as_str().unwrap_or_default().to_owned();
+        check(tabs::resolve_copy(&app, TAB, "save", "not-the-offer").await.is_err(), "an answer with another offerId is refused");
+        let copy = tabs::resolve_copy(&app, TAB, "save", &offer_id).await.unwrap_or_else(|e| fail(&e.to_string())).unwrap_or_else(|| fail("save returned null"));
+        check(copy.origin == origin2 && copy.username == DEMO_USER && copy.id != saved.id, "saving creates an entry for the new origin");
+        let (_, copied) = vault.secret(&copy.id).await.unwrap_or_else(|e| fail(&e.to_string()));
+        check(*copied == *secret, "the copied secret equals the source's");
+        check(tabs::resolve_copy(&app, TAB, "save", &offer_id).await.is_err(), "the offer is one-time");
+        check(tabs::tab_state(&app, TAB).await.unwrap_or_else(|e| fail(&e.to_string())).entries.len() == 1, "the page now lists its own login");
+        // The explicit picker path: any saved login, chosen by name.
+        vault.delete(&copy.id).await.unwrap_or_else(|e| fail(&e.to_string()));
+        open(&app, &format!("{base2}/logout")).await;
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        open(&app, &login2).await;
+        wait_login(&wv).await;
+        tabs::fill_tab_other(&app, TAB, &saved.id).await.unwrap_or_else(|e| fail(&e.to_string()));
+        check(js(&wv, World::Page, vals).await.contains(secret.as_str()), "the picker fills a login chosen by name");
+        check(next(&mut copies, 5).await.is_some(), "and offers to save it for this origin");
+        // Back on the first port nothing changed: its own login, exact.
+        reopen(&app, &wv, &base, &login).await;
+        tabs::fill_tab(&app, TAB, &saved.id).await.unwrap_or_else(|e| fail(&e.to_string()));
+        check(js(&wv, World::Page, vals).await.contains(DEMO_USER), "the own-origin fill still works");
+    } else {
+        println!("skip loopback group (set PASSWORDS_E2E_URL2 to a second DevLab port)");
+    }
 
     // 8. cleanup: tombstone + keychain item
     for e in vault.list(None).await.unwrap_or_default() {

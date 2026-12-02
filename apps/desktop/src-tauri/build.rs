@@ -289,6 +289,8 @@ fn main() {
                 "passwords_suggest_get",
                 "passwords_suggest_set",
                 "passwords_suggest_pick",
+                "passwords_fill_other_tab",
+                "passwords_copy_resolve",
                 "passwords_suggest_close",
                 // `commands/history.rs`: local browsing history (#132). Main window only.
                 "history_query",

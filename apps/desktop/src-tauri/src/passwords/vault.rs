@@ -263,6 +263,24 @@ impl Vault {
         Ok((entry, secret))
     }
 
+    /// Save a copy of login `source_id` for `target_origin` (same username, the
+    /// same secret, read and written inside Rust: it never leaves the keychain
+    /// path). Never replaces: an existing `(target_origin, username)` is a
+    /// conflict, so a saved password of the target is not overwritten.
+    ///
+    /// # Errors
+    ///
+    /// [`PasswordsError::NotFound`], [`PasswordsError::BadOrigin`],
+    /// [`PasswordsError::Conflict`], the keychain, or storage.
+    pub async fn copy_to_origin(&self, source_id: &str, target_origin: &str) -> Result<PasswordEntry> {
+        let (src, password) = self.secret(source_id).await?;
+        let target = normalize_origin(target_origin)?;
+        if self.store.find(&target, &src.username).await?.is_some() {
+            return Err(PasswordsError::Conflict);
+        }
+        self.add(&target, &src.username, &password).await
+    }
+
     /// Whether `(origin, username)` is saved with exactly this password.
     ///
     /// Returns `(exists, identical)`.
@@ -408,6 +426,23 @@ mod tests {
 
     fn pw(s: &str) -> &str {
         s
+    }
+
+    #[tokio::test]
+    async fn copy_to_origin_copies_the_secret_and_never_replaces() {
+        let (v, secrets, _d) = vault().await;
+        let src = v.add("http://localhost:3000", "ana", pw("hunter2-fake")).await.unwrap();
+        let copy = v.copy_to_origin(&src.id, "http://localhost:3001/login").await.unwrap();
+        assert_eq!((copy.origin.as_str(), copy.username.as_str()), ("http://localhost:3001", "ana"));
+        assert_ne!(copy.id, src.id);
+        assert_eq!(secrets.map.lock().unwrap().get(&copy.id).map(String::as_str), Some("hunter2-fake"));
+        assert_eq!(secrets.map.lock().unwrap().get(&src.id).map(String::as_str), Some("hunter2-fake"), "the source is untouched");
+        // A second copy would replace the target's password: refused.
+        v.update(&copy.id, None, Some("changed-fake")).await.unwrap();
+        assert!(matches!(v.copy_to_origin(&src.id, "http://localhost:3001").await, Err(PasswordsError::Conflict)));
+        assert_eq!(secrets.map.lock().unwrap().get(&copy.id).map(String::as_str), Some("changed-fake"));
+        assert!(matches!(v.copy_to_origin(&src.id, "http://example.com").await, Err(PasswordsError::BadOrigin)));
+        assert!(matches!(v.copy_to_origin("nope", "http://localhost:3002").await, Err(PasswordsError::NotFound)));
     }
 
     #[tokio::test]

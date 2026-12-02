@@ -18,6 +18,11 @@ const base: State = { supported: true, eligible: true, reason: null, origin: 'ht
 const calls: Array<[string, unknown]> = [];
 let stateReplies: Array<() => Promise<State>> = [];
 let fillError: string | null = null;
+const allLogins = [
+  { id: 'e1', origin: 'https://example.com', username: 'ana', createdAt: 1, updatedAt: 1, lastUsedAt: null },
+  { id: 'x1', origin: 'https://other.test', username: 'olga', createdAt: 1, updatedAt: 1, lastUsedAt: null },
+  { id: 'x2', origin: 'http://localhost:3000', username: 'pablo', createdAt: 1, updatedAt: 1, lastUsedAt: null },
+];
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: vi.fn(async (c: string, a?: unknown) => {
     calls.push([c, a]);
@@ -25,6 +30,7 @@ vi.mock('@tauri-apps/api/core', () => ({
       const next = stateReplies.shift();
       return next ? next() : base;
     }
+    if (c === 'passwords_list') return allLogins;
     if (c === 'passwords_fill_tab' && fillError) throw fillError;
     return null;
   }),
@@ -149,5 +155,38 @@ describe('PasswordsKey', () => {
     expect(calls).toContainEqual(['passwords_save_from_tab', { tabId: 't1' }]);
     expect(live()?.textContent).toContain('Login saved.');
     expect(states()).toBeGreaterThan(before);
+  });
+
+  it('"Use a login from another site…" lists the other sites, searches them and fills only the one chosen', async () => {
+    await mount();
+    key()!.click();
+    await settle();
+    document.querySelector<HTMLButtonElement>('[data-passwords-other-open]')!.click();
+    await settle();
+    const fillBtn = (id: string) => document.querySelector<HTMLButtonElement>(`[data-passwords-other-fill="${id}"]`);
+    // The page's own site is above, not in the picker; nothing is filled by opening it.
+    expect(fillBtn('e1')).toBeNull();
+    expect(fillBtn('x1')!.textContent).toBe('Fill olga from other.test');
+    expect(fillBtn('x2')!.textContent).toBe('Fill pablo from localhost:3000');
+    expect(calls.filter(([c]) => c.startsWith('passwords_fill'))).toEqual([]);
+    const input = document.querySelector<HTMLInputElement>('[data-passwords-other-search]')!;
+    input.value = 'local';
+    input.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    await settle();
+    expect(fillBtn('x1')).toBeNull();
+    fillBtn('x2')!.click();
+    await settle();
+    expect(calls.filter(([c]) => c.startsWith('passwords_fill'))).toEqual([['passwords_fill_other_tab', { tabId: 't1', id: 'x2' }]]);
+    expect(menu()).toBeNull();
+  });
+
+  it('the suggestion list can open the menu on the picker', async () => {
+    await mount();
+    window.dispatchEvent(new CustomEvent('astral:passwords-open-picker', { detail: 'other-tab' }));
+    await settle();
+    expect(menu()).toBeNull();
+    window.dispatchEvent(new CustomEvent('astral:passwords-open-picker', { detail: 't1' }));
+    await settle();
+    expect(document.querySelector('[data-passwords-other-search]')).not.toBeNull();
   });
 });

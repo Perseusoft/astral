@@ -10,6 +10,8 @@ import {
   groupByOrigin,
   onAvailable,
   onOfferSave,
+  pickerEntries,
+  PICKER_LIMIT,
   originOf,
   passwordsAdd,
   passwordsDelete,
@@ -126,5 +128,18 @@ describe('helpers', () => {
     expect(filterEntries(list, 'ZED').map((e) => e.id)).toEqual(['1']);
     expect(filterEntries(list, 'a.test').map((e) => e.id)).toEqual(['2', '3']);
     expect(filterEntries(list, '  ')).toHaveLength(3);
+  });
+
+  it('the picker lists every other site, filtered, never the own origin of the page', () => {
+    const list = [
+      entry({ id: '1', origin: 'https://b.test', username: 'zed' }),
+      entry({ id: '2', origin: 'http://localhost:3000', username: 'ana' }),
+      entry({ id: '3', origin: 'https://a.test', username: 'ana' }),
+    ];
+    expect(pickerEntries(list, 'https://a.test', '').map((e) => e.id)).toEqual(['1', '2']);
+    expect(pickerEntries(list, null, 'ana').map((e) => e.id)).toEqual(['3', '2']);
+    expect(pickerEntries(list, 'https://a.test', 'localhost').map((e) => e.id)).toEqual(['2']);
+    const many = Array.from({ length: PICKER_LIMIT + 20 }, (_, n) => entry({ id: `m${n}`, origin: `https://s${n}.test`, username: 'u' }));
+    expect(pickerEntries(many, null, '')).toHaveLength(PICKER_LIMIT);
   });
 });

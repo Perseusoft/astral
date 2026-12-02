@@ -18,7 +18,8 @@
 //! frame on the origin the webview shows, the engine still reports that origin,
 //! the focused element *re-read from the password world* is a login field the
 //! user can see and hit (`AP.usableLoginField`), and there are saved logins
-//! for the exact origin. Then it raises [`EVENT_SUGGEST`] to the main window
+//! for the exact origin (on a loopback page also those of the other loopback
+//! origins, listed after, #170). Then it raises [`EVENT_SUGGEST`] to the main window
 //! with a one-time `suggestionId`, unless a `blur` or `dismiss` arrived in the
 //! meantime ([`Generations`]). A page cannot post to the handler itself; it can
 //! only cause the events the script watches, so the signals are rate limited
@@ -31,7 +32,7 @@
 //! webview, which the page can observe). A pick quotes the `suggestionId` and
 //! an entry that was in that list ([`ShownStore::take_pick_at`]) and then runs
 //! the key icon's fill path bound to the field the user focused
-//! (`tabs::fill_tab_bound`), which checks eligibility and the origin again.
+//! (`tabs::fill_tab_suggested`), which checks eligibility and the origin again.
 //! Nothing is filled without a pick. Logs are at debug level and carry no
 //! origin (shared logs keep scheme and host).
 
@@ -41,7 +42,7 @@ use std::time::{Duration, Instant};
 
 use tauri::{Emitter, EventTarget, Manager};
 
-use super::{eligibility_of, page, tabs, vault, Ineligible, PasswordEntry, PasswordsError, Result, TAB_SUPPORTED};
+use super::{cross, eligibility_of, page, tabs, vault, Ineligible, PasswordEntry, PasswordsError, Result, TAB_SUPPORTED};
 use crate::commands::browser::{label_for, MAIN_WINDOW};
 
 /// Event: show, or take down, the login suggestions of a tab.
@@ -290,7 +291,9 @@ pub struct Facts {
     /// form does not post to another origin, it does not ask for a new
     /// password, and it holds no password yet (#117).
     pub field_usable: bool,
-    /// Saved logins of `engine_origin`.
+    /// Saved logins to choose from: those of `engine_origin`, and on a
+    /// loopback page also any other (the caller may pass every saved login;
+    /// [`decide`] keeps only what [`cross::rank`] allows, #170).
     pub entries: Vec<PasswordEntry>,
 }
 
@@ -311,7 +314,10 @@ pub fn decide(f: Facts) -> std::result::Result<(String, Vec<PasswordEntry>), Ref
     if !f.field_usable {
         return Err(Refusal::Field);
     }
-    let entries: Vec<PasswordEntry> = f.entries.into_iter().filter(|e| e.origin == origin).collect();
+    // The exact origin first, then (on a loopback page only) the loopback
+    // group. Every other origin is only reachable through the picker.
+    let mut entries: Vec<PasswordEntry> = f.entries.into_iter().filter(|e| cross::rank(&origin, &e.origin) != cross::Relation::Other).collect();
+    entries.sort_by_key(|e| cross::rank(&origin, &e.origin));
     if entries.is_empty() {
         return Err(Refusal::NoEntries);
     }
@@ -381,7 +387,10 @@ async fn show(app: &tauri::AppHandle, tab_id: &str, message_origin: &str, genera
     let webview = app.get_webview(&label_for(tab_id)).ok_or(Refusal::Field)?;
     let engine_origin = page::current_origin(&webview).await.ok();
     let field_usable = page::focused_login_field(&webview).await;
+    // A loopback page also gets the logins of the other loopback origins
+    // (#170): read them all and let `decide` keep the group.
     let entries = match &engine_origin {
+        Some(o) if cross::is_loopback(o) => v.list(None).await.unwrap_or_default(),
         Some(o) => v.list(Some(o)).await.unwrap_or_default(),
         None => Vec::new(),
     };
@@ -417,10 +426,10 @@ fn focus_tab(app: &tauri::AppHandle, tab_id: &str) {
 /// # Errors
 ///
 /// [`PasswordsError::StaleOffer`] when the pick is not from the list shown
-/// now, else whatever `tabs::fill_tab_bound` refuses.
+/// now, else whatever `tabs::fill_tab_suggested` refuses.
 pub async fn pick(app: &tauri::AppHandle, tab_id: &str, suggestion_id: &str, entry_id: &str) -> Result<()> {
     let out = match shown().take_pick_at(tab_id, suggestion_id, entry_id, Instant::now()) {
-        Ok(_) => tabs::fill_tab_bound(app, tab_id, entry_id, true).await,
+        Ok(_) => tabs::fill_tab_suggested(app, tab_id, entry_id).await,
         Err(()) => Err(PasswordsError::StaleOffer),
     };
     tracing::debug!(tab = tab_id, ok = out.is_ok(), "passwords: a suggested login was picked");
@@ -510,6 +519,58 @@ mod tests {
         assert_eq!(entries.len(), 2);
     }
 
+    fn loopback_facts(page: &str, entries: Vec<PasswordEntry>) -> Facts {
+        Facts { message_origin: page.into(), engine_origin: Some(page.into()), entries, ..facts() }
+    }
+
+    #[test]
+    fn a_loopback_page_also_lists_other_loopback_logins_after_its_own() {
+        let f = loopback_facts(
+            "http://localhost:3001",
+            vec![
+                entry("far", "http://127.0.0.1:8013", "dee"),
+                entry("pub", "https://example.com", "pat"),
+                entry("same", "http://localhost:3001", "sam"),
+                entry("other", "http://localhost:3000", "ola"),
+                entry("v6", "http://[::1]:9", "vic"),
+            ],
+        );
+        let (origin, entries) = decide(f).unwrap();
+        assert_eq!(origin, "http://localhost:3001");
+        let ids: Vec<_> = entries.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(ids[0], "same", "the exact origin comes first");
+        assert_eq!(ids.len(), 4);
+        assert!(!ids.contains(&"pub"), "a public site is never in the automatic list");
+    }
+
+    #[test]
+    fn look_alike_hosts_never_join_the_loopback_group() {
+        // A page on a look-alike host gets nothing of localhost.
+        let f = loopback_facts("https://localhost.evil.com", vec![entry("a", "http://localhost:3000", "ana")]);
+        assert_eq!(decide(f).unwrap_err(), Refusal::NoEntries);
+        let f = loopback_facts("https://127.0.0.1.nip.io", vec![entry("a", "http://127.0.0.1:3000", "ana")]);
+        assert_eq!(decide(f).unwrap_err(), Refusal::NoEntries);
+        // And a loopback page is not offered what was saved for a look-alike.
+        let f = loopback_facts(
+            "http://localhost:3001",
+            vec![entry("a", "https://localhost.evil.com", "ana"), entry("b", "https://127.0.0.1.nip.io", "bob")],
+        );
+        assert_eq!(decide(f).unwrap_err(), Refusal::NoEntries);
+    }
+
+    #[test]
+    fn a_public_page_lists_only_its_own_origin() {
+        let mut f = facts();
+        f.entries.push(entry("l", "http://localhost:3000", "lou"));
+        f.entries.push(entry("o", "https://other.example", "otto"));
+        let (_, entries) = decide(f).unwrap();
+        assert_eq!(entries.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+        // With none of its own, nothing is offered by itself (the picker is on demand).
+        let mut f = facts();
+        f.entries = vec![entry("l", "http://localhost:3000", "lou"), entry("o", "https://other.example", "otto")];
+        assert_eq!(decide(f).unwrap_err(), Refusal::NoEntries);
+    }
+
     #[test]
     fn decide_refuses_when_the_origin_moved_or_differs() {
         let mut f = facts();
@@ -558,7 +619,7 @@ mod tests {
         // needs `suggest::pick` (a user click on a shown list) or the key icon.
         let src = include_str!("suggest.rs");
         let code = &src[..src.find("#[cfg(test)]").unwrap()];
-        assert_eq!(code.matches("fill_tab_bound(").count(), 1, "one fill path, reached only from `pick`");
+        assert_eq!(code.matches("fill_tab_suggested(").count(), 1, "one fill path, reached only from `pick`");
     }
 
     #[test]

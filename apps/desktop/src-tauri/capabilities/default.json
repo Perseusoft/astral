@@ -198,6 +198,8 @@
     "allow-passwords-suggest-get",
     "allow-passwords-suggest-set",
     "allow-passwords-suggest-pick",
+    "allow-passwords-fill-other-tab",
+    "allow-passwords-copy-resolve",
     "allow-passwords-suggest-close",
     "allow-history-query",
     "allow-history-note-typed",

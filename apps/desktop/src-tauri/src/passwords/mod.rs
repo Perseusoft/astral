@@ -20,6 +20,7 @@
 //! | [`page`] | the page scripts and the engine calls that run them (fill, read, probe) |
 //! | [`capture`] | what happens when the page reports a submitted login |
 //! | [`tabs`] | the operations on a live tab: state, save, fill, resolve |
+//! | [`cross`] | logins saved for another origin: the loopback group, the picker, "save for this site" (#170) |
 //! | [`suggest`] | suggest saved logins when the user focuses a login field (#116) |
 //! | `mac` | macOS: the isolated-world user scripts and their message handlers |
 //!
@@ -33,6 +34,7 @@ use serde::Serialize;
 use tokio::sync::OnceCell;
 
 pub mod capture;
+pub mod cross;
 #[cfg(target_os = "macos")]
 pub mod mac;
 pub mod page;
@@ -324,6 +326,7 @@ pub fn install_vault(vault: Vault) -> bool {
 /// A tab closed: forget what it was going to save.
 pub fn tab_closed(tab_id: &str) {
     pending::global().clear(tab_id);
+    cross::offers().forget(tab_id);
     suggest::tab_closed(tab_id);
 }
 

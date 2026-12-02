@@ -580,6 +580,8 @@ fn main() {
             commands::passwords::passwords_suggest_get,
             commands::passwords::passwords_suggest_set,
             commands::passwords::passwords_suggest_pick,
+            commands::passwords::passwords_fill_other_tab,
+            commands::passwords::passwords_copy_resolve,
             commands::passwords::passwords_suggest_close,
             // Local browsing history for address-bar suggestions (`commands/history.rs`, #132). Main window only.
             commands::history::history_query,

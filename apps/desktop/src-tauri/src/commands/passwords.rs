@@ -17,6 +17,10 @@
 //! passwords_tab_state({ tabId })                 -> PasswordTabState
 //! passwords_save_from_tab({ tabId })             -> PasswordEntry
 //! passwords_fill_tab({ tabId, id })              -> void
+//! passwords_fill_other_tab({ tabId, id })        -> void  "Use a login from another site…" (#170): fill a login saved for
+//!                                                 any origin, chosen by name; may raise passwords:offer-copy
+//! passwords_copy_resolve({ tabId, action, offerId }) -> PasswordEntry | null  action: save | dismiss; save copies the filled
+//!                                                 login to this tab's origin inside Rust (a stale offerId is refused)
 //! passwords_pending_resolve({ tabId, action, offerId }) -> PasswordEntry | null   action: save | never | dismiss;
 //!                                                 offerId is the one `passwords:offer-save` carried (a stale one is refused)
 //! passwords_supported()                          -> boolean   can tabs capture and fill on this platform
@@ -29,6 +33,7 @@
 //! passwords_suggest_close({ tabId, suggestionId, refocus }) -> void  the list was closed; `refocus` gives the page the keyboard
 //! events (main window only):
 //!   passwords:offer-save { tabId, origin, username, isUpdate, offerId }
+//!   passwords:offer-copy { tabId, offerId, origin, fromOrigin, username }
 //!   passwords:changed    { tabId }
 //!   passwords:available  { tabId, origin, count }
 //!   passwords:suggest    { kind: "show", tabId, suggestionId, origin, entries: PasswordEntry[] }
@@ -99,6 +104,28 @@ pub async fn passwords_save_from_tab(app: tauri::AppHandle, webview: tauri::Webv
 pub async fn passwords_fill_tab(app: tauri::AppHandle, webview: tauri::Webview, tab_id: String, id: String) -> Result<(), String> {
     main_only(&webview)?;
     Ok(passwords::tabs::fill_tab(&app, &tab_id, &id).await?)
+}
+
+/// "Use a login from another site…" (#170): the user chose this login from the
+/// picker; fill it into the tab (the tab's eligibility and field-safety rules
+/// apply as for the key icon).
+#[tauri::command]
+pub async fn passwords_fill_other_tab(app: tauri::AppHandle, webview: tauri::Webview, tab_id: String, id: String) -> Result<(), String> {
+    main_only(&webview)?;
+    Ok(passwords::tabs::fill_tab_other(&app, &tab_id, &id).await?)
+}
+
+/// The answer to "Save for this site?" after a cross-origin fill (#170).
+#[tauri::command]
+pub async fn passwords_copy_resolve(
+    app: tauri::AppHandle,
+    webview: tauri::Webview,
+    tab_id: String,
+    action: String,
+    offer_id: String,
+) -> Result<Option<PasswordEntry>, String> {
+    main_only(&webview)?;
+    Ok(passwords::tabs::resolve_copy(&app, &tab_id, &action, &offer_id).await?)
 }
 
 #[tauri::command]

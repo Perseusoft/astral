@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The password manager offers logins saved for other sites (#170). On a `localhost`, `127.0.0.1` or `[::1]` page, the suggestion list also shows the logins saved for any other port or loopback address (for example `localhost:3000` when you open `localhost:3001`), after the ones for the exact origin and labelled with where they come from. For any other site, "Use a login from another site…" (in the key menu, and as "Other site…" in the suggestion list) opens a searchable list of every saved login; nothing from another site is ever suggested on its own, on public pages or anywhere else. Nothing is filled until you choose one login, and after filling one from another origin Astral asks "Save for localhost:3001?" and copies it, keychain to keychain, as a new login for the page you are on (it never overwrites one you already have there). Hosts are matched by their parsed origin, so `localhost.evil.com` or `127.0.0.1.nip.io` are not loopback. The password still never reaches the interface or an agent. Filling works on macOS only (Linux has no fill today); not verified on Windows.
+
 ### Fixed
 
 - Cmd+R reloads the tab and Shift+Cmd+R reloads it without the cache (#169), also while the keyboard focus is inside the page; before, Cmd+R did nothing and Shift+Cmd+R only worked with focus in Astral's own UI. They are View → Reload and Hard Reload in the macOS menu and act on the frontmost browser panel, or on the tab in a detached window; with no browser panel they do nothing and never reload Astral itself. F5, Ctrl+F5 and Ctrl+R work only while Astral's own UI has focus (Windows and Linux have no menu to hold them). Not verified on Windows.

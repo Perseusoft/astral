@@ -60,10 +60,30 @@ export type SuggestPayload =
   | { kind: 'show'; tabId: string; suggestionId: string; origin: string; entries: PasswordEntry[] }
   | { kind: 'blur' | 'dismiss' | 'down'; tabId: string };
 
+/**
+ * `passwords:offer-copy` (#170): a login saved for another origin was just
+ * filled; offer to save it for this tab's origin too. Never carries a password.
+ */
+export interface CopyOfferPayload {
+  tabId: string;
+  /** One-time id; the answer must quote it. */
+  offerId: string;
+  /** The page's origin: where the copy would be saved. */
+  origin: string;
+  /** The origin the filled login was saved for. */
+  fromOrigin: string;
+  username: string;
+}
+
+export type CopyAction = 'save' | 'dismiss';
+
 export const SUGGEST_EVENT = 'passwords:suggest';
 export const OFFER_SAVE_EVENT = 'passwords:offer-save';
 export const CHANGED_EVENT = 'passwords:changed';
 export const AVAILABLE_EVENT = 'passwords:available';
+export const COPY_OFFER_EVENT = 'passwords:offer-copy';
+/** A window event: the suggestion list asks the key menu to open its "another site" picker. */
+export const OPEN_PICKER_EVENT = 'astral:passwords-open-picker';
 
 export const passwordsList = (origin?: string) =>
   invoke<PasswordEntry[]>('passwords_list', origin === undefined ? {} : { origin });
@@ -87,6 +107,18 @@ export const passwordsFillTab = (tabId: string, id: string) =>
 
 export const passwordsPendingResolve = (tabId: string, action: PendingAction, offerId: string) =>
   invoke<PasswordEntry | null>('passwords_pending_resolve', { tabId, action, offerId });
+
+/**
+ * "Use a login from another site…" (#170): fill a login saved for any origin,
+ * chosen by name. Rust re-checks the tab, reads the secret itself and may
+ * answer with `passwords:offer-copy`.
+ */
+export const passwordsFillOtherTab = (tabId: string, id: string) =>
+  invoke<void>('passwords_fill_other_tab', { tabId, id });
+
+/** Answer "Save for this site?" after a cross-origin fill; `save` copies the login inside Rust. */
+export const passwordsCopyResolve = (tabId: string, action: CopyAction, offerId: string) =>
+  invoke<PasswordEntry | null>('passwords_copy_resolve', { tabId, action, offerId });
 
 /** Can browser tabs capture and fill on this platform (the settings list works everywhere). */
 export const passwordsSupported = () => invoke<boolean>('passwords_supported');
@@ -113,6 +145,13 @@ export const onSuggest = (handler: (payload: SuggestPayload) => void): Promise<U
 
 export const onOfferSave = (handler: (payload: OfferSavePayload) => void): Promise<UnlistenFn> =>
   listen<OfferSavePayload>(OFFER_SAVE_EVENT, (e) => handler(e.payload));
+
+export const onOfferCopy = (handler: (payload: CopyOfferPayload) => void): Promise<UnlistenFn> =>
+  listen<CopyOfferPayload>(COPY_OFFER_EVENT, (e) => handler(e.payload));
+
+/** Ask the tab's key menu to open its "another site" picker. */
+export const requestOpenPicker = (tabId: string) =>
+  window.dispatchEvent(new CustomEvent<string>(OPEN_PICKER_EVENT, { detail: tabId }));
 
 export const onChanged = (handler: (payload: ChangedPayload) => void): Promise<UnlistenFn> =>
   listen<ChangedPayload>(CHANGED_EVENT, (e) => handler(e.payload));
@@ -184,4 +223,19 @@ export function groupByOrigin(entries: readonly PasswordEntry[]): PasswordGroup[
       origin,
       entries: list.sort((a, b) => a.username.localeCompare(b.username)),
     }));
+}
+
+/** Most logins the picker draws at once; the search narrows the rest. */
+export const PICKER_LIMIT = 50;
+
+/**
+ * What the "another site" picker lists: every saved login except those of the
+ * page's own origin (they are above it), filtered by `query` on site and
+ * username, sites and usernames alphabetical, at most [`PICKER_LIMIT`].
+ */
+export function pickerEntries(all: readonly PasswordEntry[], pageOrigin: string | null, query: string): PasswordEntry[] {
+  const others = all.filter((e) => e.origin !== pageOrigin);
+  return groupByOrigin(filterEntries(others, query))
+    .flatMap((g) => g.entries)
+    .slice(0, PICKER_LIMIT);
 }

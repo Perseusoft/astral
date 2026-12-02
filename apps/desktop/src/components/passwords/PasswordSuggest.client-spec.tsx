@@ -179,6 +179,9 @@ describe('PasswordSuggest', () => {
     key(option('e1')!, 'ArrowRight');
     expect(document.activeElement).toBe(option('e2'));
     key(option('e2')!, 'ArrowRight');
+    // The "Other site…" chip is the last stop, then it wraps.
+    expect(document.activeElement).toBe(document.querySelector('[data-passwords-suggest-other]'));
+    key(document.activeElement as HTMLElement, 'ArrowRight');
     expect(document.activeElement).toBe(option('e1'));
     expect(fills()).toEqual([]);
   });
@@ -230,5 +233,31 @@ describe('PasswordSuggest', () => {
     const list = document.querySelector('[data-passwords-suggest-list]')!;
     expect(list.contains(option('e1'))).toBe(true);
     expect(list.contains(document.querySelector('[data-passwords-suggest-close]'))).toBe(false);
+  });
+
+  it('labels a login saved for another origin with where it is from, and offers the picker', async () => {
+    await mount();
+    const other = { ...ana, id: 'e9', origin: 'http://localhost:3000', username: 'ola' };
+    await fire('passwords:suggest', { kind: 'show', tabId: 't1', suggestionId: 's1', origin: 'http://localhost:3001', entries: [{ ...bob, origin: 'http://localhost:3001' }, other] });
+    expect(option('e2')!.textContent).toBe('bob');
+    expect(option('e9')!.textContent).toBe('ola · from localhost:3000');
+    expect(option('e9')!.getAttribute('aria-label')).toBe('Fill the login of ola saved for localhost:3000');
+    expect(fills()).toEqual([]);
+    // Nothing is pre-selected.
+    expect(document.activeElement).not.toBe(option('e9'));
+  });
+
+  it('"Other site…" closes the list and asks the key menu for the picker, filling nothing', async () => {
+    await mount();
+    await fire('passwords:suggest', show());
+    const asked: unknown[] = [];
+    const h = (e: Event) => asked.push((e as CustomEvent).detail);
+    window.addEventListener('astral:passwords-open-picker', h);
+    click(document.querySelector<HTMLButtonElement>('[data-passwords-suggest-other]')!);
+    await settle();
+    window.removeEventListener('astral:passwords-open-picker', h);
+    expect(asked).toEqual(['t1']);
+    expect(box()).toBeNull();
+    expect(fills()).toEqual([]);
   });
 });

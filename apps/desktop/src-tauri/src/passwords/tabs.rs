@@ -6,7 +6,7 @@
 //! is the one the engine reports for the tab.
 
 use tauri::{Emitter, EventTarget, Manager};
-use super::pending;
+use super::{cross, pending};
 use super::{
     eligibility_of, normalize_origin, page, vault, PasswordEntry, PasswordTabState, PasswordsError, Result, EVENT_AVAILABLE,
     EVENT_CHANGED, TAB_SUPPORTED,
@@ -121,10 +121,57 @@ pub async fn fill_tab(app: &tauri::AppHandle, tab_id: &str, id: &str) -> Result<
 /// [`fill_tab`], with `bound` for a pick from the suggestion list (#116): only
 /// the field the user focused is filled (see [`page::fill`]).
 ///
+/// The entry must be saved for the tab's own origin.
+///
 /// # Errors
 ///
 /// As [`fill_tab`].
 pub async fn fill_tab_bound(app: &tauri::AppHandle, tab_id: &str, id: &str, bound: bool) -> Result<()> {
+    fill_with(app, tab_id, id, bound, Reach::Exact).await
+}
+
+/// A pick from a suggestion list: the entry may also be one of the loopback
+/// group (#170), see [`cross::rank`].
+///
+/// # Errors
+///
+/// As [`fill_tab`].
+pub async fn fill_tab_suggested(app: &tauri::AppHandle, tab_id: &str, id: &str) -> Result<()> {
+    fill_with(app, tab_id, id, true, Reach::Loopback).await
+}
+
+/// "Use a login from another site…" (#170): the user chose one saved login by
+/// name; it is filled into this tab whatever origin it was saved for. The page
+/// is still re-read from the engine, must be a secure origin, and the same
+/// field-safety rules apply. Afterwards the UI is offered to save it for this
+/// origin ([`cross::EVENT_OFFER_COPY`]).
+///
+/// # Errors
+///
+/// As [`fill_tab`].
+pub async fn fill_tab_other(app: &tauri::AppHandle, tab_id: &str, id: &str) -> Result<()> {
+    fill_with(app, tab_id, id, false, Reach::Any).await
+}
+
+/// Which entries a fill may use, by how their origin relates to the tab's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reach {
+    Exact,
+    Loopback,
+    Any,
+}
+
+impl Reach {
+    fn allows(self, r: cross::Relation) -> bool {
+        match r {
+            cross::Relation::Exact => true,
+            cross::Relation::Loopback => self != Self::Exact,
+            cross::Relation::Other => self == Self::Any,
+        }
+    }
+}
+
+async fn fill_with(app: &tauri::AppHandle, tab_id: &str, id: &str, bound: bool, reach: Reach) -> Result<()> {
     supported()?;
     let webview = webview_of(app, tab_id)?;
     eligibility_of(tab_id)?;
@@ -135,17 +182,70 @@ pub async fn fill_tab_bound(app: &tauri::AppHandle, tab_id: &str, id: &str, boun
         return Err(PasswordsError::BadOrigin);
     }
     // Read from the engine immediately before filling, never from the page.
-    if page::current_origin(&webview).await? != entry.origin {
+    let current = page::current_origin(&webview).await?;
+    let relation = cross::rank(&current, &entry.origin);
+    if !reach.allows(relation) {
         return Err(PasswordsError::OriginMismatch);
     }
-    page::fill(&webview, &entry.origin, &entry.username, &password, bound).await?;
+    // The fill script checks the page's origin itself: it gets the page's, not
+    // the entry's, so a login saved elsewhere is filled only where it was asked.
+    page::fill(&webview, &current, &entry.username, &password, bound).await?;
     drop(password);
     if let Err(e) = v.mark_used(id).await {
         tracing::warn!(id, "passwords: could not record the use: {e}");
     }
+    if relation != cross::Relation::Exact {
+        offer_copy(app, tab_id, v, &entry, &current).await;
+    }
     // No origin: shared logs keep scheme and host (`reports::redact`).
-    tracing::debug!(tab = tab_id, id, "passwords: filled");
+    tracing::debug!(tab = tab_id, id, cross_origin = relation != cross::Relation::Exact, "passwords: filled");
     Ok(())
+}
+
+/// After a cross-origin fill: ask the UI whether to save the login for the
+/// page's origin too. Skipped when it is already saved there or the user said
+/// never to save for that site.
+async fn offer_copy(app: &tauri::AppHandle, tab_id: &str, v: &super::Vault, entry: &PasswordEntry, current: &str) {
+    let skip = !matches!((v.store().find(current, &entry.username).await, v.never_has(current).await), (Ok(None), Ok(false)));
+    if skip {
+        return;
+    }
+    let offer_id = uuid::Uuid::new_v4().to_string();
+    cross::offers().put_at(
+        tab_id,
+        cross::CopyOffer { offer_id: offer_id.clone(), source_id: entry.id.clone(), target_origin: current.to_owned() },
+        std::time::Instant::now(),
+    );
+    let ev = cross::CopyOfferEvent { tab_id, offer_id: &offer_id, origin: current, from_origin: &entry.origin, username: &entry.username };
+    let _ = app.emit_to(EventTarget::webview(MAIN_WINDOW), cross::EVENT_OFFER_COPY, ev);
+}
+
+/// The user's answer to "Save for this site?" after a cross-origin fill:
+/// `save` copies the login (secret included, inside Rust) to the tab's origin,
+/// `dismiss` forgets the offer.
+///
+/// # Errors
+///
+/// An unknown action or an offer that is not the one pending
+/// ([`PasswordsError::StaleOffer`]), not eligible, the tab moved to another
+/// origin, the entry is gone, one already exists there, the keychain or storage.
+pub async fn resolve_copy(app: &tauri::AppHandle, tab_id: &str, action: &str, offer_id: &str) -> Result<Option<PasswordEntry>> {
+    if !matches!(action, "save" | "dismiss") {
+        return Err(PasswordsError::Invalid("unknown action"));
+    }
+    let offer = cross::offers().take_at(tab_id, offer_id, std::time::Instant::now()).ok_or(PasswordsError::StaleOffer)?;
+    if action == "dismiss" {
+        return Ok(None);
+    }
+    supported()?;
+    let webview = webview_of(app, tab_id)?;
+    eligibility_of(tab_id)?;
+    if page::current_origin(&webview).await? != offer.target_origin {
+        return Err(PasswordsError::OriginMismatch);
+    }
+    let entry = vault().await?.copy_to_origin(&offer.source_id, &offer.target_origin).await?;
+    emit_changed(app, tab_id);
+    Ok(Some(entry))
 }
 
 /// The user's answer to "Save password?".
@@ -251,4 +351,28 @@ pub fn on_page_loaded(app: &tauri::AppHandle, webview: tauri::Webview, tab_id: S
             Available { tab_id: &tab_id, origin: &origin, count: entries.len() },
         );
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cross::Relation::{Exact, Loopback, Other};
+
+    #[test]
+    fn what_each_fill_path_may_reach() {
+        // The key icon and a pick on a public page: the page's own origin only.
+        assert!(Reach::Exact.allows(Exact) && !Reach::Exact.allows(Loopback) && !Reach::Exact.allows(Other));
+        // A suggestion pick: also the loopback group, never another site.
+        assert!(Reach::Loopback.allows(Exact) && Reach::Loopback.allows(Loopback) && !Reach::Loopback.allows(Other));
+        // Only the explicit picker reaches any site.
+        assert!(Reach::Any.allows(Exact) && Reach::Any.allows(Loopback) && Reach::Any.allows(Other));
+    }
+
+    #[test]
+    fn only_the_picker_fill_uses_the_any_reach() {
+        let src = include_str!("tabs.rs");
+        let code = &src[..src.find("#[cfg(test)]").unwrap()];
+        assert_eq!(code.matches("Reach::Any").count(), 1, "only `fill_tab_other`");
+        assert_eq!(code.matches("Reach::Loopback").count(), 1, "only `fill_tab_suggested`");
+    }
 }
