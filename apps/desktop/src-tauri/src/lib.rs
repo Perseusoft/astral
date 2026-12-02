@@ -14,6 +14,7 @@ pub mod gateway_auth;
 pub mod history;
 #[cfg(target_os = "linux")]
 pub mod linux_panels;
+pub mod localsvc;
 pub mod os_media;
 pub mod passwords;
 pub mod pip;

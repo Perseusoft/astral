@@ -210,6 +210,16 @@ windows-core = "0.62"
 # `commands/default_browser.rs`: which ProgId the user chose for http/https.
 # Already in the lockfile.
 winreg = "0.56"
+# `localsvc/listen_windows.rs` (#172): the listening TCP table, the owner of each
+# socket and its image name. 0.59 is already in the lockfile; features are the
+# only addition.
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_Networking_WinSock",
+    "Win32_Security",
+    "Win32_System_Threading",
+] }
 
 # Linux Developer mode engine (`devmcp/engine/gtk.rs`): the tab's
 # `WebKitWebView` reached through `with_webview`. Every crate here is already
