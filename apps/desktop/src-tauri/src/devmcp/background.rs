@@ -190,8 +190,12 @@ mod tests {
             let paths = DevPaths::in_dir(tmp.path().join("dev"));
             assert_eq!(sync(&Settings { enabled: true, ..Settings::default() }, Some(&paths)), Ok(()));
             assert!(!paths.dir.exists(), "nothing was prepared or installed");
-            let st = status(&Settings { enabled: true, ..Settings::default() }, Some(&paths));
-            assert!(st.note.as_deref().is_some_and(|n| n.contains("Development build")), "{st:?}");
+            // The note only shows while the user's service manager has no Astral
+            // service; a machine with an installed Astral has one, so skip it there.
+            if !Supervisor::for_user().as_ref().is_some_and(Supervisor::installed) {
+                let st = status(&Settings { enabled: true, ..Settings::default() }, Some(&paths));
+                assert!(st.note.as_deref().is_some_and(|n| n.contains("Development build")), "{st:?}");
+            }
             assert!(restart(&Settings { enabled: true, ..Settings::default() }, Some(&paths)).is_err());
         }
     }
