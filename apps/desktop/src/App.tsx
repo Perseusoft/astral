@@ -31,6 +31,7 @@ import { isBookmarkShortcut, toggleStarForPanel } from './components/bookmarks/B
 import { installBookmarksBridge } from './store/bookmarks';
 import { installBrowserZoomBridge } from './store/browser-zoom';
 import { installBrowserFindBridge } from './store/browser-find';
+import { installBrowserReloadBridge } from './store/browser-reload';
 import { installTabwinBridge } from './store/tabwin';
 const TourGuide = lazy(() => import('./components/shell/TourGuide'));
 import { cartStore } from './store/cart';
@@ -463,18 +464,8 @@ const App: Component = () => {
     window.addEventListener('keydown', onTabShortcut);
     onCleanup(() => window.removeEventListener('keydown', onTabShortcut));
 
-    // Shift+Cmd+R / Shift+Ctrl+R — hard reload the frontmost browser panel.
-    // Only reaches here while Astral's own UI has keyboard focus: a key
-    // pressed inside a tab's page goes to that native webview, not to us.
-    const onHardReloadShortcut = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || !e.shiftKey || e.key.toLowerCase() !== 'r') return;
-      const id = frontmostBrowserPanelId(dataStore.panels);
-      if (!id) return;
-      e.preventDefault();
-      void browserStore.hardReload(id).catch((error) => console.warn('[browser] hard reload failed:', error));
-    };
-    window.addEventListener('keydown', onHardReloadShortcut);
-    onCleanup(() => window.removeEventListener('keydown', onHardReloadShortcut));
+    // Reload (#169): the native menu's Cmd+R / Shift+Cmd+R, and the keydown fallback.
+    onCleanup(installBrowserReloadBridge());
 
     // Local bookmarks (#35): the tree, and `bookmarks:changed`.
     onCleanup(installBookmarksBridge());

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Cmd+R reloads the tab and Shift+Cmd+R reloads it without the cache (#169), also while the keyboard focus is inside the page; before, Cmd+R did nothing and Shift+Cmd+R only worked with focus in Astral's own UI. They are View → Reload and Hard Reload in the macOS menu and act on the frontmost browser panel, or on the tab in a detached window; with no browser panel they do nothing and never reload Astral itself. F5, Ctrl+F5 and Ctrl+R work only while Astral's own UI has focus (Windows and Linux have no menu to hold them). Not verified on Windows.
+
 ## [0.2.12] - 2026-12-02
 
 ### Changed

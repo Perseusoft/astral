@@ -35,6 +35,7 @@ import {
   browserFind, browserFindClear, browserFindGo, browserTabSetZoom, type FindResult,
 } from '../lib/commands';
 import { counterParts, findActionForKey } from '../lib/browser-find';
+import { isReloadAction, reloadActionForKey } from '../lib/browser-reload';
 import { loadZoomFor, saveZoomFor, stepZoom, zoomActionForKey, zoomPercent, type ZoomAction } from '../lib/browser-zoom';
 import { POLL_MS, activeTabOf, normalizeAddress, tabLabel } from './chrome-logic';
 import { TABWIN_STATE_EVENT, type TabWinNavAction, type TabWinState } from './types';
@@ -210,6 +211,12 @@ export default function TabwinApp() {
       e.preventDefault();
       return;
     }
+    const r = reloadActionForKey(e);
+    if (r) {
+      e.preventDefault();
+      nav(r === 'hard' ? 'hardReload' : 'reload');
+      return;
+    }
     const z = zoomActionForKey(e);
     if (z) {
       e.preventDefault();
@@ -271,6 +278,10 @@ export default function TabwinApp() {
     track(listen<{ action: string }>('browser:zoom-shortcut', (e) => {
       const a = e.payload?.action;
       if (a === 'in' || a === 'out' || a === 'reset') doZoom(a);
+    }));
+    track(listen<{ action: string }>('browser:reload-shortcut', (e) => {
+      const a = e.payload?.action;
+      if (isReloadAction(a)) nav(a === 'hard' ? 'hardReload' : 'reload');
     }));
     onCleanup(() => {
       gone = true;
