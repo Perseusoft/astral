@@ -20,6 +20,7 @@ import { Portal } from 'solid-js/web';
 import { listen } from '@tauri-apps/api/event';
 
 import { t } from '../../i18n';
+import { PICK_GUARD_MS } from './PasswordSuggest';
 import { placePopup, toRect } from '../../lib/native-overlap';
 import { openSettingsTab } from '../../lib/connector-intents';
 import { OPEN_SETTINGS_EVENT } from '../../lib/tour-steps';
@@ -140,12 +141,13 @@ export const PasswordsKey: Component<{ tabId: string; disabled?: boolean }> = (p
   }
 
   /** A login chosen by name from the "another site" picker (#170). */
-  async function fillOther(id: string) {
+  async function fillOther(id: string, pageOrigin: string | null) {
     setOpen(false);
     setMessage(null);
     setNotice(null);
     try {
-      await passwordsFillOtherTab(props.tabId, id);
+      if (!pageOrigin) throw new Error('this site is not supported');
+      await passwordsFillOtherTab(props.tabId, id, pageOrigin);
     } catch (e) {
       setMessage(passwordsErrorMessage(e));
     }
@@ -221,7 +223,7 @@ export const PasswordsKey: Component<{ tabId: string; disabled?: boolean }> = (p
               if (buttonRef?.isConnected) buttonRef.focus();
             }}
             onFill={(id) => void fill(id)}
-            onFillOther={(id) => void fillOther(id)}
+            onFillOther={(id, origin) => void fillOther(id, origin)}
             startInPicker={pickerFirst()}
             onSave={() => void saveFromPage()}
             onManage={manage}
@@ -238,7 +240,7 @@ const KeyMenu: Component<{
   anchor: () => HTMLElement | undefined;
   onClose: () => void;
   onFill: (id: string) => void;
-  onFillOther: (id: string) => void;
+  onFillOther: (id: string, pageOrigin: string | null) => void;
   startInPicker: boolean;
   onSave: () => void;
   onManage: () => void;
@@ -250,6 +252,15 @@ const KeyMenu: Component<{
   // Origin and username only: `passwords_list` never carries a secret.
   const [all, setAll] = createSignal<PasswordEntry[]>([]);
   const [listError, setListError] = createSignal<string | null>(null);
+  // A pointer click on a picker row counts only once the pointer moved inside
+  // the list after it appeared and PICK_GUARD_MS have passed (as in the
+  // suggestion list); Enter and Space do not wait.
+  let pickerShownAt = Date.now();
+  let pointerEntered = false;
+  const chooseOther = (e: MouseEvent, id: string) => {
+    if (e.detail > 0 && (!pointerEntered || Date.now() - pickerShownAt < PICK_GUARD_MS)) return;
+    props.onFillOther(id, props.state.origin);
+  };
   const results = () => pickerEntries(all(), props.state.origin, query());
 
   async function loadAll() {
@@ -262,6 +273,8 @@ const KeyMenu: Component<{
   if (props.startInPicker) void loadAll();
 
   function openPicker() {
+    pickerShownAt = Date.now();
+    pointerEntered = false;
     setPicker(true);
     void loadAll();
     requestAnimationFrame(() => {
@@ -345,6 +358,9 @@ const KeyMenu: Component<{
         aria-label={t('passwords.menu.title', { site: site() })}
         data-passwords-menu={props.tabId}
         data-native-placing={placed() ? undefined : ''}
+        onPointerMove={() => {
+          pointerEntered = true;
+        }}
         style={{
           ...popupBoxStyle,
           left: `${(placed() ?? fallbackPos()).left}px`,
@@ -359,7 +375,7 @@ const KeyMenu: Component<{
           fallback={
             <>
               <div style={{ padding: '4px 10px 6px', 'font-size': '10px', 'font-weight': '600', 'letter-spacing': '0.04em', 'text-transform': 'uppercase', color: 'var(--text-muted)', 'overflow-wrap': 'anywhere' }}>
-                {t('passwords.menu.other_title')}
+                {t('passwords.menu.other_title', { site: site() })}
               </div>
               <input
                 type="search"
@@ -377,7 +393,7 @@ const KeyMenu: Component<{
                 >
                   <For each={results()}>
                     {(entry) => (
-                      <button type="button" role="menuitem" data-passwords-other-fill={entry.id} style={ITEM} onClick={() => props.onFillOther(entry.id)}>
+                      <button type="button" role="menuitem" data-passwords-other-fill={entry.id} style={ITEM} onClick={(e) => chooseOther(e, entry.id)}>
                         {t('passwords.menu.other_fill', { username: entry.username, site: displayOrigin(entry.origin) })}
                       </button>
                     )}

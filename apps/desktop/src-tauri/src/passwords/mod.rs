@@ -156,6 +156,21 @@ pub fn now_ms() -> i64 {
 
 // ── Origins ──────────────────────────────────────────────────────────────────
 
+/// Is this parsed host the local machine's loopback (`localhost`, `127.0.0.1`,
+/// `::1`)? The one definition [`normalize_origin`], [`is_secure_origin`] and
+/// [`cross::is_loopback`] share. The URL parser has already folded case and
+/// numeric spellings (`2130706433`, `0x7f.1` become `127.0.0.1`), so those are
+/// loopback; `localhost.`, `127.0.0.2`, `0.0.0.0` and `::ffff:127.0.0.1` are not.
+#[must_use]
+pub(crate) fn is_loopback_host(host: Option<url::Host<&str>>) -> bool {
+    match host {
+        Some(url::Host::Domain(d)) => d == "localhost",
+        Some(url::Host::Ipv4(ip)) => ip == std::net::Ipv4Addr::LOCALHOST,
+        Some(url::Host::Ipv6(ip)) => ip == std::net::Ipv6Addr::LOCALHOST,
+        None => false,
+    }
+}
+
 /// The exact origin (`scheme://host[:port]`, default port omitted, host
 /// lower-cased) of a URL, or an error when the manager must not handle it.
 ///
@@ -171,12 +186,7 @@ pub fn normalize_origin(raw: &str) -> Result<String> {
     let url = url::Url::parse(raw.trim()).map_err(|_| PasswordsError::BadOrigin)?;
     let allowed = match url.scheme() {
         "https" => true,
-        "http" => match url.host() {
-            Some(url::Host::Domain(d)) => d == "localhost",
-            Some(url::Host::Ipv4(ip)) => ip == std::net::Ipv4Addr::LOCALHOST,
-            Some(url::Host::Ipv6(ip)) => ip == std::net::Ipv6Addr::LOCALHOST,
-            None => false,
-        },
+        "http" => is_loopback_host(url.host()),
         _ => false,
     };
     if !allowed || url.host_str().is_none_or(str::is_empty) {
@@ -194,12 +204,7 @@ pub fn is_secure_origin(origin: &str) -> bool {
     let Ok(url) = url::Url::parse(origin) else { return false };
     match url.scheme() {
         "https" => url.host_str().is_some_and(|h| !h.is_empty()),
-        "http" => match url.host() {
-            Some(url::Host::Domain(d)) => d == "localhost",
-            Some(url::Host::Ipv4(ip)) => ip == std::net::Ipv4Addr::LOCALHOST,
-            Some(url::Host::Ipv6(ip)) => ip == std::net::Ipv6Addr::LOCALHOST,
-            None => false,
-        },
+        "http" => is_loopback_host(url.host()),
         _ => false,
     }
 }

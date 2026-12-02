@@ -110,11 +110,13 @@ export const passwordsPendingResolve = (tabId: string, action: PendingAction, of
 
 /**
  * "Use a login from another site…" (#170): fill a login saved for any origin,
- * chosen by name. Rust re-checks the tab, reads the secret itself and may
- * answer with `passwords:offer-copy`.
+ * chosen by name. `pageOrigin` is the origin the picker showed: Rust refuses if
+ * the tab is elsewhere now, and asks the user in a native dialog before putting
+ * a login of another public site into the page. It reads the secret itself and
+ * may answer with `passwords:offer-copy` (between loopback origins only).
  */
-export const passwordsFillOtherTab = (tabId: string, id: string) =>
-  invoke<void>('passwords_fill_other_tab', { tabId, id });
+export const passwordsFillOtherTab = (tabId: string, id: string, pageOrigin: string) =>
+  invoke<void>('passwords_fill_other_tab', { tabId, id, pageOrigin });
 
 /** Answer "Save for this site?" after a cross-origin fill; `save` copies the login inside Rust. */
 export const passwordsCopyResolve = (tabId: string, action: CopyAction, offerId: string) =>

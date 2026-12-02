@@ -634,7 +634,9 @@ async fn scenario(app: tauri::AppHandle, base: String) {
         tokio::time::sleep(Duration::from_millis(800)).await;
         open(&app, &login2).await;
         wait_login(&wv).await;
-        tabs::fill_tab_other(&app, TAB, &saved.id).await.unwrap_or_else(|e| fail(&e.to_string()));
+        check(tabs::fill_tab_other(&app, TAB, &saved.id, &origin).await.is_err(), "the picker refuses when the page is not the origin it showed");
+        check(js(&wv, World::Page, vals).await == "[\"\",\"\"]", "and nothing was filled");
+        tabs::fill_tab_other(&app, TAB, &saved.id, &origin2).await.unwrap_or_else(|e| fail(&e.to_string()));
         check(js(&wv, World::Page, vals).await.contains(secret.as_str()), "the picker fills a login chosen by name");
         check(next(&mut copies, 5).await.is_some(), "and offers to save it for this origin");
         // Back on the first port nothing changed: its own login, exact.

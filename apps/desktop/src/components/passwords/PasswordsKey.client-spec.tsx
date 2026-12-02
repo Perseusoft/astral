@@ -166,17 +166,29 @@ describe('PasswordsKey', () => {
     const fillBtn = (id: string) => document.querySelector<HTMLButtonElement>(`[data-passwords-other-fill="${id}"]`);
     // The page's own site is above, not in the picker; nothing is filled by opening it.
     expect(fillBtn('e1')).toBeNull();
-    expect(fillBtn('x1')!.textContent).toBe('Fill olga from other.test');
-    expect(fillBtn('x2')!.textContent).toBe('Fill pablo from localhost:3000');
+    expect(fillBtn('x1')!.textContent).toBe('olga · saved for other.test');
+    expect(fillBtn('x2')!.textContent).toBe('pablo · saved for localhost:3000');
     expect(calls.filter(([c]) => c.startsWith('passwords_fill'))).toEqual([]);
     const input = document.querySelector<HTMLInputElement>('[data-passwords-other-search]')!;
     input.value = 'local';
     input.dispatchEvent(new InputEvent('input', { bubbles: true }));
     await settle();
     expect(fillBtn('x1')).toBeNull();
-    fillBtn('x2')!.click();
+    expect(document.querySelector('[data-passwords-menu]')!.textContent).toContain('Fill into example.com');
+    // A pointer click right after the picker opened, or before the pointer moved inside it, is ignored.
+    const click = (el: HTMLElement, detail: number) => el.dispatchEvent(new MouseEvent('click', { bubbles: true, detail }));
+    click(fillBtn('x2')!, 1);
     await settle();
-    expect(calls.filter(([c]) => c.startsWith('passwords_fill'))).toEqual([['passwords_fill_other_tab', { tabId: 't1', id: 'x2' }]]);
+    expect(calls.filter(([c]) => c.startsWith('passwords_fill'))).toEqual([]);
+    document.querySelector('[data-passwords-menu]')!.dispatchEvent(new MouseEvent('pointermove', { bubbles: true }));
+    click(fillBtn('x2')!, 1);
+    await settle();
+    expect(calls.filter(([c]) => c.startsWith('passwords_fill'))).toEqual([]);
+    await new Promise((r) => setTimeout(r, 520));
+    // Enter and Space (detail 0) never wait; a pointer click now counts. The page origin is pinned.
+    click(fillBtn('x2')!, 1);
+    await settle();
+    expect(calls.filter(([c]) => c.startsWith('passwords_fill'))).toEqual([['passwords_fill_other_tab', { tabId: 't1', id: 'x2', pageOrigin: 'https://example.com' }]]);
     expect(menu()).toBeNull();
   });
 

@@ -20,6 +20,12 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+/// `host[:port]` of an origin, for a prompt that must name where a login goes.
+#[must_use]
+pub fn host_label(origin: &str) -> String {
+    url::Url::parse(origin).ok().and_then(|u| u.host_str().map(|h| u.port().map_or_else(|| h.to_owned(), |p| format!("{h}:{p}")))).unwrap_or_else(|| origin.to_owned())
+}
+
 /// Event: after a cross-origin fill, "save it for this site too?".
 pub const EVENT_OFFER_COPY: &str = "passwords:offer-copy";
 
@@ -34,12 +40,7 @@ pub fn is_loopback(origin: &str) -> bool {
     if !matches!(url.scheme(), "http" | "https") {
         return false;
     }
-    match url.host() {
-        Some(url::Host::Domain(d)) => d == "localhost",
-        Some(url::Host::Ipv4(ip)) => ip == std::net::Ipv4Addr::LOCALHOST,
-        Some(url::Host::Ipv6(ip)) => ip == std::net::Ipv6Addr::LOCALHOST,
-        None => false,
-    }
+    super::is_loopback_host(url.host())
 }
 
 /// How a saved login's origin relates to the page's.
@@ -63,6 +64,14 @@ pub fn rank(page_origin: &str, entry_origin: &str) -> Relation {
     } else {
         Relation::Other
     }
+}
+
+/// May a login saved for `from_origin` be offered a copy for `page_origin`?
+/// Only when both are loopback: a copy for a public site would turn a
+/// one-time choice into a standing login there.
+#[must_use]
+pub fn copy_allowed(from_origin: &str, page_origin: &str) -> bool {
+    from_origin != page_origin && is_loopback(from_origin) && is_loopback(page_origin)
 }
 
 /// One pending "save for this site" offer.
@@ -148,9 +157,43 @@ mod tests {
             "ftp://localhost",
             "null",
             "",
+            // Not the loopback address as the parser sees it.
+            "http://0.0.0.0:3000",
+            "http://127.0.0.2:3000",
+            "http://localhost.:3000",
+            "http://[::ffff:127.0.0.1]:3000",
+            "http://[::ffff:7f00:1]:3000",
+            "http://127.1.0.1",
         ] {
             assert!(!is_loopback(o), "{o}");
         }
+    }
+
+    #[test]
+    fn case_and_numeric_spellings_of_127_0_0_1_are_loopback() {
+        // The URL parser folds these to the same host, so they ARE loopback
+        // (and `normalize_origin` stores them as `127.0.0.1`).
+        for o in ["HTTP://LOCALHOST:3000", "http://LocalHost", "http://2130706433:3000", "http://0x7f.1:3000", "http://0177.0.0.1", "http://127.1"] {
+            assert!(is_loopback(o), "{o}");
+        }
+        assert_eq!(crate::passwords::normalize_origin("http://2130706433:3000").unwrap(), "http://127.0.0.1:3000");
+    }
+
+    #[test]
+    fn a_copy_is_only_ever_offered_between_loopback_origins() {
+        assert!(copy_allowed("http://localhost:3000", "http://127.0.0.1:3001"));
+        assert!(!copy_allowed("http://localhost:3000", "http://localhost:3000"));
+        assert!(!copy_allowed("https://paypal.com", "http://localhost:3000"));
+        assert!(!copy_allowed("http://localhost:3000", "https://paypa1.com"));
+        assert!(!copy_allowed("https://a.example", "https://b.example"));
+        assert!(!copy_allowed("http://localhost:3000", "https://localhost.evil.com"));
+    }
+
+    #[test]
+    fn host_label_names_host_and_port() {
+        assert_eq!(host_label("https://paypal.com"), "paypal.com");
+        assert_eq!(host_label("http://localhost:3000"), "localhost:3000");
+        assert_eq!(host_label("nonsense"), "nonsense");
     }
 
     #[test]

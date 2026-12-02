@@ -6,7 +6,9 @@
  * group in the suggestion list, or the "another site" picker). Save copies the
  * login to this tab's origin inside Rust: the password goes keychain to
  * keychain and never reaches this file. The answer quotes the offer's one-time
- * `offerId`; Rust refuses a stale one. The offer goes away on navigation to
+ * `offerId`; Rust refuses a stale one. Only offered between loopback origins
+ * (Rust decides), and it names both hosts; Save is deliberately not the
+ * highlighted choice. The offer goes away on navigation to
  * another origin, like the save banner. Carries no password.
  */
 
@@ -105,13 +107,13 @@ export const PasswordCopyBanner: Component<{ tabId: string; url: string | null; 
             }}
           >
             <span style={{ flex: '1', 'min-width': '160px', 'overflow-wrap': 'anywhere' }}>
-              {t('passwords.copy.ask', { username: o().username, site: displayOrigin(o().origin) })}
+              {t('passwords.copy.ask', { username: o().username, from: displayOrigin(o().fromOrigin), site: displayOrigin(o().origin) })}
               <Show when={error()}>
                 <span style={{ color: '#ef4444' }}> {t('passwords.error', { error: error()! })}</span>
               </Show>
             </span>
             <button type="button" data-passwords-copy-save disabled={busy()} onClick={() => void resolve('save')}
-              style={{ ...BTN, background: 'var(--accent)', color: '#0a0a14', border: 'none', 'font-weight': '700' }}>
+              style={BTN}>
               {t('passwords.copy.yes', { site: displayOrigin(o().origin) })}
             </button>
             <button type="button" data-passwords-copy-dismiss disabled={busy()} onClick={() => void resolve('dismiss')} style={BTN}>

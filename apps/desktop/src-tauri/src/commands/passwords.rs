@@ -17,8 +17,10 @@
 //! passwords_tab_state({ tabId })                 -> PasswordTabState
 //! passwords_save_from_tab({ tabId })             -> PasswordEntry
 //! passwords_fill_tab({ tabId, id })              -> void
-//! passwords_fill_other_tab({ tabId, id })        -> void  "Use a login from another site…" (#170): fill a login saved for
-//!                                                 any origin, chosen by name; may raise passwords:offer-copy
+//! passwords_fill_other_tab({ tabId, id, pageOrigin }) -> void  "Use a login from another site…" (#170): fill a login saved for
+//!                                                 any origin, chosen by name; pageOrigin is the origin the picker showed (refused if
+//!                                                 the tab is elsewhere); a login of a non-loopback other site needs a native
+//!                                                 confirmation drawn by Rust; may raise passwords:offer-copy (loopback only)
 //! passwords_copy_resolve({ tabId, action, offerId }) -> PasswordEntry | null  action: save | dismiss; save copies the filled
 //!                                                 login to this tab's origin inside Rust (a stale offerId is refused)
 //! passwords_pending_resolve({ tabId, action, offerId }) -> PasswordEntry | null   action: save | never | dismiss;
@@ -110,9 +112,15 @@ pub async fn passwords_fill_tab(app: tauri::AppHandle, webview: tauri::Webview, 
 /// picker; fill it into the tab (the tab's eligibility and field-safety rules
 /// apply as for the key icon).
 #[tauri::command]
-pub async fn passwords_fill_other_tab(app: tauri::AppHandle, webview: tauri::Webview, tab_id: String, id: String) -> Result<(), String> {
+pub async fn passwords_fill_other_tab(
+    app: tauri::AppHandle,
+    webview: tauri::Webview,
+    tab_id: String,
+    id: String,
+    page_origin: String,
+) -> Result<(), String> {
     main_only(&webview)?;
-    Ok(passwords::tabs::fill_tab_other(&app, &tab_id, &id).await?)
+    Ok(passwords::tabs::fill_tab_other(&app, &tab_id, &id, &page_origin).await?)
 }
 
 /// The answer to "Save for this site?" after a cross-origin fill (#170).

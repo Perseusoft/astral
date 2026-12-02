@@ -62,8 +62,11 @@ describe('PasswordCopyBanner', () => {
     await fire({ ...offer, tabId: 'other' });
     expect(banner()).toBeNull();
     await fire(offer);
-    expect(banner()!.textContent).toContain('Also save the login of ana for localhost:3001?');
-    expect(document.querySelector('[data-passwords-copy-save]')!.textContent).toBe('Save for localhost:3001');
+    expect(banner()!.textContent).toContain('Also save the login of ana from localhost:3000 for localhost:3001?');
+    const save = document.querySelector<HTMLElement>('[data-passwords-copy-save]')!;
+    expect(save.textContent).toBe('Save for localhost:3001');
+    // Save is not the highlighted choice.
+    expect(save.style.background).not.toContain('accent');
   });
 
   it('Save asks Rust to copy, quoting the offer id, and closes', async () => {
