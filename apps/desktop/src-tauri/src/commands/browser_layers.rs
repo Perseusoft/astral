@@ -31,7 +31,12 @@
 //!   this overrides `WKWebView`'s): a point the view's own mask hides answers
 //!   `nil`, and AppKit carries on to the view below (the main webview, whose
 //!   HTML is what is drawn there). A view without a mask behaves exactly as
-//!   before.
+//!   before. AppKit only sends `hitTest:` down a tree whose classes it saw
+//!   override it when it first met them, and wry's class was met long before
+//!   the method is added, so the window's content view is also moved onto a
+//!   fresh subclass whose `hitTest:` is its own class's (`route_hit_test`).
+//!   Without that the mask was only visual: a front panel's header over a
+//!   page behind sent every click to that page (macOS 27).
 //!
 //! # Coordinates
 //!
@@ -434,6 +439,10 @@ pub struct Probe {
     /// Whether clicks follow the masks (`hitTest:` was added), and the class
     /// of the panel views.
     pub hit_test_masked: bool,
+    /// Whether AppKit is made to ask the views through `hitTest:` (the
+    /// window's content view is on a routing subclass). Without it the
+    /// probe's own `hitTest:` calls follow the masks while real clicks do not.
+    pub hit_test_routed: bool,
     pub view_class: Option<String>,
 }
 
@@ -465,12 +474,12 @@ pub async fn probe(app: &AppHandle, points: Vec<(f64, f64)>) -> Result<Probe, St
 mod mac {
     use std::cell::RefCell;
     use std::collections::HashMap;
-    use std::ffi::c_void;
+    use std::ffi::{c_void, CStr, CString};
     use std::ptr::NonNull;
     use std::sync::OnceLock;
 
     use objc2::rc::Retained;
-    use objc2::runtime::{AnyClass, Imp, Sel};
+    use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
     use objc2::{msg_send, sel, ClassType as _, MainThreadMarker, Message as _};
     use objc2_app_kit::{NSUserInterfaceItemIdentification as _, NSView, NSWindow};
     use objc2_core_foundation::{CGPoint, CGRect, CGSize};
@@ -652,6 +661,7 @@ mod mac {
         let views = panel_views(&content);
         if let Some(sample) = views.values().next() {
             install_hit_test(sample);
+            route_hit_test(&content);
         }
         let ordered: Vec<Retained<NSView>> = plan.order.iter().filter_map(|l| views.get(l).cloned()).collect();
         CATransaction::begin();
@@ -728,9 +738,131 @@ mod mac {
         }
     }
 
+    /* ── Routing AppKit's hit test through `hitTest:` ───────────────────── */
+
+    /// Prefix of the subclasses [`route_hit_test`] moves a content view onto.
+    pub(super) const ROUTE_PREFIX: &str = "AstralHitRoute_";
+
+    /// Is `cls` (or one of its superclasses) a routing subclass? Also true for
+    /// a KVO subclass that AppKit may later put above it.
+    pub(super) fn is_routed(mut cls: &'static AnyClass) -> bool {
+        loop {
+            if cls.name().to_bytes().starts_with(ROUTE_PREFIX.as_bytes()) {
+                return true;
+            }
+            match cls.superclass() {
+                Some(sup) => cls = sup,
+                None => return false,
+            }
+        }
+    }
+
+    /// The class the routing subclass in `cls`'s chain stands in for.
+    pub(super) fn route_super(mut cls: &'static AnyClass) -> Option<&'static AnyClass> {
+        loop {
+            let sup = cls.superclass()?;
+            if cls.name().to_bytes().starts_with(ROUTE_PREFIX.as_bytes()) {
+                return Some(sup);
+            }
+            cls = sup;
+        }
+    }
+
+    /// `hitTest:` of a routing subclass: exactly the original class's answer.
+    /// Having it at all is the point (see [`route_hit_test`]).
+    unsafe extern "C-unwind" fn routed_hit_test(this: &AnyObject, _cmd: Sel, point: NSPoint) -> *mut AnyObject {
+        let Some(sup) = route_super(this.class()) else { return std::ptr::null_mut() };
+        // SAFETY: `sup` is the content view's original class, an `NSView`
+        // subclass, which answers `hitTest:` with an unretained view or nil.
+        unsafe { msg_send![super(this, sup), hitTest: point] }
+    }
+
+    /// A subclass of `cur` that implements `sel` with `imp` (`types` its
+    /// encoding) and nothing else, created once per class and reused. `cur`
+    /// itself when it already is (or derives from) one. `None` when the
+    /// runtime refuses to create or extend it.
+    pub(super) fn routed_class(cur: &'static AnyClass, sel: Sel, imp: Imp, types: &CStr) -> Option<&'static AnyClass> {
+        if is_routed(cur) {
+            return Some(cur);
+        }
+        let mut name = ROUTE_PREFIX.as_bytes().to_vec();
+        name.extend_from_slice(cur.name().to_bytes());
+        let name = CString::new(name).ok()?;
+        if let Some(existing) = AnyClass::get(&name) {
+            return Some(existing);
+        }
+        // SAFETY: `cur` is a registered class and `name` a NUL-terminated
+        // name no class has (checked above). The pair is either registered
+        // with its one method or disposed of before anything can use it.
+        unsafe {
+            let cls = objc2::ffi::objc_allocateClassPair(cur, name.as_ptr(), 0);
+            if cls.is_null() {
+                return None;
+            }
+            if !objc2::ffi::class_addMethod(cls, sel, imp, types.as_ptr()).as_bool() {
+                objc2::ffi::objc_disposeClassPair(cls);
+                return None;
+            }
+            objc2::ffi::objc_registerClassPair(cls);
+            Some(&*cls)
+        }
+    }
+
+    /// Make AppKit ask the views under `content` (the window's content view,
+    /// the panel webviews' superview) through `hitTest:`.
+    ///
+    /// AppKit decides per class, the first time it meets one, whether that
+    /// class overrides `hitTest:`; for a tree of classes that do not, it finds
+    /// the view under the pointer by itself and never sends `hitTest:` to
+    /// the views in it. A method added to a class AppKit has already met is
+    /// not noticed: [`install_hit_test`] adds one to wry's webview class only
+    /// once the first panel is masked, long after the main webview (same
+    /// class) has taken clicks, so on its own a masked page still took every
+    /// click under its mask (macOS 27; a front panel's header over a page
+    /// behind could not be grabbed). A class AppKit has not met yet is
+    /// honoured. So the content view is moved, once, onto a fresh subclass of
+    /// its class whose `hitTest:` is the original's: AppKit then sends
+    /// `hitTest:` to it, `-[NSView hitTest:]` sends it to each subview, and
+    /// the masked webview answers nil where its mask hides it.
+    fn route_hit_test(content: &NSView) {
+        static WARNED: OnceLock<()> = OnceLock::new();
+        let cur = content.class();
+        if is_routed(cur) {
+            return;
+        }
+        let Some(routed) = routed_hit_test_imp().and_then(|(imp, types)| routed_class(cur, sel!(hitTest:), imp, &types)) else {
+            WARNED.get_or_init(|| tracing::warn!("browser layers: could not route hit testing; clicks are not masked"));
+            return;
+        };
+        // SAFETY: main thread (callers run in `with_webview`); `content` is a
+        // live view; `routed` is a subclass of its current class that adds one
+        // method and no instance variables, so the object's layout is the same.
+        unsafe { objc2::ffi::object_setClass(std::ptr::from_ref::<NSView>(content).cast_mut().cast(), routed) };
+    }
+
+    /// [`routed_hit_test`] as an `Imp`, with the encoding of `-[NSView hitTest:]`.
+    pub(super) fn routed_hit_test_imp() -> Option<(Imp, CString)> {
+        let method = NSView::class().instance_method(sel!(hitTest:))?;
+        // SAFETY: as in `install_hit_test`.
+        let types = unsafe {
+            let raw = objc2::ffi::method_getTypeEncoding(method);
+            if raw.is_null() {
+                return None;
+            }
+            CStr::from_ptr(raw).to_owned()
+        };
+        let f: unsafe extern "C-unwind" fn(&AnyObject, Sel, NSPoint) -> *mut AnyObject = routed_hit_test;
+        // SAFETY: `f` has the C ABI and signature of `-[NSView hitTest:]`
+        // (receiver, selector, `NSPoint`, returns an object pointer), which
+        // `types` describes.
+        let imp: Imp = unsafe { std::mem::transmute::<unsafe extern "C-unwind" fn(&AnyObject, Sel, NSPoint) -> *mut AnyObject, Imp>(f) };
+        Some((imp, types))
+    }
+
     /// Add `hitTest:` to wry's webview class, once. When the class is not
     /// found or already has its own `hitTest:`, clicks keep AppKit's default
-    /// (the mask is then only visual) and that is logged.
+    /// (the mask is then only visual) and that is logged. On its own this is
+    /// not consulted by AppKit; see [`route_hit_test`].
     fn install_hit_test(sample: &NSView) {
         HIT_CLASS.get_or_init(|| {
             let Some(cls) = wry_class(sample) else {
@@ -830,13 +962,58 @@ mod mac {
             })
             .collect();
         let view_class = panel_views(&content).values().next().map(|v| v.class().name().to_string_lossy().into_owned());
-        Ok(Probe { views, hits, hit_test_masked: matches!(HIT_CLASS.get(), Some(Some(_))), view_class })
+        let hit_test_routed = is_routed(content.class());
+        Ok(Probe { views, hits, hit_test_masked: matches!(HIT_CLASS.get(), Some(Some(_))), hit_test_routed, view_class })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The routing subclass AppKit is made to honour (#166, clicks under a
+    /// mask): created once per class, a direct subclass, with its own
+    /// `hitTest:`, and recognised through a KVO-style subclass above it.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn hit_test_routing_subclass_is_created_once_and_found_under_kvo() {
+        use objc2::runtime::AnyClass;
+        use objc2::{sel, ClassType as _};
+        use objc2_app_kit::NSView;
+
+        let base: &'static AnyClass = NSView::class();
+        assert!(!mac::is_routed(base));
+        assert!(mac::route_super(base).is_none());
+        let (imp, types) = mac::routed_hit_test_imp().expect("hitTest: encoding");
+        let routed = mac::routed_class(base, sel!(hitTest:), imp, &types).expect("routed class");
+        assert!(routed.name().to_bytes().starts_with(mac::ROUTE_PREFIX.as_bytes()));
+        assert!(std::ptr::eq(routed.superclass().expect("superclass"), base));
+        assert!(mac::is_routed(routed));
+        assert!(std::ptr::eq(mac::route_super(routed).expect("route super"), base));
+        // Its own hitTest:, not NSView's.
+        let own = routed.instance_method(sel!(hitTest:)).expect("method");
+        let inherited = base.instance_method(sel!(hitTest:)).expect("method");
+        assert!(!std::ptr::eq(own, inherited));
+        // Asked again, for the class or for the routed class: the same one.
+        assert!(std::ptr::eq(mac::routed_class(base, sel!(hitTest:), imp, &types).expect("again"), routed));
+        assert!(std::ptr::eq(mac::routed_class(routed, sel!(hitTest:), imp, &types).expect("routed"), routed));
+
+        // A subclass the runtime puts above it (KVO does this) is still routed
+        // and still reaches the original class's hitTest:.
+        let name = c"NSKVONotifying_AstralHitRouteTest";
+        let kvo: &'static AnyClass = AnyClass::get(name).unwrap_or_else(|| {
+            // SAFETY: a fresh name, registered at once with no methods.
+            unsafe {
+                let cls = objc2::ffi::objc_allocateClassPair(routed, name.as_ptr(), 0);
+                assert!(!cls.is_null());
+                objc2::ffi::objc_registerClassPair(cls);
+                &*cls
+            }
+        });
+        assert!(mac::is_routed(kvo));
+        assert!(std::ptr::eq(mac::route_super(kvo).expect("route super"), base));
+        assert!(std::ptr::eq(mac::routed_class(kvo, sel!(hitTest:), imp, &types).expect("kvo"), kvo));
+    }
 
     #[test]
     fn an_older_plan_arriving_after_a_newer_one_is_dropped() {

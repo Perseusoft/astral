@@ -810,6 +810,7 @@ async fn live_layers(mcp: &mut Mcp, app: &tauri::AppHandle, base: &str) {
     check("#166 the mask cuts the menu and the front panel's header out of the back page", b.paints == vec![false, false, false, true], &format!("{:?}", b.paints));
     let main_or_none = |h: &Option<String>| h.as_deref().is_none_or(|l| l == "main");
     check("#166 a click in the menu or the header reaches the HTML below, not the back page", main_or_none(&pr.hits[0]) && main_or_none(&pr.hits[1]), &format!("{:?}", pr.hits));
+    check("#166 AppKit is made to hit-test through the masks (content view routed, page class has hitTest:)", pr.hit_test_routed && pr.hit_test_masked, &format!("routed {} masked {}", pr.hit_test_routed, pr.hit_test_masked));
     check("#166 a click where both overlap reaches the front page, and the back page where only it is", pr.hits[2].as_deref() == Some(&*format!("astral-tab-{front}")) && pr.hits[3].as_deref() == Some(&*format!("astral-tab-{back}")), &format!("{:?}", pr.hits));
 
     // The covered page keeps running. While a client is connected a shared tab

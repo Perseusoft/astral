@@ -81,6 +81,22 @@ describe('computeLayers (#166)', () => {
     expect(got.masks.b).toEqual([]);
   });
 
+  it('cuts the front panel header, toolbar, borders and resize grip out of the back page, not just its page', () => {
+    // Front panel frame: 36px header + 40px toolbar above its webview, 1px
+    // borders and the resize grip below and to the right of it.
+    const back = panel('a', 1, { x: 0, y: 0, w: 800, h: 640 }, { x: 0, y: 76, w: 800, h: 560 });
+    const frontFrame = { x: 200, y: 100, w: 500, h: 400 };
+    const front = panel('b', 2, frontFrame, { x: 201, y: 176, w: 498, h: 320 });
+    const hole = computeLayers([back, front], []).masks.a;
+    expect(hole).toEqual([frontFrame]);
+    const covered = (x: number, y: number) => hole.some((r) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h);
+    expect(covered(450, 110)).toBe(true); // header
+    expect(covered(450, 150)).toBe(true); // toolbar / URL bar
+    expect(covered(200, 300)).toBe(true); // left border
+    expect(covered(699, 499)).toBe(true); // resize grip corner
+    expect(covered(100, 300)).toBe(false); // the back page's own visible part
+  });
+
   it('masks with a panel in front that has no webview (HTML only) and leaves it out of the order', () => {
     const browser = panel('a', 1, { x: 0, y: 0, w: 500, h: 400 }, { x: 0, y: 40, w: 500, h: 360 });
     const notes = panel('n', 5, { x: 100, y: 100, w: 100, h: 100 }, null);
