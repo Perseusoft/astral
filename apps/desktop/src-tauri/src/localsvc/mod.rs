@@ -30,6 +30,7 @@ pub mod listen_mac;
 pub mod listen_windows;
 pub mod merge;
 pub mod probe;
+pub mod relevance;
 
 /// More services than this are cut and the snapshot says so.
 pub const MAX_SERVICES: usize = 256;
@@ -199,6 +200,7 @@ pub async fn scan_with(opts: ScanOptions, env: &Env, backoff: &docker::Backoff) 
     notes.extend(dock.notes);
     snap.docker = dock.status;
     snap.services = merge::merge(rows, dock.containers, opts.include_all, opts.include_stopped);
+    relevance::mark(&mut snap.services, dirs::home_dir().as_deref(), std::process::id());
     if snap.services.len() > MAX_SERVICES {
         snap.services.truncate(MAX_SERVICES);
         snap.truncated = true;
@@ -238,7 +240,63 @@ pub async fn scan(opts: ScanOptions) -> ServicesSnapshot {
         }
     };
     drop(guard);
+    remember(&base);
     let mut snap = base;
+    if opts.probe {
+        let timed = tokio::time::timeout(PROBE_BUDGET, probe::probe_services(&mut snap.services, Some(probe::global()), &std::collections::HashMap::new())).await;
+        if timed.is_err() {
+            snap.notes.push("probing timed out".to_owned());
+        }
+    }
+    snap
+}
+
+fn last_slot() -> &'static std::sync::Mutex<Option<ServicesSnapshot>> {
+    static LAST: OnceLock<std::sync::Mutex<Option<ServicesSnapshot>>> = OnceLock::new();
+    LAST.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+/// Keeps the newest unfiltered snapshot so a single-row probe can be checked
+/// against what the caller was shown.
+fn remember(snap: &ServicesSnapshot) {
+    if let Ok(mut g) = last_slot().lock() {
+        *g = Some(snap.clone());
+    }
+}
+
+/// The port and addresses of `key` in the last snapshot. A key that was never
+/// listed is refused: the caller cannot make Astral probe an arbitrary port.
+///
+/// # Errors
+///
+/// When there is no snapshot, the key is not in it, or the row has no port.
+pub fn probe_target(snap: Option<&ServicesSnapshot>, key: &str) -> Result<(u16, Vec<String>), String> {
+    let snap = snap.ok_or("no scan yet; scan first")?;
+    let row = snap.services.iter().find(|s| s.key == key).ok_or("unknown service key")?;
+    let port = row.port.ok_or("this service has no port to probe")?;
+    Ok((port, row.addrs.clone()))
+}
+
+/// Probes one service of the last scan, bypassing the probe cache.
+///
+/// # Errors
+///
+/// See [`probe_target`].
+pub async fn probe_key(key: &str) -> Result<astral_mcp::services::Probe, String> {
+    let target = {
+        let g = last_slot().lock().map_err(|_| "scan state unavailable".to_owned())?;
+        probe_target(g.as_ref(), key)?
+    };
+    Ok(probe::probe_port(target.0, &target.1, None).await)
+}
+
+/// Scan for the panel: probes only the rows it returns, and keeps only the
+/// `relevant` ones unless `include_all`.
+pub async fn scan_view(opts: ScanOptions, include_all: bool) -> ServicesSnapshot {
+    let mut snap = scan(ScanOptions { probe: false, include_all, ..opts }).await;
+    if !include_all {
+        snap.services.retain(|s| s.relevant);
+    }
     if opts.probe {
         let timed = tokio::time::timeout(PROBE_BUDGET, probe::probe_services(&mut snap.services, Some(probe::global()), &std::collections::HashMap::new())).await;
         if timed.is_err() {
@@ -251,6 +309,21 @@ pub async fn scan(opts: ScanOptions) -> ServicesSnapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn probe_target_refuses_unknown_keys() {
+        let snap = ServicesSnapshot {
+            services: vec![
+                LocalService { key: "p:3000".into(), port: Some(3000), addrs: vec!["127.0.0.1".into()], ..LocalService::default() },
+                LocalService { key: "c:abc".into(), ..LocalService::default() },
+            ],
+            ..ServicesSnapshot::default()
+        };
+        assert_eq!(probe_target(Some(&snap), "p:3000").unwrap(), (3000, vec!["127.0.0.1".to_owned()]));
+        assert!(probe_target(Some(&snap), "p:9999").is_err());
+        assert!(probe_target(Some(&snap), "c:abc").is_err());
+        assert!(probe_target(None, "p:3000").is_err());
+    }
 
     fn l(addr: &str, port: u16, pid: u32) -> RawListener {
         RawListener { addr: addr.into(), port, pid: Some(pid) }

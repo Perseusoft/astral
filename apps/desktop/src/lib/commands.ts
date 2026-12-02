@@ -2634,3 +2634,89 @@ export async function openFullDiskAccessSettings(): Promise<void> {
   const { openUrl } = await import('@tauri-apps/plugin-opener');
   await openUrl(FULL_DISK_ACCESS_SETTINGS_URL);
 }
+
+// Local services (#172). Developer mode only; the main window only.
+export interface LocalServiceProcess {
+  pid: number;
+  name: string;
+  cwd: string | null;
+  /** Unix ms. */
+  startedTs: number | null;
+}
+
+export interface LocalServiceContainerPort {
+  public: number | null;
+  private: number;
+  proto: string;
+  ip: string;
+}
+
+export interface LocalServiceContainer {
+  id12: string;
+  name: string;
+  image: string;
+  state: string;
+  status: string;
+  /** Unix seconds. */
+  createdTs: number;
+  composeProject: string | null;
+  composeService: string | null;
+  composeDir: string | null;
+  ports: LocalServiceContainerPort[];
+}
+
+export interface LocalServiceProbe {
+  /** `http`, `https`, or `tcp` for a port that is not probed. */
+  scheme: string;
+  status: number | null;
+  /** Page text: untrusted. */
+  title: string | null;
+  ms: number;
+  redirect: string | null;
+  error: string | null;
+  /** Omitted by Rust when false. */
+  skipped?: boolean;
+}
+
+export interface LocalService {
+  /** `p:3000` or `c:<12 hex>`. */
+  key: string;
+  port: number | null;
+  addrs: string[];
+  url: string | null;
+  process: LocalServiceProcess | null;
+  container: LocalServiceContainer | null;
+  probe: LocalServiceProbe | null;
+  agent: string | null;
+  /** Looks like a developer's service, not a system or GUI-app listener. */
+  relevant: boolean;
+}
+
+export interface LocalServicesDocker {
+  state: 'ok' | 'absent' | 'unreachable' | 'unsupported';
+  socket: string | null;
+  error: string | null;
+}
+
+export interface LocalServicesSnapshot {
+  ts: number;
+  services: LocalService[];
+  docker: LocalServicesDocker;
+  notes: string[];
+  truncated: boolean;
+}
+
+export interface LocalServicesScanOptions {
+  /** Probe each returned row over loopback. */
+  probe?: boolean;
+  includeStopped?: boolean;
+  /** Also the non-relevant listeners and portless containers. */
+  includeAll?: boolean;
+}
+
+export const localServicesScan = (options: LocalServicesScanOptions = {}): Promise<LocalServicesSnapshot> =>
+  invoke('local_services_scan', { options });
+
+/** `key` must be in the last scan; rejects otherwise, and when Developer mode is off. */
+export const localServicesProbe = (key: string): Promise<LocalServiceProbe> =>
+  invoke('local_services_probe', { key });

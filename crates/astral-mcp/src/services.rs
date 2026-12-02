@@ -37,6 +37,11 @@ pub struct LocalService {
     pub probe: Option<Probe>,
     /// Name of the connected agent whose project owns this service.
     pub agent: Option<String>,
+    /// Looks like something a developer runs (a container, a dev runtime, a
+    /// binary built under the home directory), not a system or GUI-app
+    /// listener. Set by the desktop scan.
+    #[serde(default)]
+    pub relevant: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

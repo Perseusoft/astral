@@ -178,6 +178,9 @@ fn main() {
                 "devmcp_get_auto_share",
                 "devmcp_set_auto_share",
                 "devmcp_disconnect",
+                // Local services (#172), main window only, Developer mode only.
+                "local_services_scan",
+                "local_services_probe",
                 "devmcp_status",
                 "devmcp_background_status",
                 "devmcp_background_restart",

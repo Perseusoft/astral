@@ -109,6 +109,8 @@
     "allow-playback-release",
     "allow-playback-owner",
     "allow-devmcp-get-settings",
+    "allow-local-services-scan",
+    "allow-local-services-probe",
     "allow-devmcp-set-settings",
     "allow-devmcp-set-tab-shared",
     "allow-devmcp-get-auto-share",

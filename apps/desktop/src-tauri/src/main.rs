@@ -18,6 +18,7 @@ mod embed;
 mod gateway_auth;
 #[cfg(target_os = "linux")]
 mod linux_panels;
+mod localsvc;
 mod os_media;
 mod passwords;
 mod pip;
@@ -476,6 +477,8 @@ fn main() {
             devmcp::devmcp_set_tab_shared,
             devmcp::devmcp_get_auto_share,
             devmcp::devmcp_set_auto_share,
+            commands::local_services::local_services_scan,
+            commands::local_services::local_services_probe,
             devmcp::devmcp_disconnect,
             devmcp::devmcp_status,
             devmcp::background::devmcp_background_status,
