@@ -22,6 +22,8 @@ const GROUPS: &[(&str, ToolGroup, &str, &str)] = &[
     ("screenshot", ToolGroup::Screenshot, "Screenshot", "Capture screenshots and recordings of a tab."),
     ("evaluate", ToolGroup::Evaluate, "Evaluate", "Run JavaScript in the page. Off by default."),
     ("fetch", ToolGroup::Fetch, "Fetch", "page_fetch: send requests, any method, with the shared tab's session to that tab's own site. Off by default."),
+    ("upload", ToolGroup::Upload, "Upload", "upload: put files from the project root (and folders the user added) into a page's file input. Off by default."),
+    ("streamSend", ToolGroup::StreamSend, "Send to streams", "stream_send: send a message on a WebSocket the page opened, as if the page sent it. Off by default."),
     ("errors", ToolGroup::Errors, "Errors", "The Error Inbox: grouped page errors. Visible when Console or Network is on."),
     ("script", ToolGroup::Script, "Scripts", "run_script: agent-written JavaScript in a sandbox that calls the other tools. Off by default."),
     ("tests", ToolGroup::Tests, "Tests", "Test runs and saved tests. Needs the Scripts group as well."),
@@ -46,7 +48,7 @@ fn group_id(g: ToolGroup) -> &'static str {
 pub fn render() -> Value {
     let settings = Settings {
         enabled: true,
-        groups: Groups { evaluate: true, fetch: true, script: true, tests: true, ..Groups::default() },
+        groups: Groups { evaluate: true, fetch: true, upload: true, stream_send: true, script: true, tests: true, ..Groups::default() },
         compact_tools: false,
         ..Settings::default()
     };

@@ -112,3 +112,20 @@ describe('resolveZoomTarget', () => {
     for (const id of ['b', 'c', 'd', 'zzz']) expect(resolveZoomTarget(id, panels)).toBeNull();
   });
 });
+
+describe('zoomFromDrag', () => {
+  it('snaps to the ladder the shortcuts use, one step per 14 px', async () => {
+    const { zoomFromDrag } = await import('./browser-zoom');
+    expect(zoomFromDrag(1, 0)).toBe(1);
+    expect(zoomFromDrag(1, 14)).toBe(1.1);
+    expect(zoomFromDrag(1, 29)).toBe(1.25);
+    expect(zoomFromDrag(1, -14)).toBe(0.9);
+    expect(ZOOM_STEPS).toContain(zoomFromDrag(1, 37));
+  });
+  it('stays inside the range Rust clamps to', async () => {
+    const { zoomFromDrag, ZOOM_MAX, ZOOM_MIN } = await import('./browser-zoom');
+    expect(zoomFromDrag(1, 10_000)).toBe(ZOOM_MAX);
+    expect(zoomFromDrag(1, -10_000)).toBe(ZOOM_MIN);
+    expect(zoomFromDrag(1.13, 0)).toBe(1.1);
+  });
+});

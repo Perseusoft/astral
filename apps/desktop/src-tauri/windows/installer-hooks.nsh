@@ -6,6 +6,20 @@
 ; HKLM for a per-machine one, the same hive the rest of the installer writes to.
 ; Not verified on Windows: compiled by the release workflow only.
 
+; Background service (#160): a running astrald.exe cannot be replaced, so the
+; installer (also an update) ends the scheduled task first. It exits on its own
+; after 5 idle minutes and the bridge starts it again with `schtasks /Run`.
+; A failure (task not installed) is ignored.
+!macro NSIS_HOOK_PREINSTALL
+  nsExec::Exec 'schtasks /End /TN "\Astral\astrald"'
+  Pop $0
+!macroend
+
+!macro NSIS_HOOK_PREUNINSTALL
+  nsExec::Exec 'schtasks /End /TN "\Astral\astrald"'
+  Pop $0
+!macroend
+
 !macro NSIS_HOOK_POSTINSTALL
   WriteRegStr SHCTX "Software\Clients\StartMenuInternet\Astral" "" "Astral"
   WriteRegStr SHCTX "Software\Clients\StartMenuInternet\Astral\DefaultIcon" "" "$INSTDIR\${MAINBINARYNAME}.exe,0"

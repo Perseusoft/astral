@@ -115,3 +115,25 @@ export function resolveZoomTarget(
   const p = panels.find((x) => x.id === focusedId);
   return p && p.kind === 'browser' && !p.hidden && !p.minimized ? p.id : null;
 }
+
+/** Index in `ZOOM_STEPS` of the step nearest to `factor`. */
+export function nearestZoomIndex(factor: number): number {
+  let best = 0;
+  for (let i = 1; i < ZOOM_STEPS.length; i++) {
+    if (Math.abs(ZOOM_STEPS[i]! - factor) < Math.abs(ZOOM_STEPS[best]! - factor)) best = i;
+  }
+  return best;
+}
+
+/** Pixels of horizontal drag that move the dial by one step. */
+export const ZOOM_DRAG_PX_PER_STEP = 14;
+
+/**
+ * The zoom a horizontal drag of `dx` px lands on, starting from `startFactor`:
+ * always one of `ZOOM_STEPS` (the ones the shortcuts use), so inside the range
+ * Rust clamps to. Dragging right zooms in.
+ */
+export function zoomFromDrag(startFactor: number, dx: number, pxPerStep = ZOOM_DRAG_PX_PER_STEP): number {
+  const i = nearestZoomIndex(startFactor) + Math.round(dx / pxPerStep);
+  return ZOOM_STEPS[Math.min(ZOOM_STEPS.length - 1, Math.max(0, i))]!;
+}

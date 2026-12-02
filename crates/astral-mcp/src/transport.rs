@@ -9,8 +9,42 @@
 //! ```text
 //! ~/Library/Application Support/astral/dev/      0700, owned by the user
 //!   mcp.sock                                     0600
-//!   token                                        0600, 64 hex chars, rotated on every enable and every disconnect
+//!   token                                        0600, 64 hex chars
+//!   epoch                                        0600, 16 hex chars: which grant the token belongs to
 //! ```
+//!
+//! ## Token lifetime and the epoch (#159)
+//!
+//! The token is **persistent**: Astral keeps it across a plain quit and restart
+//! ([`load_credentials`]), so a bridge that is already running reconnects to the
+//! restarted app with the token it holds, and an agent never has to be restarted
+//! because Astral was. What ends a grant is a *revocation*, and each one writes a
+//! fresh token **and** a fresh random `epoch` ([`write_credentials`]):
+//!
+//! * the Stop button (`McpServer::disconnect_all`),
+//! * Developer mode turned off ([`cleanup`] removes the token; the next enable
+//!   makes a new token and a new epoch).
+//!
+//! A bridge remembers the `(token, epoch)` it started with. If Astral refuses its
+//! token, the bridge re-reads the files and retries with the new token **only if
+//! the epoch is unchanged and was present** (the token was merely re-created: the
+//! file was lost, never revoked). A changed or missing epoch means a revocation:
+//! the bridge ends with the reason, exactly as before this change, and the agent
+//! must be restarted to get a new grant. A bridge that holds nothing (it started
+//! while Developer mode was off) takes whatever the files say when it first needs
+//! Astral, as a freshly started bridge would. A plain app quit ([`cleanup_socket`])
+//! leaves the token and epoch in place, which is also the signal "Developer mode
+//! was on" that lets the bridge open Astral for an agent (`launch.rs`).
+//!
+//! Security reasoning: the token file is as exposed after a quit as it was while
+//! Astral ran (0600, in a 0700 directory, same-user trust boundary, see below),
+//! so persisting it adds no new reader. What persistence must not do is outlive a
+//! revocation, and it does not: every revocation changes the epoch, a value no
+//! bridge can predict, written before the token so a reader never sees a new
+//! token under an old epoch. A revocation fails closed: the old token file is
+//! deleted before the new epoch and token are written, and [`load_credentials`]
+//! never keeps a token older than its epoch, so a rotation that fails half-way
+//! leaves no usable old token behind.
 //!
 //! ## Who may connect
 //!
@@ -95,6 +129,11 @@ pub struct DevPaths {
     /// (`\\.\pipe\astral-dev-mcp-<hash of dir>`, see [`pipe_name_for`]).
     pub socket: PathBuf,
     pub token: PathBuf,
+    /// Set by a running bridge: a random id for this `astral-mcp` process,
+    /// sent in the handshake and kept across its reconnects, so Astral can tell
+    /// two clients with the same `clientInfo.name` apart and recognise the same
+    /// client after a drop (tab ownership, #165). `None` everywhere else.
+    pub bridge_id: Option<String>,
 }
 
 impl DevPaths {
@@ -102,7 +141,13 @@ impl DevPaths {
     pub fn in_dir(dir: impl Into<PathBuf>) -> Self {
         let dir = dir.into();
         let socket = if cfg!(windows) { PathBuf::from(pipe_name_for(&dir)) } else { dir.join("mcp.sock") };
-        Self { socket, token: dir.join("token"), dir }
+        Self { socket, token: dir.join("token"), dir, bridge_id: None }
+    }
+
+    /// The file that holds the grant's epoch (see the module docs).
+    #[must_use]
+    pub fn epoch_path(&self) -> PathBuf {
+        self.dir.join("epoch")
     }
 
     /// `$ASTRAL_DEV_DIR`, else `<data dir>/astral/dev` — the same base
@@ -278,12 +323,156 @@ pub fn read_token(paths: &DevPaths) -> Result<String, TransportError> {
     Ok(std::fs::read_to_string(&paths.token)?.trim().to_owned())
 }
 
-/// Remove the socket and the token (Developer mode turned off / app quit).
-/// A named pipe has no file: it goes away with its last handle.
+/// The token and the epoch of the grant it belongs to (see the module docs).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Credentials {
+    pub token: String,
+    /// `None` when the epoch file is missing (an app older than this scheme).
+    pub epoch: Option<String>,
+}
+
+/// The epoch file's value, if there is one.
+#[must_use]
+pub fn read_epoch(paths: &DevPaths) -> Option<String> {
+    let e = std::fs::read_to_string(paths.epoch_path()).ok()?.trim().to_owned();
+    (!e.is_empty() && e.len() <= 64 && e.bytes().all(|b| b.is_ascii_hexdigit())).then_some(e)
+}
+
+/// The token and epoch as one consistent pair: the epoch is read on both sides
+/// of the token, and a rotation in between makes it read again.
+///
+/// # Errors
+///
+/// I/O errors (the token file is missing when Developer mode is off).
+pub fn read_credentials(paths: &DevPaths) -> Result<Credentials, TransportError> {
+    let mut last = None;
+    for _ in 0..4 {
+        let before = read_epoch(paths);
+        let token = read_token(paths)?;
+        if read_epoch(paths) == before {
+            return Ok(Credentials { token, epoch: before });
+        }
+        last = Some(Credentials { token, epoch: None });
+    }
+    // Rotating faster than we can read: no epoch, so no bridge will adopt it.
+    Ok(last.unwrap_or(Credentials { token: String::new(), epoch: None }))
+}
+
+/// Write `data` to `path` atomically (temp file in the same directory + rename),
+/// mode 0600 on Unix (a Windows file inherits the directory's owner-only DACL).
+/// A reader holding the old file can make the Windows rename fail briefly: retried.
+fn write_private(path: &Path, tmp_name: &str, data: &str) -> Result<(), TransportError> {
+    use std::io::Write;
+    let tmp = path.with_file_name(tmp_name);
+    let _ = std::fs::remove_file(&tmp);
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    let mut f = opts.open(&tmp)?;
+    f.write_all(data.as_bytes())?;
+    f.sync_all()?;
+    drop(f);
+    let mut last = None;
+    for _ in 0..5 {
+        match std::fs::rename(&tmp, path) {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                last = Some(e);
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    }
+    let _ = std::fs::remove_file(&tmp);
+    Err(last.map_or_else(|| TransportError::Insecure("could not write the file".into()), TransportError::from))
+}
+
+/// Start a new grant. Fails closed: the old token file is deleted **first**,
+/// then a fresh random epoch is written, then `token`. A write that fails or is
+/// interrupted at any point leaves no token on disk (the next start makes a new
+/// grant), never the old token under any epoch. The epoch goes before the
+/// token, so a bridge that reads between the two writes sees a new epoch and
+/// ends rather than adopting a token it should not.
+///
+/// # Errors
+///
+/// The old token could not be deleted (nothing else is written then), I/O
+/// errors, or the system RNG failing.
+pub fn write_credentials(paths: &DevPaths, token: &str) -> Result<(), TransportError> {
+    let epoch = new_token()?;
+    match std::fs::remove_file(&paths.token) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    write_private(&paths.epoch_path(), ".epoch.tmp", &epoch[..16])?;
+    write_token(paths, token)
+}
+
+/// The token file was written after the epoch file (or at the same time). A
+/// token older than the epoch belongs to an earlier grant that a rotation
+/// failed to replace: it must not be served again.
+fn token_not_older_than_epoch(paths: &DevPaths) -> bool {
+    let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    match (modified(&paths.token), modified(&paths.epoch_path())) {
+        (Some(t), Some(e)) => t >= e,
+        _ => false,
+    }
+}
+
+/// The token to listen with: the one on disk when it is a sound one (64 hex
+/// characters, a regular file, owner-only on Unix), has an epoch, and is not
+/// older than that epoch (a rotation that wrote the epoch and then failed must
+/// not bring the revoked token back), so a plain restart of Astral keeps every
+/// bridge's grant. Otherwise a new token with a new epoch is written (first
+/// run, Developer mode was turned off and on, a damaged or loosened file, an
+/// interrupted rotation).
+///
+/// # Errors
+///
+/// I/O errors, or the system RNG failing.
+pub fn load_credentials(paths: &DevPaths) -> Result<String, TransportError> {
+    if let Some(token) = sound_persisted_token(paths) {
+        if read_epoch(paths).is_some() && token_not_older_than_epoch(paths) {
+            return Ok(token);
+        }
+    }
+    let token = new_token()?;
+    write_credentials(paths, &token)?;
+    Ok(token)
+}
+
+fn sound_persisted_token(paths: &DevPaths) -> Option<String> {
+    let meta = std::fs::symlink_metadata(&paths.token).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        if meta.permissions().mode() & 0o077 != 0 || meta.uid() != our_uid() {
+            return None;
+        }
+    }
+    let token = read_token(paths).ok()?;
+    (token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit())).then_some(token)
+}
+
+/// Remove the socket and the token (Developer mode turned off). The epoch file
+/// stays: the next token gets a new one. A named pipe has no file: it goes away
+/// with its last handle.
 pub fn cleanup(paths: &DevPaths) {
+    cleanup_socket(paths);
+    let _ = std::fs::remove_file(&paths.token);
+}
+
+/// Remove only the socket (Astral quits while Developer mode stays on): the
+/// token and epoch stay, so bridges reconnect to the next start.
+pub fn cleanup_socket(paths: &DevPaths) {
     #[cfg(not(windows))]
     let _ = std::fs::remove_file(&paths.socket);
-    let _ = std::fs::remove_file(&paths.token);
+    #[cfg(windows)]
+    let _ = paths;
 }
 
 /// Bind the listening socket (replacing a stale one) and chmod it 0600.
@@ -351,6 +540,14 @@ pub use pipe::{connect_pipe, prepare_dir, write_token, bind};
 struct Hello {
     astral_dev_mcp: u32,
     token: String,
+    /// The bridge process's id (`DevPaths::bridge_id`); absent from older bridges.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bridge_id: Option<String>,
+}
+
+/// A bridge id is what `new_token` makes; anything else a peer sends is dropped.
+fn clean_bridge_id(id: Option<String>) -> Option<String> {
+    id.filter(|i| (8..=64).contains(&i.len()) && i.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -398,6 +595,20 @@ where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
 {
+    accept_handshake_ident(read, write, expected).await.map(|(r, _)| r)
+}
+
+/// [`accept_handshake`] that also returns the bridge's id, when it sent a
+/// well-formed one.
+///
+/// # Errors
+///
+/// As [`accept_handshake`].
+pub async fn accept_handshake_ident<R, W>(read: R, write: &mut W, expected: &str) -> Result<(BufReader<R>, Option<String>), TransportError>
+where
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
     let mut reader = BufReader::new(read);
     let line = match tokio::time::timeout(AUTH_TIMEOUT, read_line_capped(&mut reader, MAX_AUTH_LINE)).await {
         Ok(Ok(l)) => Ok(l),
@@ -406,7 +617,7 @@ where
     };
     let verdict = line.and_then(|line| match serde_json::from_str::<Hello>(&line) {
         Ok(h) if h.astral_dev_mcp != PROTOCOL_VERSION => Err(format!("unsupported bridge protocol {}", h.astral_dev_mcp)),
-        Ok(h) if tokens_match(&h.token, expected) => Ok(()),
+        Ok(h) if tokens_match(&h.token, expected) => Ok(clean_bridge_id(h.bridge_id)),
         Ok(_) => Err("bad token: Developer mode was re-enabled or the client was disconnected; restart the MCP server in your agent".to_owned()),
         Err(_) => Err("malformed handshake".to_owned()),
     });
@@ -415,7 +626,7 @@ where
     out.push(b'\n');
     let _ = write.write_all(&out).await;
     let _ = write.flush().await;
-    verdict.map(|()| reader).map_err(TransportError::Auth)
+    verdict.map(|id| (reader, id)).map_err(TransportError::Auth)
 }
 
 /// Client (bridge) side of the handshake.
@@ -427,7 +638,19 @@ pub async fn client_handshake<S>(stream: &mut S, token: &str) -> Result<(), Tran
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let mut hello = serde_json::to_vec(&Hello { astral_dev_mcp: PROTOCOL_VERSION, token: token.to_owned() })
+    client_handshake_as(stream, token, None).await
+}
+
+/// [`client_handshake`] naming this bridge process (`DevPaths::bridge_id`).
+///
+/// # Errors
+///
+/// As [`client_handshake`].
+pub async fn client_handshake_as<S>(stream: &mut S, token: &str, bridge_id: Option<&str>) -> Result<(), TransportError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let mut hello = serde_json::to_vec(&Hello { astral_dev_mcp: PROTOCOL_VERSION, token: token.to_owned(), bridge_id: bridge_id.map(str::to_owned) })
         .map_err(|e| TransportError::Auth(e.to_string()))?;
     hello.push(b'\n');
     stream.write_all(&hello).await?;
@@ -554,6 +777,94 @@ mod tests {
         });
         cleanup(&paths);
         assert!(!paths.socket.exists() && !paths.token.exists());
+    }
+
+    #[test]
+    fn a_plain_restart_keeps_the_token_and_a_revocation_changes_the_epoch() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = DevPaths::in_dir(tmp.path().join("dev"));
+        prepare_dir(&paths).unwrap();
+
+        // First start: a token and an epoch are made, both owner-only.
+        let first = load_credentials(&paths).unwrap();
+        assert_eq!(first.len(), 64);
+        let epoch = read_epoch(&paths).expect("an epoch was written");
+        assert_eq!(std::fs::metadata(paths.epoch_path()).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(read_credentials(&paths).unwrap(), Credentials { token: first.clone(), epoch: Some(epoch.clone()) });
+
+        // Astral quits (socket removed) and starts again: same token, same epoch.
+        cleanup_socket(&paths);
+        assert!(paths.token.exists(), "a plain quit leaves the grant");
+        assert_eq!(load_credentials(&paths).unwrap(), first);
+        assert_eq!(read_epoch(&paths).unwrap(), epoch);
+
+        // Stop: a new token and a new epoch.
+        let rotated = new_token().unwrap();
+        write_credentials(&paths, &rotated).unwrap();
+        assert_ne!(read_epoch(&paths).unwrap(), epoch);
+        assert_eq!(load_credentials(&paths).unwrap(), rotated);
+
+        // Developer mode off, then on: the token is gone, the next one has a new epoch.
+        let before_off = read_epoch(&paths).unwrap();
+        cleanup(&paths);
+        assert!(!paths.token.exists());
+        let on_again = load_credentials(&paths).unwrap();
+        assert_ne!(on_again, rotated);
+        assert_ne!(read_epoch(&paths).unwrap(), before_off);
+    }
+
+    /// Security L1: a rotation that fails half-way must not leave the old token usable.
+    #[test]
+    fn a_failed_rotation_leaves_no_usable_old_token() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = DevPaths::in_dir(tmp.path().join("dev"));
+        prepare_dir(&paths).unwrap();
+        let old = load_credentials(&paths).unwrap();
+
+        // The token write fails (its temp path is taken by a folder): the old token is already gone.
+        std::fs::create_dir(paths.dir.join(".token.tmp")).unwrap();
+        assert!(write_credentials(&paths, &new_token().unwrap()).is_err());
+        assert!(!paths.token.exists(), "the old token was deleted before anything else");
+        std::fs::remove_dir(paths.dir.join(".token.tmp")).unwrap();
+        let next = load_credentials(&paths).unwrap();
+        assert_ne!(next, old, "the next start makes a new grant");
+
+        // An old token next to a newer epoch (a rotation interrupted between the
+        // two writes by an older build): not served again.
+        let epoch_before = read_epoch(&paths).unwrap();
+        let past = std::time::SystemTime::now() - Duration::from_secs(3600);
+        std::fs::File::options().write(true).open(&paths.token).unwrap().set_modified(past).unwrap();
+        let fresh = load_credentials(&paths).unwrap();
+        assert_ne!(fresh, next, "a token older than its epoch is replaced");
+        assert_ne!(read_epoch(&paths).unwrap(), epoch_before, "with a new epoch");
+        // A sound pair is kept.
+        assert_eq!(load_credentials(&paths).unwrap(), fresh);
+    }
+
+    #[test]
+    fn an_unsound_token_file_is_replaced_not_trusted() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = DevPaths::in_dir(tmp.path().join("dev"));
+        prepare_dir(&paths).unwrap();
+        let good = load_credentials(&paths).unwrap();
+        let epoch = read_epoch(&paths).unwrap();
+
+        // Readable by others: not kept.
+        std::fs::set_permissions(&paths.token, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let replaced = load_credentials(&paths).unwrap();
+        assert_ne!(replaced, good);
+        assert_ne!(read_epoch(&paths).unwrap(), epoch);
+        assert_eq!(std::fs::metadata(&paths.token).unwrap().permissions().mode() & 0o777, 0o600);
+
+        // Not a token: not kept.
+        write_token(&paths, "short").unwrap();
+        assert_ne!(load_credentials(&paths).unwrap(), "short");
+
+        // A token with no epoch (an older Astral wrote it): a new grant.
+        let old = load_credentials(&paths).unwrap();
+        std::fs::remove_file(paths.epoch_path()).unwrap();
+        assert_ne!(load_credentials(&paths).unwrap(), old);
+        assert!(read_epoch(&paths).is_some());
     }
 
     #[test]

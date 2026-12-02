@@ -120,9 +120,11 @@ fn both_policies_allow_astrals_own_site() {
             .unwrap_or_else(|| panic!("app.security.{key} must be a string"));
         let connect = directive(csp, "connect-src");
         assert!(
-            connect.contains("https://astrallab.dev"),
-            "app.security.{key} must list `https://astrallab.dev` in connect-src, or the \
-             first-run page cannot load. connect-src is currently: {connect:?}"
+            connect.contains("https://astrallab.dev")
+                && connect.contains("https://downloads.astrallab.dev"),
+            "app.security.{key} must list `https://astrallab.dev` and \
+             `https://downloads.astrallab.dev` in connect-src, or the first-run page and the \
+             release manifest cannot load. connect-src is currently: {connect:?}"
         );
     }
 }
@@ -243,6 +245,16 @@ fn the_window_may_be_dragged_by_its_title_bar() {
          topbar carries `data-tauri-drag-region`, and `core:default` does not cover it"
     );
 }
+
+/// Commands only a tab window's chrome (`capabilities/tabwin.json`) is granted.
+const TABWIN_ONLY: &[&str] = &[
+    "tabwin-info",
+    "tabwin-set-chrome-height",
+    "tabwin-nav",
+    "tabwin-activate-tab",
+    "tabwin-close-tab",
+    "tabwin-set-shared",
+];
 
 /// The command names `build.rs` declares, in Rust spelling.
 ///
@@ -378,7 +390,10 @@ fn the_capability_and_the_command_allowlist_agree() {
     // The one command that is deliberately NOT granted here: the media probe's
     // report channel, which only the remote streaming capability grants. See
     // `the_streaming_pages_can_reach_exactly_one_command`.
-    let remote_only: BTreeSet<String> = granted_by("capabilities/streaming-media.json");
+    let mut remote_only: BTreeSet<String> = granted_by("capabilities/streaming-media.json");
+    // …and the commands only a tab window's own chrome calls (#165), which the
+    // main window has no use for: see `the_tab_window_chrome_is_granted_only_its_own_commands`.
+    remote_only.extend(TABWIN_ONLY.iter().map(|c| (*c).to_owned()));
     let ungranted: Vec<&String> = declared
         .difference(&granted)
         .filter(|name| !remote_only.contains(*name))
@@ -522,7 +537,13 @@ fn the_pip_capability_grants_nothing_that_does_not_exist() {
 /// anywhere else. If someone adds `latest-updater.json` and repoints the
 /// endpoint, this test fails and says why, so the two-file world cannot be
 /// entered a file at a time.
-const RELEASE_MANIFEST_URL: &str = "https://downloads.perseusoft.tech/astral-releases/latest.json";
+const RELEASE_MANIFEST_URL: &str = "https://downloads.astrallab.dev/astral-releases/latest.json";
+
+/// The host installed apps up to 0.2.11 have baked in as their only updater
+/// endpoint (#154). It stays the second endpoint, as a fallback, until the
+/// owner retires the old custom domain of the bucket. Same bucket, same paths.
+const LEGACY_RELEASE_MANIFEST_URL: &str =
+    "https://downloads.perseusoft.tech/astral-releases/latest.json";
 
 fn repo_root() -> PathBuf {
     src_tauri()
@@ -541,15 +562,10 @@ fn the_updater_reads_the_same_manifest_the_download_page_does() {
         .expect("plugins.updater.endpoints must be an array");
 
     assert_eq!(
-        endpoints.len(),
-        1,
-        "the updater must read exactly one manifest. A second endpoint is a second \
-         description of the same release, and the updater takes whichever answers first"
-    );
-    assert_eq!(
-        endpoints[0].as_str(),
-        Some(RELEASE_MANIFEST_URL),
-        "the updater endpoint must be the manifest the download page already reads"
+        endpoints.iter().map(|e| e.as_str()).collect::<Vec<_>>(),
+        vec![Some(RELEASE_MANIFEST_URL), Some(LEGACY_RELEASE_MANIFEST_URL)],
+        "the updater must try the primary host first and the legacy host second. Both serve \
+         the same bucket, so they describe one release; the second is only a fallback"
     );
 
     // The landing keeps every download URL in one typed module; the download
@@ -577,6 +593,61 @@ fn the_updater_reads_the_same_manifest_the_download_page_does() {
         download_page.contains("DESKTOP_MANIFEST_URL"),
         "apps/landing/src/components/Download.tsx no longer reads DESKTOP_MANIFEST_URL \
          ({RELEASE_MANIFEST_URL}); the download page and the updater must read one manifest"
+    );
+}
+
+/// `scripts/ci/release-host.sh` is where the shell side keeps the two download
+/// hosts (#154). Its `:-` defaults, the updater endpoints and the landing's
+/// `RELEASE_HOST` are three copies of one fact; this keeps them equal.
+#[test]
+fn the_release_host_script_matches_the_updater_endpoints_and_the_landing() {
+    const MANIFEST_PATH: &str = "/astral-releases/latest.json";
+    let config = read_json("tauri.conf.json");
+    let endpoints: Vec<String> = config["plugins"]["updater"]["endpoints"]
+        .as_array()
+        .expect("plugins.updater.endpoints must be an array")
+        .iter()
+        .map(|e| e.as_str().expect("an endpoint must be a string").to_string())
+        .collect();
+    assert_eq!(endpoints.len(), 2, "expected the primary and the legacy endpoint");
+    let host_of = |endpoint: &str| {
+        endpoint
+            .strip_suffix(MANIFEST_PATH)
+            .unwrap_or_else(|| panic!("endpoint {endpoint:?} must end in {MANIFEST_PATH}"))
+            .to_string()
+    };
+
+    let script = std::fs::read_to_string(repo_root().join("scripts/ci/release-host.sh"))
+        .expect("scripts/ci/release-host.sh must be readable");
+    // `NAME="${NAME:-default}"`
+    let default_of = |name: &str| -> String {
+        let prefix = format!("{name}=\"${{{name}:-");
+        let line = script
+            .lines()
+            .find(|l| l.starts_with(&prefix))
+            .unwrap_or_else(|| panic!("release-host.sh has no `{prefix}...}}\"` default"));
+        line[prefix.len()..]
+            .strip_suffix("}\"")
+            .unwrap_or_else(|| panic!("cannot parse the default in {line:?}"))
+            .to_string()
+    };
+    assert_eq!(
+        default_of("RELEASE_HOST"),
+        host_of(&endpoints[0]),
+        "release-host.sh RELEASE_HOST must be the host of plugins.updater.endpoints[0]"
+    );
+    assert_eq!(
+        default_of("LEGACY_RELEASE_HOST"),
+        host_of(&endpoints[1]),
+        "release-host.sh LEGACY_RELEASE_HOST must be the host of plugins.updater.endpoints[1]"
+    );
+
+    let downloads = std::fs::read_to_string(repo_root().join("apps/landing/src/data/downloads.ts"))
+        .expect("the landing downloads list must be readable");
+    assert_eq!(
+        ts_const(&downloads, "RELEASE_HOST").as_deref(),
+        Some(host_of(&endpoints[0]).as_str()),
+        "apps/landing/src/data/downloads.ts RELEASE_HOST must be the primary updater host"
     );
 }
 
@@ -1202,6 +1273,10 @@ fn the_saved_test_commands_are_main_window_only_and_never_return_a_secret() {
         // Read-only approval: the approve command asks through a native dialog.
         "tests-approve-read-only",
         "tests-revoke-read-only",
+        // #151: the folders an agent's `upload` may read from.
+        "upload-folders-list",
+        "upload-folders-add",
+        "upload-folders-remove",
     ];
     for cmd in commands {
         assert!(default.contains(cmd), "default.json must grant {cmd}");
@@ -1227,6 +1302,7 @@ fn the_history_commands_are_main_window_only() {
     let commands = [
         "history-query",
         "history-note-typed",
+        "history-recent",
         "history-remove",
         "history-clear",
         "history-enabled-get",
@@ -1620,5 +1696,54 @@ fn memory_secret_store_is_debug_only() {
         if !entry.ends_with("gateway_auth/mod.rs") {
             assert!(!text.contains("enable_memory_store_for_examples"), "{} enables the memory store", entry.display());
         }
+    }
+}
+
+/// The bridge opens Astral on macOS with `open -b <identifier>` (#159); the id
+/// it knows must be the one the app ships with.
+#[test]
+fn the_bridge_knows_the_bundle_identifier_it_opens() {
+    let config = read_json("tauri.conf.json");
+    assert_eq!(config["identifier"].as_str(), Some(astral_mcp::launch::MACOS_BUNDLE_ID));
+}
+
+/// Tab windows (#165): their chrome is a capability of its own, naming only
+/// those windows, granting the six `tabwin_*` commands plus the four shared
+/// ones (`browser_attach`, zoom, find), none of them in the main window's
+/// reach by accident and none of the main window's other commands in the chrome's.
+#[test]
+fn the_tab_window_chrome_is_granted_only_its_own_commands() {
+    let cap = read_json("capabilities/tabwin.json");
+    assert_eq!(strings(&cap["windows"]), ["astral-tabwin-*", "astral-agentwin-*"], "tabwin.json applies to the tab windows only");
+    assert_eq!(strings(&cap["webviews"]), ["astral-tabwin-*", "astral-agentwin-*"], "...and to their chrome webviews, never the page webviews (`astral-tab-*`)");
+    assert!(cap.get("remote").is_none(), "no remote URL reaches these commands");
+
+    let granted = granted_by("capabilities/tabwin.json");
+    let mut expected: BTreeSet<String> = TABWIN_ONLY.iter().map(|c| (*c).to_owned()).collect();
+    expected.extend(["browser-attach", "browser-tab-set-zoom", "browser-find", "browser-find-go", "browser-find-clear", "core:event:allow-listen", "core:event:allow-unlisten"].map(str::to_owned));
+    assert_eq!(granted, expected, "the tab window chrome is granted exactly these");
+    // `core:default` would let the chrome emit app-wide events (forge `devmcp:*` or tab-shared events) and read window state; it only listens.
+    assert!(!granted.iter().any(|g| g == "core:default" || g.starts_with("core:window") || g.starts_with("core:webview") || g.starts_with("core:app") || g == "core:event:allow-emit" || g == "core:event:allow-emit-to"), "{granted:?}");
+
+    let default = granted_by("capabilities/default.json");
+    for cmd in TABWIN_ONLY {
+        assert!(!default.contains(*cmd), "{cmd} is the tab windows' own; the main window is not granted it");
+    }
+    for cmd in ["browser-detach", "browser-attach", "tabwin-list"] {
+        assert!(default.contains(cmd), "the main window must be granted {cmd}");
+    }
+    assert!(!granted.contains("browser-detach") && !granted.contains("tabwin-list"), "a tab window cannot detach or list windows");
+    for other in ["capabilities/pip.json", "capabilities/streaming-media.json"] {
+        for cmd in TABWIN_ONLY.iter().chain(&["browser-detach", "browser-attach", "tabwin-list"]) {
+            assert!(!granted_by(other).contains(*cmd), "{cmd} granted by {other}");
+        }
+    }
+    // Every tabwin_* command re-checks its caller in Rust.
+    let source = std::fs::read_to_string(src_tauri().join("src/tabwin/mod.rs")).expect("tabwin/mod.rs");
+    for cmd in TABWIN_ONLY {
+        let name = cmd.replace('-', "_");
+        let start = source.find(&format!("fn {name}(")).unwrap_or_else(|| panic!("{name} not found"));
+        let body: String = source[start..].lines().take(8).collect::<Vec<_>>().join("\n");
+        assert!(body.contains("require_chrome(&caller)") || body.contains("caller_hosts(caller.label()"), "{name} must re-check the caller");
     }
 }

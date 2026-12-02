@@ -168,6 +168,15 @@ impl Combo {
     pub fn may_navigate(&self) -> bool {
         matches!(self.stroke.key_code, 36 | 49 | 76)
     }
+
+    /// Keys a browser treats as "go back/forward" when no text field has
+    /// focus: Backspace, and Alt or Cmd with the left/right arrow. Sent
+    /// natively to a page with nothing editable focused, they leave the page.
+    #[must_use]
+    pub fn leaves_page_unfocused(&self) -> bool {
+        let m = &self.stroke.modifiers;
+        self.stroke.key_code == 51 || (matches!(self.stroke.key_code, 123 | 124) && (m.option || m.command))
+    }
 }
 
 /// Parse `Shift+Tab`, `Control+a`, `Enter`, `é`… into one key stroke.
@@ -376,6 +385,14 @@ pub fn gdk_key(stroke: &KeyStroke) -> GdkKey {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn history_keys_are_the_ones_that_leave_a_page_without_a_focused_field() {
+        let leaves = |k: &str| parse_combo(k).unwrap().leaves_page_unfocused();
+        assert!(leaves("Backspace") && leaves("Shift+Backspace"));
+        assert!(leaves("Alt+ArrowLeft") && leaves("Meta+ArrowLeft") && leaves("Alt+ArrowRight"));
+        assert!(!leaves("ArrowLeft") && !leaves("Shift+ArrowLeft") && !leaves("Enter") && !leaves("Escape") && !leaves("a"));
+    }
 
     #[test]
     fn named_keys_and_characters() {

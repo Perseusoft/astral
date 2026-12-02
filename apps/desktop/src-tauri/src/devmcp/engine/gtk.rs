@@ -769,6 +769,13 @@ impl super::Engine for Gtk {
         hard_reload(webview).await
     }
 
+    async fn keep_active(_: &tauri::Webview, _: bool) -> Result<(), String> {
+        // WebKitGTK has no inactive-scheduling policy. A hidden panel is
+        // parked off-screen inside a mapped widget, so WebKit still treats it
+        // as visible; nothing is done.
+        Err("WebKitGTK has no setting to keep a hidden tab running; a parked panel is not throttled by Astral".into())
+    }
+
     async fn clear_site_data(webview: &tauri::Webview, host: String, kinds: Vec<SiteDataKind>) -> Result<Vec<String>, String> {
         clear_site_data(webview, host, kinds).await
     }

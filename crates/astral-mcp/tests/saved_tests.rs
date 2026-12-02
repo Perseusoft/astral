@@ -126,7 +126,7 @@ impl Host for Fake {
             return vec![];
         }
         let url = self.page.lock().unwrap().url.clone();
-        vec![TabInfo { id: "p1".into(), title: "DevLab".into(), url, kind: TabKind::Browser, shared: true, active: true, profile: TabProfile::Default }]
+        vec![TabInfo { id: "p1".into(), title: "DevLab".into(), url, kind: TabKind::Browser, shared: true, active: true, profile: TabProfile::Default, window: "main".into() }]
     }
     async fn call_isolated(&self, _tab: &str, op: &str, args_json: String, _timeout: Duration) -> Result<String, String> {
         let args: Value = serde_json::from_str(&args_json).unwrap();

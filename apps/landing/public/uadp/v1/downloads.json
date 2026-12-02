@@ -1,5 +1,5 @@
 {
-  "$comment": "Static UADP+JSON file served by nginx from apps/landing/public/uadp/v1/. It deliberately embeds NO version and NO installer URL: the landing page itself (Download.tsx) reads https://downloads.perseusoft.tech/astral-releases/latest.json at runtime, and so must any consumer of these objects — see release_manifest and ext.astral.resolve. Platform labels, formats, asset keys, notes and install hints are the landing page's own (src/data/downloads.ts, Download.tsx, Download.astro). The developer tools (section developer_tools) mirror the non-desktop entries of src/data/downloads.ts: ext.astral.available false means not published, and such an item carries no link.",
+  "$comment": "Static UADP+JSON file served by nginx from apps/landing/public/uadp/v1/. It deliberately embeds NO version and NO installer URL: the landing page itself (Download.tsx) reads https://downloads.astrallab.dev/astral-releases/latest.json at runtime, and so must any consumer of these objects — see release_manifest and ext.astral.resolve. Platform labels, formats, asset keys, notes and install hints are the landing page's own (src/data/downloads.ts, Download.tsx, Download.astro). The developer tools (section developer_tools) mirror the non-desktop entries of src/data/downloads.ts: ext.astral.available false means not published, and such an item carries no link.",
   "type": "uadp:feed",
   "uadp_version": "1.0",
   "service_id": "astral",
@@ -7,7 +7,7 @@
   "lang": "en",
   "total": 10,
   "release_manifest": {
-    "url": "https://downloads.perseusoft.tech/astral-releases/latest.json",
+    "url": "https://downloads.astrallab.dev/astral-releases/latest.json",
     "shape": {
       "version": "string",
       "date": "ISO-8601 string (optional)",
@@ -56,7 +56,7 @@
           "accent": "#FF7A3D",
           "icon": "download",
           "resolve": {
-            "manifest_url": "https://downloads.perseusoft.tech/astral-releases/latest.json",
+            "manifest_url": "https://downloads.astrallab.dev/astral-releases/latest.json",
             "asset_key": "macos_arm",
             "url": "{base_url}/{assets.macos_arm}"
           },
@@ -92,7 +92,7 @@
           "accent": "#FF7A3D",
           "icon": "download",
           "resolve": {
-            "manifest_url": "https://downloads.perseusoft.tech/astral-releases/latest.json",
+            "manifest_url": "https://downloads.astrallab.dev/astral-releases/latest.json",
             "asset_key": "macos_intel",
             "url": "{base_url}/{assets.macos_intel}"
           },
@@ -127,7 +127,7 @@
           "accent": "#00C9DB",
           "icon": "download",
           "resolve": {
-            "manifest_url": "https://downloads.perseusoft.tech/astral-releases/latest.json",
+            "manifest_url": "https://downloads.astrallab.dev/astral-releases/latest.json",
             "asset_key": "windows",
             "url": "{base_url}/{assets.windows}"
           },
@@ -162,7 +162,7 @@
           "accent": "#FFB84D",
           "icon": "download",
           "resolve": {
-            "manifest_url": "https://downloads.perseusoft.tech/astral-releases/latest.json",
+            "manifest_url": "https://downloads.astrallab.dev/astral-releases/latest.json",
             "asset_key": "linux_appimage",
             "url": "{base_url}/{assets.linux_appimage}"
           },
@@ -197,7 +197,7 @@
           "accent": "#FFB84D",
           "icon": "download",
           "resolve": {
-            "manifest_url": "https://downloads.perseusoft.tech/astral-releases/latest.json",
+            "manifest_url": "https://downloads.astrallab.dev/astral-releases/latest.json",
             "asset_key": "linux_deb",
             "url": "{base_url}/{assets.linux_deb}"
           },

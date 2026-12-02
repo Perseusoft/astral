@@ -2,7 +2,8 @@
 //! compact/interactive modes, truncation and lazy refs, fingerprint helpers)
 //! — `tests/js/agent_transforms.test.mjs` — and of `js/capture.js`'s Error
 //! Inbox capture — `tests/js/capture_errors.test.mjs` — and DevTools feed —
-//! `tests/js/capture_feed.test.mjs`. Skipped, loudly, when `node` is not
+//! `tests/js/capture_feed.test.mjs` — and its stream capture —
+//! `tests/js/capture_streams.test.mjs`. Skipped, loudly, when `node` is not
 //! on PATH; CI images and dev machines for this repo have it (pnpm).
 
 use std::process::Command;
@@ -24,6 +25,20 @@ fn agent_js_shots_under_node() {
     run_node_test(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/js/agent_shot.test.mjs"));
 }
 
+/// `js/agent.js` against a real DOM (jsdom, skipped without it): typing into the
+/// focused element (#143), CSS locators (#144), coverage (#145), key focus (#146).
+#[test]
+fn agent_js_dom_under_node() {
+    run_node_test(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/js/agent_dom.test.mjs"));
+}
+
+/// `upload` (#151) in `js/agent.js` against a real DOM (jsdom, skipped without it):
+/// finding the file input, building the FileList from bytes, input and change.
+#[test]
+fn agent_js_upload_under_node() {
+    run_node_test(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/js/agent_upload.test.mjs"));
+}
+
 /// `js/capture.js`'s Error Inbox half: actions, failed/slow/aborted requests,
 /// console errors, exceptions, rejections, resources, redaction, modes.
 #[test]
@@ -36,6 +51,13 @@ fn capture_js_errors_under_node() {
 #[test]
 fn capture_js_feed_under_node() {
     run_node_test(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/js/capture_feed.test.mjs"));
+}
+
+/// `js/capture.js`'s stream capture (#161): WebSocket and EventSource wrapping,
+/// streamed fetch bodies, the rings, the agent's send.
+#[test]
+fn capture_js_streams_under_node() {
+    run_node_test(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/js/capture_streams.test.mjs"));
 }
 
 /// `astral.fetch` (#138) in `js/capture.js` and `evalValue` (#139) in `js/agent.js`.

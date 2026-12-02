@@ -384,7 +384,7 @@ export function forgetTab(tabId: string): void {
 /* ── Agent-driven views (`devmcp:devtools-show`) ──────────────────────────── */
 
 /** The drawer's own tab keys. */
-export type DrawerView = 'issues' | 'network' | 'console' | 'perf';
+export type DrawerView = 'issues' | 'network' | 'console' | 'perf' | 'streams';
 
 /** What an agent asked the drawer to show. `seq` tells two equal asks apart. */
 export interface DrawerFocus {

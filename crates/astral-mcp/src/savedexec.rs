@@ -708,6 +708,22 @@ impl<H: Host> Handler<H> {
         known_projects(&roots, &self.shared.host.user_projects())
     }
 
+    /// Every project this app knows, whoever's: the roots of every connected
+    /// client (not only this session's), this session's own, the project of
+    /// the replay running now, the projects the user added and the upload
+    /// folders. For a check that must not depend on which session asks (a
+    /// protected env is protected for all of them).
+    pub(crate) async fn every_known_project(&self) -> Vec<PathBuf> {
+        let mut roots = self.shared.all_client_roots();
+        if self.session != 0 {
+            roots.extend(self.shared.session_roots(self.session).await);
+        }
+        roots.extend(self.replay_root.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone());
+        let mut user = self.shared.host.user_projects();
+        user.extend(self.shared.host.upload_folders().into_iter().map(|r| r.path));
+        known_projects(&roots, &user).into_iter().map(|(p, _)| p).collect()
+    }
+
     /// The project an argument names (a path, the config's `project` or the
     /// folder name), else the first known one.
     pub(crate) async fn pick_project(&self, arg: Option<&str>) -> Result<Option<(PathBuf, &'static str)>, String> {
@@ -1120,6 +1136,7 @@ impl<H: Host> Handler<H> {
             if !tabs.iter().any(|x| &x.id == tab && policy::tab_reachable(&settings, x.kind, x.shared)) {
                 return Err(format!("tab {} does not exist or is not shared with AI", clean_text(tab, 80, false)));
             }
+            self.shared.guard_tab(self.session, "test_run", tab)?;
             // The protection follows the tab's real origin, not only the chosen env.
             if let Some(info) = tabs.iter().find(|x| &x.id == tab) {
                 check_tab_origin(&cfg_for_tab, &info.url, &t.meta.id, trust.runs_on_protected(ctx_root.as_deref(), &t), trust.claim(&t), req.lang.zip(guide_plan.as_deref()).map(|(l, p)| (p, l)))?;
@@ -1180,6 +1197,8 @@ impl<H: Host> Handler<H> {
 
     pub(crate) async fn execute(&self, p: Prepared) -> ToolOut {
         let control = Arc::clone(&p.saved.control);
+        // Session 0's uploads read from this test's project, not from every client's.
+        self.replay_root.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone_from(&p.ctx.root);
         let sized = p.saved.viewport.is_some().then(|| p.tab.clone());
         let localized = (p.saved.lang.is_some() && p.saved.locale_note.is_none()).then(|| p.tab.clone());
         let job = crate::script::ScriptJob {
@@ -1192,6 +1211,7 @@ impl<H: Host> Handler<H> {
             run: control.run_id.clone(),
         };
         let out = self.run_job(job).await;
+        *self.replay_root.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         if let Some(tab) = localized {
             if let Err(e) = self.shared.host.set_locale(&tab, None).await {
                 tracing::debug!(error = %e, "devmcp: resetting the locale");

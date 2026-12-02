@@ -27,7 +27,7 @@ positives are listed by fingerprint in `.gitleaksignore`.
 
 The CI workflow (`.github/workflows/release.yml`) detects any `v*` tag, builds `.dmg` / `.msi` / `.AppImage` / `.deb` across macOS (arm64 + x86_64), Ubuntu 22.04, and Windows, and uploads them to Cloudflare R2 under `astral-releases/<version>/`, together with `latest.json` (the updater manifest) at that path and at `astral-releases/latest.json`. It also publishes `astral-test` to R2 under `astral-test/`. The workflow can also be triggered manually via `workflow_dispatch` for testing; it must be dispatched from a tag, not a branch.
 
-The workflow does not create a GitHub Release: `tauri-action` runs without `tagName` or `releaseId`, and no other step publishes one. Downloads come from R2 (`downloads.perseusoft.tech`). If a GitHub Release page is wanted, it is created by hand.
+The workflow does not create a GitHub Release: `tauri-action` runs without `tagName` or `releaseId`, and no other step publishes one. Downloads come from R2 (`downloads.astrallab.dev`). If a GitHub Release page is wanted, it is created by hand.
 
 The workflow does not mark pre-releases. A tag with a hyphen (e.g. `v0.2.0-beta.1`) passes the tag check, but is built and uploaded the same way, and the unconditional upload step overwrites `astral-releases/latest.json`, which is the manifest the updater reads. Do not tag a pre-release unless you want it to become the advertised latest.
 
@@ -181,13 +181,51 @@ desarrollo y pruebas para macOS, Windows y Linux:
 | Pieza | Cómo se publica | Dónde |
 |---|---|---|
 | `astral-mcp` (puente MCP) | Dentro de cada instalador, como `externalBin` de Tauri (`tauri.sidecar.conf.json`, sólo en el job `build`) | `Astral.app/Contents/MacOS/astral-mcp`, junto a `astral.exe` (MSI y NSIS), `/usr/bin/astral-mcp` (.deb y AppImage) |
+| `astrald` (servicio en segundo plano, #160) | Segundo `externalBin` en el mismo `tauri.sidecar.conf.json`, mismo job `build` | Junto a `astral-mcp`: `Astral.app/Contents/MacOS/astrald`, junto a `astral.exe` (MSI y NSIS), `/usr/bin/astrald` (.deb y AppImage) |
 | `astral-test` (ejecutor headless) | Descarga propia, jobs `build-astral-test` + `upload-astral-test` | `astral-test/` en el mismo bucket (abajo) |
 
 El job `build` comprueba que el puente está dentro de **todos** los
 instaladores antes de subir nada: firmado en el `.app` (macOS), en el `.deb` y
 en el AppImage (`--appimage-extract`, Linux), y en el MSI (instalación
 administrativa `msiexec /a`) y el NSIS (`7z l`) en Windows; donde el runner
-puede ejecutarlo, también `astral-mcp --version`.
+puede ejecutarlo, también `astral-mcp --version`. Lo mismo vale para `astrald`:
+presente y firmado en el `.app` (más `astrald --version`), en el `.deb` y el
+AppImage (`scripts/ci/check-linux-bundles.sh`), y en el MSI y el NSIS.
+
+**Actualizar con el servicio instalado.** La app registra `astrald` como
+LaunchAgent (macOS), unidad systemd de usuario (Linux) o tarea programada
+(Windows, no verificado en una máquina real, #34). En los tres sistemas el
+servicio sale solo tras 5 minutos sin conexiones (idle exit). Según el sistema:
+
+- **macOS y Linux:** al actualizar, un servicio en marcha **sigue ejecutándose**
+  con el binario antiguo (el archivo se reemplaza, el proceso conserva el
+  suyo) hasta su salida por inactividad; no se mata. La siguiente conexión hace
+  que launchd o systemd lancen el binario nuevo. Si la unidad apunta a la copia
+  privada (`~/.local/lib/astral/astrald` en un AppImage, o una app fuera de un
+  sitio fiable), la app la rehace al arrancar cuando sus bytes cambian.
+- **Windows:** un `astrald.exe` en marcha no se puede reemplazar. El
+  actualizador de la app (que instala el MSI) ejecuta antes `schtasks /End /TN
+  \Astral\astrald` (`Supervisor::stop_for_update`, errores ignorados), y el
+  instalador NSIS hace lo mismo en su gancho (`installer-hooks.nsh`). Un MSI
+  lanzado a mano, fuera de la app, no tiene ese paso y depende de la salida
+  por inactividad. El puente vuelve a arrancar la tarea con `schtasks /Run`
+  cuando la necesita. No verificado en Windows (#34): sólo se compila y se
+  prueba la orden en CI.
+
+Por eso `astrald` y `astral-mcp` se versionan juntos con la app (`cargo xtask
+bump` no tiene nada extra que tocar: ambos usan la versión del workspace).
+
+### Texto «What's new» del MCP (#167)
+
+`crates/astral-mcp/whats-new.md` se escribe **a mano** en cada release: ninguna
+herramienta lo reescribe. Su primera línea es `New in X.Y.Z`. Paso de release:
+antes de `cargo xtask bump X.Y.Z`, reescribe ese archivo con lo que ganan los
+agentes en X.Y.Z (en inglés, es lo que ve el cliente MCP). `cargo xtask bump
+X.Y.Z --check` imprime un `WARNING: manual edit needed` si la primera línea no
+nombra X.Y.Z, y `cargo xtask preflight` (también en el job `preflight` de la
+release) falla si el archivo nombra una versión **anterior** a la del árbol: un
+release no puede salir con el texto de la anterior. Un texto escrito por
+adelantado (versión posterior a la del árbol) pasa.
 
 ### astral-test en R2
 
@@ -234,8 +272,8 @@ estos jobs.
   "name": "astral-test",
   "version": "v0.2.0",
   "date": "2026-11-09T12:00:00Z",
-  "base_url": "https://downloads.perseusoft.tech/astral-test/v0.2.0",
-  "latest_url": "https://downloads.perseusoft.tech/astral-test/latest",
+  "base_url": "https://downloads.astrallab.dev/astral-test/v0.2.0",
+  "latest_url": "https://downloads.astrallab.dev/astral-test/latest",
   "checksums": "SHA256SUMS",
   "assets": {
     "macos_arm":   { "target": "aarch64-apple-darwin", "file": "astral-test-v0.2.0-aarch64-apple-darwin.tar.gz",
@@ -263,8 +301,8 @@ estos jobs.
 **Tras publicar v0.2.1**, comprobar y activar las descargas:
 
 ```bash
-curl -fsS https://downloads.perseusoft.tech/astral-test/latest.json | jq .version
-curl -fsSI https://downloads.perseusoft.tech/astral-test/latest/astral-test-x86_64-unknown-linux-gnu.tar.gz | head -1
+curl -fsS https://downloads.astrallab.dev/astral-test/latest.json | jq .version
+curl -fsSI https://downloads.astrallab.dev/astral-test/latest/astral-test-x86_64-unknown-linux-gnu.tar.gz | head -1
 ```
 
 y poner en `ASTRAL_TEST_PUBLISHED` (`apps/landing/src/data/downloads.ts`) las
@@ -297,7 +335,8 @@ desvíen.
 `--checks-only`) comprueba antes de cualquier build: versiones, notas del
 CHANGELOG (sin `## ` dentro, tope de tamaño), mismo major.minor entre los crates
 `tauri*` de `Cargo.lock` y los `@tauri-apps/*` de `pnpm-lock.yaml`, y que los
-workflows instalen el Rust que fija `rust-toolchain.toml`.
+workflows instalen el Rust que fija `rust-toolchain.toml`, y que
+`crates/astral-mcp/whats-new.md` no sea más antiguo que la versión del árbol.
 
 Las pruebas del gateway (`packages/astral-gateway`) usan `bun test` y corren en
 el job `test-gateway`; no están en los scripts de pnpm. `pnpm test:all` ejecuta
@@ -351,10 +390,61 @@ Astral checks for updates by itself and installs them. The user sees a dot on
 the settings button and a **Version** card at the top of Settings → General
 that always says which build is running and whether a newer one exists.
 
+### Download hosts (#154)
+
+Releases are served from `downloads.astrallab.dev`, the primary host. The old
+host, `downloads.perseusoft.tech`, must stay as a second custom domain of the
+same R2 bucket (`astral-storage`, same paths) until the owner retires it, which
+is a matter of months: every installed app up to 0.2.11 has it baked in as its
+only updater endpoint, and those apps cannot learn a new one before they update.
+From the version that ships this change on, `plugins.updater.endpoints` lists
+the new host first and the old one second, as a fallback (Tauri tries them in
+order).
+
+One-time Cloudflare step for the owner, before the next release: R2 → bucket
+`astral-storage` → Settings → Custom Domains → Add `downloads.astrallab.dev`
+(the `astrallab.dev` zone must be on the same account). Bucket CORS rules apply
+to both hosts, so `infra/r2/README.md` needs no second run.
+
+The `preflight` job runs `scripts/ci/check-release-hosts.sh` first: it fails the
+release if either host does not serve `astral-releases/latest.json`, so a missing
+custom domain stops a release before any build starts. The scripts read the
+hosts from `scripts/ci/release-host.sh`; the landing has its own constant
+(`apps/landing/src/data/downloads.ts`), and `shipped_config.rs` keeps the
+updater endpoints in step with it.
+
+**What the fallback covers.** The old host is a fallback for the update check
+only. Installers (`platforms.*.url` in `latest.json`) are fetched from the
+primary host, so both hosts must stay up: the legacy one for apps up to 0.2.11
+and as the second endpoint, the primary one for every download.
+
+**Do not merge until the new host answers.** `deploy-landing.yml` runs
+`scripts/ci/check-release-hosts.sh` before it deploys, so a push to `main` that
+touches `apps/landing/**` fails while `downloads.astrallab.dev` does not serve
+`astral-releases/latest.json`. Add the custom domain first, then merge. The
+check also fails if the two hosts report different `version` values (the wrong
+bucket or a stale manifest). It follows redirects (https only, at most three) and
+logs a redirected host as such.
+
+**No interstitials.** Keep the `astrallab.dev` zone security settings (Bot Fight
+Mode, Under Attack Mode, challenge rules, WAF) from serving a 200 interstitial or
+challenge page on the downloads host. The updater stops at a 200 response whose
+body is not JSON and does not try the fallback endpoint; a challenge page would
+silently stop updates. Exempt `downloads.astrallab.dev` if needed.
+
+**Later, optional: retire the old host as a redirect.** Once most installs have
+moved past 0.2.11, the owner may turn `downloads.perseusoft.tech` into a redirect
+to the new host. Use a 302 first (not a 301, which clients cache for good), keep
+the path and the query string (`?src=update`, `?src=web`; the counter reads it),
+and test it with an installed 0.2.11 doing a real update check before relying on
+it. Only then consider a 301. `check-release-hosts.sh` already passes a redirected
+legacy host.
+
 ### How the pieces fit
 
 ```
-tauri.conf.json  plugins.updater.endpoints  ──►  https://downloads.perseusoft.tech/astral-releases/latest.json
+tauri.conf.json  plugins.updater.endpoints  ──►  https://downloads.astrallab.dev/astral-releases/latest.json
+                 (second, fallback)         ──►  https://downloads.perseusoft.tech/astral-releases/latest.json  (same bucket)
                  plugins.updater.pubkey          (the one manifest, shared with the download page)
                         │                                   │
                         │                        platforms["darwin-aarch64"].url ──► Astral_vX.Y.Z_aarch64.app.tar.gz
@@ -539,8 +629,10 @@ verification after a full download.
 Only two releases can prove an updater, because an updater can only be proven
 by updating. Say `v0.1.6` then `v0.1.7`:
 
-1. **Before tagging**, confirm `latest.json` is live and well-formed:
-   `curl -s https://downloads.perseusoft.tech/astral-releases/latest.json | jq 'keys, (.platforms | keys)'`
+1. **Before tagging**, confirm `latest.json` is live and well-formed, on the
+   primary host and on the legacy one (`scripts/ci/check-release-hosts.sh` does
+   both reads):
+   `curl -s https://downloads.astrallab.dev/astral-releases/latest.json | jq 'keys, (.platforms | keys)'`
    — expect `assets` *and* `platforms`, the latter with six or seven targets.
 2. Tag `v0.1.6`. In the **build** matrix logs, check *List produced bundles*:
    the "Updater artifacts and signatures" section must be non-empty on all four

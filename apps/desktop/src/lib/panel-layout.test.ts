@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  clampToRegion,
   fitCell,
+  usableRegion,
   occupiedBoxes,
   overlaps,
   placeOne,
   planArrival,
+  GAP,
   MIN_COLUMN_WIDTH,
   MIN_ROW_HEIGHT,
   MINIMIZED_HEIGHT,
@@ -116,7 +119,8 @@ describe('one panel', () => {
     expect(box.via).toBe('free');
     expect(box.width).toBe(SERVICE_PANEL.width);
     expect(box.height).toBe(SERVICE_PANEL.height);
-    expect(box).toMatchObject({ x: 10, y: 10 });
+    // Flush left (a second column still fits beside it), centred vertically (34px spare).
+    expect(box).toMatchObject({ x: 10, y: 27 });
   });
 
   it('is clamped to the canvas rather than refused by it', () => {
@@ -303,7 +307,7 @@ describe('what counts as occupied', () => {
     const hidden = panel(10, 10, 480, 602, { hidden: true });
 
     expect(occupiedBoxes([hidden])).toEqual([]);
-    expect(placeOne([hidden], SERVICE_PANEL, HIS_CANVAS)).toMatchObject({ x: 10, y: 10, via: 'free' });
+    expect(placeOne([hidden], SERVICE_PANEL, HIS_CANVAS)).toMatchObject({ x: 10, y: 27, via: 'free' });
   });
 
   it('still avoids a hidden panel once it is shown again', () => {
@@ -344,5 +348,77 @@ describe('fitting a panel into the cell it was given', () => {
   it('never stretches a height, only trims one', () => {
     expect(fitCell({ x: 0, y: 0, width: 595, height: 900 }, SERVICE_PANEL).height).toBe(602);
     expect(fitCell({ x: 0, y: 0, width: 595, height: 310 }, SERVICE_PANEL).height).toBe(310);
+  });
+});
+
+/**
+ * Issue #141: a new panel must land fully inside the canvas. The canvas is
+ * `.astral-canvas`, which already excludes the topbar, the input bar and the
+ * chat sidebar, so "inside the usable region" is "never under the chat bar".
+ */
+describe('a newly opened panel lands fully visible (#141)', () => {
+  const BROWSER: PanelRequest = { width: 900, height: 650, minWidth: 480, minHeight: 360 };
+  // Window ~1200px wide: 1200 minus the chat sidebar, and the height between the bars.
+  const CANVASES: Size[] = [
+    { width: 880, height: 560 },
+    { width: 1200, height: 700 },
+    { width: 1600, height: 840 },
+    { width: 1920, height: 960 },
+  ];
+
+  function insideRegion(box: Rect, canvas: Size): boolean {
+    const r = usableRegion(canvas);
+    return box.x >= r.x && box.y >= r.y && box.x + box.width <= r.x + r.width && box.y + box.height <= r.y + r.height;
+  }
+
+  for (const canvas of CANVASES) {
+    const label = `${canvas.width}x${canvas.height}`;
+
+    it(`0 panels on ${label}: inside the region, centred where nothing else would fit, otherwise flush`, () => {
+      const box = placeOne([], BROWSER, canvas);
+      const r = usableRegion(canvas);
+      expect(insideRegion(box, canvas)).toBe(true);
+      const spareX = r.width - box.width;
+      const spareY = r.height - box.height;
+      // An axis with no room for another panel is centred (equal margins, give or take a pixel)...
+      if (spareX - GAP < MIN_COLUMN_WIDTH) expect(Math.abs(box.x - r.x - (spareX - (box.x - r.x)))).toBeLessThanOrEqual(1);
+      if (spareY - GAP < MIN_ROW_HEIGHT) expect(Math.abs(box.y - r.y - (spareY - (box.y - r.y)))).toBeLessThanOrEqual(1);
+      // ...and one with room stays flush, so the free area is left whole.
+      if (spareX - GAP >= MIN_COLUMN_WIDTH) expect(box.x).toBe(r.x);
+      if (spareY - GAP >= MIN_ROW_HEIGHT) expect(box.y).toBe(r.y);
+    });
+
+    it(`1 panel on ${label}: inside the region, clear of the open panel unless nothing is free`, () => {
+      const one = panel(10, 10, 420, 400);
+      const box = placeOne([one], BROWSER, canvas);
+      expect(insideRegion(box, canvas)).toBe(true);
+      if (box.via !== 'cascade') expect(overlaps(box, one)).toBe(false);
+    });
+
+    it(`2 panels on ${label}: inside the region`, () => {
+      const box = placeOne([panel(10, 10, 420, 400), panel(446, 10, 420, 400)], BROWSER, canvas);
+      expect(insideRegion(box, canvas)).toBe(true);
+    });
+
+    it(`a request larger than ${label} is clamped to the region, with 0, 1 and 2 panels open`, () => {
+      const huge: PanelRequest = { width: 5000, height: 4000, minWidth: 4000, minHeight: 3000 };
+      const open = [[], [panel(10, 10, 300, 300)], [panel(10, 10, 300, 300), panel(330, 10, 300, 300)]];
+      for (const existing of open) expect(insideRegion(placeOne(existing, huge, canvas), canvas)).toBe(true);
+    });
+  }
+
+  it('the 900x650 browser tab on an 880x560 canvas fills the region exactly', () => {
+    expect(placeOne([], BROWSER, { width: 880, height: 560 })).toMatchObject({ x: 10, y: 10, width: 860, height: 540 });
+  });
+
+  it('a 900x650 browser tab alone on a 1000x700 canvas is centred, not parked in a corner', () => {
+    expect(placeOne([], BROWSER, { width: 1000, height: 700 })).toMatchObject({ x: 50, y: 25, width: 900, height: 650 });
+  });
+
+  it('clampToRegion pulls a panel placed beside its source back inside', () => {
+    const canvas: Size = { width: 1200, height: 700 };
+    const box = clampToRegion({ x: 1000, y: 500, width: 560, height: 800 }, canvas);
+    expect(insideRegion(box, canvas)).toBe(true);
+    expect(box.height).toBe(680);
   });
 });

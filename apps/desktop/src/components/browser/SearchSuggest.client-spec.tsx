@@ -28,6 +28,7 @@ function mount(isPrivate = false) {
       <>
         <input
           data-field
+          onFocus={(e) => c.onFocus(e.currentTarget.value)}
           onInput={(e) => c.onInput(e.currentTarget.value)}
           onKeyDown={(e) => { c.onKeyDown(e, pick); }}
         />
@@ -147,5 +148,65 @@ describe('search suggestions in the address bar', () => {
     await wait(SUGGEST_DEBOUNCE_MS + 50);
     host.querySelectorAll('[role="option"]')[1].dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
     expect(picked).toEqual(['rustup']);
+  });
+});
+
+describe('recent pages on focus (#155)', () => {
+  const row = (url: string, title: string) => ({ url, title, visitCount: 3, lastVisitMs: 1, source: 'history' as const });
+  const recentRows = [row('https://current.test/', 'Current'), row('https://a.test/', 'Alpha'), row('https://b.test/', 'Beta')];
+  const calls = (cmd: string) => invoke.mock.calls.filter((c) => c[0] === cmd);
+
+  beforeEach(() => {
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'history_recent') return recentRows;
+      if (cmd === 'history_query') return [row('https://beta.test/', 'Beta match')];
+      return [];
+    });
+  });
+  const focusWith = async (url: string) => {
+    field().value = url;
+    field().dispatchEvent(new FocusEvent('focus'));
+    await wait(10);
+  };
+
+  it('shows the recent rows without the current page, under a header', async () => {
+    mount();
+    await focusWith('https://current.test');
+    expect(calls('history_recent')[0][1]).toEqual({ limit: 10 });
+    expect(options()).toEqual(['Alphahttps://a.test/', 'Betahttps://b.test/']);
+    expect(host.querySelector('[data-recent-header]')?.textContent).toBe('Recent');
+    expect(searchCalls()).toEqual([]);
+  });
+
+  it('typing switches to the filtered rows', async () => {
+    mount();
+    await focusWith('https://current.test/');
+    type('beta');
+    await wait(10);
+    expect(options()).toEqual(['Beta matchhttps://beta.test/']);
+    expect(host.querySelector('[data-recent-header]')).toBeNull();
+  });
+
+  it('Escape closes the list', async () => {
+    mount();
+    await focusWith('https://current.test/');
+    expect(options().length).toBe(2);
+    key('Escape');
+    expect(options()).toEqual([]);
+  });
+
+  it('a programmatic URL change does not open the list', async () => {
+    mount();
+    field().value = 'https://elsewhere.test/';
+    await wait(10);
+    expect(calls('history_recent')).toEqual([]);
+    expect(options()).toEqual([]);
+  });
+
+  it('makes no call in a private profile', async () => {
+    mount(true);
+    await focusWith('https://current.test/');
+    expect(calls('history_recent')).toEqual([]);
+    expect(options()).toEqual([]);
   });
 });

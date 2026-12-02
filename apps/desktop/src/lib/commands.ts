@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { language } from '../store/language';
+import type { TabWinSummary } from '../tabwin/types';
 
 /**
  * Ping the Tauri backend. Returns a greeting string.
@@ -239,6 +240,11 @@ export async function historyQuery(text: string, limit?: number): Promise<Histor
   return invoke<HistorySuggestion[]>('history_query', { text, limit });
 }
 
+/** The most visited and recent pages (frecency, each URL once). Empty when "Save history" is off. */
+export async function historyRecent(limit?: number): Promise<HistorySuggestion[]> {
+  return invoke<HistorySuggestion[]>('history_recent', { limit });
+}
+
 /** The user typed and submitted this address by hand (weighs more in the ranking). */
 export async function historyNoteTyped(url: string): Promise<void> {
   await invoke('history_note_typed', { url });
@@ -267,6 +273,72 @@ export async function browserTabClose(tabId: string): Promise<void> {
 /** Sets a tab's page zoom; resolves to the factor Rust applied (clamped to 0.25-5). */
 export async function browserTabSetZoom(tabId: string, factor: number): Promise<number> {
   return invoke<number>('browser_tab_set_zoom', { tabId, factor });
+}
+
+// ── Find in page (#156) ───────────────────────────────────────────────────────
+// Mirrors `src-tauri/src/commands/browser_find.rs` (camelCase). `y` is 0..1 of
+// the document height.
+
+export interface FindOptions {
+  matchCase?: boolean;
+  wholeWord?: boolean;
+}
+
+export interface FindMatch {
+  index: number;
+  snippet: { before: string; match: string; after: string };
+  y: number;
+}
+
+export interface FindResult {
+  count: number;
+  /** Index of the current match, -1 when there is none. */
+  current: number;
+  /** At most 500. */
+  matches: FindMatch[];
+  truncated: boolean;
+  /** False when only the current match is shown in the page. */
+  highlight: boolean;
+}
+
+export interface FindMove {
+  count: number;
+  current: number;
+  y: number;
+}
+
+export type FindTarget = number | 'next' | 'prev';
+
+/** Searches a tab's page. An empty query clears the highlights. */
+export async function browserFind(tabId: string, query: string, options?: FindOptions): Promise<FindResult> {
+  return invoke<FindResult>('browser_find', { tabId, query, options });
+}
+
+/** Moves to a match (wraps for next/prev) and returns where it landed. */
+export async function browserFindGo(tabId: string, target: FindTarget): Promise<FindMove> {
+  return invoke<FindMove>('browser_find_go', { tabId, target });
+}
+
+export async function browserFindClear(tabId: string): Promise<void> {
+  await invoke('browser_find_clear', { tabId });
+}
+
+// ── Tab windows (#165) ────────────────────────────────────────────────────────
+// Mirrors `src-tauri/src/tabwin/mod.rs`; the wire types are `src/tabwin/types.ts`.
+
+/** Moves a canvas panel's page into a window of its own, without reloading it. */
+export async function browserDetach(tabId: string): Promise<{ windowLabel: string }> {
+  return invoke<{ windowLabel: string }>('browser_detach', { tabId });
+}
+
+/** Puts a detached tab back on the canvas (closes its window). */
+export async function browserAttach(tabId: string): Promise<void> {
+  await invoke('browser_attach', { tabId });
+}
+
+/** Every open tab window; the way to ask after a restart or a missed event. */
+export async function tabwinList(): Promise<TabWinSummary[]> {
+  return invoke<TabWinSummary[]>('tabwin_list');
 }
 
 export async function browserTabToggleDevtools(tabId: string): Promise<void> {
@@ -525,6 +597,23 @@ export interface DevMcpGroups {
   fetch: boolean;
   passwordFields: boolean;
   /**
+   * `upload` / `astral.upload`: the agent attaches files from the project (and the upload folders) to a page's file
+   * input; Astral reads the bytes itself. Off by default. Optional because a backend from before #151 does not send
+   * it; read it through `?? false`.
+   */
+  upload?: boolean;
+  /**
+   * `close_tab` on a tab the user opened (#162). A tab the agent opened itself closes without it. Off by default and
+   * risky like `upload`: it ends something the user may still be using. Optional for old backends; read it through
+   * `?? false`.
+   */
+  tabsManage?: boolean;
+  /**
+   * `send_stream_message` (#161): the agent sends a message on a WebSocket the page opened. Off by default, risky,
+   * refused on protected environments. Optional for old backends; read it through `?? false`.
+   */
+  streamSend?: boolean;
+  /**
    * Code mode (issue #26): agents may call `run_script`, sandboxed JavaScript
    * that calls Astral's tools and returns only what the script returns. Off by
    * default. Optional only because a backend built before code mode does not
@@ -567,7 +656,37 @@ export interface DevMcpSettings {
    * backend omits it; read it through {@link DEFAULT_ACTION_CUES}.
    */
   actionCues?: ActionCuesSettings;
+  /**
+   * Open the tabs each MCP agent opens in a window of that agent's own (#165),
+   * so several agents can test in parallel. Rust defaults it to on. Optional
+   * because an older settings file or backend omits it; read it through
+   * {@link DEFAULT_AGENT_WINDOWS}.
+   */
+  agentWindows?: boolean;
+  /**
+   * When Astral starts on a new version, refresh the skill, subagent and
+   * AGENTS.md section it installed earlier (#167). Rust defaults it to on.
+   * Optional for the same reason as `agentWindows`; read it through
+   * {@link DEFAULT_AUTO_UPDATE_AGENT_FILES}.
+   */
+  autoUpdateAgentFiles?: boolean;
+  /**
+   * Keep saved tests and collections available to agents while Astral is
+   * closed: the background service `astrald` is installed while this and
+   * `enabled` are on (#160). Rust defaults it to on; read it through
+   * {@link DEFAULT_BACKGROUND_SERVICE}.
+   */
+  backgroundService?: boolean;
 }
+
+/** `backgroundService` when Rust did not say. */
+export const DEFAULT_BACKGROUND_SERVICE = true;
+
+/** `agentWindows` when Rust did not say. */
+export const DEFAULT_AGENT_WINDOWS = true;
+
+/** `autoUpdateAgentFiles` when Rust did not say. */
+export const DEFAULT_AUTO_UPDATE_AGENT_FILES = true;
 
 /** `devmcp/policy.rs` action cues. Rust clamps `moveMs` to 0–1000. */
 export interface ActionCuesSettings {
@@ -621,12 +740,54 @@ export interface DevMcpActivityEvent {
   tabId?: string;
   ok: boolean;
   ts: number;
+  /** Only for `tool === 'upload_files'`: what is going into the page (never a path). */
+  detail?: DevMcpUploadDetail;
+}
+
+/** One file an agent uploads: its name (never a path) and size in bytes. */
+export interface DevMcpUploadFile {
+  name: string;
+  size: number;
+}
+
+/** `{origin, files, bytes}` of an upload, in `devmcp:activity.detail` and `devmcp:upload`. */
+export interface DevMcpUploadDetail {
+  origin: string;
+  files: DevMcpUploadFile[];
+  bytes: number;
+}
+
+/** `devmcp:stream-send` (#161): an agent sent a message on a page's WebSocket. Never carries the whole payload. */
+export interface DevMcpStreamSendEvent {
+  sessionId: number;
+  client?: string;
+  tabId: string;
+  origin: string;
+  streamId: string;
+  url: string;
+  kind: 'text' | 'binary';
+  size: number;
+  preview?: string;
+  ts: number;
+}
+
+/**
+ * `devmcp:upload` — `server.rs` `UploadNotice` (camelCase). Sent before the
+ * bytes go into the page, always, even with in-page cues off. No paths.
+ */
+export interface DevMcpUploadEvent extends DevMcpUploadDetail {
+  sessionId: number;
+  client?: string;
+  tabId: string;
+  ts: number;
 }
 
 /** `devmcp:tab-shared`. */
 export interface DevMcpTabSharedEvent {
   tabId: string;
   shared: boolean;
+  /** Shared by an auto-share origin rule (#162), not by the user's toggle or an agent's `open_tab`. */
+  auto?: boolean;
 }
 
 /**
@@ -643,6 +804,11 @@ export interface DevMcpOpenTabRequest {
    * tab is NOT shared with MCP agents: only that chat's grant reaches it.
    */
   owner?: DevMcpTabOwner;
+  /**
+   * `open_tab {profile: "ephemeral"}` (#165): the panel opens on a private
+   * cookie jar. Absent means the default store.
+   */
+  profile?: { kind: 'ephemeral' };
 }
 
 /** Who asked for an agent-opened tab. Only the chat names itself today. */
@@ -653,9 +819,17 @@ export interface DevMcpTabOwner {
 
 export const DEVMCP_CLIENT_EVENT = 'devmcp:client';
 export const DEVMCP_ACTIVITY_EVENT = 'devmcp:activity';
+export const DEVMCP_UPLOAD_EVENT = 'devmcp:upload';
+export const DEVMCP_STREAM_SEND_EVENT = 'devmcp:stream-send';
 export const DEVMCP_TAB_SHARED_EVENT = 'devmcp:tab-shared';
 export const DEVMCP_STATUS_EVENT = 'devmcp:status';
 export const DEVMCP_OPEN_TAB_REQUEST_EVENT = 'devmcp:open-tab-request';
+/** `devmcp:activate-tab` / `devmcp:close-tab` (#162): an agent's `activate_tab` / `close_tab`. Rust already checked the call. */
+export const DEVMCP_ACTIVATE_TAB_EVENT = 'devmcp:activate-tab';
+export const DEVMCP_CLOSE_TAB_EVENT = 'devmcp:close-tab';
+export interface DevMcpTabEvent {
+  tabId: string;
+}
 
 /** A DevTools drawer view, as `devtools_show` names it. */
 export type DevtoolsShowView = 'issues' | 'network' | 'console' | 'performance';
@@ -684,6 +858,47 @@ export const devmcpGetSettings = (): Promise<DevMcpSettings> => invoke<DevMcpSet
 export const devmcpSetSettings = (settings: DevMcpSettings): Promise<DevMcpStatus> =>
   invoke<DevMcpStatus>('devmcp_set_settings', { settings });
 
+/** `saved_tests.rs` `UploadFolder` (camelCase): a folder an agent's `upload` may read from, besides the project root. */
+export interface UploadFolder {
+  /** Canonical absolute path. */
+  path: string;
+  /** Also files the folder's .gitignore matches. Hidden files are never uploaded, whatever this says. */
+  allowIgnored: boolean;
+  addedAt: number;
+  /** False when the folder was deleted or moved since it was added. */
+  exists: boolean;
+}
+
+export const uploadFoldersList = (): Promise<UploadFolder[]> => invoke<UploadFolder[]>('upload_folders_list');
+
+/** Rejects with Rust's reason (home, filesystem root, Astral's data folder, relative or missing path). Adding again updates the flag. */
+export const uploadFoldersAdd = (path: string, allowIgnored = false): Promise<void> =>
+  invoke('upload_folders_add', { path, allowIgnored });
+
+export const uploadFoldersRemove = (path: string): Promise<void> => invoke('upload_folders_remove', { path });
+
+/**
+ * `autoshare.rs` `AutoShareRule` (camelCase): one exact origin (`http://localhost:8013`: scheme, host, port; no
+ * wildcard, no path). A local origin (`localhost`, `127.0.0.1`, `*.localhost`) is allowed as it is; a public one needs
+ * `confirmedPublic: true`, which the UI sets only after showing a warning.
+ */
+export interface DevMcpAutoShareRule {
+  origin: string;
+  confirmedPublic: boolean;
+}
+
+/** `autoshare.rs` `AutoShare` (#162): off by default; a new tab on a listed origin is shared with AI from the start. */
+export interface DevMcpAutoShare {
+  enabled: boolean;
+  rules: DevMcpAutoShareRule[];
+}
+
+export const devmcpGetAutoShare = (): Promise<DevMcpAutoShare> => invoke<DevMcpAutoShare>('devmcp_get_auto_share');
+
+/** Rejects with Rust's message for a rule it will not take. Resolves with what was saved (origins normalised). */
+export const devmcpSetAutoShare = (autoShare: DevMcpAutoShare): Promise<DevMcpAutoShare> =>
+  invoke<DevMcpAutoShare>('devmcp_set_auto_share', { autoShare });
+
 /** Rejects for an id that is not a tab. */
 export const devmcpSetTabShared = (tabId: string, shared: boolean): Promise<void> =>
   invoke('devmcp_set_tab_shared', { tabId, shared });
@@ -692,6 +907,27 @@ export const devmcpSetTabShared = (tabId: string, shared: boolean): Promise<void
 export const devmcpDisconnect = (): Promise<void> => invoke('devmcp_disconnect');
 
 export const devmcpStatus = (): Promise<DevMcpStatus> => invoke<DevMcpStatus>('devmcp_status');
+
+/** `astral_mcp::daemon::Status`: the background service `astrald` (#160). */
+export interface BackgroundStatus {
+  /** The OS supervisor's unit is installed. */
+  installed: boolean;
+  /** `idle`: stopped, starts when an agent needs it. `crashed`: see `gaveUp`. */
+  state: 'off' | 'running' | 'idle' | 'crashed';
+  /** Stopped after repeated crashes; waits for Restart. */
+  gaveUp: boolean;
+  lastError?: string;
+  version?: string;
+  /** The running service is not this app's version. */
+  versionMismatch: boolean;
+  /** Why it is not installed although it is on (development build, binary missing). */
+  note?: string;
+}
+
+export const devmcpBackgroundStatus = (): Promise<BackgroundStatus> => invoke<BackgroundStatus>('devmcp_background_status');
+
+/** Forget the crashes and install the service again (user button only). */
+export const devmcpBackgroundRestart = (): Promise<BackgroundStatus> => invoke<BackgroundStatus>('devmcp_background_restart');
 
 
 /* ── One-click MCP client setup (`devmcp/clients.rs`) ───────────────────── */
@@ -749,6 +985,33 @@ export const devmcpClientInstall = (target: McpClientId): Promise<McpClientChang
 /** Only ever on a user click. Never overwrites a user's own file of the same name. */
 export const devmcpClientInstallSkills = (target: McpClientId): Promise<McpClientChange> =>
   invoke<McpClientChange>('devmcp_client_install_skills', { target });
+
+/** `devmcp/agent_files.rs` `Updated`: what a refresh of Astral's agent files changed. */
+export interface AgentFilesUpdated {
+  version: string;
+  /** The Claude Code skill or subagent. */
+  skills: boolean;
+  /** An AGENTS.md section. */
+  instructions: boolean;
+  /** Files that could not be written. */
+  failed: number;
+}
+
+/** `devmcp/agent_files.rs` `Status`. */
+export interface AgentFilesStatus {
+  autoUpdate: boolean;
+  /** Astral-managed files that are not this version's text. */
+  outdated: { path: string; kind: 'skills' | 'instructions' }[];
+  /** The refresh this start (or this click) did; Rust hands it over once. */
+  updated?: AgentFilesUpdated;
+}
+
+export const AGENT_FILES_UPDATED_EVENT = 'devmcp://agent-files-updated';
+
+export const devmcpAgentFilesStatus = (): Promise<AgentFilesStatus> => invoke<AgentFilesStatus>('devmcp_agent_files_status');
+
+/** Only ever on a user click (the notice's Update button). */
+export const devmcpAgentFilesUpdate = (): Promise<AgentFilesStatus> => invoke<AgentFilesStatus>('devmcp_agent_files_update');
 
 export const devmcpClientUninstall = (target: McpClientId): Promise<McpClientChange> =>
   invoke<McpClientChange>('devmcp_client_uninstall', { target });
@@ -1279,6 +1542,70 @@ export interface PerfPage {
 /** A tab's performance records, oldest first; `seq > sinceSeq` when given. */
 export const devtoolsPerfList = (tabId: string, sinceSeq?: number): Promise<PerfPage> =>
   invoke<PerfPage>('devtools_perf_list', pageArgs(tabId, sinceSeq));
+
+/** One stream connection of a page (#161), as `streams_list` shapes it. URLs and close reasons are redacted. */
+export interface StreamInfo {
+  id: string;
+  kind: 'websocket' | 'eventsource' | 'fetch';
+  url: string;
+  state: 'connecting' | 'open' | 'reconnecting' | 'closed';
+  openedAt?: number;
+  closedAt?: number;
+  lastTs?: number;
+  protocol?: string;
+  method?: string;
+  status?: number;
+  contentType?: string;
+  closeCode?: number;
+  closeReason?: string;
+  error?: boolean;
+  reconnects?: number;
+  messages: number;
+  sent: number;
+  received: number;
+  bytes: number;
+  buffered: number;
+  dropped: number;
+  /** The cursor to pass as `since` for only newer messages. */
+  next: number;
+  canSend: boolean;
+}
+
+/** One message of a stream, as `stream_messages` shapes it (`data` is redacted and capped). */
+export interface StreamMessage {
+  stream: string;
+  /** Per-stream sequence number: the cursor. */
+  n: number;
+  ts: number;
+  dir: 'in' | 'out' | 'meta';
+  type: 'text' | 'binary' | 'chunk' | 'event' | 'open' | 'close' | 'error';
+  size: number;
+  /** Only for `dir: 'out'`: `agent` when an MCP agent sent it with `stream_send`. */
+  initiator?: 'page' | 'agent';
+  event?: string;
+  id?: string;
+  code?: number;
+  reason?: string;
+  reconnecting?: boolean;
+  truncated?: boolean;
+  data?: string;
+  hex?: string;
+  note?: string;
+}
+
+export interface StreamMessagesPage {
+  messages: StreamMessage[];
+  nextSince: number;
+  more: boolean;
+}
+
+/** A tab's stream connections (main window only; the person's view, no agent policy). */
+export function devtoolsStreams(tabId: string): Promise<{ streams: StreamInfo[] }>;
+/** One stream's messages after `since` (oldest first, at most `limit`, default 100, max 500). */
+export function devtoolsStreams(tabId: string, streamId: string, since?: number, limit?: number): Promise<StreamMessagesPage>;
+export function devtoolsStreams(tabId: string, streamId?: string, since?: number, limit?: number): Promise<unknown> {
+  return invoke('devtools_streams', streamId == null ? { tabId } : { tabId, streamId, since, limit });
+}
 
 /** The last loads of the page `url` is on (origin + path, any tab, this session), newest first. `limit` ≤ 20. */
 export const devtoolsPerfHistory = (url: string, limit?: number): Promise<PerfSample[]> =>

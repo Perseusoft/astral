@@ -5,6 +5,7 @@
 //! |---|---|
 //! | `open_tab` | `Target.createTarget` (about:blank) in the test's browser context → `attachToTarget {flatten}` → install `capture.js` (page world) and `agent.js` (isolated world) → `Page.navigate` |
 //! | `call_isolated` / `drain_page` | `astral_mcp::cdp::Session::call_function` (isolated world, or the page world on a browser without isolated worlds) |
+//! | `page_streams` | the page hook's streams (`capture.js`), merged with the `Network.webSocket*` events kept per tab: a Worker's sockets are only seen this way (#161) |
 //! | `navigate`, `page_state`, `screenshot`, `native_input` | `astral_mcp::cdp::Session` (`Target.getTargetInfo` for the browser's URL and title) |
 //! | `renders` | `false` on `lite`: evidence is DOM snapshots |
 //! | `set_viewport` | `Emulation.setDeviceMetricsOverride` + `setTouchEmulationEnabled` + `setUserAgentOverride` (#39) |
@@ -89,6 +90,22 @@ impl BrowserHost {
     #[must_use]
     pub fn with_fetch(mut self, on: bool) -> Self {
         self.settings.groups.fetch = on;
+        self
+    }
+
+    /// Turn the `upload` group (`astral.upload`) on or off; off by default. On,
+    /// a test may put files of its own project folder into a page.
+    #[must_use]
+    pub fn with_upload(mut self, on: bool) -> Self {
+        self.settings.groups.upload = on;
+        self
+    }
+
+    /// Turn the `streamSend` group (`astral.streams.send`) on or off; off by
+    /// default. On, a test may send a message on a WebSocket its page opened.
+    #[must_use]
+    pub fn with_stream_send(mut self, on: bool) -> Self {
+        self.settings.groups.stream_send = on;
         self
     }
 
@@ -196,6 +213,11 @@ impl BrowserHost {
     async fn install(&self, t: &Tab) -> Result<(), String> {
         let s = self.session(t);
         let capture = scripts::capture_source(&self.capture_key, &CaptureConfig { bodies: true, full: true, slow_api_ms: self.settings.slow_api_ms() });
+        // The protocol's own view of WebSockets: it also sees the ones a Worker opens, which the
+        // page hook never does. A browser without it (Lightpanda) keeps the page hook alone.
+        if let Err(e) = s.watch_sockets().await {
+            self.note(format!("this browser does not report WebSockets over the DevTools protocol ({e}): sockets opened in a Worker are not seen"));
+        }
         match s.install(&capture, scripts::AGENT_JS).await {
             Ok(()) => Ok(()),
             Err(e) if is_unsupported(&e) => {
@@ -238,7 +260,7 @@ impl Host for BrowserHost {
                 continue;
             }
             let (url, title) = self.target_info(&t).await.unwrap_or_default();
-            out.push(TabInfo { id, title: astral_mcp::capture::clean_text(&title, 200, false), url, kind: TabKind::Browser, shared: true, active: true, profile: TabProfile::Ephemeral });
+            out.push(TabInfo { id, title: astral_mcp::capture::clean_text(&title, 200, false), url, kind: TabKind::Browser, shared: true, active: true, profile: TabProfile::Ephemeral, window: "main".into() });
         }
         out
     }
@@ -260,6 +282,39 @@ impl Host for BrowserHost {
             .ok_or_else(|| "the page returned nothing".to_owned())
     }
 
+    /// The page hook's streams, plus the WebSockets only the DevTools protocol
+    /// saw (a Worker's): `Network.webSocket*` events kept per tab.
+    async fn page_streams(&self, tab_id: &str, req: String, timeout: Duration) -> Result<String, String> {
+        let t = self.tab(tab_id)?;
+        let parsed: Value = serde_json::from_str(&req).map_err(|e| e.to_string())?;
+        let op = parsed.get("op").and_then(Value::as_str).unwrap_or_default();
+        let id = parsed.get("id").and_then(Value::as_str).unwrap_or_default();
+        let sockets = t.state.sockets();
+        if id.starts_with(astral_mcp::streams::NATIVE_PREFIX) {
+            return match op {
+                "messages" => sockets.messages(&parsed),
+                _ => Err("this socket was only seen by the browser's DevTools protocol (it lives in a Worker or was opened before capture): stream_send only works on a WebSocket the page opened in its main frame".into()),
+            };
+        }
+        let call = |req: &str| {
+            let s = self.session(&t);
+            let req = req.to_owned();
+            async move { within(timeout, s.call_function(World::Page, scripts::CAPTURE_STREAMS_BODY, &[("key", self.capture_key.clone()), ("req", req)])).await }
+        };
+        let raw = call(&req).await?.ok_or_else(|| "the page returned nothing".to_owned())?;
+        match op {
+            "list" => sockets.merge_list(&raw),
+            "messages" if id.is_empty() => {
+                // Which protocol sockets the page hook also saw: from its own list.
+                let list_raw = call(r#"{"op":"list"}"#).await?.ok_or_else(|| "the page returned nothing".to_owned())?;
+                let list: Value = serde_json::from_str(&list_raw).map_err(|_| "the page returned a malformed stream list".to_owned())?;
+                let page_list = list.get("streams").and_then(Value::as_array).cloned().unwrap_or_default();
+                sockets.merge_messages(&raw, &parsed, &page_list)
+            }
+            _ => Ok(raw),
+        }
+    }
+
     async fn navigate(&self, tab_id: &str, action: NavAction) -> Result<(), String> {
         let t = self.tab(tab_id)?;
         let s = self.session(&t);
@@ -273,6 +328,19 @@ impl Host for BrowserHost {
             }
         })
         .await
+    }
+
+    /// The headless browser has one window and every tab is already
+    /// ephemeral, so `window: "main"` and `profile: "ephemeral"` are what it
+    /// does anyway; anything else is refused rather than ignored.
+    async fn open_tab_with(&self, url: Url, req: astral_mcp::server::OpenTabRequest) -> Result<String, String> {
+        if req.window.as_deref().is_some_and(|w| w != "main") {
+            return Err("the headless runner has a single window: window can only be \"main\"".to_owned());
+        }
+        if req.profile.as_ref().is_some_and(|p| *p != TabProfile::Ephemeral) {
+            return Err("the headless runner only opens ephemeral tabs".to_owned());
+        }
+        self.open_tab(url).await
     }
 
     async fn open_tab(&self, url: Url) -> Result<String, String> {
@@ -433,6 +501,12 @@ impl Host for BrowserHost {
 
     fn user_projects(&self) -> Vec<PathBuf> {
         vec![self.project.clone()]
+    }
+
+    /// The project the tests live in is the one folder uploads read from
+    /// (there is no MCP client here to name roots, and no Settings).
+    fn upload_folders(&self) -> Vec<astral_mcp::upload::AllowedRoot> {
+        vec![astral_mcp::upload::AllowedRoot { path: self.project.clone(), allow_ignored: false }]
     }
 
     /// The repository is the source of truth in CI: keep trusting the test's

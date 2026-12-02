@@ -9,7 +9,7 @@ You are the TypeScript engineer for Astral, a Tauri 2 agentic browser at v0.2.x 
 
 ## Project rules
 
-- Work in the git worktree you were given. Never edit, build in, or switch branches in the main checkout: the owner's dev app runs from it. A fresh worktree has no `node_modules`; run `pnpm install` in it.
+- Work in the main checkout, on the branch you were given. Never create a worktree and never switch branches: the owner's dev app runs from this checkout.
 - Never push, tag, merge or publish (including `vsce`/`ovsx` publish and any deploy workflow). Commit locally (conventional commits, English) and report the branch head.
 - Docs are in Spanish. Code, comments, commits, test names and test output are in English. UI strings go through `apps/desktop/src/i18n/{en,es}.ts`; add both.
 - Work is tracked in GitHub Issues on `Perseusoft/astral` (`estado: propuesto` → `estado: en rama` → `estado: hecho`, plus an `area:` label). Reference the issue in commits.

@@ -161,6 +161,13 @@ pub struct DevHub {
     /// Ids of tabs that were shared when they closed (newest last, bounded).
     /// Only ids the agent already saw, so a hint can say "that tab is gone".
     closed_shared: Mutex<VecDeque<String>>,
+    /// Popup windows a tab opened that the agent has not been told about:
+    /// (opener tab id, origin only). Bounded.
+    popups: Mutex<VecDeque<(String, String)>>,
+    /// Per tab: the counter's value when the agent's log began to be kept
+    /// (the tab became one an agent may read). The user's feed holds items
+    /// numbered at or below it that the agent never could read.
+    reach_floor: Mutex<HashMap<String, u64>>,
 }
 
 fn push_bounded<T>(q: &mut VecDeque<T>, item: T, dropped: &mut u64) {
@@ -190,6 +197,8 @@ impl Default for DevHub {
             sourcemaps: SourceMapCache::default(),
             perf: Mutex::new(crate::perf::PerfBook::default()),
             closed_shared: Mutex::new(VecDeque::new()),
+            popups: Mutex::new(VecDeque::new()),
+            reach_floor: Mutex::new(HashMap::new()),
         }
     }
 }
@@ -235,6 +244,9 @@ impl DevHub {
 
     /// Number a resource drain's entries once (see [`Self::stamp_page`]).
     pub fn stamp_resources(&self, drain: &mut ResourceDrain) {
+        for r in &mut drain.agent_requests {
+            r.seq = self.next_seq();
+        }
         for r in &mut drain.resources {
             r.seq = self.next_seq();
         }
@@ -290,6 +302,14 @@ impl DevHub {
             #[allow(clippy::cast_possible_wrap)]
             let at = now_ms - drain.last_resource_ms_ago.min(86_400_000) as i64;
             log.last_activity_ms = log.last_activity_ms.max(at);
+            // The agent's own requests first, so the resource timing of the
+            // same drain pairs with them like it does with the page's.
+            for mut e in drain.agent_requests {
+                if e.seq == 0 {
+                    e.seq = self.next_seq();
+                }
+                push_bounded(&mut log.network, e, &mut log.dropped_network);
+            }
             for mut r in drain.resources {
                 // The document request is for the user's drawer (`feed.rs`);
                 // the agent's log keeps showing sub-resources only.
@@ -470,8 +490,49 @@ impl DevHub {
         })
     }
 
+    /// The agent may read this tab's capture now: remember where its log began
+    /// (once, until [`Self::mark_unreached`]). Call before numbering a drain.
+    pub fn mark_reach(&self, tab: &str) {
+        let at = self.last_seq();
+        self.reach_floor.lock().unwrap_or_else(std::sync::PoisonError::into_inner).entry(tab.to_owned()).or_insert(at);
+    }
+
+    /// The agent cannot read this tab's capture: what the feed gathers from
+    /// now on is the user's alone, so the next reach starts a new floor.
+    pub fn mark_unreached(&self, tab: &str) {
+        self.reach_floor.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(tab);
+    }
+
+    /// Where the agent's log of this tab began, if the tab is reachable.
+    #[must_use]
+    pub fn reach_floor(&self, tab: &str) -> Option<u64> {
+        self.reach_floor.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(tab).copied()
+    }
+
+    /// A tab opened a popup window (`window.open`, `target=_blank`, a sign-in
+    /// flow). Only the origin is kept: a sign-in URL carries state and tokens.
+    pub fn note_popup(&self, opener: &str, url: &str) {
+        let Some(origin) = crate::listing::origin_of(url) else { return };
+        let mut q = self.popups.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if q.len() >= 8 {
+            q.pop_front();
+        }
+        q.push_back((opener.to_owned(), origin));
+    }
+
+    /// The popup notices for `tab`, each told once.
+    #[must_use]
+    pub fn take_popups(&self, tab: &str) -> Vec<String> {
+        let mut q = self.popups.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (mine, rest): (Vec<_>, Vec<_>) = q.drain(..).partition(|(t, _)| t == tab);
+        *q = rest.into();
+        mine.into_iter().map(|(_, o)| o).collect()
+    }
+
     /// Forget a tab entirely (closed).
     pub fn forget(&self, tab: &str) {
+        self.popups.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|(t, _)| t != tab);
+        self.mark_unreached(tab);
         self.forget_log(tab);
         self.errors.forget(tab);
         self.feed.forget(tab);
@@ -574,6 +635,7 @@ mod tests {
             } else {
                 None
             },
+            initiated_by: None,
             extra: crate::capture::NetExtra::default(),
         }
     }
@@ -616,6 +678,24 @@ mod tests {
         let (all, _) = hub.network("t", &NetworkQuery::default());
         assert_eq!(all.len(), 2, "one row per request: {all:#?}");
         assert!(all.iter().all(|e| e.kind != NetKind::Resource && e.timing.is_some()));
+    }
+
+    #[test]
+    fn an_agent_request_is_logged_beside_the_pages_and_takes_its_timing() {
+        let hub = DevHub::new();
+        hub.ingest_page("t", page(vec![net(NetKind::Fetch, "https://a/page", 5.0, 200)]), 0);
+        let mut agent = net(NetKind::Fetch, "https://a/agent", 40.0, 201);
+        agent.initiated_by = Some("agent".into());
+        let mut timing = net(NetKind::Resource, "https://a/agent", 38.0, 0);
+        timing.timing.as_mut().unwrap().initiator_type = "fetch".into();
+        hub.ingest_resources("t", ResourceDrain { agent_requests: vec![agent], resources: vec![timing], ..Default::default() }, 0);
+        let (all, _) = hub.network("t", &NetworkQuery::default());
+        assert_eq!(all.len(), 2, "one row per request: {all:#?}");
+        let mine = all.iter().find(|e| e.url == "https://a/agent").unwrap();
+        assert_eq!(mine.initiated_by.as_deref(), Some("agent"));
+        assert!(mine.timing.is_some(), "the resource timing of the same request paired with it");
+        assert_eq!(all.iter().find(|e| e.url == "https://a/page").unwrap().initiated_by, None);
+        assert!(crate::listing::net_line(mine, None).ends_with("fetch (agent)"));
     }
 
     #[test]
@@ -662,6 +742,38 @@ mod tests {
         let only_denied = DevHub::new();
         only_denied.ingest_page("u", page(vec![net(NetKind::Fetch, "https://a/me", 1.0, 403)]), 0);
         assert!(only_denied.session_hint("u", "https://a").is_none(), "never signed in: not an expiry");
+    }
+
+    #[test]
+    fn the_reach_floor_is_set_once_and_reset_when_the_tab_is_unreachable() {
+        let hub = DevHub::new();
+        assert_eq!(hub.reach_floor("t"), None);
+        hub.mark_reach("t");
+        let first = hub.reach_floor("t").unwrap();
+        hub.stamp_page(&mut PageDrain { navs: vec![], ..PageDrain::default() });
+        hub.mark_reach("t");
+        assert_eq!(hub.reach_floor("t"), Some(first));
+        hub.mark_unreached("t");
+        assert_eq!(hub.reach_floor("t"), None);
+        hub.mark_reach("t");
+        hub.forget("t");
+        assert_eq!(hub.reach_floor("t"), None);
+    }
+
+    #[test]
+    fn popup_notes_keep_the_origin_only_and_are_told_once() {
+        let hub = DevHub::new();
+        hub.note_popup("t1", "https://accounts.example/o/auth?state=SECRET&code=1");
+        hub.note_popup("t2", "https://other.example/x");
+        hub.note_popup("t1", "javascript:alert(1)");
+        assert_eq!(hub.take_popups("t1"), ["https://accounts.example"]);
+        assert!(hub.take_popups("t1").is_empty());
+        hub.forget("t2");
+        assert!(hub.take_popups("t2").is_empty());
+        for i in 0..20 {
+            hub.note_popup("t3", &format!("https://h{i}.example/"));
+        }
+        assert_eq!(hub.take_popups("t3").len(), 8);
     }
 
     #[test]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-browser-detach"
+description = "Enables the browser_detach command without any pre-configured scope."
+commands.allow = ["browser_detach"]
+
+[[permission]]
+identifier = "deny-browser-detach"
+description = "Denies the browser_detach command without any pre-configured scope."
+commands.deny = ["browser_detach"]

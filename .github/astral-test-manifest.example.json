@@ -3,8 +3,8 @@
   "name": "astral-test",
   "version": "v0.9.9",
   "date": "2026-10-07T12:34:56Z",
-  "base_url": "https://downloads.perseusoft.tech/astral-test/v0.9.9",
-  "latest_url": "https://downloads.perseusoft.tech/astral-test/latest",
+  "base_url": "https://downloads.astrallab.dev/astral-test/v0.9.9",
+  "latest_url": "https://downloads.astrallab.dev/astral-test/latest",
   "checksums": "SHA256SUMS",
   "assets": {
     "macos_arm": {

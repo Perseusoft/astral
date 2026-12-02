@@ -30,6 +30,7 @@ is `'self'`, `https:` or an explicit https origin.
 | | `ipc:` | **Tauri's own IPC, on macOS, Linux and iOS.** Every `invoke()` and every `listen()` is a `fetch` to `ipc://localhost/<command>`. Without it the webview refuses `ipc://localhost/plugin%3Aevent%7Clisten`, no event listener ever registers, and the app receives nothing Rust emits. See "The IPC origins" below — this is not optional and Tauri does not add it for us. |
 | | `http://ipc.localhost` | The same thing on **Windows and Android**, which use `http://ipc.localhost/<command>` instead. One config builds all our bundles, so both entries ship or one platform is broken. |
 | | `https://*.perseusoft.tech` | The gateway (`/v1/chat`, `/v1/llm`, `/v1/agent/*`, `/v1/tts`, `/v1/uadp/translate`), the sentinel, and the UADP services under `UADP_BASE_URL`. |
+| | `https://astrallab.dev`, `https://downloads.astrallab.dev` | The first-run page, and the release manifest (`astral-releases/latest.json`) the update check reads (#154). |
 | | `https://openrouter.ai` | `OpenRouterModelPicker.tsx` fetches the public model catalogue. No key, no auth header. **Scheduled to move behind the gateway** — delete this entry when it does. |
 | `style-src` | `'self' 'unsafe-inline'` | Solid's inline `style={{…}}` props. Removing this means moving every inline style to a class. |
 | `script-src` | `'self'` | Nothing else. In dev `'self'` already *is* `http://localhost:1420`, so the old extra localhost entry bought nothing there and was live in production. |

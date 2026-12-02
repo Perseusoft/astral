@@ -20,7 +20,7 @@ impl Fixture {
         fs::create_dir_all(binary.parent().unwrap()).unwrap();
         fs::write(&binary, "").unwrap();
         let vars = HashMap::from([("PATH".to_owned(), tmp.path().join("bin").to_string_lossy().into_owned())]);
-        let ctx = Context { home, cwd, binary, vars, now: UNIX_EPOCH + Duration::from_secs(1_794_227_696) };
+        let ctx = Context { home, cwd, binary, vars, now: UNIX_EPOCH + Duration::from_secs(1_794_227_696), registry: None };
         Self { _tmp: tmp, ctx }
     }
 

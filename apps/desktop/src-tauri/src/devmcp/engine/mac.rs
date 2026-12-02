@@ -64,7 +64,8 @@ use objc2::MainThreadMarker;
 use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImage};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{NSDictionary, NSError, NSString};
-use objc2_web_kit::{WKContentWorld, WKSnapshotConfiguration, WKUserScript, WKUserScriptInjectionTime, WKWebView};
+use objc2::runtime::NSObjectProtocol;
+use objc2_web_kit::{WKContentWorld, WKInactiveSchedulingPolicy, WKSnapshotConfiguration, WKUserScript, WKUserScriptInjectionTime, WKWebView};
 
 use super::{History, World};
 use crate::commands::browser_site_data::SiteDataKind;
@@ -495,6 +496,33 @@ async fn snapshot_with(webview: &tauri::Webview, rect: Option<SnapRect>, scale: 
     .await
 }
 
+/// `WKPreferences.inactiveSchedulingPolicy`: `.none` while an agent drives the
+/// tab so WebKit never suspends or throttles it when it is hidden, `.suspend`
+/// (WebKit's own default) afterwards. Available from macOS 14: on an older
+/// system the selector is missing and the call says so instead of crashing.
+async fn keep_active(webview: &tauri::Webview, on: bool) -> Result<(), String> {
+    on_webview(webview, Duration::from_secs(2), move |wk, _, tx| {
+        // SAFETY: main thread; `configuration` and `preferences` return
+        // retained, valid objects. The selector is checked before it is sent.
+        let result = unsafe {
+            let prefs = wk.configuration().preferences();
+            if prefs.respondsToSelector(objc2::sel!(setInactiveSchedulingPolicy:)) {
+                let policy = if on { WKInactiveSchedulingPolicy::None } else { WKInactiveSchedulingPolicy::Suspend };
+                prefs.setInactiveSchedulingPolicy(policy);
+                if prefs.inactiveSchedulingPolicy() == policy {
+                    Ok(())
+                } else {
+                    Err("WebKit did not take the scheduling policy".to_owned())
+                }
+            } else {
+                Err("this macOS (before 14) cannot keep a hidden tab from being throttled".to_owned())
+            }
+        };
+        reply(&tx, result);
+    })
+    .await
+}
+
 /// [`super::Engine`] on WebKit. Every call is the function above, unchanged.
 pub struct Mac;
 
@@ -537,6 +565,10 @@ impl super::Engine for Mac {
 
     async fn hard_reload(webview: &tauri::Webview) -> Result<(), String> {
         crate::commands::browser_site_data::imp::hard_reload(webview).await
+    }
+
+    async fn keep_active(webview: &tauri::Webview, on: bool) -> Result<(), String> {
+        keep_active(webview, on).await
     }
 
     async fn clear_site_data(webview: &tauri::Webview, host: String, kinds: Vec<SiteDataKind>) -> Result<Vec<String>, String> {

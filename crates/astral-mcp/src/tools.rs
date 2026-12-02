@@ -32,7 +32,7 @@ use crate::nav::{self, Before, Landed, NavWatch, Obs, Verdict};
 use crate::policy::{self, Settings, TabKind, ToolSpec};
 use crate::server::{
     arg_bool, arg_str, arg_u64, capped, json_text, now_ms, refresh_capture, require, Handler, Host, NavAction, Out, SnapState,
-    TabInfo, ToolOut, NETWORK_IDLE_MS, PAGE_CALL_TIMEOUT,
+    OpenTabRequest, TabInfo, TabProfile, ToolOut, NETWORK_IDLE_MS, PAGE_CALL_TIMEOUT,
 };
 use crate::snapdiff;
 use crate::urls::agent_url;
@@ -91,9 +91,9 @@ fn valid_ref(r: &str) -> Result<&str, String> {
     }
 }
 
-/// A `{role, name, text, nth, exact}` locator, validated before it reaches the page.
+/// A `{role, name, text, css, nth, exact}` locator, validated before it reaches the page.
 pub(crate) fn sanitize_locator(v: &Value) -> Result<Value, String> {
-    let o = v.as_object().ok_or("locator must be an object {role, name, text, nth, exact}")?;
+    let o = v.as_object().ok_or("locator must be an object {role, name, text, css, nth, exact}")?;
     let mut out = Map::new();
     for (k, val) in o {
         match k.as_str() {
@@ -111,6 +111,13 @@ pub(crate) fn sanitize_locator(v: &Value) -> Result<Value, String> {
                 }
                 out.insert(k.clone(), json!(s));
             }
+            "css" => {
+                let s = val.as_str().ok_or("locator.css must be a string")?;
+                if s.trim().is_empty() || s.chars().count() > 500 || s.chars().any(char::is_control) {
+                    return Err("locator.css must be a CSS selector of 1 to 500 characters, on one line".into());
+                }
+                out.insert("css".into(), json!(s.trim()));
+            }
             "nth" => {
                 let n = val.as_u64().filter(|n| *n <= 10_000).ok_or("locator.nth must be an integer from 0")?;
                 out.insert("nth".into(), json!(n));
@@ -118,11 +125,11 @@ pub(crate) fn sanitize_locator(v: &Value) -> Result<Value, String> {
             "exact" => {
                 out.insert("exact".into(), json!(val.as_bool().ok_or("locator.exact must be a boolean")?));
             }
-            other => return Err(format!("unknown locator key {:?}: use role, name, text, nth, exact", other.chars().take(20).collect::<String>())),
+            other => return Err(format!("unknown locator key {:?}: use role, name, text, css, nth, exact", other.chars().take(20).collect::<String>())),
         }
     }
-    if !out.contains_key("role") && !out.contains_key("name") && !out.contains_key("text") {
-        return Err("a locator needs at least one of role, name, text".into());
+    if !out.contains_key("role") && !out.contains_key("name") && !out.contains_key("text") && !out.contains_key("css") {
+        return Err("a locator needs at least one of role, name, text, css".into());
     }
     Ok(Value::Object(out))
 }
@@ -140,11 +147,11 @@ pub(crate) fn target(args: &Map<String, Value>, required: bool) -> Result<Map<St
     Ok(m)
 }
 
-/// The top-level `role/name/text/nth/exact` arguments of `find` and
+/// The top-level `role/name/text/css/nth/exact` arguments of `find` and
 /// `verify_element`, as a locator object.
 fn top_level_locator(args: &Map<String, Value>) -> Result<Value, String> {
     let mut m = Map::new();
-    for k in ["role", "name", "text", "nth", "exact"] {
+    for k in ["role", "name", "text", "css", "nth", "exact"] {
         if let Some(v) = args.get(k) {
             m.insert(k.into(), v.clone());
         }
@@ -234,11 +241,79 @@ pub fn step_failed(v: &Value) -> bool {
     ["ok", "pass", "met"].iter().any(|k| v.get(*k) == Some(&Value::Bool(false)))
 }
 
+/// `1.2 MB`, for the cue's label.
+fn human_size(n: u64) -> String {
+    const KB: u64 = 1024;
+    const MB: u64 = 1024 * 1024;
+    if n >= MB {
+        format!("{}.{} MB", n / MB, (n % MB) * 10 / MB)
+    } else if n >= KB {
+        format!("{} KB", n / KB)
+    } else {
+        format!("{n} B")
+    }
+}
+
+/// Would an `<input accept>` take this file? A hint for the result's note,
+/// never a gate: `.png`, `image/*` and `image/png` entries, as a browser reads them.
+fn accept_allows(accept: &str, name: &str, mime: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    accept.split(',').map(|t| t.trim().to_ascii_lowercase()).filter(|t| !t.is_empty()).any(|t| {
+        if let Some(ext) = t.strip_prefix('.') {
+            lower.ends_with(&format!(".{ext}"))
+        } else if let Some(kind) = t.strip_suffix("/*") {
+            mime.starts_with(&format!("{kind}/"))
+        } else {
+            mime == t
+        }
+    })
+}
+
+/// The longest `window` id `open_tab` accepts (an `astral-agentwin-…` label).
+const MAX_WINDOW_ID: usize = 96;
+
+/// `open_tab`'s optional `window` and `profile` (#165), checked and joined
+/// with who is asking. `window` is `main`, `new` or a window id from
+/// `list_tabs`; `profile` can only be `ephemeral`. Anything else is refused
+/// here, so a host never sees a value it did not define.
+pub(crate) fn open_request(args: &Map<String, Value>, client: Option<String>, project: Option<String>) -> Result<OpenTabRequest, String> {
+    let window = match args.get("window") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(w)) => {
+            let w = w.trim();
+            let ok = !w.is_empty() && w.len() <= MAX_WINDOW_ID && w.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'));
+            if !ok {
+                return Err("`window` must be \"main\", \"new\" or a window id from list_tabs".into());
+            }
+            Some(w.to_owned())
+        }
+        Some(_) => return Err("`window` must be a string".into()),
+    };
+    let profile = match args.get("profile") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(p)) if p == "ephemeral" => Some(TabProfile::Ephemeral),
+        Some(_) => return Err("`profile` can only be \"ephemeral\" (a private cookie jar that is gone when the tab closes)".into()),
+    };
+    Ok(OpenTabRequest { client, project, window, profile, owner: crate::TabClaim::default() })
+}
+
 fn ms(d: Duration) -> u64 {
     u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
 }
 
 impl<H: Host> Handler<H> {
+    /// Who is calling `open_tab` (client name, project folder) plus its arguments.
+    async fn open_request(&self, args: &Map<String, Value>) -> Result<OpenTabRequest, String> {
+        let client = self.shared.client_name(self.session);
+        let project = self.shared.session_roots(self.session).await.first().and_then(|r| r.file_name()).map(|n| n.to_string_lossy().into_owned());
+        let mut req = open_request(args, client, project)?;
+        // The host claims the new tab itself, before it is reachable by anyone else.
+        let shared = std::sync::Arc::clone(&self.shared);
+        let session = self.session;
+        req.owner = crate::TabClaim::new(self.shared.caller_key(session), Some(std::sync::Arc::new(move |tab_id: &str| shared.claim_tab(session, tab_id))));
+        Ok(req)
+    }
+
     /// Run an authorized tool. Boxed because `batch` runs tools.
     #[allow(clippy::too_many_lines)] // one arm per tool reads better than thirty functions
     pub(crate) fn run<'a>(
@@ -252,14 +327,22 @@ impl<H: Host> Handler<H> {
     ) -> Pin<Box<dyn Future<Output = ToolOut> + Send + 'a>> {
         Box::pin(async move {
             let host = &*self.shared.host;
+            // Another agent's tab (#165): every path to a tool (call, batch step, script) passes here.
+            if spec.needs_tab {
+                self.shared.guard_tab(self.session, spec.name, id)?;
+            }
             match spec.name {
                 "list_tabs" => {
                     let wanted = arg_str(args, "url").map(str::trim).filter(|u| !u.is_empty());
+                    self.shared.owners.retain_open(&tabs.iter().map(|t| t.id.as_str()).collect());
+                    let me = self.shared.caller_key(self.session);
+                    // A tab another agent opened and the person did not share: listed, but not its URL or title.
+                    let hidden = |t: &TabInfo| self.shared.owners.get(&t.id).is_some_and(|o| Some(&o.key) != me.as_ref() && self.shared.guard_tab(self.session, "snapshot", &t.id).is_err());
                     let visible: Vec<&TabInfo> = tabs
                         .iter()
                         .filter(|t| policy::tab_reachable(settings, t.kind, t.shared))
                         // The url filter looks at shared tabs only.
-                        .filter(|t| wanted.is_none_or(|u| t.shared && listing::url_matches(&t.url, u)))
+                        .filter(|t| wanted.is_none_or(|u| t.shared && !hidden(t) && listing::url_matches(&t.url, u)))
                         .collect();
                     let mut trailer = String::new();
                     if visible.iter().any(|t| t.shared) {
@@ -281,13 +364,32 @@ impl<H: Host> Handler<H> {
                         }
                     }
                     for t in visible.iter().filter(|t| t.shared) {
+                        if let Some(n) = crate::server::popup_notice(&t.id, &host.hub().take_popups(&t.id)) {
+                            let _ = write!(trailer, "{}{}", if trailer.is_empty() { "" } else { " " }, n);
+                        }
                         if let Some(h) = listing::origin_of(&t.url).and_then(|o| host.hub().session_hint(&t.id, &o)) {
                             let _ = write!(trailer, "{}{} [{}]", if trailer.is_empty() { "" } else { " " }, h, t.id);
                         }
                     }
+                    let listed: Vec<Value> = visible
+                        .iter()
+                        .map(|t| {
+                            let mut v = serde_json::to_value(t).unwrap_or_default();
+                            let owner = self.shared.owners.get(&t.id);
+                            v["mine"] = json!(owner.as_ref().is_some_and(|o| Some(&o.key) == me.as_ref()));
+                            if let Some(o) = owner.filter(|o| Some(&o.key) != me.as_ref()) {
+                                v["owner"] = json!(o.name.as_deref().unwrap_or("another agent"));
+                                if hidden(t) {
+                                    v["url"] = json!("");
+                                    v["title"] = json!("");
+                                }
+                            }
+                            v
+                        })
+                        .collect();
                     Ok(Out::PageText {
                         what: "the list of Astral tabs (titles and URLs are page-controlled)".into(),
-                        body: json_text(&json!({ "tabs": visible })),
+                        body: json_text(&json!({ "tabs": listed })),
                         trailer,
                     })
                 }
@@ -303,14 +405,29 @@ impl<H: Host> Handler<H> {
                 "devtools_show" => self.devtools_show(id, tab, settings, args).await,
                 "open_tab" => {
                     let url = agent_url(require(args, "url")?)?;
-                    let new_id = host.open_tab(url).await?;
+                    let req = self.open_request(args).await?;
+                    let new_id = host.open_tab_with(url, req).await?;
+                    self.shared.claim_tab(self.session, &new_id);
                     let loaded = self.wait_loaded(&new_id, Duration::from_secs(10)).await;
+                    let window = host.list_tabs().await.into_iter().find(|t| t.id == new_id).map_or_else(|| "main".to_owned(), |t| t.window);
                     Ok(Out::Plain(json!({
                         "tabId": new_id,
+                        "window": window,
                         "loaded": loaded,
                         "note": "The tab is shared with you. snapshot it next."
                     })))
                 }
+                "activate_tab" => {
+                    if tab.is_some_and(|t| t.kind == TabKind::Streaming) {
+                        return Err("activate_tab is not available on streaming tabs".into());
+                    }
+                    if !tab.is_some_and(|t| t.shared) {
+                        return Err(format!("tab {id} is not shared with AI: activate_tab only brings shared tabs forward"));
+                    }
+                    host.activate_tab(id).await?;
+                    Ok(Out::Plain(json!({ "tabId": id, "requested": true, "note": "list_tabs shows active: true once the panel is in front." })))
+                }
+                "close_tab" => self.close_tab(id, tab, tabs, settings, args).await,
                 "navigate" => {
                     if tab.is_some_and(|t| t.kind == TabKind::Streaming) {
                         return Err("navigate is not available on streaming tabs: their URL is owned by Astral".into());
@@ -325,6 +442,11 @@ impl<H: Host> Handler<H> {
                 "click" => self.click(id, args).await,
                 "type" => self.type_text(id, args, settings).await,
                 "page_fetch" => self.page_fetch(id, tab, args).await,
+                "upload" => self.upload(id, args).await,
+                "streams_list" => self.streams_list(id).await,
+                "stream_messages" => self.stream_messages(id, args).await,
+                "stream_wait" => self.stream_wait(id, args).await,
+                "stream_send" => self.stream_send(id, tab, args).await,
                 "select" => {
                     let mut a = target(args, true)?;
                     let values: Vec<String> = args
@@ -630,22 +752,28 @@ impl<H: Host> Handler<H> {
             .ok()
             .and_then(|v| v.get("article").cloned())
             .filter(|a| !a.is_null());
+        // The page's readable text, outline and links, whether or not Prism
+        // typed the page (#147): a typed object is often only metadata (JSON-LD,
+        // OpenGraph), while what an agent reading a link aggregator or a web
+        // app needs is the text. When the text is empty, `emptyBecause` says why.
+        let readable = self.page(id, "readable", json!({}), PAGE_CALL_TIMEOUT).await.unwrap_or_else(|e| json!({ "error": e }));
         if typed {
             // The typed shape is kept (`uadp_type`, `id`, … stay at the top
-            // level); the article text is one more field on the object.
+            // level); the article and the readable text are more fields on the object.
             let mut derived = derived;
-            let what = if let (Some(a), Some(obj)) = (article, derived.as_object_mut()) {
-                obj.insert("article".into(), a);
-                format!("the structured content of tab {id}, derived by Prism, with the page's article text in `article`")
-            } else {
-                format!("the structured content of tab {id}, derived by Prism")
-            };
+            let has_article = article.is_some();
+            if let Some(obj) = derived.as_object_mut() {
+                if let Some(a) = article {
+                    obj.insert("article".into(), a);
+                }
+                obj.insert("readable".into(), readable);
+            }
+            let what = format!(
+                "the structured content of tab {id}, derived by Prism, with the page's {}readable text, headings and links in `readable`",
+                if has_article { "article text in `article`, its " } else { "" }
+            );
             return Ok(Out::PageText { what, body: json_text(&derived), trailer: String::new() });
         }
-        // Prism found no declared type (the floor, uadp:web_page): add the
-        // page's readable text, outline and links, which is what an agent
-        // reading e.g. a link aggregator actually needs.
-        let readable = self.page(id, "readable", json!({}), PAGE_CALL_TIMEOUT).await.unwrap_or_else(|e| json!({ "error": e }));
         let mut body = json!({ "prism": derived, "readable": readable });
         if let Some(a) = article {
             body["article"] = a;
@@ -684,6 +812,30 @@ impl<H: Host> Handler<H> {
         }
     }
 
+    /// A short look, after a key that is not known to navigate, at whether the
+    /// tab is loading or already shows another document or URL (a change of the
+    /// `#fragment` alone does not count). It costs 120 ms and one page call.
+    /// It runs after every such key, arrows, Tab and Escape included: a page can
+    /// bind any key to a navigation (a slideshow's arrows, a `g` shortcut), so
+    /// no key is skipped.
+    async fn key_started_navigation(&self, id: &str, before: &Before) -> bool {
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        if self.shared.host.page_state(id).await.is_ok_and(|p| p.loading) {
+            return true;
+        }
+        match self.page(id, "info", json!({}), Duration::from_millis(1500)).await {
+            Ok(v) => {
+                let now = before_of(&v);
+                // A change of the #fragment alone is the page scrolling or routing
+                // inside itself, not a navigation worth a full settle.
+                let page_of = |u: &str| u.split('#').next().unwrap_or_default().to_owned();
+                now.doc != before.doc || (!before.url.is_empty() && page_of(&now.url) != page_of(&before.url))
+            }
+            // The document is being replaced.
+            Err(_) => true,
+        }
+    }
+
     /// Watch for a navigation the last action may have started; see `nav.rs`.
     pub(crate) async fn settle(&self, tab: &str, before: Before, start_ms: u64, timeout_ms: u64, quiet_ms: i64) -> Landed {
         let mut w = NavWatch::new(before, start_ms, timeout_ms, quiet_ms);
@@ -695,6 +847,35 @@ impl<H: Host> Handler<H> {
             }
             tokio::time::sleep(Duration::from_millis(80)).await;
         }
+    }
+
+    /// `close_tab`: only the agent's own tabs, unless the user turned on Manage
+    /// tabs; never the last browser tab; never over a half-filled form.
+    async fn close_tab(&self, id: &str, tab: Option<&TabInfo>, tabs: &[TabInfo], settings: &Settings, args: &Map<String, Value>) -> ToolOut {
+        let host = &*self.shared.host;
+        let Some(tab) = tab else { return Err(format!("tab {id} does not exist or is not shared with AI")) };
+        if tab.kind == TabKind::Streaming {
+            return Err("close_tab is not available on streaming tabs".into());
+        }
+        if !host.opened_by_agent(id) && !settings.groups.tabs_manage {
+            return Err(format!(
+                "tab {id} was opened by the user. Closing it needs the Manage tabs group, which is off (Astral → Settings → Developer). Tabs you open with open_tab can be closed."
+            ));
+        }
+        if tabs.iter().filter(|t| t.kind == TabKind::Browser).count() <= 1 {
+            return Err("this is the last open tab: Astral never closes it".into());
+        }
+        if !arg_bool(args, "force") {
+            // A page that cannot answer is not a reason to refuse.
+            if let Ok(v) = self.page(id, "dirtyForms", json!({}), Duration::from_secs(3)).await {
+                let dirty = v.get("dirty").and_then(Value::as_u64).unwrap_or(0);
+                if dirty > 0 {
+                    return Err(format!("tab {id} has {dirty} form field(s) with text that was typed and not sent. Nothing was closed; call close_tab again with force: true to close it anyway."));
+                }
+            }
+        }
+        host.close_tab(id).await?;
+        Ok(Out::Plain(json!({ "tabId": id, "closed": true })))
     }
 
     /// After `open_tab`: until WebKit is done loading (None when the host cannot tell).
@@ -1015,6 +1196,171 @@ impl<H: Host> Handler<H> {
         Ok(Out::Page(format!("the response to {} {} from tab {id}", req.method, req.shown_url()), v))
     }
 
+    /// `upload` / `astral.upload` (#151). The order matters:
+    /// 1. the arguments, and the tab: an http(s) page that is not on a
+    ///    protected env (checked on every project this session knows, failing
+    ///    closed);
+    /// 2. the page says what the target is (a file input, whether it takes
+    ///    several files), so nothing is read from disk for a wrong target;
+    /// 3. Rust reads the files (`upload.rs`: allowed folders only, every
+    ///    check) in one blocking step, before any byte reaches the page;
+    /// 4. the cue names the files in the tab, the tab's origin is read once
+    ///    more, and the bytes go to the page in chunks, to attach in one go.
+    ///
+    /// The page gets names, MIME types and bytes, never a path.
+    #[allow(clippy::too_many_lines)] // one flow: check, find, read, show, send, settle
+    async fn upload(&self, id: &str, args: &Map<String, Value>) -> ToolOut {
+        let paths: Vec<String> = match args.get("paths") {
+            Some(Value::Array(a)) if !a.is_empty() && a.len() <= crate::upload::MAX_FILES => {
+                a.iter().map(|v| v.as_str().map(str::to_owned).ok_or("paths must be an array of strings")).collect::<Result<_, _>>()?
+            }
+            Some(Value::Array(a)) if !a.is_empty() => return Err(format!("at most {} files per upload, got {}", crate::upload::MAX_FILES, a.len())),
+            _ => return Err("pass paths: a non-empty array of file paths (absolute, or relative to the project root)".into()),
+        };
+        let want = target(args, true)?;
+        let url = self.tab_url_now(id).await?;
+        let origin = Url::parse(&url).ok().filter(|u| u.origin().is_tuple() && matches!(u.scheme(), "http" | "https")).map(|u| u.origin().ascii_serialization()).ok_or("refused: upload needs a tab on an http(s) page")?;
+        self.upload_protected(&url, &origin).await?;
+        let probe = self.page(id, "uploadTarget", Value::Object(want), PAGE_CALL_TIMEOUT).await?;
+        if paths.len() > 1 && probe.get("multiple").and_then(Value::as_bool) != Some(true) {
+            return Err("the file input takes one file (it has no multiple attribute): pass one path".into());
+        }
+        let roots = self.upload_roots().await;
+        let files = tokio::task::spawn_blocking(move || crate::upload::load_files(&paths, &roots, crate::upload::Limits::DEFAULT)).await.map_err(|e| e.to_string())??;
+        let total: u64 = files.iter().map(|f| f.bytes.len() as u64).sum();
+        let shown: Vec<Value> = files.iter().map(|f| json!({ "name": f.name, "size": f.bytes.len(), "type": f.mime })).collect();
+        let rf = str_of(&probe, "ref").to_owned();
+        let label = crate::capture::clean_text(&files.iter().map(|f| format!("{} ({})", f.name, human_size(f.bytes.len() as u64))).collect::<Vec<_>>().join(", "), 100, false);
+        let cue_doc = self.cue(id, "upload", json!({ "ref": rf, "label": label })).await;
+        // Same document as the probe, or nothing is sent.
+        let doc = cue_doc.or_else(|| probe.get("doc").and_then(Value::as_str).map(str::to_owned));
+        // WebKit's URL, not the page's claim, right before the bytes go out.
+        let now = self.tab_url_now(id).await.ok().and_then(|u| Url::parse(&u).ok()).map(|u| u.origin().ascii_serialization());
+        if now.as_deref() != Some(origin.as_str()) {
+            return Err(format!("refused: the tab left {origin} before the files were sent"));
+        }
+        // The durable record and the app-side notice, before a byte leaves and
+        // whatever the cue setting is (the page cue above is a courtesy).
+        self.record_upload(id, &origin, &files);
+        let before = before_of(&probe);
+        self.remember(id, &before);
+        let token = {
+            use ring::rand::SecureRandom as _;
+            let mut b = [0u8; 12];
+            let _ = ring::rand::SystemRandom::new().fill(&mut b);
+            crate::transport::hex(&b)
+        };
+        let sent = self.upload_send(id, &token, &rf, doc.as_deref(), &files).await;
+        if sent.is_err() {
+            let _ = self.page(id, "uploadAbort", json!({ "token": token }), Duration::from_millis(1500)).await;
+        }
+        let v = sent?;
+        let landed = self.settle(id, before, nav::SELECT_SETTLE_MS, nav::SETTLE_TIMEOUT_MS, nav::SETTLE_QUIET_MS).await;
+        let mut out = Map::new();
+        out.insert("uploaded".into(), Value::Array(shown));
+        out.insert("bytes".into(), json!(total));
+        if let Some(x) = v.get("ref") {
+            out.insert("ref".into(), x.clone());
+        }
+        if let Some(fp) = v.get("fingerprint") {
+            out.insert("target".into(), fp.clone());
+        }
+        // The page's own count is the check that it took them.
+        out.insert("pageHolds".into(), json!(v.get("attached").and_then(Value::as_array).map_or(0, Vec::len)));
+        let accept = str_of(&probe, "accept");
+        if !accept.is_empty() {
+            out.insert("accept".into(), json!(accept));
+            let bad: Vec<&str> = files.iter().filter(|f| !accept_allows(accept, &f.name, f.mime)).map(|f| f.name.as_str()).collect();
+            if !bad.is_empty() {
+                out.insert("acceptNote".into(), json!(format!("the input's accept is {accept:?}; the page may reject: {}", bad.join(", "))));
+            }
+        }
+        if let Some(via) = probe.get("via").filter(|v| !v.is_null()) {
+            out.insert("foundVia".into(), via.clone());
+        }
+        out.insert("next".into(), json!("the files are attached to the input and the page was told (input, change); click the page's own button to send the form"));
+        put_landed(&mut out, &landed);
+        Ok(Out::Page(format!("the result of upload in tab {id}"), Value::Object(out)))
+    }
+
+    /// Stage, send and attach: `uploadBegin`, `uploadChunk`s, `uploadApply`.
+    async fn upload_send(&self, id: &str, token: &str, rf: &str, doc: Option<&str>, files: &[crate::upload::UploadFile]) -> Result<Value, String> {
+        use base64::Engine as _;
+        /// Raw bytes per call (about 4 MB once encoded).
+        const CHUNK: usize = 3 * 1024 * 1024;
+        let t = Duration::from_secs(20);
+        let guard = |mut a: Map<String, Value>| {
+            guard_doc(&mut a, doc.map(str::to_owned));
+            Value::Object(a)
+        };
+        let decl: Vec<Value> = files.iter().map(|f| json!({ "name": f.name, "type": f.mime, "size": f.bytes.len() })).collect();
+        let begin = json!({ "token": token, "ref": rf, "files": decl });
+        self.page(id, "uploadBegin", guard(begin.as_object().cloned().unwrap_or_default()), t).await?;
+        for (i, f) in files.iter().enumerate() {
+            for piece in f.bytes.chunks(CHUNK) {
+                let data = base64::engine::general_purpose::STANDARD.encode(piece);
+                self.page(id, "uploadChunk", guard(json!({ "token": token, "i": i, "data": data }).as_object().cloned().unwrap_or_default()), t).await?;
+            }
+        }
+        self.page(id, "uploadApply", guard(json!({ "token": token }).as_object().cloned().unwrap_or_default()), t).await
+    }
+
+    /// The folders `upload` may read from for this session: its client's
+    /// project roots (the roots `.astral/` is read from), then the folders
+    /// the host says the user allowed. The app's own replays (session 0) get
+    /// only the root of the project the replayed test belongs to (no root
+    /// when it has none): they never see another client's roots. Every root
+    /// is judged again by `upload.rs` (home, Astral's data, system app-data).
+    async fn upload_roots(&self) -> Vec<crate::upload::AllowedRoot> {
+        let roots = if self.session == 0 {
+            self.replay_root.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().cloned().collect()
+        } else {
+            self.shared.session_roots(self.session).await
+        };
+        let mut v: Vec<crate::upload::AllowedRoot> = roots.into_iter().map(|path| crate::upload::AllowedRoot { path, allow_ignored: false }).collect();
+        v.extend(self.shared.host.upload_folders());
+        v
+    }
+
+    /// `upload` on a protected env is refused, whatever the group says: it
+    /// puts files from this machine into a production page. Every project the
+    /// app knows is consulted ([`Self::every_known_project`]), not only this
+    /// session's, and the rule fails closed: a config that cannot be read could be hiding a
+    /// protected env.
+    async fn upload_protected(&self, url: &str, origin: &str) -> Result<(), String> {
+        let (protected, unreadable) = self.protected_env(url).await;
+        if protected {
+            return Err(format!("refused: {origin} is a protected env in a project's .astral/config.json, and upload never puts files from this computer into a protected env's pages"));
+        }
+        if unreadable {
+            return Err("refused: the .astral/config.json of a project this session knows could not be read, so a protected env cannot be ruled out; upload is refused until it is fixed".into());
+        }
+        Ok(())
+    }
+
+    /// `(protected, unreadable)` for a URL across every project the app knows:
+    /// whether one of them marks that origin's env protected, and whether a
+    /// config could not be read (so protection cannot be ruled out). A failed
+    /// check counts as both.
+    pub(crate) async fn protected_env(&self, url: &str) -> (bool, bool) {
+        let projects = self.every_known_project().await;
+        let url = url.to_owned();
+        tokio::task::spawn_blocking(move || {
+            let mut protected = false;
+            let mut unreadable = false;
+            for root in &projects {
+                match crate::project::load_config(root) {
+                    Ok(Some(cfg)) => protected |= crate::savedexec::url_is_protected(&cfg, &url),
+                    Ok(None) => {}
+                    Err(_) => unreadable = true,
+                }
+            }
+            (protected, unreadable)
+        })
+        .await
+        .unwrap_or((true, true))
+    }
+
     /// The protected-env rule for the direct tool (#138): when the tab's origin
     /// is protected in the config of any project this session knows (client
     /// roots, folders the user added), only GET or HEAD without a body goes
@@ -1057,7 +1403,8 @@ impl<H: Host> Handler<H> {
     /// characters were typed.
     #[allow(clippy::too_many_lines)] // one flow: focus, type natively or not, verify, submit, settle
     pub(crate) async fn type_text_with(&self, id: &str, args: &Map<String, Value>, settings: &Settings, opts: TypeOpts<'_>) -> ToolOut {
-        let mut a = target(args, true)?;
+        // No ref or locator: type into the element that has focus (#143).
+        let mut a = target(args, false)?;
         let text = require(args, "text")?;
         let chars = text.chars().count();
         if chars > 100_000 {
@@ -1072,7 +1419,7 @@ impl<H: Host> Handler<H> {
         // may sit between those checks and the keystrokes (a page could move
         // focus or navigate during the wait). The ring only: what is typed is
         // never shown, and a sensitive field gets nothing more than any other.
-        let doc = self.cue(id, "type", Value::Object(a.clone())).await;
+        let doc = self.cue(id, if a.is_empty() { "key" } else { "type" }, Value::Object(a.clone())).await;
         guard_doc(&mut a, doc);
         a.insert("text".into(), json!(text));
         a.insert("append".into(), json!(append));
@@ -1178,6 +1525,32 @@ impl<H: Host> Handler<H> {
         self.remember(id, &before);
         let mut note = None;
         let mut used = None;
+        // #146: with no text field focused, Backspace and Alt/Cmd+Arrow are the
+        // browser's back/forward. A native one would take the tab off the page:
+        // `auto` sends it to the page's own handlers instead, `native` refuses.
+        // When focus is inside a frame or shadow root Astral cannot look into,
+        // the state is unknown and the native key goes through, with a note.
+        let editable = f.get("editable").and_then(Value::as_bool).unwrap_or(false);
+        let unknown = f.get("focusUnknown").and_then(Value::as_bool).unwrap_or(false);
+        let mut mode = mode;
+        if combo.leaves_page_unfocused() && !combo.stroke.modifiers.command && mode != InputMode::Synthetic && !editable {
+            if unknown {
+                note = Some(format!(
+                    "focus is inside a frame or shadow root Astral cannot inspect, so it could not tell whether a text field has it; {key} was sent natively and takes the tab back in its history if none does"
+                ));
+            } else {
+                let on = f.get("activeTag").and_then(Value::as_str).map_or_else(|| "nothing".to_owned(), |t| format!("a <{}>", crate::capture::clean_text(t, 20, false)));
+                if mode == InputMode::Native {
+                    return Err(format!(
+                        "refused: {key} would take the tab back in its history because no editable element has focus (focus is on {on}). Pass a ref or locator of the field, or click it first; input=auto sends the key to the page only"
+                    ));
+                }
+                note = Some(format!(
+                    "no editable element has focus (focus is on {on}), so {key} was sent to the page only, as a synthetic event: a native one would take the tab back in its history. Pass input=native to refuse instead"
+                ));
+                mode = InputMode::Synthetic;
+            }
+        }
         if combo.stroke.modifiers.command {
             if mode == InputMode::Native {
                 return Err("Cmd combinations are never sent as native input".into());
@@ -1191,7 +1564,8 @@ impl<H: Host> Handler<H> {
                     } else if mode == InputMode::Native {
                         return Err("the native key was sent but the page saw no trusted keydown".into());
                     } else {
-                        note = Some("the page saw no native keydown; sent a synthetic one".to_owned());
+                        let n = "the page saw no native keydown; sent a synthetic one";
+                        note = Some(note.take().map_or_else(|| n.to_owned(), |prev| format!("{prev}. {n}")));
                     }
                 }
                 Err(e) if mode == InputMode::Native => return Err(e),
@@ -1211,7 +1585,11 @@ impl<H: Host> Handler<H> {
             out.insert("target".into(), f.get("fingerprint").cloned().unwrap_or(Value::Null));
         }
         put_native(&mut out, used, note);
-        if combo.may_navigate() {
+        if combo.may_navigate() || combo.leaves_page_unfocused() {
+            let landed = self.settle(id, before, nav::ACTION_SETTLE_MS, nav::SETTLE_TIMEOUT_MS, nav::SETTLE_QUIET_MS).await;
+            put_landed(&mut out, &landed);
+        } else if self.key_started_navigation(id, &before).await {
+            // Any other key can navigate too (a page shortcut, a focused link).
             let landed = self.settle(id, before, nav::ACTION_SETTLE_MS, nav::SETTLE_TIMEOUT_MS, nav::SETTLE_QUIET_MS).await;
             put_landed(&mut out, &landed);
         }
@@ -1432,7 +1810,15 @@ mod tests {
         assert_eq!(sanitize_locator(&json!({"role": "Button", "name": "Save"})).unwrap(), json!({"role": "button", "name": "Save"}));
         assert!(sanitize_locator(&json!({"nth": 1})).is_err(), "needs role, name or text");
         assert!(sanitize_locator(&json!({"role": "button\"]"})).is_err());
-        assert!(sanitize_locator(&json!({"role": "button", "css": "#x"})).is_err());
+        // A CSS selector is a locator on its own, or narrows a role (#144).
+        assert_eq!(sanitize_locator(&json!({"css": " [data-x=\"1\"] > div "})).unwrap(), json!({"css": "[data-x=\"1\"] > div"}));
+        assert_eq!(sanitize_locator(&json!({"role": "textbox", "css": ".ed", "nth": 1})).unwrap(), json!({"role": "textbox", "css": ".ed", "nth": 1}));
+        assert!(sanitize_locator(&json!({"nth": 1, "exact": true})).is_err(), "nth alone is not a locator");
+        assert!(sanitize_locator(&json!({"css": ""})).is_err());
+        assert!(sanitize_locator(&json!({"css": "a\nb"})).is_err());
+        assert!(sanitize_locator(&json!({"css": "x".repeat(501)})).is_err());
+        assert!(sanitize_locator(&json!({"css": 5})).is_err());
+        assert!(sanitize_locator(&json!({"role": "button", "xpath": "//a"})).is_err());
         assert!(sanitize_locator(&json!({"text": "x".repeat(501)})).is_err());
         assert!(sanitize_locator(&json!("button")).is_err());
         let full = sanitize_locator(&json!({"role": "link", "name": "More", "nth": 2, "exact": true})).unwrap();

@@ -247,6 +247,38 @@ pub fn install(claude_dir: &Path, dry_run: bool, stamp: &str) -> Result<Vec<Chan
     Ok(out)
 }
 
+/// Replace the files that are Astral-managed and outdated, and nothing else:
+/// a missing file is not created and a file without the marker is left alone
+/// (#167: the app refreshes on a new version what the person once installed).
+/// Each file gets a backup first. Returns what was updated and `(file, why)`
+/// for what could not be written.
+#[must_use]
+pub fn refresh(claude_dir: &Path, stamp: &str) -> (Vec<Change>, Vec<(PathBuf, String)>) {
+    let (mut done, mut failed) = (Vec::new(), Vec::new());
+    for (rel, src) in FILES {
+        let path = claude_dir.join(rel);
+        let new = managed(src);
+        let p = fsops::probe(&path);
+        if state_of(&p, &new) != State::Outdated {
+            continue;
+        }
+        let old = if let fsops::Probe::Text(t) = &p { Some(t.clone()) } else { None };
+        // Not `write_public`: this runs unattended and must not follow a symlink or write where others can.
+        let current = old.clone().unwrap_or_default();
+        match fsops::refresh_file(&path, &current, &new, Some(&backup_to(claude_dir, &path, stamp))) {
+            Ok(fsops::Refresh::Written(backup)) => {
+                if backup.is_some() {
+                    prune(claude_dir, &path);
+                }
+                done.push(Change { path, action: Action::Updated, backup, old, new });
+            }
+            Ok(fsops::Refresh::Skipped(why)) => failed.push((path, why)),
+            Err(e) => failed.push((path, e.to_string())),
+        }
+    }
+    (done, failed)
+}
+
 /// Remove the Astral-managed files (a backup is kept under
 /// `.astral-backups`); anything that is not Astral-managed is left alone.
 /// Returns the paths removed.

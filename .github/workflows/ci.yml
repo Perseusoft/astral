@@ -340,8 +340,8 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace -- -D warnings -A dead_code -A unused_imports -A clippy::enum_variant_names
 
-      - name: Tests (astral-mcp, astral-test)
-        run: cargo test -p astral-mcp -p astral-test
+      - name: Tests (astral-mcp, astral-test, astrald)
+        run: cargo test -p astral-mcp -p astral-test -p astrald
 
       - name: Tests (astral-desktop)
         run: cargo test -p astral-desktop
@@ -455,6 +455,8 @@ jobs:
       - run: pnpm install --frozen-lockfile --filter "@astral/landing..."
       - name: Build landing
         run: pnpm --filter @astral/landing build
+      - name: Landing status codes (404s, dotfiles, docs, UADP routes)
+        run: scripts/ci/landing-status.sh --no-build
 
   # astral-test, the headless runner the 0.2.0 release ships for all three OSes
   # (crates/astral-test, docs/Astral_Test_Runner.md), run the way a user's CI

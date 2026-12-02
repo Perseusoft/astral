@@ -133,6 +133,7 @@ impl GuideExportFormat {
 }
 
 #[derive(Debug, Clone, Args)]
+#[allow(clippy::struct_excessive_bools)] // one switch per command-line flag
 pub struct RunArgs {
     /// The project folder (or any folder inside it): the nearest one holding .astral/.
     #[arg(default_value = ".")]
@@ -167,6 +168,12 @@ pub struct RunArgs {
     /// Let tests call astral.fetch (requests with the page's session, any method, POST and DELETE included). Off by default: without this flag astral.fetch fails as a tool that is turned off.
     #[arg(long)]
     pub allow_fetch: bool,
+    /// Let tests call astral.upload (put files of the project folder into a page's file input: no hidden files, nothing .gitignore matches, 25 MB a file). Off by default: without this flag astral.upload fails as a tool that is turned off.
+    #[arg(long)]
+    pub allow_upload: bool,
+    /// Let tests call astral.streams.send (send a message on a WebSocket the page opened, as if the page sent it; every message is marked initiator agent in the message list and the report). Off by default: without this flag astral.streams.send fails as a tool that is turned off.
+    #[arg(long)]
+    pub allow_stream_send: bool,
     /// Evidence recorded per test, over each test's own setting.
     #[arg(long, value_enum)]
     pub record: Option<RecordArg>,
@@ -334,6 +341,20 @@ mod tests {
     fn allow_fetch_is_off_unless_the_flag_is_given() {
         assert!(!run(&["run"]).allow_fetch);
         assert!(run(&["run", "--allow-fetch"]).allow_fetch);
+    }
+
+    #[test]
+    fn allow_stream_send_is_off_unless_the_flag_is_given() {
+        assert!(!run(&["run"]).allow_stream_send);
+        let on = run(&["run", "--allow-stream-send"]);
+        assert!(on.allow_stream_send && !on.allow_upload && !on.allow_fetch, "the switches are independent");
+    }
+
+    #[test]
+    fn allow_upload_is_off_unless_the_flag_is_given() {
+        assert!(!run(&["run"]).allow_upload);
+        assert!(run(&["run", "--allow-upload"]).allow_upload);
+        assert!(!run(&["run", "--allow-upload"]).allow_fetch, "the two switches are independent");
     }
 
     #[test]

@@ -10,12 +10,25 @@ import {
   occupiedBoxes,
   overlaps,
   placeOne,
+  clampToRegion,
   planArrival,
   type PanelRequest,
   type Rect,
   type Size,
 } from '../lib/panel-layout';
 import { forgetArrangement, freeArrangementSlots } from './arrangement';
+import {
+  clampRatio,
+  layoutSnapped,
+  parsePanelSnap,
+  ratioForNewSnap,
+  snapLayoutRect,
+  withDivider,
+  type Axis,
+  type PanelSnap,
+  type PreSnapSize,
+  type SnapSlot,
+} from '../lib/panel-snap';
 import type { TabProfile } from '../lib/commands';
 import { isDefaultProfile, parseTabProfile } from '../lib/browser-profile';
 import { searchHome } from './search-engine';
@@ -210,6 +223,14 @@ export interface FloatingPanel {
   width: number;
   height: number;
   minimized: boolean;
+  /**
+   * The snap slot this panel sits in (halves, quarters, full canvas) and where
+   * the dividers are (#164). Persisted with the panel so the layout comes back
+   * and is recomputed from the ratio when the window size differs.
+   */
+  snap?: PanelSnap;
+  /** Size before the first snap, given back when the panel leaves its slot. */
+  preSnap?: PreSnapSize;
   /** Hidden = removed from canvas but alive in workspace sidebar for reopening. */
   hidden?: boolean;
   zIndex: number;
@@ -706,6 +727,83 @@ function createDataStore() {
     setState('panels', p => p.id === panelId, produce(p => { p.width = Math.max(280, w); p.height = Math.max(200, h); }));
   }
 
+  /**
+   * Put a panel in a snap slot (#164). It joins the divider positions the
+   * panels already snapped on that axis agree on, and remembers the size it had
+   * so leaving the slot can give it back.
+   */
+  function snapPanel(panelId: string, slot: SnapSlot, canvas: Size): boolean {
+    const panel = state.panels.find((p) => p.id === panelId);
+    if (!panel) return false;
+    const ratio = ratioForNewSnap(slot, state.panels.filter((p) => p.id !== panelId));
+    ratio.x = clampRatio('x', ratio.x, canvas);
+    ratio.y = clampRatio('y', ratio.y, canvas);
+    const snap = parsePanelSnap({ slot, ratio });
+    if (!snap) return false;
+    const rect = snapLayoutRect(snap, canvas);
+    forgetArrangement();
+    setState('panels', (p) => p.id === panelId, produce((p) => {
+      if (!p.snap) p.preSnap = { width: p.width, height: p.height };
+      p.snap = snap;
+      p.x = rect.x;
+      p.y = rect.y;
+      p.width = rect.width;
+      p.height = rect.height;
+    }));
+    return true;
+  }
+
+  /** Leave the slot without touching the geometry: the panel is no longer linked. */
+  function clearSnap(panelId: string) {
+    const panel = state.panels.find((p) => p.id === panelId);
+    if (!panel?.snap && !panel?.preSnap) return;
+    setState('panels', (p) => p.id === panelId, produce((p) => { delete p.snap; delete p.preSnap; }));
+  }
+
+  /** What `clearSnap` would discard: the size to give back. */
+  function preSnapSize(panelId: string): PreSnapSize | undefined {
+    return state.panels.find((p) => p.id === panelId)?.preSnap;
+  }
+
+  /**
+   * Move a divider. Every snapped panel on that axis takes the new ratio and
+   * its rectangle in the same update, so neighbours move together.
+   */
+  function setSnapDivider(axis: Axis, ratio: number, canvas: Size) {
+    const next = clampRatio(axis, ratio, canvas);
+    const changes = withDivider(state.panels, axis, next);
+    if (!changes.length) return;
+    forgetArrangement();
+    setState('panels', produce((panels) => {
+      for (const { id, snap } of changes) {
+        const p = panels.find((q) => q.id === id);
+        if (!p) continue;
+        const rect = snapLayoutRect(snap, canvas);
+        p.snap = snap;
+        p.x = rect.x;
+        p.y = rect.y;
+        p.width = rect.width;
+        p.height = rect.height;
+      }
+    }));
+  }
+
+  /** Recompute every snapped panel from its ratio, after the canvas changed size. */
+  function relayoutSnapped(canvas: Size) {
+    const moves = layoutSnapped(state.panels, canvas);
+    if (!moves.length) return;
+    setState('panels', produce((panels) => {
+      for (const { id, rect } of moves) {
+        const p = panels.find((q) => q.id === id);
+        if (!p) continue;
+        p.x = rect.x;
+        p.y = rect.y;
+        p.width = rect.width;
+        p.height = rect.height;
+      }
+    }));
+  }
+
   function toggleMinimize(panelId: string) {
     setState('panels', p => p.id === panelId, 'minimized', m => !m);
   }
@@ -758,7 +856,7 @@ function createDataStore() {
     // a tidier position elsewhere — you are reading one object out of a list and
     // the list should stay where your eye left it.
     const box = source
-      ? { x: Math.min(source.x + source.width + 16, vw - w - 20), y: source.y, width: w, height: h }
+      ? clampToRegion({ x: source.x + source.width + 16, y: source.y, width: w, height: h }, canvasSize())
       : placePanel({ width: w, height: h, minWidth: 420, minHeight: 420 });
     const title = (item.data.title as string)
       ?? (item.data.label as string)
@@ -921,12 +1019,12 @@ function createDataStore() {
    */
   function spawnBrowserPanel(url: string = searchHome(), opts: { id?: string; profile?: TabProfile } = {}): string {
     if (opts.id && state.panels.some((p) => p.id === opts.id)) return opts.id;
-    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
-    const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
-    const w = 900;
-    const h = 650;
-    const x = Math.max(40, Math.round((vw - w) / 2));
-    const y = Math.max(40, Math.round((vh - h) / 2));
+    // Same single placement path as every other spawner. It used to centre a
+    // fixed 900x650 on the *window* (`innerWidth`), but panels live in
+    // `.astral-canvas`, which is shorter (topbar, input bar) and narrower (chat
+    // sidebar): on a ~1200px window the page ended up under the input bar.
+    const box = placePanel({ width: 900, height: 650, minWidth: 480, minHeight: 360 });
+    const { x, y, width: w, height: h } = box;
     const id = opts.id ?? `browser-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
     const panel: FloatingPanel = {
       id,
@@ -1100,6 +1198,13 @@ function createDataStore() {
       'panels',
       persistablePanels(panels).map((panel) => {
         const next = { ...panel };
+        // A snap read back from disk is checked, not trusted.
+        const snap = parsePanelSnap(next.snap);
+        if (snap) next.snap = snap;
+        else {
+          delete next.snap;
+          delete next.preSnap;
+        }
         if (next.kind === 'browser') {
           const profile = parseTabProfile(next.browserProfile);
           if (profile) next.browserProfile = profile;
@@ -1117,6 +1222,10 @@ function createDataStore() {
       }),
     );
     if (nextZ) setState('nextZ', nextZ);
+    // The window may not be the size the layout was saved at.
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => relayoutSnapped(canvasSize()));
+    }
   }
 
   return {
@@ -1139,6 +1248,11 @@ function createDataStore() {
     bringToFront,
     movePanel,
     resizePanel,
+    snapPanel,
+    clearSnap,
+    preSnapSize,
+    setSnapDivider,
+    relayoutSnapped,
     toggleMinimize,
     hidePanel,
     showPanel,

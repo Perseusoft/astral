@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Streams in a Worker | DevLab</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<main>
+  <h1>Streams in a Worker</h1>
+  <p class="hint">A dedicated Worker opens the WebSocket (<code>/ws</code>), so the page itself never touches it. A hook in the page cannot see it (WebKit); the DevTools protocol of Chrome can.</p>
+  <p data-testid="worker-state" id="worker-state">starting</p>
+  <ul id="worker-log" data-testid="worker-log" aria-label="Messages the Worker received"></ul>
+</main>
+<script>
+(function () {
+  const w = new Worker('/streams-worker.js');
+  w.onmessage = (e) => {
+    document.getElementById('worker-state').textContent = e.data.state;
+    if (e.data.text) { const li = document.createElement('li'); li.textContent = e.data.text; document.getElementById('worker-log').appendChild(li); }
+  };
+})();
+</script>
+</body>
+</html>

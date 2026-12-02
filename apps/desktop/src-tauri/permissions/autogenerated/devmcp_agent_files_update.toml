@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-devmcp-agent-files-update"
+description = "Enables the devmcp_agent_files_update command without any pre-configured scope."
+commands.allow = ["devmcp_agent_files_update"]
+
+[[permission]]
+identifier = "deny-devmcp-agent-files-update"
+description = "Denies the devmcp_agent_files_update command without any pre-configured scope."
+commands.deny = ["devmcp_agent_files_update"]

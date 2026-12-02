@@ -2,7 +2,10 @@
 //!
 //! * **Chrome / Chromium / Edge**: `--headless=new --remote-debugging-port=0`
 //!   with a throwaway profile; the endpoint is read from the
-//!   `DevTools listening on ws://…` line on stderr.
+//!   `DevTools listening on ws://…` line on stderr. Or, on Unix,
+//!   [`chrome_piped`]: `--remote-debugging-pipe`, the protocol on fds 3 and 4,
+//!   so no port is opened at all (the background service `astrald` uses it;
+//!   the `astral-test` CLI keeps the port).
 //! * **Lightpanda**: `lightpanda serve --host 127.0.0.1 --port <free port>`
 //!   (extra arguments from `ASTRAL_LIGHTPANDA_ARGS`, default
 //!   `--timeout 3600`), telemetry off (`LIGHTPANDA_DISABLE_TELEMETRY=true`);
@@ -51,6 +54,12 @@ impl Launched {
     #[must_use]
     pub fn pid(&self) -> Option<u32> {
         self.child.id()
+    }
+
+    /// Chrome's throwaway profile (`--user-data-dir`); `None` for Lightpanda.
+    #[must_use]
+    pub fn profile_path(&self) -> Option<&Path> {
+        self.profile.as_ref().map(tempfile::TempDir::path)
     }
 
     /// Wait up to `grace` for the browser to exit on its own (after
@@ -118,13 +127,28 @@ pub fn devtools_line(line: &str) -> Option<String> {
     (url.starts_with("ws://")).then(|| url.to_owned())
 }
 
+/// The prefix of Chrome's throwaway profile folders (in the temporary folder).
+pub const PROFILE_PREFIX: &str = "astral-test-chrome-";
+
 /// The arguments Chrome is started with (`profile`: the user data dir).
 #[must_use]
 pub fn chrome_args(profile: &Path, no_sandbox: bool) -> Vec<String> {
+    let mut v = vec!["--remote-debugging-port=0".to_owned(), "--remote-debugging-address=127.0.0.1".to_owned()];
+    v.extend(chrome_common_args(profile, no_sandbox));
+    v
+}
+
+/// The arguments for [`chrome_piped`]: the protocol on fds 3 and 4, no port.
+#[must_use]
+pub fn chrome_pipe_args(profile: &Path, no_sandbox: bool) -> Vec<String> {
+    let mut v = vec!["--remote-debugging-pipe".to_owned()];
+    v.extend(chrome_common_args(profile, no_sandbox));
+    v
+}
+
+fn chrome_common_args(profile: &Path, no_sandbox: bool) -> Vec<String> {
     let mut v: Vec<String> = [
         "--headless=new",
-        "--remote-debugging-port=0",
-        "--remote-debugging-address=127.0.0.1",
         "--no-first-run",
         "--no-default-browser-check",
         "--disable-extensions",
@@ -214,7 +238,7 @@ fn drain_stderr(child: &mut Child, tail: Arc<Mutex<VecDeque<String>>>) -> tokio:
 /// It did not start, or exited / did not open its endpoint within
 /// [`START_TIMEOUT`] (with the end of its stderr).
 pub async fn chrome(bin: &Path, no_sandbox: bool) -> Result<Launched, String> {
-    let profile = tempfile::Builder::new().prefix("astral-test-chrome-").tempdir().map_err(|e| format!("could not create a browser profile folder: {e}"))?;
+    let profile = tempfile::Builder::new().prefix(PROFILE_PREFIX).tempdir().map_err(|e| format!("could not create a browser profile folder: {e}"))?;
     let mut child = spawn(bin, &chrome_args(profile.path(), no_sandbox), &[])?;
     let tail = Arc::new(Mutex::new(VecDeque::new()));
     let rx = drain_stderr(&mut child, Arc::clone(&tail));
@@ -227,6 +251,61 @@ pub async fn chrome(bin: &Path, no_sandbox: bool) -> Result<Launched, String> {
         Ok(Err(_)) => Err(format!("{} exited before opening its DevTools endpoint:\n{}", bin.display(), l.stderr_tail())),
         Err(_) => Err(format!("{} did not open its DevTools endpoint within {} s:\n{}", bin.display(), START_TIMEOUT.as_secs(), l.stderr_tail())),
     }
+}
+
+/// Start Chrome headless with a fresh profile and the DevTools protocol on a
+/// pipe pair (`--remote-debugging-pipe`): Chrome reads fd 3 and writes fd 4.
+/// No port is opened. Ready when it answers `Browser.getVersion` (the caller's
+/// first call), within [`START_TIMEOUT`].
+///
+/// # Errors
+///
+/// The pipes or the profile could not be made, or the browser did not start.
+#[cfg(unix)]
+pub fn chrome_piped(bin: &Path, no_sandbox: bool) -> Result<(Launched, std::sync::Arc<crate::engine::ws::Conn>), String> {
+    use std::os::fd::{AsRawFd as _, OwnedFd};
+    let profile = tempfile::Builder::new().prefix(PROFILE_PREFIX).tempdir().map_err(|e| format!("could not create a browser profile folder: {e}"))?;
+    // Both pipes are close-on-exec; only the copies made in the child (3, 4) survive exec.
+    let (child_reads, we_write) = std::io::pipe().map_err(|e| format!("could not create a pipe: {e}"))?;
+    let (we_read, child_writes) = std::io::pipe().map_err(|e| format!("could not create a pipe: {e}"))?;
+    let (r3, w4) = (child_reads.as_raw_fd(), child_writes.as_raw_fd());
+    let mut cmd = Command::new(bin);
+    cmd.args(chrome_pipe_args(profile.path(), no_sandbox)).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).kill_on_drop(true);
+    cmd.process_group(0);
+    // SAFETY: the closure runs in the forked child before exec and only calls
+    // fcntl, dup2 and close, which are async-signal-safe. It duplicates the
+    // child's pipe ends above 9 first, so that putting them on 3 and 4 cannot
+    // overwrite one with the other, then onto 3 and 4 (dup2 clears
+    // close-on-exec on those), and closes the temporary copies.
+    unsafe {
+        cmd.pre_exec(move || {
+            let a = libc::fcntl(r3, libc::F_DUPFD, 10);
+            if a < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            let b = libc::fcntl(w4, libc::F_DUPFD, 10);
+            if b < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            if libc::dup2(a, 3) < 0 || libc::dup2(b, 4) < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            libc::close(a);
+            libc::close(b);
+            Ok(())
+        });
+    }
+    let mut child = cmd.spawn().map_err(|e| format!("could not start {}: {e}", bin.display()))?;
+    // The child has its copies: ours of its ends must go, or the pipes never report its exit.
+    drop(child_reads);
+    drop(child_writes);
+    let tail = Arc::new(Mutex::new(VecDeque::new()));
+    drop(drain_stderr(&mut child, Arc::clone(&tail)));
+    let sender = tokio::net::unix::pipe::Sender::from_owned_fd(OwnedFd::from(we_write)).map_err(|e| format!("could not use the DevTools pipe: {e}"))?;
+    let receiver = tokio::net::unix::pipe::Receiver::from_owned_fd(OwnedFd::from(we_read)).map_err(|e| format!("could not use the DevTools pipe: {e}"))?;
+    let conn = crate::engine::ws::Conn::over_pipe(receiver, sender);
+    let l = Launched { child, profile: Some(profile), binary: bin.to_path_buf(), ws_url: "pipe:".to_owned(), tail };
+    Ok((l, conn))
 }
 
 /// A free local TCP port (bound, then released for the child).
@@ -347,6 +426,32 @@ mod tests {
         assert_eq!(devtools_line("DevTools listening on ws://127.0.0.1:53211/devtools/browser/0b1c").as_deref(), Some("ws://127.0.0.1:53211/devtools/browser/0b1c"));
         assert_eq!(devtools_line("[1109/120000.1:ERROR] something"), None);
         assert_eq!(devtools_line("DevTools listening on http://x"), None);
+    }
+
+    #[test]
+    fn the_piped_chrome_opens_no_port() {
+        let a = chrome_pipe_args(Path::new("/tmp/p"), false);
+        assert!(a.contains(&"--remote-debugging-pipe".to_owned()) && a.contains(&"--headless=new".to_owned()));
+        assert!(!a.iter().any(|x| x.starts_with("--remote-debugging-port") || x.starts_with("--remote-debugging-address")));
+        assert!(a.contains(&"--user-data-dir=/tmp/p".to_owned()));
+    }
+
+    /// A fake Chrome that speaks the pipe protocol on fds 3 and 4 (a shell
+    /// script reading one NUL-terminated call and answering it).
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_piped_browser_is_driven_over_fds_3_and_4() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let d = tempfile::tempdir().unwrap();
+        let fake = d.path().join("fake-chrome");
+        // Reads fd 3 up to the NUL, answers id 1 on fd 4, then waits.
+        std::fs::write(&fake, "#!/bin/sh\nhead -c 1 <&3 >/dev/null\nprintf '{\"id\":1,\"result\":{\"product\":\"FakeChrome/1\"}}\\000' >&4\nexec sleep 30\n").unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let (l, conn) = chrome_piped(&fake, false).unwrap();
+        assert!(l.profile_path().is_some_and(|p| p.file_name().unwrap().to_string_lossy().starts_with(PROFILE_PREFIX)));
+        let v = tokio::time::timeout(Duration::from_secs(5), conn.call("Browser.getVersion", serde_json::json!({}), None)).await.unwrap().unwrap();
+        assert_eq!(v["product"], "FakeChrome/1");
+        l.shutdown(Duration::from_millis(10)).await;
     }
 
     #[test]

@@ -50,6 +50,13 @@
 //! await invoke<ProjectInfo[]>('astral_projects_list');
 //! await invoke('astral_projects_add', { root /* absolute path of an existing folder */ });
 //! await invoke('astral_projects_remove', { root });
+//! // Upload folders (#151): the folders, besides the MCP client's project root, that an agent's `upload` may read files
+//! // from. Not the same list as the projects above: a project is for tests, this is for what leaves the disk. Saved in
+//! // <data_dir>/astral/upload-folders.json. Hidden files (a leading dot) are never uploaded, from any of them.
+//! interface UploadFolder { path: string /* canonical */; allowIgnored: boolean /* also files its .gitignore matches */; addedAt: number; exists: boolean }
+//! await invoke<UploadFolder[]>('upload_folders_list');
+//! await invoke('upload_folders_add', { path /* absolute path of an existing folder */, allowIgnored? /* default false; adding it again changes it */ });
+//! await invoke('upload_folders_remove', { path });
 //! interface CredentialField { field: string /* 'password' | 'otpSecret' | a fields key */; source: 'keychain'|'env'|'local';
 //!   reference: string; set: boolean; origins?: string[] /* keychain: where it may be typed */ }
 //! type ConfigView = { projectRoot; project?; hasConfig; error?; envs: Env[]; defaultEnv: string /* '' if none */;
@@ -538,6 +545,17 @@ fn validated_folder(root: &str) -> Result<PathBuf, String> {
     Ok(canon)
 }
 
+/// `<data_dir>/astral/upload-folders.json`.
+fn upload_folders_path() -> Option<PathBuf> {
+    dirs::data_dir().map(|d| d.join("astral").join("upload-folders.json"))
+}
+
+/// The folders the user allowed for uploads, as roots (what `Host::upload_folders` returns).
+#[must_use]
+pub fn upload_roots() -> Vec<astral_mcp::upload::AllowedRoot> {
+    upload_folders_path().map(|p| astral_mcp::upload::load_folders(&p)).unwrap_or_default().iter().map(astral_mcp::upload::UploadFolder::root).collect()
+}
+
 fn edit_projects(f: impl FnOnce(&mut Vec<ProjectEntry>)) -> Result<(), String> {
     let path = projects_path().ok_or("no data directory")?;
     let mut list = project::load_projects(&path);
@@ -875,6 +893,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn settings_refuses_the_folders_an_upload_would_refuse() {
+        let t = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(t.path()).unwrap();
+        let pics = base.join("Pictures");
+        std::fs::create_dir_all(&pics).unwrap();
+        // The same check an upload runs on every root: Settings uses `check_folder`.
+        // (On Windows the temp folder is under %LOCALAPPDATA%, which is refused.)
+        #[cfg(not(windows))]
+        assert!(astral_mcp::upload::check_folder(&pics).is_ok());
+        #[cfg(windows)]
+        let _ = &pics;
+        if let Some(h) = dirs::home_dir().and_then(|h| std::fs::canonicalize(h).ok()) {
+            assert!(astral_mcp::upload::check_folder(&h).unwrap_err().contains("home folder"));
+        }
+        if let Some(d) = dirs::data_dir().map(|d| d.join("astral")).filter(|d| d.exists()) {
+            assert!(astral_mcp::upload::check_folder(&std::fs::canonicalize(d).unwrap()).is_err());
+        }
+    }
+
+    #[test]
+    fn upload_folders_are_listed_as_roots_from_the_saved_list() {
+        let t = tempfile::tempdir().unwrap();
+        let f = t.path().join("upload-folders.json");
+        let list = vec![astral_mcp::upload::UploadFolder { path: "/x".into(), allow_ignored: true, added_at: 1 }];
+        astral_mcp::upload::save_folders(&f, &list).unwrap();
+        let roots: Vec<_> = astral_mcp::upload::load_folders(&f).iter().map(astral_mcp::upload::UploadFolder::root).collect();
+        assert_eq!(roots, vec![astral_mcp::upload::AllowedRoot { path: PathBuf::from("/x"), allow_ignored: true }]);
+    }
+
+    #[test]
     fn typed_project_paths_are_validated() {
         let dir = tempfile::tempdir().unwrap();
         assert!(validated_folder("relative/path").unwrap_err().contains("absolute"));
@@ -1025,4 +1073,65 @@ mod tests {
         assert!(report_target(dir.path(), "20261104-120000-x", false).unwrap().ends_with("report.html"));
         assert!(report_target(dir.path(), "20261104-120000-x", true).is_err(), "no report.json, no recording");
     }
+}
+
+/// One upload folder, for the Settings list.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UploadFolderView {
+    pub path: String,
+    pub allow_ignored: bool,
+    pub added_at: i64,
+    /// The folder is still there.
+    pub exists: bool,
+}
+
+/// The folders an agent's `upload` may read from, besides its client's project root.
+///
+/// # Errors
+///
+/// Not the main window.
+#[tauri::command]
+pub fn upload_folders_list(webview: tauri::Webview) -> Result<Vec<UploadFolderView>, String> {
+    main_only(&webview)?;
+    let list = upload_folders_path().map(|p| astral_mcp::upload::load_folders(&p)).unwrap_or_default();
+    Ok(list.into_iter().map(|f| UploadFolderView { exists: Path::new(&f.path).is_dir(), path: f.path, allow_ignored: f.allow_ignored, added_at: f.added_at }).collect())
+}
+
+/// Allow an agent's `upload` to read files from this folder. Adding a folder
+/// that is already there changes its `allow_ignored` flag.
+///
+/// # Errors
+///
+/// Not the main window; not an existing absolute folder; the home folder, the
+/// file-system root, or Astral's data folder; the list cannot be saved.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned values
+pub fn upload_folders_add(webview: tauri::Webview, path: String, allow_ignored: Option<bool>) -> Result<(), String> {
+    main_only(&webview)?;
+    let canon = validated_folder(&path).map_err(|e| e.replace("a project", "an upload folder"))?;
+    // The same rules every upload root gets when an upload runs (home, Astral's
+    // data, system app-data), so Settings says no up front.
+    astral_mcp::upload::check_folder(&canon)?;
+    let file = upload_folders_path().ok_or("no data directory")?;
+    let mut list = astral_mcp::upload::load_folders(&file);
+    let allow = allow_ignored.unwrap_or(false);
+    list.retain(|f| !project::same_dir(Path::new(&f.path), &canon));
+    list.push(astral_mcp::upload::UploadFolder { path: canon.display().to_string(), allow_ignored: allow, added_at: astral_mcp::server::now_ms() });
+    astral_mcp::upload::save_folders(&file, &list)
+}
+
+/// Stop allowing uploads from this folder (its files are not touched).
+///
+/// # Errors
+///
+/// Not the main window; the list cannot be saved.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned values
+pub fn upload_folders_remove(webview: tauri::Webview, path: String) -> Result<(), String> {
+    main_only(&webview)?;
+    let file = upload_folders_path().ok_or("no data directory")?;
+    let mut list = astral_mcp::upload::load_folders(&file);
+    list.retain(|f| f.path != path && !project::same_dir(Path::new(&f.path), Path::new(&path)));
+    astral_mcp::upload::save_folders(&file, &list)
 }

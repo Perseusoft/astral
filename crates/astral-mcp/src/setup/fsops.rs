@@ -169,6 +169,146 @@ fn write_file(target: &Path, had_file: bool, new: &str, backup: Option<&Path>, m
     Ok(backup)
 }
 
+/// What [`refresh_file`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refresh {
+    /// Replaced; the backup of the old text, when one was asked for.
+    Written(Option<PathBuf>),
+    /// Left alone, and why.
+    Skipped(String),
+}
+
+/// Who owns the file or directory, and who may write it. Unix only: Windows
+/// has no owner/mode to read here (not verified on Windows), so only the
+/// symlink rule applies there.
+fn untrusted(meta: &fs::Metadata) -> Option<&'static str> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        // Not writable by others; by the group only when it is the user's private one (umask 002).
+        crate::fstrust::Trust::current().problem(meta.uid(), meta.gid(), meta.mode(), false, false)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        None
+    }
+}
+
+/// (device, inode) of a file, to tell a swapped file from the one that was checked.
+fn identity(meta: &fs::Metadata) -> (u64, u64) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        (meta.dev(), meta.ino())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        (0, 0)
+    }
+}
+
+/// Open `path` for reading without following a symlink at its last component.
+fn open_nofollow(path: &Path) -> io::Result<fs::File> {
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        opts.custom_flags(libc::O_NOFOLLOW);
+    }
+    opts.open(path)
+}
+
+/// Replace `path`, whose current text must still be `expected_old`, with
+/// `new`: the write the app does on its own when Astral updates (#167), with
+/// nobody looking. It is stricter than [`write_with_backup`], which follows a
+/// symlink on purpose for `astral-mcp setup`:
+///
+/// * the directory is resolved once and everything after uses that path;
+/// * the directory and the file must be owned by the user and not writable by
+///   group or others (Unix), and the file a regular file, **not a symlink**;
+/// * the file is opened with `O_NOFOLLOW`, read, and must still say
+///   `expected_old` (it changed since it was judged outdated: skip);
+/// * the backup is written from what was read, not copied from the path;
+/// * before the rename the path is checked again to be the same file, so a
+///   swap in between is skipped (the rename itself replaces a name, it never
+///   writes through one).
+///
+/// # Errors
+///
+/// An I/O failure; the original is left untouched.
+pub fn refresh_file(path: &Path, expected_old: &str, new: &str, backup: Option<&Path>) -> Result<Refresh, SetupError> {
+    let io_err = |p: &Path| {
+        let p = p.to_owned();
+        move |e| SetupError::Io { path: p, source: e }
+    };
+    let skip = |why: &str| Ok(Refresh::Skipped(format!("{}: skipped, {why}", path.display())));
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else { return skip("not a file path") };
+    let Ok(dir) = fs::canonicalize(parent) else { return skip("its folder cannot be resolved") };
+    let target = dir.join(name);
+
+    match fs::symlink_metadata(&dir) {
+        Ok(m) if m.is_dir() => {
+            if let Some(why) = untrusted(&m) {
+                return skip(&format!("its folder is not trusted: {why}"));
+            }
+        }
+        _ => return skip("its folder is not a folder"),
+    }
+    match fs::symlink_metadata(&target) {
+        Ok(m) if m.file_type().is_symlink() => return skip("it is a symlink, and an automatic update never writes through one (run `astral-mcp setup` to update it)"),
+        Ok(m) if m.is_file() => {}
+        _ => return skip("it is not a regular file"),
+    }
+    let Ok(mut file) = open_nofollow(&target) else { return skip("it cannot be opened without following a link") };
+    let meta = file.metadata().map_err(io_err(&target))?;
+    if !meta.is_file() {
+        return skip("it is not a regular file");
+    }
+    if let Some(why) = untrusted(&meta) {
+        return skip(why);
+    }
+    let mut text = String::new();
+    io::Read::read_to_string(&mut file, &mut text).map_err(io_err(&target))?;
+    if text != expected_old {
+        return skip("it changed since it was checked");
+    }
+    let written_backup = match backup {
+        Some(b) => {
+            if let Some(bd) = b.parent() {
+                fs::create_dir_all(bd).map_err(io_err(bd))?;
+            }
+            write_private(b, &text, 0o600).map_err(io_err(b))?;
+            Some(b.to_owned())
+        }
+        None => None,
+    };
+    let tmp = dir.join(format!(".{}.astral-tmp-{}", name.to_string_lossy(), std::process::id()));
+    let result = (|| {
+        write_private(&tmp, new, 0o600)?;
+        fs::set_permissions(&tmp, meta.permissions())?;
+        // Still the file that was read, in the same trusted place?
+        match fs::symlink_metadata(&target) {
+            Ok(m) if m.is_file() && !m.file_type().is_symlink() && identity(&m) == identity(&meta) && untrusted(&m).is_none() => {}
+            _ => return Ok(false),
+        }
+        fs::rename(&tmp, &target).map(|()| true)
+    })();
+    match result {
+        Ok(true) => Ok(Refresh::Written(written_backup)),
+        Ok(false) => {
+            let _ = fs::remove_file(&tmp);
+            skip("it was replaced while it was being updated")
+        }
+        Err(e) => {
+            let _ = fs::remove_file(&tmp);
+            Err(SetupError::Io { path: target, source: e })
+        }
+    }
+}
+
 /// Create `path` (never following or reusing a leftover) with `mode` on
 /// Unix (0600 for a client config, which can hold other servers' API keys:
 /// the temp file must not be readable by others even for an instant; the
@@ -242,6 +382,91 @@ mod tests {
         write_with_backup(&link, true, "{\"x\":1}\n", "S").unwrap();
         assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
         assert_eq!(fs::read_to_string(&real).unwrap(), "{\"x\":1}\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_automatic_refresh_replaces_a_plain_file_with_a_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("AGENTS.md");
+        fs::write(&p, "old\n").unwrap();
+        let b = dir.path().join("bk").join("AGENTS.md.S");
+        assert_eq!(refresh_file(&p, "old\n", "new\n", Some(&b)).unwrap(), Refresh::Written(Some(b.clone())));
+        assert_eq!(fs::read_to_string(&p).unwrap(), "new\n");
+        assert_eq!(fs::read_to_string(&b).unwrap(), "old\n");
+        // What the person had changed since it was judged outdated is not overwritten.
+        assert!(matches!(refresh_file(&p, "old\n", "newer\n", None).unwrap(), Refresh::Skipped(_)));
+        assert_eq!(fs::read_to_string(&p).unwrap(), "new\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_automatic_refresh_never_writes_through_a_symlink() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("elsewhere.md");
+        fs::write(&real, "old\n").unwrap();
+        let link = dir.path().join("AGENTS.md");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let r = refresh_file(&link, "old\n", "new\n", None).unwrap();
+        assert!(matches!(&r, Refresh::Skipped(why) if why.contains("symlink")), "{r:?}");
+        assert_eq!(fs::read_to_string(&real).unwrap(), "old\n", "the target is untouched");
+        assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_automatic_refresh_skips_a_folder_or_file_others_can_write() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let sub = dir.path().join("proj");
+        fs::create_dir(&sub).unwrap();
+        let p = sub.join("AGENTS.md");
+        fs::write(&p, "old\n").unwrap();
+        fs::set_permissions(&sub, fs::Permissions::from_mode(0o777)).unwrap();
+        let r = refresh_file(&p, "old\n", "new\n", None).unwrap();
+        assert!(matches!(&r, Refresh::Skipped(why) if why.contains("folder")), "world-writable folder: {r:?}");
+        fs::set_permissions(&sub, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o666)).unwrap();
+        let r = refresh_file(&p, "old\n", "new\n", None).unwrap();
+        assert!(matches!(&r, Refresh::Skipped(why) if why.contains("writable")), "world-writable file: {r:?}");
+        assert_eq!(fs::read_to_string(&p).unwrap(), "old\n");
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(matches!(refresh_file(&p, "old\n", "new\n", None).unwrap(), Refresh::Written(None)));
+        assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600, "the file keeps its mode");
+    }
+
+    /// Linux with `umask 002` and a user-private group: a group-writable file is still ours.
+    #[cfg(unix)]
+    #[test]
+    fn group_write_is_accepted_only_in_the_users_private_group() {
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("AGENTS.md");
+        fs::write(&p, "old\n").unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o664)).unwrap();
+        let m = fs::metadata(&p).unwrap();
+        let private = crate::fstrust::private_group_gid() == Some(m.gid());
+        assert_eq!(untrusted(&m).is_none(), private, "private group: {private}");
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o666)).unwrap();
+        assert!(untrusted(&fs::metadata(&p).unwrap()).is_some(), "world-writable is never accepted");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_automatic_refresh_through_a_symlinked_folder_checks_the_real_one() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        fs::create_dir(&real).unwrap();
+        fs::write(real.join("AGENTS.md"), "old\n").unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        // The folder is resolved once, and what is checked is where the write happens.
+        // World write, because group write is trusted in a user-private group (Linux).
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(matches!(refresh_file(&link.join("AGENTS.md"), "old\n", "new\n", None).unwrap(), Refresh::Skipped(_)));
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(matches!(refresh_file(&link.join("AGENTS.md"), "old\n", "new\n", None).unwrap(), Refresh::Written(_)));
     }
 
     #[cfg(unix)]

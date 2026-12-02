@@ -34,6 +34,20 @@
 // they were called from (`at`). Navigation marks (`navs`: this document's
 // load or reload, and SPA history changes) are kept in every mode — Rust
 // numbers navigations with them so history survives reloads.
+//
+// Streams (#161), in `full` mode: every WebSocket and EventSource the page
+// opens and every fetch whose body streams (`text/event-stream`, NDJSON, or a
+// text body whose chunks arrive spread out) gets a record with a per-stream
+// ring of the last 500 messages (64 KB preview each, binary as its size plus
+// the first 64 bytes in hex; text only while `bodies` is on). Unlike the
+// network log it is NOT drained: Rust reads it on demand through
+// `api.streams(req)` (list, messages, send), so a page nobody asks about pays
+// for the ring buffer and nothing else. The wrapping keeps the page's
+// semantics: `WebSocket` and `EventSource` are Proxies of the native
+// constructors (prototype, instanceof, readyState, binaryType, handlers and
+// addEventListener are the native ones), `send` and `close` are Proxies of the
+// native methods. Sockets opened in a Worker, in an iframe, or before this
+// script ran are not seen here.
 (function () {
   'use strict';
   const KEY = __ASTRAL_DEVMCP_KEY__;
@@ -188,7 +202,9 @@
     if (b instanceof URLSearchParams) return b.toString().slice(0, MAX_BODY);
     return '[non-text body]';
   }
-  async function readCapped(res) {
+  // `tap` (optional): the body is an open-ended one the page may cancel; the
+  // read then stops when the page cancels (see stopTap) and after PROBE_MS.
+  async function readCapped(res, tap) {
     const type = res.headers.get('content-type') || '';
     if (!TEXTY.test(type)) return { body: null, note: type ? 'non-text (' + type.slice(0, 60) + ')' : 'no content-type' };
     if (!res.body || !res.body.getReader) return { body: null, note: 'unreadable' };
@@ -196,6 +212,11 @@
     const dec = new TextDecoder();
     let out = '';
     let truncated = false;
+    let timer = null;
+    if (tap) {
+      tap.others.push(reader);
+      if (typeof setTimeout === 'function') { try { timer = setTimeout(() => { truncated = true; try { reader.cancel().catch(() => {}); } catch (_) {} }, PROBE_MS); } catch (_) {} }
+    }
     try {
       for (;;) {
         const { done, value } = await reader.read();
@@ -203,7 +224,10 @@
         out += dec.decode(value, { stream: true });
         if (out.length >= MAX_BODY) { out = out.slice(0, MAX_BODY); truncated = true; break; }
       }
-    } finally { try { reader.cancel(); } catch (_) {} }
+    } finally {
+      try { if (timer && typeof clearTimeout === 'function') clearTimeout(timer); } catch (_) {}
+      try { reader.cancel().catch(() => {}); } catch (_) {}
+    }
     return { body: out, truncated };
   }
 
@@ -400,13 +424,14 @@
   }
   // Rust redacts again (the page owns this code); here so a credential is
   // never even kept in the page-side buffer.
-  function previewOf(text) {
+  function previewOf(text, cap) {
+    const max = cap || PREVIEW;
     const t = String(text == null ? '' : text);
     const s = t.trim();
     if (s[0] === '{' || s[0] === '[') {
-      try { return JSON.stringify(redactJson(JSON.parse(s), 0)).slice(0, PREVIEW); } catch (_) {}
+      try { return JSON.stringify(redactJson(JSON.parse(s), 0)).slice(0, max); } catch (_) {}
     }
-    return redactText(t).slice(0, PREVIEW);
+    return redactText(t).slice(0, max);
   }
   async function previewOfResponse(res) {
     try {
@@ -448,6 +473,537 @@
     }
   }
 
+  // ── Streams: WebSocket, EventSource, streamed fetch (#161) ────────────────
+  const MAX_STREAMS = 60;
+  const RING = 500;
+  const MSG_CAP = 64 * 1024;
+  const HEX_BYTES = 64;
+  // Characters of message data held by every ring together; past it a message
+  // keeps its metadata and loses its data.
+  const STREAM_BUDGET = 16 * 1024 * 1024;
+  const SEND_MAX = 1024 * 1024;
+  const STREAMY = /^(text\/event-stream|application\/(x-)?ndjson|application\/(x-)?jsonl|application\/stream\+json|application\/json-seq)/i;
+  // A text response without a Content-Length is only a stream when its chunks
+  // are spread out in time: this long between its first chunk and a later one.
+  const SPREAD_MS = 150;
+  const SHORT = DOC.slice(0, 4);
+  const streams = new Map();
+  // Set by the WebSocket wrapper below: sends on the page's own socket.
+  let sendOnWs = null;
+  let streamChars = 0;
+  let streamSeq = 0;
+  const hex = (bytes) => { let o = ''; for (let i = 0; i < bytes.length && i < HEX_BYTES; i++) o += (bytes[i] < 16 ? '0' : '') + bytes[i].toString(16); return o; };
+  const byteLen = (str) => { try { return typeof TextEncoder === 'function' ? new TextEncoder().encode(str).length : str.length; } catch (_) { return str.length; } };
+  function dropStream(s) {
+    for (const m of s.msgs) if (m.data) streamChars -= m.data.length;
+    s.msgs = []; s.ws = null;
+    streams.delete(s.id);
+  }
+  function openStream(kind, url, extra) {
+    if (!enabled || !full) return null;
+    const n = ++streamSeq;
+    const now = Date.now();
+    const s = Object.assign({
+      id: ({ websocket: 'ws', eventsource: 'es', fetch: 'fx' })[kind] + n + '-' + SHORT, kind, url: String(url).slice(0, 2048),
+      state: 'connecting', openedAt: now, next: 0, total: 0, sent: 0, received: 0, bytes: 0, dropped: 0, lastTs: now, msgs: [], ws: null,
+    }, extra);
+    streams.set(s.id, s);
+    while (streams.size > MAX_STREAMS) {
+      let victim = null;
+      for (const x of streams.values()) { if (x.state === 'closed') { victim = x; break; } }
+      dropStream(victim || streams.values().next().value);
+    }
+    return s;
+  }
+  // Adds one message to a stream's ring. `m` carries dir, type, size and what
+  // the caller computed; the number and the time are ours.
+  function note(s, m) {
+    m.n = ++s.next;
+    m.ts = Date.now();
+    s.lastTs = m.ts;
+    if (m.dir === 'in') s.received++; else if (m.dir === 'out') s.sent++;
+    if (m.dir !== 'meta') { s.total++; s.bytes += m.size || 0; }
+    if (m.data !== undefined) {
+      if (streamChars + m.data.length > STREAM_BUDGET) { delete m.data; m.note = 'stream budget exhausted'; }
+      else streamChars += m.data.length;
+    }
+    s.msgs.push(m);
+    while (s.msgs.length > RING) { const o = s.msgs.shift(); if (o.data) streamChars -= o.data.length; s.dropped++; }
+    return m;
+  }
+  function textMessage(dir, str, extra) {
+    str = typeof str === 'string' ? str : String(str);
+    const m = Object.assign({ dir, type: 'text', size: str.length > 4 * MSG_CAP ? str.length : byteLen(str) }, extra);
+    if (bodies) {
+      m.data = previewOf(str.slice(0, 1024 * 1024), MSG_CAP);
+      if (str.length > MSG_CAP) m.truncated = true;
+    }
+    return m;
+  }
+  // Binary: its size always, the first bytes in hex while bodies are kept.
+  function binaryMessage(dir, data, extra) {
+    const m = Object.assign({ dir, type: 'binary', size: 0 }, extra);
+    try {
+      if (typeof Blob === 'function' && data instanceof Blob) {
+        m.size = data.size;
+        if (bodies) data.slice(0, HEX_BYTES).arrayBuffer().then((b) => { m.hex = hex(new Uint8Array(b)); }, () => {});
+      } else {
+        const view = ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new Uint8Array(data);
+        m.size = view.length;
+        if (bodies) m.hex = hex(view);
+      }
+    } catch (_) { m.note = 'unreadable'; }
+    return m;
+  }
+  function payload(dir, data, extra) {
+    return typeof data === 'string' ? textMessage(dir, data, extra) : binaryMessage(dir, data, extra);
+  }
+  // The native one, read now: the page may replace EventTarget's later.
+  const nativeAddListener = typeof EventTarget === 'function' ? EventTarget.prototype.addEventListener : null;
+  function addListener(target, type, fn) {
+    try { (nativeAddListener || target.addEventListener).call(target, type, fn); } catch (_) {}
+  }
+  function defineMethod(proto, name, fn) {
+    try { Object.defineProperty(proto, name, { value: fn, writable: true, enumerable: true, configurable: true }); } catch (_) {}
+  }
+  function keepConstructor(proto, ctor) {
+    try { Object.defineProperty(proto, 'constructor', { value: ctor, writable: true, enumerable: false, configurable: true }); } catch (_) {}
+  }
+
+  const NativeWS = window.WebSocket;
+  const nativeWsSend = NativeWS && NativeWS.prototype && NativeWS.prototype.send;
+  if (typeof NativeWS === 'function' && typeof Proxy === 'function' && typeof nativeWsSend === 'function') {
+    const byWs = new WeakMap();
+    const trackWs = (ws, args) => {
+      let protocols = [];
+      try { protocols = args[1] === undefined ? [] : [].concat(args[1]).map((p) => String(p).slice(0, 100)).slice(0, 10); } catch (_) {}
+      const s = openStream('websocket', ws.url, { protocols, at: callerAt(), ws });
+      if (!s) return;
+      byWs.set(ws, s);
+      addListener(ws, 'open', () => {
+        s.state = 'open';
+        try { s.protocol = String(ws.protocol || '').slice(0, 100); s.extensions = String(ws.extensions || '').slice(0, 200); } catch (_) {}
+        note(s, { dir: 'meta', type: 'open', size: 0 });
+      });
+      addListener(ws, 'message', (e) => { note(s, payload('in', e.data)); });
+      addListener(ws, 'error', () => { s.error = true; note(s, { dir: 'meta', type: 'error', size: 0 }); });
+      addListener(ws, 'close', (e) => {
+        s.state = 'closed'; s.closedAt = Date.now(); s.closeCode = e.code; s.closeReason = String(e.reason || '').slice(0, 123); s.wasClean = !!e.wasClean;
+        note(s, { dir: 'meta', type: 'close', size: 0, code: e.code, reason: s.closeReason });
+        s.ws = null;
+      });
+    };
+    const WSProxy = new Proxy(NativeWS, {
+      construct(target, args, newTarget) {
+        const ws = Reflect.construct(target, args, newTarget);
+        try { if (enabled && full) trackWs(ws, args); } catch (_) {}
+        return ws;
+      },
+    });
+    defineMethod(NativeWS.prototype, 'send', new Proxy(nativeWsSend, {
+      apply(target, self, args) {
+        try {
+          const s = byWs.get(self);
+          if (s && enabled && self.readyState === 1) note(s, payload('out', args[0], { initiator: 'page' }));
+        } catch (_) {}
+        return Reflect.apply(target, self, args);
+      },
+    }));
+    keepConstructor(NativeWS.prototype, WSProxy);
+    try { window.WebSocket = WSProxy; } catch (_) {}
+    sendOnWs = function (s, data, binary) {
+      const ws = s.ws;
+      if (!ws || ws.readyState !== 1) throw new Error('the WebSocket is not open (state ' + s.state + ')');
+      let out = data;
+      let m;
+      if (binary) {
+        const raw = atob(String(data));
+        const bytes = new Uint8Array(raw.length);
+        for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+        if (bytes.length > SEND_MAX) throw new Error('at most ' + SEND_MAX + ' bytes');
+        out = bytes;
+        m = binaryMessage('out', bytes, { initiator: 'agent' });
+      } else {
+        if (String(data).length > SEND_MAX) throw new Error('at most ' + SEND_MAX + ' characters');
+        out = String(data);
+        m = textMessage('out', out, { initiator: 'agent' });
+      }
+      // The native method, not the page's view of it: one record, marked agent.
+      Reflect.apply(nativeWsSend, ws, [out]);
+      return note(s, m);
+    };
+  }
+
+  const NativeES = window.EventSource;
+  if (typeof NativeES === 'function' && typeof Proxy === 'function' && NativeES.prototype) {
+    const byEs = new WeakMap();
+    const BUILTIN = { open: 1, message: 1, error: 1 };
+    const eventOf = (s, type) => (e) => {
+      note(s, textMessage('in', e && e.data !== undefined ? e.data : '', { type: 'event', event: type, id: e && e.lastEventId ? String(e.lastEventId).slice(0, 200) : undefined }));
+    };
+    const trackEs = (es) => {
+      const s = openStream('eventsource', es.url, { at: callerAt(), types: new Set(['message']), errored: false, reconnects: 0 });
+      if (!s) return;
+      byEs.set(es, s);
+      addListener(es, 'open', () => {
+        if (s.errored) { s.reconnects++; s.errored = false; }
+        s.state = 'open';
+        note(s, { dir: 'meta', type: 'open', size: 0, reconnect: s.reconnects > 0 ? s.reconnects : undefined });
+      });
+      addListener(es, 'message', eventOf(s, 'message'));
+      addListener(es, 'error', () => {
+        s.errored = true;
+        s.state = es.readyState === 2 ? 'closed' : 'reconnecting';
+        if (s.state === 'closed') s.closedAt = Date.now();
+        note(s, { dir: 'meta', type: 'error', size: 0, reconnecting: s.state === 'reconnecting' });
+      });
+    };
+    const ESProxy = new Proxy(NativeES, {
+      construct(target, args, newTarget) {
+        const es = Reflect.construct(target, args, newTarget);
+        try { if (enabled && full) trackEs(es); } catch (_) {}
+        return es;
+      },
+    });
+    const nativeClose = NativeES.prototype.close;
+    if (typeof nativeClose === 'function') {
+      defineMethod(NativeES.prototype, 'close', new Proxy(nativeClose, {
+        apply(target, self, args) {
+          try {
+            const s = byEs.get(self);
+            if (s && s.state !== 'closed') { s.state = 'closed'; s.closedAt = Date.now(); note(s, { dir: 'meta', type: 'close', size: 0 }); }
+          } catch (_) {}
+          return Reflect.apply(target, self, args);
+        },
+      }));
+    }
+    // Server-named events (`event: tick`) are only seen once the page listens for that name.
+    const nativeAdd = NativeES.prototype.addEventListener;
+    if (typeof nativeAdd === 'function') {
+      defineMethod(NativeES.prototype, 'addEventListener', new Proxy(nativeAdd, {
+        apply(target, self, args) {
+          try {
+            const s = byEs.get(self);
+            const type = args[0];
+            if (s && typeof type === 'string' && !BUILTIN[type] && !s.types.has(type) && s.types.size < 20) {
+              s.types.add(type);
+              addListener(self, type, eventOf(s, type));
+            }
+          } catch (_) {}
+          return Reflect.apply(target, self, args);
+        },
+      }));
+    }
+    keepConstructor(NativeES.prototype, ESProxy);
+    try { window.EventSource = ESProxy; } catch (_) {}
+  }
+
+  // The body of a fetch response, read from a copy (`clone` is a tee: the page
+  // reads its own). A declared stream is registered at once and read to its
+  // end. Another text body is only probed, and the probe is bounded: it stops
+  // when the page cancels its own branch, after PROBE_BYTES or PROBE_MS, or once
+  // the body ended. A tee only releases the connection when BOTH branches are
+  // cancelled, so the page's cancel is passed on to the tap (below).
+  const PROBE_BYTES = 256 * 1024;
+  const PROBE_MS = 2000;
+  // A declared stream whose page branch nobody reads (no read in flight, no
+  // pipe, no body method running) for this long is let go: only the tap is
+  // cancelled, the page's own branch is never touched.
+  const IDLE_MS = Math.max(1, Number(CFG && CFG.streamIdleMs) || 30000);
+  const tapOfBody = new WeakMap();   // the page's response.body -> its tap
+  const tapOfReader = new WeakMap(); // a reader the page took of that body -> the tap
+  function tapFetch(res, info) {
+    try {
+      if (!enabled || !full || !res || !res.body || typeof res.clone !== 'function' || info.method === 'HEAD') return null;
+      const type = res.headers.get('content-type') || '';
+      const declared = STREAMY.test(type);
+      if (!declared && !(TEXTY.test(type) && res.headers.get('content-length') === null && res.status >= 200 && res.status < 300)) return null;
+      const copy = res.clone();
+      const base = { method: info.method, status: res.status, contentType: type.slice(0, 100), at: info.at, state: 'open' };
+      const s = declared ? openStream('fetch', info.url, base) : null;
+      const tap = { reader: copy.body.getReader(), others: [], cancelled: false, probe: !declared, started: Date.now(), timer: null, lastRead: Date.now(), pending: 0, busy: false, idle: null, ended: false };
+      tapOfBody.set(res.body, tap);
+      if (tap.probe && typeof setTimeout === 'function') {
+        try { tap.timer = setTimeout(() => stopTap(tap, false), PROBE_MS); } catch (_) {}
+      }
+      if (s) armIdle(tap);
+      readTap(tap, s, info, base, TEXTY.test(type) || declared);
+      return s ? s.id : null;
+    } catch (_) { return null; }
+  }
+  // Cancel the tap when the page has not touched its branch for IDLE_MS. The
+  // clock is Date.now(); the timer only wakes the check up.
+  function armIdle(tap) {
+    if (typeof setTimeout !== 'function') return;
+    const step = Math.max(10, Math.floor(IDLE_MS / 3));
+    const check = () => {
+      if (tap.cancelled || tap.ended) return;
+      if (!tap.busy && tap.pending === 0 && Date.now() - tap.lastRead >= IDLE_MS) { stopTap(tap, false, 'the page stopped reading'); return; }
+      arm();
+    };
+    const arm = () => {
+      try {
+        tap.idle = setTimeout(check, step);
+        if (tap.idle && typeof tap.idle.unref === 'function') tap.idle.unref();
+      } catch (_) {}
+    };
+    arm();
+  }
+  function endTap(tap) {
+    tap.ended = true;
+    try { if (tap.idle && typeof clearTimeout === 'function') clearTimeout(tap.idle); } catch (_) {}
+  }
+  // The page started a read (or a body method, or a pipe) on its branch.
+  function pageReads(tap, p, whole) {
+    tap.lastRead = Date.now();
+    if (whole) tap.busy = true; else tap.pending++;
+    const done = () => { tap.lastRead = Date.now(); if (whole) tap.busy = false; else tap.pending = Math.max(0, tap.pending - 1); };
+    try { if (p && typeof p.then === 'function') p.then(done, done); else done(); } catch (_) { done(); }
+  }
+  // An abort signal handed to pipeTo / pipeThrough cancels the source unless
+  // `preventCancel`: the page's branch is cancelled by the engine, not by a
+  // JS call, so the tap hears about it here.
+  function guardPipe(tap, opts) {
+    try {
+      if (opts && opts.preventCancel) return;
+      const sig = opts && opts.signal;
+      if (!sig || typeof sig.addEventListener !== 'function') return;
+      if (sig.aborted) stopTap(tap, true);
+      else sig.addEventListener('abort', () => stopTap(tap, true), { once: true });
+    } catch (_) {}
+  }
+  function stopTap(tap, byPage, why) {
+    if (tap.cancelled) return;
+    tap.cancelled = true;
+    tap.byPage = byPage;
+    tap.why = why;
+    endTap(tap);
+    try { if (tap.timer && typeof clearTimeout === 'function') clearTimeout(tap.timer); } catch (_) {}
+    try { const r = tap.reader.cancel(); if (r && typeof r.catch === 'function') r.catch(() => {}); } catch (_) {}
+    // Other copies read for the net entry hold the connection too once the page let go.
+    if (byPage) for (const o of tap.others) { try { o.cancel().catch(() => {}); } catch (_) {} }
+  }
+  async function readTap(tap, s, info, base, text) {
+    const reader = tap.reader;
+    const dec = new TextDecoder();
+    const held = [];
+    let first = 0;
+    let bytes = 0;
+    try {
+      for (;;) {
+        if (!enabled || !full) { stopTap(tap, false); break; }
+        const r = await reader.read();
+        if (r.done) break;
+        const now = Date.now();
+        bytes += r.value.byteLength;
+        if (!s && (bytes > PROBE_BYTES || now - tap.started > PROBE_MS)) { stopTap(tap, false); break; }
+        const m = text
+          ? textMessage('in', dec.decode(r.value, { stream: true }), { type: 'chunk', size: r.value.byteLength })
+          : binaryMessage('in', r.value, { type: 'chunk' });
+        m.size = r.value.byteLength;
+        if (s) { note(s, m); continue; }
+        if (!first) first = now;
+        if (held.length < 20) held.push([now, m]);
+        if (now - first >= SPREAD_MS) {
+          s = openStream('fetch', info.url, base);
+          if (!s) { stopTap(tap, false); break; }
+          tap.probe = false;
+          armIdle(tap);
+          try { if (tap.timer && typeof clearTimeout === 'function') clearTimeout(tap.timer); } catch (_) {}
+          for (const [t, h] of held) { note(s, h); s.msgs[s.msgs.length - 1].ts = t; }
+          held.length = 0;
+        }
+      }
+      endTap(tap);
+      try { if (tap.timer && typeof clearTimeout === 'function') clearTimeout(tap.timer); } catch (_) {}
+      if (s) { s.state = 'closed'; s.closedAt = Date.now(); note(s, { dir: 'meta', type: 'close', size: 0, reason: tap.byPage ? 'cancelled by the page' : tap.cancelled ? (tap.why || 'capture stopped') : 'end of body' }); }
+    } catch (e) {
+      endTap(tap);
+      try { if (tap.timer && typeof clearTimeout === 'function') clearTimeout(tap.timer); } catch (_) {}
+      if (s) {
+        s.state = 'closed'; s.closedAt = Date.now(); s.error = !tap.cancelled;
+        note(s, tap.cancelled ? { dir: 'meta', type: 'close', size: 0, reason: 'capture stopped' } : { dir: 'meta', type: 'error', size: 0, reason: String((e && e.message) || e).slice(0, 200) });
+      }
+    }
+  }
+  // The page cancelling its own branch (`response.body.cancel()` or the cancel
+  // of a reader it took) must cancel the tap too, or the connection stays open.
+  (function hookCancel() {
+    const RS = window.ReadableStream;
+    const RD = window.ReadableStreamDefaultReader;
+    const pass = (tap) => { try { stopTap(tap, true); } catch (_) {} };
+    if (typeof RS === 'function' && RS.prototype && typeof Proxy === 'function') {
+      const nativeCancel = RS.prototype.cancel;
+      if (typeof nativeCancel === 'function') {
+        defineMethod(RS.prototype, 'cancel', new Proxy(nativeCancel, {
+          apply(target, self, args) {
+            try { const t = tapOfBody.get(self); if (t && !self.locked) pass(t); } catch (_) {}
+            return Reflect.apply(target, self, args);
+          },
+        }));
+      }
+      // `for await (const c of body)` and `body.values()`: leaving the loop calls
+      // the iterator's `return()`, which cancels the stream inside the engine.
+      const nativeValues = RS.prototype.values;
+      if (typeof nativeValues === 'function') {
+        const values = new Proxy(nativeValues, {
+          apply(target, self, args) {
+            let t = null;
+            try { t = self && !self.locked ? tapOfBody.get(self) : null; } catch (_) {}
+            const it = Reflect.apply(target, self, args);
+            if (t && it && typeof it === 'object') {
+              try {
+                const keep = args[0] && args[0].preventCancel;
+                const next = it.next;
+                const ret = it.return;
+                if (typeof next === 'function') {
+                  Object.defineProperty(it, 'next', { value: function () { const p = Reflect.apply(next, it, arguments); pageReads(t, p, false); return p; }, writable: true, configurable: true });
+                }
+                if (typeof ret === 'function') {
+                  Object.defineProperty(it, 'return', { value: function () { if (!keep) pass(t); return Reflect.apply(ret, it, arguments); }, writable: true, configurable: true });
+                }
+              } catch (_) {}
+            }
+            return it;
+          },
+        });
+        defineMethod(RS.prototype, 'values', values);
+        try { if (typeof Symbol === 'function' && Symbol.asyncIterator && RS.prototype[Symbol.asyncIterator] === nativeValues) defineMethod(RS.prototype, Symbol.asyncIterator, values); } catch (_) {}
+      }
+      // `body.pipeTo(dest, { signal })` and `body.pipeThrough(t, { signal })`: an
+      // abort, or a destination that fails, cancels the source in the engine.
+      const nativePipeTo = RS.prototype.pipeTo;
+      if (typeof nativePipeTo === 'function') {
+        defineMethod(RS.prototype, 'pipeTo', new Proxy(nativePipeTo, {
+          apply(target, self, args) {
+            let t = null;
+            try { t = self && !self.locked ? tapOfBody.get(self) : null; } catch (_) {}
+            const p = Reflect.apply(target, self, args);
+            if (t) {
+              let keep = false;
+              try { keep = !!(args[1] && args[1].preventCancel); } catch (_) {}
+              guardPipe(t, args[1]);
+              pageReads(t, p, true);
+              try { if (p && typeof p.then === 'function') p.then(null, () => { if (!keep) pass(t); }); } catch (_) {}
+            }
+            return p;
+          },
+        }));
+      }
+      const nativePipeThrough = RS.prototype.pipeThrough;
+      if (typeof nativePipeThrough === 'function') {
+        defineMethod(RS.prototype, 'pipeThrough', new Proxy(nativePipeThrough, {
+          apply(target, self, args) {
+            let t = null;
+            try { t = self && !self.locked ? tapOfBody.get(self) : null; } catch (_) {}
+            const r = Reflect.apply(target, self, args);
+            if (t) {
+              guardPipe(t, args[1]);
+              // The end of the pipe is not observable: it counts as being read until the tap ends.
+              t.busy = true;
+            }
+            return r;
+          },
+        }));
+      }
+      const nativeGet = RS.prototype.getReader;
+      if (typeof nativeGet === 'function') {
+        defineMethod(RS.prototype, 'getReader', new Proxy(nativeGet, {
+          apply(target, self, args) {
+            const r = Reflect.apply(target, self, args);
+            try { const t = tapOfBody.get(self); if (t && r && typeof r === 'object') tapOfReader.set(r, t); } catch (_) {}
+            return r;
+          },
+        }));
+      }
+    }
+    if (typeof RD === 'function' && RD.prototype && typeof Proxy === 'function') {
+      const nativeCancel = RD.prototype.cancel;
+      if (typeof nativeCancel === 'function') {
+        defineMethod(RD.prototype, 'cancel', new Proxy(nativeCancel, {
+          apply(target, self, args) {
+            try { const t = tapOfReader.get(self); if (t) pass(t); } catch (_) {}
+            return Reflect.apply(target, self, args);
+          },
+        }));
+      }
+      const nativeRead = RD.prototype.read;
+      if (typeof nativeRead === 'function') {
+        defineMethod(RD.prototype, 'read', new Proxy(nativeRead, {
+          apply(target, self, args) {
+            const p = Reflect.apply(target, self, args);
+            try { const t = tapOfReader.get(self); if (t) pageReads(t, p, false); } catch (_) {}
+            return p;
+          },
+        }));
+      }
+    }
+    // `await response.text()` and friends read the page's branch inside the engine.
+    const RP = window.Response;
+    if (typeof RP === 'function' && RP.prototype && typeof Proxy === 'function') {
+      for (const name of ['text', 'json', 'arrayBuffer', 'blob', 'formData', 'bytes']) {
+        const native = RP.prototype[name];
+        if (typeof native !== 'function') continue;
+        defineMethod(RP.prototype, name, new Proxy(native, {
+          apply(target, self, args) {
+            const p = Reflect.apply(target, self, args);
+            try { const t = self && self.body ? tapOfBody.get(self.body) : null; if (t) pageReads(t, p, true); } catch (_) {}
+            return p;
+          },
+        }));
+      }
+    }
+  })();
+
+  function streamInfo(s) {
+    return {
+      id: s.id, kind: s.kind, url: s.url, state: s.state, openedAt: s.openedAt, closedAt: s.closedAt, lastTs: s.lastTs,
+      protocols: s.protocols, protocol: s.protocol, extensions: s.extensions, method: s.method, status: s.status, contentType: s.contentType,
+      closeCode: s.closeCode, closeReason: s.closeReason, wasClean: s.wasClean, error: s.error ? true : undefined, reconnects: s.reconnects || undefined,
+      messages: s.total, sent: s.sent, received: s.received, bytes: s.bytes, buffered: s.msgs.length, dropped: s.dropped, next: s.next,
+      canSend: s.kind === 'websocket' && !!s.ws && s.ws.readyState === 1, at: s.at || undefined,
+    };
+  }
+  function streamMessages(req) {
+    const dir = req.dir === 'in' || req.dir === 'out' ? req.dir : null;
+    const limit = Math.max(1, Math.min(500, Number(req.limit) || 100));
+    const since = req.since && typeof req.since === 'object' ? req.since : null;
+    const one = typeof req.id === 'string' && req.id ? streams.get(req.id) : null;
+    if (typeof req.id === 'string' && req.id && !one) throw new Error('no such stream: ' + req.id.slice(0, 60));
+    const list = one ? [one] : Array.from(streams.values());
+    const out = [];
+    const cursors = {};
+    for (const s of list) {
+      const from = Number(since ? since[s.id] : req.since) || 0;
+      cursors[s.id] = Math.max(from, 0);
+      for (const m of s.msgs) {
+        if (m.n <= from || (dir && m.dir !== dir)) continue;
+        out.push(Object.assign({ stream: s.id }, m));
+      }
+    }
+    out.sort((a, b) => a.ts - b.ts || a.n - b.n);
+    const shown = out.slice(0, limit);
+    for (const m of shown) cursors[m.stream] = Math.max(cursors[m.stream], m.n);
+    // A cut list must not skip what was not shown: cursors stay at the last shown.
+    return { messages: shown, cursors, more: out.length > shown.length, doc: DOC };
+  }
+  function streamsApi(reqJson) {
+    const req = JSON.parse(reqJson);
+    if (req.op === 'list') return JSON.stringify({ doc: DOC, now: Date.now(), streams: Array.from(streams.values()).map(streamInfo) });
+    if (req.op === 'messages') return JSON.stringify(streamMessages(req));
+    if (req.op === 'send') {
+      const want = String(req.expectOrigin || '');
+      if (!want || location.origin !== want) throw new Error('refused: the tab left ' + want + ' before the message was sent');
+      const s = streams.get(String(req.id));
+      if (!s) throw new Error('no such stream: ' + String(req.id).slice(0, 60));
+      if (s.kind !== 'websocket' || typeof sendOnWs !== 'function') throw new Error('stream_send only works on a WebSocket the page opened; ' + s.kind + ' streams are one-way');
+      const m = sendOnWs(s, req.data, !!req.binary);
+      return JSON.stringify({ sent: true, stream: s.id, n: m.n, type: m.type, size: m.size, ts: m.ts });
+    }
+    throw new Error('unknown streams op');
+  }
+
+
   // ── fetch ─────────────────────────────────────────────────────────────────
   const origFetch = window.fetch;
   // The wrapper below, kept for `astral.fetch` (#138): a request the agent
@@ -479,8 +1035,10 @@
       p.then(async (res) => {
         const duration = performance.now() - t0;
         const req = { method, url, startTs: ts, requestHeaders: reqHeaders, responseHeaders: redactHeaders(headerPairs(res.headers)) };
+        // A streamed body is read by its own tap, never awaited here: it may not end.
+        const streamId = tapFetch(res, { method, url, at });
         let preview = null;
-        if (res.status >= 400) { try { preview = await previewOfResponse(res.clone()); } catch (_) {} }
+        if (res.status >= 400 && !streamId) { try { preview = await previewOfResponse(res.clone()); } catch (_) {} }
         requestOutcome(req, res.status, res.statusText, duration, preview, action);
         const entry = {
           id, rid: rid(id), kind: 'fetch', method, url, ts, status: res.status, statusText: res.statusText,
@@ -488,8 +1046,11 @@
           responseHeaders: req.responseHeaders, requestBody: reqBody,
           responseType: res.type, redirected: res.redirected, action, at,
         };
-        if (bodies) {
-          try { const r = await readCapped(res.clone()); entry.responseBody = r.body; entry.responseBodyNote = r.note || null; entry.responseBodyTruncated = !!r.truncated; }
+        if (streamId) {
+          entry.streamId = streamId;
+          if (bodies) entry.responseBodyNote = 'streamed: read it with stream_messages (' + streamId + ')';
+        } else if (bodies) {
+          try { const tap = res.body ? tapOfBody.get(res.body) : null; const copy = res.clone(); if (tap) tapOfBody.set(res.body, tap); /* clone replaced the page's branch */ const r = await readCapped(copy, tap); entry.responseBody = r.body; entry.responseBodyNote = r.note || null; entry.responseBodyTruncated = !!r.truncated; }
           catch (e) { entry.responseBodyNote = 'unreadable'; }
         }
         push(net, entry, 'net');
@@ -725,6 +1286,7 @@
 
   const api = Object.freeze({
     fetch: agentFetch,
+    streams: streamsApi,
     drain() {
       const out = { net, con, errs, pend, navs, droppedNet, droppedCon, droppedErr, inflight, lastActivityMsAgo: Date.now() - lastActivity, enabled };
       net = []; con = []; errs = []; pend = []; navs = []; droppedNet = 0; droppedCon = 0; droppedErr = 0; bodyBytes = 0;
@@ -735,7 +1297,7 @@
       bodies = !!(c && c.bodies);
       full = !(c && c.full === false);
       slowMs = slowOf(c);
-      if (!enabled || !full) { net = []; con = []; pend = []; bodyBytes = 0; }
+      if (!enabled || !full) { net = []; con = []; pend = []; bodyBytes = 0; for (const x of Array.from(streams.values())) dropStream(x); streamChars = 0; }
       if (!enabled) { errs = []; navs = []; }
     },
   });

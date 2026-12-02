@@ -18,7 +18,7 @@ const invoke = vi.fn();
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async () => () => {}) }));
 
-const { DevShareToggle, DevActivityBanner, DevAgentDot } = await import('./DevMcpPanelChrome');
+const { DevShareToggle, DevActivityBanner, DevAgentDot, DevUploadNotice } = await import('./DevMcpPanelChrome');
 const { DevMcpTopbarIndicator } = await import('../shell/DevMcpTopbarIndicator');
 const dev = await import('../../store/devmcp');
 const { setLanguage } = await import('../../store/language');
@@ -57,6 +57,8 @@ function mount(): void {
         <DevAgentDot tabId={TAB} />
         <DevShareToggle tabId={TAB} />
         <DevActivityBanner tabId={TAB} />
+        <DevUploadNotice tabId={TAB} />
+        <DevUploadNotice tabId="browser-2" />
       </div>
     ),
     host,
@@ -191,5 +193,54 @@ describe('dot and top bar', () => {
     dev.applyDevMcpStatus(status({ clients: [{ sessionId: 1, connectedAt: 1 }], sharedTabs: [] }));
     mount();
     expect(q('[data-devmcp-dot]')).toBeNull();
+  });
+});
+
+describe('upload notice (#151)', () => {
+  const upload = { sessionId: 1, client: 'claude-code', tabId: TAB, origin: 'http://fake.test', files: [{ name: 'notes.txt', size: 11 }], bytes: 11, ts: 1 };
+
+  it('shows names, sizes and origin on that tab only, with no in-page cue and no banner', () => {
+    vi.useFakeTimers();
+    dev.applyDevMcpStatus(status({ clients: [{ sessionId: 1, name: 'claude-code', connectedAt: 1 }], sharedTabs: [TAB] }));
+    mount();
+    dev.applyUpload(upload);
+    const notice = q(`[data-devmcp-upload="${TAB}"]`)!;
+    expect(notice.getAttribute('role')).toBe('status');
+    expect(notice.getAttribute('aria-live')).toBe('polite');
+    expect(notice.textContent).toBe('Claude Code is attaching notes.txt (11 B) to http://fake.test');
+    expect(q('[data-devmcp-upload="browser-2"]')).toBeNull();
+    expect(q('[data-devmcp-banner]')).toBeNull();
+    vi.advanceTimersByTime(6_000);
+    expect(q(`[data-devmcp-upload="${TAB}"]`)).not.toBeNull();
+    vi.advanceTimersByTime(dev.UPLOAD_NOTICE_MS);
+    expect(q(`[data-devmcp-upload="${TAB}"]`)).toBeNull();
+  });
+
+  it('stacks several uploads and summarises a long file list', () => {
+    mount();
+    dev.applyUpload(upload);
+    const many = Array.from({ length: 5 }, (_, i) => ({ name: `f${i}.txt`, size: 1 }));
+    dev.applyUpload({ ...upload, files: many, bytes: 5 });
+    const rows = host.querySelectorAll('[data-devmcp-upload-row]');
+    expect(rows.length).toBe(2);
+    expect(rows[1]!.textContent).toContain('+2 more');
+    expect(rows[1]!.textContent).not.toContain('f4.txt');
+  });
+
+  it('labels the upload_files activity row with names, sizes and origin', () => {
+    dev.applyDevMcpStatus(status({ clients: [{ sessionId: 1, name: 'claude-code', connectedAt: 1 }], sharedTabs: [TAB] }));
+    mount();
+    dev.applyActivity({
+      sessionId: 1,
+      tool: 'upload_files',
+      tabId: TAB,
+      ok: true,
+      ts: 1,
+      detail: { origin: 'http://fake.test', files: [{ name: 'notes.txt', size: 11 }], bytes: 11 },
+    });
+    const text = q('[data-devmcp-banner]')!.textContent!;
+    expect(text).toContain('Last: Attaching files');
+    expect(text).toContain('notes.txt (11 B) → http://fake.test');
+    expect(text).not.toContain('upload_files');
   });
 });

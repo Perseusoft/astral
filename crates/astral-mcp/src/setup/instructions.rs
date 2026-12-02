@@ -88,10 +88,11 @@ mod tests {
 
     #[test]
     fn the_shipped_section_names_real_tools() {
-        for tool in ["test_save", "test_run", "test_run_get", "test_open_in_astral", "astral_project_info", "test_list", "run_script"] {
+        for tool in ["test_save", "test_run", "test_run_get", "test_open_in_astral", "astral_project_info", "test_list", "run_script", "open_tab", "activate_tab", "close_tab"] {
             assert!(crate::policy::spec(tool).is_some(), "{tool} is not an MCP tool");
             assert!(SECTION.contains(tool), "ASTRAL.md does not mention {tool}");
         }
         assert!(!SECTION.contains(BEGIN) && !SECTION.contains(END));
+        assert!(SECTION.contains("profile: \"ephemeral\"") && SECTION.contains("another agent"), "ASTRAL.md lost the own-window guidance");
     }
 }

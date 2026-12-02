@@ -245,8 +245,13 @@ where
 }
 
 /// Show, un-minimise and focus the main window.
+///
+/// `get_window`, not `get_webview_window`: once a browser panel's webview is a
+/// child of the main window, Tauri no longer counts it as a "webview window"
+/// and `get_webview_window` returns `None`, so a link that arrived while any
+/// panel was open did not bring Astral forward.
 pub fn focus_main_window<R: Runtime>(app: &AppHandle<R>) {
-    if let Some(window) = app.get_webview_window(crate::commands::browser::MAIN_WINDOW) {
+    if let Some(window) = app.get_window(crate::commands::browser::MAIN_WINDOW) {
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();

@@ -113,6 +113,165 @@ if (!globalThis.__astralDev) {
     function neuter() { seen.add(window); neuterRealm(window); }
     neuter();
 
+    // ── Requests the agent makes (#149) ─────────────────────────────────────
+    // `evaluate` (and run_script's evaluate, and `fromEval`) run in THIS world,
+    // which has its own `fetch` and XMLHttpRequest, so the page-world capture
+    // (capture.js) never sees a request made from here. These wrappers record
+    // it, and `drainResources` hands the records to Rust next to the resource
+    // timing. Only code this library runs can reach them: the page has no access
+    // to this world, so everything recorded here is the agent's own, and the
+    // entries are marked `initiator: "agent"` by Rust to tell them from the
+    // page's. The records are raw: Rust redacts headers, URLs and bodies exactly
+    // as it does the page's (capture.rs `parse_net`), and nothing here is ever
+    // sent to the page.
+    const MAX_AGENT_NET = 200;
+    const MAX_AGENT_BODY = 64 * 1024;
+    const MAX_AGENT_HEADERS = 64;
+    const AGENT_BODY_BUDGET = 4 * 1024 * 1024;
+    const AGENT_TEXTY = /^(text\/|application\/(json|[\w.+-]*\+json|xml|[\w.+-]*\+xml|javascript|x-www-form-urlencoded|graphql))/i;
+    const agentNet = [];
+    let droppedAgentNet = 0;
+    let agentBodyBytes = 0;
+    function agentRecord(entry) {
+      for (const f of ['requestBody', 'responseBody']) {
+        const b = entry[f];
+        if (typeof b !== 'string') continue;
+        if (agentBodyBytes + b.length > AGENT_BODY_BUDGET) { entry[f] = null; entry[f === 'requestBody' ? 'requestBodyNote' : 'responseBodyNote'] = 'body budget exhausted until the next drain'; }
+        else agentBodyBytes += b.length;
+      }
+      if (agentNet.length >= MAX_AGENT_NET) { agentNet.shift(); droppedAgentNet++; }
+      agentNet.push(entry);
+    }
+    function agentPairs(h) {
+      try {
+        if (!h) return [];
+        if (typeof Headers === 'function' && h instanceof Headers) return Array.from(h.entries()).slice(0, MAX_AGENT_HEADERS);
+        if (Array.isArray(h)) return h.slice(0, MAX_AGENT_HEADERS).map((p) => [String(p[0]), String(p[1])]);
+        if (typeof h === 'object') return Object.keys(h).slice(0, MAX_AGENT_HEADERS).map((k) => [k, String(h[k])]);
+      } catch (_) {}
+      return [];
+    }
+    function agentUrl(u) { try { return new URL(String(u), location.href).href; } catch (_) { return String(u).slice(0, 2048); } }
+    function agentRequestBody(b) {
+      if (b == null) return null;
+      if (typeof b === 'string') return b.slice(0, MAX_AGENT_BODY);
+      if (typeof URLSearchParams === 'function' && b instanceof URLSearchParams) return b.toString().slice(0, MAX_AGENT_BODY);
+      return '[non-text body]';
+    }
+    async function agentReadBody(res) {
+      const type = res.headers.get('content-type') || '';
+      if (!AGENT_TEXTY.test(type)) return { body: null, note: type ? 'non-text (' + type.slice(0, 60) + ')' : 'no content-type' };
+      if (!res.body || !res.body.getReader) return { body: null, note: 'unreadable' };
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let out = '';
+      let truncated = false;
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          out += dec.decode(value, { stream: true });
+          if (out.length >= MAX_AGENT_BODY) { out = out.slice(0, MAX_AGENT_BODY); truncated = true; break; }
+        }
+      } finally { try { reader.cancel(); } catch (_) {} }
+      return { body: out, truncated };
+    }
+    const nativeFetch = typeof window.fetch === 'function' ? window.fetch : null;
+    if (nativeFetch) {
+      try {
+        window.fetch = function (input, init) {
+          const t0 = performance.now();
+          const ts = Date.now();
+          let method = 'GET';
+          let url = '';
+          let reqHeaders = [];
+          let reqBody = null;
+          try {
+            const isReq = typeof Request === 'function' && input instanceof Request;
+            url = agentUrl(isReq ? input.url : input);
+            method = String((init && init.method) || (isReq && input.method) || 'GET').toUpperCase();
+            reqHeaders = agentPairs((init && init.headers) || (isReq && input.headers));
+            reqBody = agentRequestBody(init && init.body);
+          } catch (_) {}
+          const p = nativeFetch.apply(this, arguments);
+          p.then(async (res) => {
+            const entry = {
+              kind: 'fetch', method, url, ts, status: res.status, statusText: res.statusText, duration: performance.now() - t0,
+              requestHeaders: reqHeaders, responseHeaders: agentPairs(res.headers), requestBody: reqBody,
+            };
+            try { const r = await agentReadBody(res.clone()); entry.responseBody = r.body; entry.responseBodyNote = r.note || null; entry.responseBodyTruncated = !!r.truncated; }
+            catch (_) { entry.responseBodyNote = 'unreadable'; }
+            agentRecord(entry);
+          }, (err) => {
+            agentRecord({
+              kind: 'fetch', method, url, ts, status: 0, duration: performance.now() - t0, requestHeaders: reqHeaders, requestBody: reqBody,
+              error: String((err && err.message) || err).slice(0, 300),
+            });
+          });
+          return p;
+        };
+      } catch (_) {}
+    }
+    const AgentXHR = window.XMLHttpRequest;
+    if (AgentXHR && AgentXHR.prototype) {
+      try {
+        const meta = new WeakMap();
+        const oOpen = AgentXHR.prototype.open;
+        const oSet = AgentXHR.prototype.setRequestHeader;
+        const oSend = AgentXHR.prototype.send;
+        AgentXHR.prototype.open = function (method, url) {
+          try { meta.set(this, { method: String(method || 'GET').toUpperCase(), url: agentUrl(url), headers: [] }); } catch (_) {}
+          return oOpen.apply(this, arguments);
+        };
+        AgentXHR.prototype.setRequestHeader = function (k, v) {
+          const m = meta.get(this);
+          if (m && m.headers.length < MAX_AGENT_HEADERS) m.headers.push([String(k), String(v)]);
+          return oSet.apply(this, arguments);
+        };
+        AgentXHR.prototype.send = function (body) {
+          const m = meta.get(this);
+          if (m) {
+            const t0 = performance.now();
+            const ts = Date.now();
+            const reqBody = agentRequestBody(body);
+            const xhr = this;
+            let ended = null;
+            xhr.addEventListener('abort', function () { ended = 'abort'; });
+            xhr.addEventListener('timeout', function () { ended = 'timeout'; });
+            xhr.addEventListener('error', function () { ended = 'error'; });
+            xhr.addEventListener('loadend', function () {
+              const resHeaders = [];
+              try {
+                for (const line of String(xhr.getAllResponseHeaders() || '').trim().split(/[\r\n]+/)) {
+                  const i = line.indexOf(':');
+                  if (i > 0 && resHeaders.length < MAX_AGENT_HEADERS) resHeaders.push([line.slice(0, i).trim(), line.slice(i + 1).trim()]);
+                }
+              } catch (_) {}
+              const entry = {
+                kind: 'xhr', method: m.method, url: m.url, ts, status: xhr.status, statusText: xhr.statusText,
+                duration: performance.now() - t0, requestHeaders: m.headers, responseHeaders: resHeaders, requestBody: reqBody,
+              };
+              if (xhr.status === 0) entry.error = ended === 'abort' ? 'canceled' : ended === 'timeout' ? 'timeout' : 'network error, abort or CORS';
+              try {
+                const type = xhr.getResponseHeader('content-type') || '';
+                if ((xhr.responseType === '' || xhr.responseType === 'text') && AGENT_TEXTY.test(type)) {
+                  const t = String(xhr.responseText || '');
+                  entry.responseBody = t.slice(0, MAX_AGENT_BODY);
+                  entry.responseBodyTruncated = t.length > MAX_AGENT_BODY;
+                } else if (xhr.responseType === 'json') {
+                  const t = JSON.stringify(xhr.response);
+                  entry.responseBody = (t || '').slice(0, MAX_AGENT_BODY);
+                  entry.responseBodyTruncated = !!t && t.length > MAX_AGENT_BODY;
+                } else entry.responseBodyNote = 'non-text (' + (type || xhr.responseType || 'unknown').slice(0, 60) + ')';
+              } catch (_) { entry.responseBodyNote = 'unreadable'; }
+              agentRecord(entry);
+            });
+          }
+          return oSend.apply(this, arguments);
+        };
+      } catch (_) {}
+    }
+
     // ── Resource timing ─────────────────────────────────────────────────────
     // PerformanceObserver from this world observes the document's own timeline
     // (measured: see crates/astral-mcp/tests/fixtures/webkit_harness.swift). Entries
@@ -407,9 +566,11 @@ if (!globalThis.__astralDev) {
     }
 
     // ── Visibility ──────────────────────────────────────────────────────────
-    function isHidden(el) {
-      if (el.getAttribute('aria-hidden') === 'true') return true;
-      if (el.hasAttribute('inert')) return true;
+    // `soft`: ignore aria-hidden and inert (what a modal sets on the page under
+    // it) and judge only what CSS hides.
+    function isHidden(el, soft) {
+      if (!soft && el.getAttribute('aria-hidden') === 'true') return true;
+      if (!soft && el.hasAttribute('inert')) return true;
       if (typeof el.checkVisibility === 'function') {
         // `display: contents` elements report invisible but their children
         // render; let the children decide.
@@ -938,7 +1099,7 @@ if (!globalThis.__astralDev) {
     }
 
     // ── Locators ────────────────────────────────────────────────────────────
-    // {role, name, text, nth, exact}: resolved against the live DOM with the
+    // {role, name, text, css, nth, exact}: resolved against the live DOM with the
     // same role/name rules the snapshot uses, so what a snapshot shows as
     // `button "Save"` is found by {role: "button", name: "Save"}. Name and
     // text match case-insensitively by substring unless exact=true.
@@ -947,13 +1108,18 @@ if (!globalThis.__astralDev) {
       if (!r && clickable(el, null)) r = 'generic';
       return r;
     }
-    function findAll(loc) {
-      if (!loc || typeof loc !== 'object') throw new Error('a locator is an object {role, name, text, nth, exact}');
+    function findAll(loc, soft) {
+      if (!loc || typeof loc !== 'object') throw new Error('a locator is an object {role, name, text, css, nth, exact}');
       const role = loc.role ? String(loc.role).toLowerCase() : null;
       const name = loc.name != null ? String(loc.name) : null;
       const text = loc.text != null ? String(loc.text) : null;
+      const css = loc.css != null && String(loc.css).trim() !== '' ? String(loc.css).trim() : null;
       const exact = !!loc.exact;
-      if (!role && name == null && text == null) throw new Error('a locator needs role, name or text');
+      if (!role && name == null && text == null && !css) throw new Error('a locator needs role, name, text or css');
+      if (css) {
+        // Reject a selector the engine cannot parse once, with a clear error.
+        try { document.createDocumentFragment().querySelector(css); } catch (_) { throw new Error('invalid CSS selector ' + JSON.stringify(css.slice(0, 80))); }
+      }
       const out = [];
       const stack = [document.body || document.documentElement];
       let walked = 0;
@@ -961,7 +1127,7 @@ if (!globalThis.__astralDev) {
         const el = stack.pop();
         if (!el || el.nodeType !== 1) continue;
         if (++walked > MAX_WALK) break;
-        if (SKIP_TAGS.has(el.localName) || isHidden(el)) continue;
+        if (SKIP_TAGS.has(el.localName) || isHidden(el, soft)) continue;
         const kids = domKids(el);
         if (el.localName === 'iframe' || el.localName === 'frame') {
           let doc = null;
@@ -969,15 +1135,16 @@ if (!globalThis.__astralDev) {
           if (doc && (doc.body || doc.documentElement)) kids.push(doc.body || doc.documentElement);
         }
         for (let i = kids.length - 1; i >= 0; i--) if (kids[i].nodeType === 1) stack.push(kids[i]);
+        if (css) { let m = false; try { m = el.matches(css); } catch (_) {} if (!m) continue; }
         const r = effectiveRole(el);
-        if (role) { if (r !== role) continue; } else if (!r && text == null) continue;
+        if (role) { if (r !== role) continue; } else if (!r && text == null && !css) continue;
         if (name != null && !matchText(nameOf(el, r), name, exact)) continue;
         if (text != null && !matchText(textOf(el, 0), text, exact)) continue;
         out.push(el);
       }
       // A text-only locator matches every ancestor of the text too: keep the
       // innermost elements.
-      if (text != null && !role) return out.filter((a) => !out.some((b) => b !== a && a.contains(b)));
+      if (text != null && !role && !css) return out.filter((a) => !out.some((b) => b !== a && a.contains(b)));
       return out;
     }
     function locDesc(loc) {
@@ -985,6 +1152,7 @@ if (!globalThis.__astralDev) {
       if (loc.role) parts.push('role=' + String(loc.role));
       if (loc.name != null) parts.push('name' + (loc.exact ? '=' : '~') + JSON.stringify(String(loc.name)).slice(0, 80));
       if (loc.text != null) parts.push('text' + (loc.exact ? '=' : '~') + JSON.stringify(String(loc.text)).slice(0, 80));
+      if (loc.css != null) parts.push('css=' + JSON.stringify(String(loc.css)).slice(0, 80));
       if (loc.nth != null) parts.push('nth=' + loc.nth);
       return parts.join(' ');
     }
@@ -995,7 +1163,7 @@ if (!globalThis.__astralDev) {
     }
     function locate(loc) {
       const all = findAll(loc);
-      if (loc.nth != null) {
+      if (loc.nth != null && all.length) {
         const i = Math.floor(Number(loc.nth));
         if (!(i >= 0) || i >= all.length) throw new Error('nth=' + loc.nth + ' but ' + all.length + ' element(s) match ' + locDesc(loc));
         return all[i];
@@ -1007,6 +1175,20 @@ if (!globalThis.__astralDev) {
           const same = findAll({ role: loc.role }).slice(0, 6).map(brief);
           if (same.length) hint = '. Visible ' + loc.role + ' elements: ' + same.join(', ');
         }
+        // Present but under an open dialog or popup (aria-hidden / inert)?
+        const under = hiddenMatches(loc, 6);
+        if (under.length) {
+          const cover = under.find((u) => u.obscuredBy);
+          const list = under.map((u) => (u.role || 'element') + (u.name ? ' ' + q(clean(u.name, 60)) : '') + ' [ref=' + u.ref + ']').join(', ');
+          if (openLayer()) {
+            hint = '. ' + under.length + ' element(s) match but are hidden from the page while something else is open on top: ' + list +
+              (cover ? '; covered by ' + (cover.obscuredBy.role || cover.obscuredBy.tag) + (cover.obscuredBy.name ? ' ' + q(clean(cover.obscuredBy.name, 60)) : '') + ' [ref=' + cover.obscuredBy.ref + ']' : '') +
+              '. Close it (Escape or its close button) and retry';
+          } else {
+            // No dialog or popover is open: something else set aria-hidden or inert.
+            hint = '. ' + under.length + ' element(s) match but are hidden by aria-hidden or inert on the page itself (no open dialog or popover was found): ' + list;
+          }
+        }
         throw new Error('no visible element matches ' + locDesc(loc) + hint);
       }
       throw new Error(all.length + ' elements match ' + locDesc(loc) + ': ' + all.slice(0, 6).map(brief).join(', ') +
@@ -1017,12 +1199,33 @@ if (!globalThis.__astralDev) {
       if (args.locator) return locate(args.locator);
       throw new Error('pass ref (from a snapshot or find) or locator {role, name}');
     }
+    // Elements that match but sit under an aria-hidden or inert subtree: what a
+    // modal or popup does to the page below it. Named so the agent can tell
+    // "not there" from "there, but something is open on top".
+    // Is a dialog or popover actually open? Only then is "close it" advice.
+    function openLayer() {
+      for (const sel of ['dialog[open]', '[aria-modal="true"]', '[role="dialog"]', '[role="alertdialog"]', ':popover-open']) {
+        try { if (document.querySelector(sel)) return true; } catch (_) { /* selector not supported here */ }
+      }
+      return false;
+    }
+    function hiddenMatches(loc, limit) {
+      let alt = [];
+      try { alt = findAll(loc, true); } catch (_) { return []; }
+      return alt.slice(0, limit).map((el) => {
+        const r = effectiveRole(el);
+        return { ref: refFor(el), role: r, name: r ? nameOf(el, r) : '', text: clean(textOf(el, 0), 80), obscuredBy: coverOf(el) };
+      });
+    }
     function find(args) {
       const all = findAll(args);
       const limit = Math.min(Math.max(Number(args.limit) || 20, 1), MAX_FIND);
+      const hidden = all.length ? [] : hiddenMatches(args, Math.min(limit, 6));
       return {
         doc: DOC_ID,
         count: all.length,
+        // Only when count is 0: matches the page hides from the accessibility tree.
+        hiddenByDialog: hidden.length ? hidden : undefined,
         matches: all.slice(0, limit).map((el) => {
           const r = effectiveRole(el);
           const v = valueOf(el);
@@ -1033,6 +1236,8 @@ if (!globalThis.__astralDev) {
             text: clean(textOf(el, 0), 80),
             value: v == null ? null : clean(v, 80),
             states: states(el, r),
+            // What is on top of it right now (a popup, a dialog), or null.
+            obscuredBy: coverOf(el),
           };
         }),
       };
@@ -1192,6 +1397,35 @@ if (!globalThis.__astralDev) {
       } catch (_) {}
       return r;
     }
+    // What a hit-test landed on, as the agent should name it: the nearest
+    // element with a role (a dialog, a popup) or else the element itself.
+    function describeCover(hit, doc) {
+      let o = hit;
+      while (o && o !== doc.body && !effectiveRole(o)) o = o.parentElement;
+      o = o && o !== doc.body ? o : hit;
+      const role = effectiveRole(o);
+      return { role: role || null, name: role ? nameOf(o, role) : clean(textOf(o, 0), 60), tag: o.localName, ref: refFor(o) };
+    }
+    // Is something else on top of this element, at the points a click would
+    // try? Does not scroll. null: nothing covers it, or it is not on screen
+    // (a click scrolls it into view first) or has no box.
+    function coverOf(el) {
+      try {
+        const doc = el.ownerDocument;
+        const win = doc.defaultView;
+        const r = el.getBoundingClientRect();
+        if (!(r.width > 0 || r.height > 0)) return null;
+        if (r.bottom <= 0 || r.right <= 0 || r.top >= win.innerHeight || r.left >= win.innerWidth) return null;
+        const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
+        let first = null;
+        for (const [fx, fy] of [[0.5, 0.5], [0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75], [0.5, 0.15], [0.5, 0.85]]) {
+          const hit = deepHit(doc, clamp(r.left + r.width * fx, 0, win.innerWidth - 1), clamp(r.top + r.height * fy, 0, win.innerHeight - 1));
+          if (hits(el, hit)) return null;
+          if (first === null) first = hit;
+        }
+        return first ? describeCover(first, doc) : null;
+      } catch (_) { return null; }
+    }
     function point(args) {
       const el = target(args);
       if (el.disabled) throw new Error('the element is disabled');
@@ -1214,15 +1448,7 @@ if (!globalThis.__astralDev) {
       let obscuredBy = null;
       if (!chosen) {
         chosen = { x: clamp(r.left + r.width / 2, 0, win.innerWidth - 1), y: clamp(r.top + r.height / 2, 0, win.innerHeight - 1) };
-        if (firstHit) {
-          let o = firstHit;
-          while (o && o !== doc.body && !effectiveRole(o)) o = o.parentElement;
-          o = o && o !== doc.body ? o : firstHit;
-          const role = effectiveRole(o);
-          obscuredBy = { role: role || null, name: role ? nameOf(o, role) : clean(textOf(o, 0), 60), tag: o.localName, ref: refFor(o) };
-        } else {
-          obscuredBy = { role: null, name: '', tag: '(nothing: off-screen)', ref: null };
-        }
+        obscuredBy = firstHit ? describeCover(firstHit, doc) : { role: null, name: '', tag: '(nothing: off-screen)', ref: null };
       }
       const off = frameOffset(doc);
       armProbe(el);
@@ -1283,8 +1509,65 @@ if (!globalThis.__astralDev) {
         throw new Error('the element is not a text field (' + el.localName + ')');
       }
     }
+    // The element that has keyboard focus, looking through open shadow roots
+    // and same-origin iframes; null when only the page itself has it.
+    function activeDeep() {
+      let el = document.activeElement;
+      for (let i = 0; el && i < 20; i++) {
+        let next = null;
+        try {
+          if (el.shadowRoot && el.shadowRoot.activeElement) next = el.shadowRoot.activeElement;
+          else if ((el.localName === 'iframe' || el.localName === 'frame') && el.contentDocument && el.contentDocument.activeElement) next = el.contentDocument.activeElement;
+        } catch (_) { next = null; }
+        if (!next || next === el) break;
+        el = next;
+      }
+      if (!el || el === document.body || el === document.documentElement || el.localName === 'body' || el.localName === 'html') return null;
+      return el;
+    }
+    // True when keyboard focus sits on something this page library cannot look
+    // inside: a cross-origin iframe, or a custom element whose shadow root is
+    // closed. Then "is an editable field focused?" has no answer here.
+    function focusOpaque() {
+      let el = document.activeElement;
+      for (let i = 0; el && i < 20; i++) {
+        let next = null;
+        try {
+          if (el.shadowRoot && el.shadowRoot.activeElement) next = el.shadowRoot.activeElement;
+          else if (el.localName === 'iframe' || el.localName === 'frame') {
+            if (!el.contentDocument) return true;
+            next = el.contentDocument.activeElement;
+          } else if (!el.shadowRoot && el.localName.includes('-')) return true;
+        } catch (_) { return true; }
+        if (!next || next === el) break;
+        el = next;
+      }
+      return false;
+    }
+    function isEditable(el) {
+      return !!el && !el.disabled && !el.readOnly && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || !!el.isContentEditable);
+    }
+    // Focused text input of any kind: not a checkbox, button, range, etc., for
+    // which Backspace is not an edit.
+    const NON_TEXT_INPUTS = ['checkbox', 'radio', 'button', 'submit', 'reset', 'image', 'file', 'range', 'color', 'hidden'];
+    function takesTextKeys(el) {
+      if (!el) return false;
+      if (el instanceof HTMLInputElement) return !el.disabled && !NON_TEXT_INPUTS.includes(String(el.type).toLowerCase());
+      if (el instanceof HTMLTextAreaElement) return !el.disabled;
+      return !!el.isContentEditable;
+    }
+    // The field an action types into: the ref/locator, else whatever has focus.
+    function typeTarget(args) {
+      if (args.ref || args.locator) return target(args);
+      const el = activeDeep();
+      if (!el) throw new Error('no element has focus: pass ref or locator, or click the field first');
+      if (!isEditable(el)) {
+        throw new Error('the focused element is not an editable field (' + el.localName + '): pass ref or locator, or click the field first');
+      }
+      return el;
+    }
     function type(args) {
-      const el = target(args);
+      const el = typeTarget(args);
       const text = String(args.text == null ? '' : args.text);
       checkTypable(el, args.allowPassword);
       bringIntoView(el);
@@ -1313,7 +1596,7 @@ if (!globalThis.__astralDev) {
       return (el.innerText || '').replace(/\n$/, '');
     }
     function focusField(args) {
-      const el = target(args);
+      const el = typeTarget(args);
       const text = String(args.text == null ? '' : args.text);
       checkTypable(el, args.allowPassword);
       bringIntoView(el);
@@ -1373,6 +1656,143 @@ if (!globalThis.__astralDev) {
       el.dispatchEvent(new Event('input', { bubbles: true }));
       el.dispatchEvent(new Event('change', { bubbles: true }));
       return { selected: el.multiple ? picked : [el.value], ref: refFor(el), doc: DOC_ID, url: location.href, fingerprint: fingerprint(el) };
+    }
+
+    // ── Upload (#151) ───────────────────────────────────────────────────────
+    // The bytes come from Astral's Rust side, which read them from folders the
+    // user allowed: this world never receives a path or a handle. They arrive
+    // in chunks under a token (`uploadBegin`, `uploadChunk`), and
+    // `uploadApply` builds the FileList with a DataTransfer (there is no
+    // native setInputFiles in a page) and fires input and change.
+    // `uploadTarget` only looks: it finds the <input type=file> and says what
+    // it accepts, so nothing is read from disk for a target that is wrong.
+    // The limits repeat the Rust ones (upload.rs): a second wall, not the first.
+    const UPLOAD_MAX_FILES = 10;
+    const UPLOAD_MAX_FILE = 25 * 1024 * 1024;
+    const UPLOAD_MAX_TOTAL = 50 * 1024 * 1024;
+    const UPLOAD_TTL_MS = 120000;
+    const uploads = new Map();
+    function isFileInput(el) {
+      return !!el && el.nodeType === 1 && el.localName === 'input' && String(el.type).toLowerCase() === 'file';
+    }
+    function uploadSweep() {
+      const now = Date.now();
+      for (const [k, v] of uploads) if (now - v.at > UPLOAD_TTL_MS) uploads.delete(k);
+    }
+    // A file input is usually hidden behind a styled button, so a css-only
+    // locator is matched on the DOM, not on what is visible.
+    function uploadCandidate(args) {
+      if (args.ref) return resolve(args.ref);
+      const loc = args.locator;
+      if (!loc) throw new Error('pass ref (from a snapshot or find) or a locator, e.g. {css: "input[type=file]"}');
+      if (loc.css != null && String(loc.css).trim() !== '' && !loc.role && loc.name == null && loc.text == null) {
+        const css = String(loc.css).trim();
+        let all;
+        try { all = Array.from(document.querySelectorAll(css)); } catch (_) { throw new Error('invalid CSS selector ' + JSON.stringify(css.slice(0, 80))); }
+        const inputs = all.filter(isFileInput);
+        const pool = inputs.length ? inputs : all;
+        if (pool.length) {
+          if (loc.nth != null) {
+            const i = Math.floor(Number(loc.nth));
+            if (!(i >= 0) || i >= pool.length) throw new Error('nth=' + loc.nth + ' but ' + pool.length + ' element(s) match ' + locDesc(loc));
+            return pool[i];
+          }
+          if (pool.length === 1) return pool[0];
+          throw new Error(pool.length + ' elements match ' + locDesc(loc) + ': ' + pool.slice(0, 6).map(brief).join(', ') + '. Pass nth (0-based) or a ref');
+        }
+      }
+      return locate(loc);
+    }
+    function fileInputHint() {
+      const all = Array.from(document.querySelectorAll('input[type=file]')).slice(0, 5);
+      return all.length ? ' File inputs on this page: ' + all.map(brief).join(', ') + '.' : ' This page has no <input type=file> in its main document.';
+    }
+    function uploadTarget(args) {
+      let el = uploadCandidate(args);
+      let via = null;
+      if (!isFileInput(el)) {
+        let inner = null;
+        // Only the two links that are safe to follow: a <label> bound to a
+        // file input, and an element that holds exactly one.
+        if (el.localName === 'label' && isFileInput(el.control)) { inner = el.control; via = 'label'; }
+        else if (typeof el.querySelectorAll === 'function') {
+          const found = Array.from(el.querySelectorAll('input[type=file]'));
+          if (found.length === 1) { inner = found[0]; via = 'descendant'; }
+        }
+        if (!inner) {
+          throw new Error('the target is ' + brief(el) + ', not a file input, and it does not wrap exactly one: target the <input type=file> itself (a hidden one is found by locator {css: "input[type=file]"}).' + fileInputHint());
+        }
+        el = inner;
+      }
+      if (el.disabled) throw new Error('the file input is disabled');
+      if (el.webkitdirectory) throw new Error('this input takes a folder (webkitdirectory), which upload does not support');
+      return {
+        ref: refFor(el), doc: DOC_ID, url: location.href, multiple: !!el.multiple, accept: String(el.accept || '').slice(0, 200), via,
+        fingerprint: fingerprint(el),
+      };
+    }
+    function uploadBegin(args) {
+      uploadSweep();
+      const token = String(args.token || '');
+      if (!/^[a-f0-9]{12,64}$/.test(token)) throw new Error('bad upload token');
+      if (uploads.size >= 4) throw new Error('too many uploads in flight in this page');
+      const el = resolve(args.ref);
+      if (!isFileInput(el)) throw new Error('the element is not a file input');
+      const list = Array.isArray(args.files) ? args.files : [];
+      if (!list.length || list.length > UPLOAD_MAX_FILES) throw new Error('an upload takes 1 to ' + UPLOAD_MAX_FILES + ' files');
+      let total = 0;
+      const files = list.map((f) => {
+        const size = Number(f && f.size);
+        if (!f || typeof f.name !== 'string' || !f.name || f.name.length > 200 || typeof f.type !== 'string' || f.type.length > 100 || !Number.isInteger(size) || size < 0 || size > UPLOAD_MAX_FILE) {
+          throw new Error('a file of the upload is not valid');
+        }
+        total += size;
+        return { name: f.name, type: f.type, size, got: 0, parts: [] };
+      });
+      if (total > UPLOAD_MAX_TOTAL) throw new Error('the upload is larger than ' + (UPLOAD_MAX_TOTAL >> 20) + ' MB');
+      if (files.length > 1 && !el.multiple) throw new Error('the input takes one file (no multiple attribute)');
+      uploads.set(token, { el, files, at: Date.now() });
+      return { staged: files.length };
+    }
+    function uploadChunk(args) {
+      const st = uploads.get(String(args.token || ''));
+      if (!st) throw new Error('the upload was lost (the page changed or took too long): nothing was attached');
+      const f = st.files[Number(args.i)];
+      if (!f) throw new Error('no such file in the upload');
+      const bin = atob(String(args.data || ''));
+      if (f.got + bin.length > f.size) throw new Error('more bytes than the file declared');
+      const bytes = new Uint8Array(bin.length);
+      for (let k = 0; k < bin.length; k++) bytes[k] = bin.charCodeAt(k);
+      f.parts.push(bytes);
+      f.got += bytes.length;
+      st.at = Date.now();
+      return { got: f.got };
+    }
+    function uploadApply(args) {
+      const token = String(args.token || '');
+      const st = uploads.get(token);
+      if (!st) throw new Error('the upload was lost (the page changed or took too long): nothing was attached');
+      uploads.delete(token);
+      const el = st.el;
+      if (!el.isConnected) throw new Error('the file input left the page while the files were being sent: nothing was attached');
+      if (st.files.some((f) => f.got !== f.size)) throw new Error('the upload is incomplete: nothing was attached');
+      if (typeof DataTransfer !== 'function' || typeof File !== 'function') throw new Error('this engine cannot build a FileList (no DataTransfer), so it cannot attach files');
+      const dt = new DataTransfer();
+      const stamp = Date.now();
+      for (const f of st.files) dt.items.add(new File(f.parts, f.name, { type: f.type, lastModified: stamp }));
+      el.files = dt.files;
+      if (!el.files || el.files.length !== st.files.length) throw new Error('the page did not take the files');
+      // What the browser does when a person picks files: input, then change.
+      el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      return {
+        attached: Array.from(el.files).map((f) => ({ name: f.name, size: f.size, type: f.type })),
+        ref: refFor(el), doc: DOC_ID, url: location.href, fingerprint: fingerprint(el),
+      };
+    }
+    function uploadAbort(args) {
+      uploads.delete(String(args.token || ''));
+      return { aborted: true };
     }
 
     function tabbables() {
@@ -1468,7 +1888,7 @@ if (!globalThis.__astralDev) {
       if (args.ref || args.locator) {
         try { el = target(args); } catch (_) { return { submits: false, unresolved: true }; }
       } else if (keyed) {
-        el = document.activeElement;
+        el = activeDeep() || document.activeElement;
       }
       return submitCheckEl(el, args, keyed);
     }
@@ -1563,6 +1983,13 @@ if (!globalThis.__astralDev) {
         ref: el ? refFor(el) : null,
         fingerprint: el ? fingerprint(el) : null,
         focused: el ? el.ownerDocument.activeElement === el : !!active,
+        // Does the focused element take Backspace as text editing? When not, a
+        // native Backspace or Alt/Cmd+Arrow is the browser's back command.
+        editable: takesTextKeys(activeDeep()),
+        activeTag: (activeDeep() || {}).localName || null,
+        // Focus is on a cross-origin frame or a closed shadow root: the page
+        // library cannot tell whether a text field has it.
+        focusUnknown: focusOpaque(),
       };
     }
 
@@ -1674,7 +2101,7 @@ if (!globalThis.__astralDev) {
         if (args.ref) {
           try { els = [resolve(args.ref)]; } catch (e) { why = String(e.message || e); }
         } else {
-          const loc = { role: args.role, name: args.name, text: args.text, exact: args.exact };
+          const loc = { role: args.role, name: args.name, text: args.text, css: args.css, exact: args.exact };
           // Hidden elements are skipped by findAll, which is what "hidden" wants.
           els = findAll(loc);
           if (args.nth != null) els = els[Math.floor(Number(args.nth))] ? [els[Math.floor(Number(args.nth))]] : [];
@@ -1766,7 +2193,44 @@ if (!globalThis.__astralDev) {
         linksTotal++;
         if (links.length < maxLinks && isVisible(a)) links.push({ text: t, href: clean(href, MAX_URL) });
       }
-      return { url: location.href, title: document.title, text, truncated, headings, links, linksTotal };
+      const out = { url: location.href, title: document.title, text, truncated, headings, links, linksTotal };
+      if (!text) out.emptyBecause = whyEmpty(body);
+      return out;
+    }
+    // Why the readable text is empty, as far as the page lets us tell: still
+    // loading, nothing rendered, content in a closed shadow root or a
+    // cross-origin iframe (neither can be read from here), or only hidden.
+    function whyEmpty(body) {
+      const why = [];
+      const rs = document.readyState;
+      if (rs !== 'complete') why.push('the document is still ' + rs + ': read again once it has loaded');
+      if (!body.childElementCount) {
+        why.push('nothing is rendered yet (the body has no elements): a script-built page may still be starting, wait_for it and read again');
+        return why;
+      }
+      let closed = 0;
+      let frames = 0;
+      let sameOriginFrames = 0;
+      let walked = 0;
+      const stack = [body];
+      while (stack.length && walked < 5000) {
+        const el = stack.pop();
+        walked++;
+        if (el.localName && el.localName.includes('-') && !el.shadowRoot && !el.childElementCount && !(el.textContent || '').trim()) closed++;
+        if (el.localName === 'iframe' || el.localName === 'frame') {
+          let doc = null;
+          try { doc = el.contentDocument; } catch (_) { doc = null; }
+          if (doc) sameOriginFrames++; else frames++;
+        }
+        for (const k of el.children) stack.push(k);
+        if (el.shadowRoot) for (const k of el.shadowRoot.children) stack.push(k);
+      }
+      if (closed) why.push(closed + ' custom element(s) have no light-DOM content: their text is probably in a closed shadow root, which cannot be read (use snapshot or a css locator)');
+      if (frames) why.push(frames + ' iframe(s) show another origin, which cannot be read from here');
+      if (sameOriginFrames) why.push(sameOriginFrames + ' same-origin iframe(s) hold the content: readable text covers the top document only, use snapshot');
+      if ((body.textContent || '').trim()) why.push('the page has text but none of it is visible (hidden by CSS)');
+      if (!why.length) why.push('the page has no visible text');
+      return why;
     }
 
     // The DOM as HTML, with every value a password manager would guard
@@ -1793,7 +2257,9 @@ if (!globalThis.__astralDev) {
     function drainResources() {
       const out = resources.splice(0, resources.length);
       const dropped = droppedResources; droppedResources = 0;
-      return { resources: out, dropped, lastResourceMsAgo: Date.now() - lastResourceAt, perf: perfDrain() };
+      const agentRequests = agentNet.splice(0, agentNet.length);
+      const droppedAgentRequests = droppedAgentNet; droppedAgentNet = 0; agentBodyBytes = 0;
+      return { resources: out, dropped, agentRequests, droppedAgentRequests, lastResourceMsAgo: Date.now() - lastResourceAt, perf: perfDrain() };
     }
 
     function info() {
@@ -2051,13 +2517,18 @@ if (!globalThis.__astralDev) {
     // `astral.fetch` (#138): no element to point at, so a small label says what
     // is being requested. Method and path only, never the query or a body.
     function cueFetch(args) {
+      return cueLabel(('astral.fetch ' + String(args.method || 'GET') + ' ' + String(args.path || '')).slice(0, 120));
+    }
+    // `astral.upload` (#151) draws the same label: the file names and sizes,
+    // never a path (Astral's Rust side only ever sends names).
+    function cueLabel(text) {
       ensureCueBox();
       cueBox.style.display = '';
       const old = cueBox.querySelector('.cl');
       if (old) old.remove();
       const l = document.createElement('div');
       l.className = 'cl';
-      l.textContent = ('astral.fetch ' + String(args.method || 'GET') + ' ' + String(args.path || '')).slice(0, 120);
+      l.textContent = String(text).slice(0, 120);
       cueBox.appendChild(l);
       clearTimeout(cueTimer);
       cueTimer = setTimeout(cueIdle, CUE_IDLE_MS);
@@ -2068,6 +2539,7 @@ if (!globalThis.__astralDev) {
       if (markHost && markTimer) return { drawn: false };
       const kind = String(args.kind || '');
       if (kind === 'fetch') return cueFetch(args);
+      if (kind === 'upload') return cueLabel('astral.upload ' + String(args.label || ''));
       let el = null;
       if (args.ref || args.locator) { try { el = target(args); } catch (_) {} }
       else if (kind === 'key') { el = document.activeElement; if (el === document.body || el === document.documentElement) el = null; }
@@ -2279,8 +2751,28 @@ if (!globalThis.__astralDev) {
       return { token, region, masked, drawn, scroll, changed: masked > 0 || drawn || scroll.x !== window.scrollX || scroll.y !== window.scrollY };
     }
 
+    // close_tab: how many fields hold something the user typed and nothing has
+    // sent. Counts only; never a value, and password fields are not looked at.
+    function dirtyForms() {
+      let n = 0;
+      for (const el of document.querySelectorAll('input, textarea, select')) {
+        if (el.tagName === 'INPUT') {
+          const t = (el.type || 'text').toLowerCase();
+          if (t === 'password' || t === 'hidden' || t === 'file' || t === 'button' || t === 'submit' || t === 'reset' || t === 'image') continue;
+          if (t === 'checkbox' || t === 'radio') { if (el.checked !== el.defaultChecked) n++; continue; }
+        }
+        if (el.tagName === 'SELECT') { if (Array.from(el.options).some((o) => o.selected !== o.defaultSelected)) n++; continue; }
+        if (el.value !== el.defaultValue) n++;
+      }
+      for (const el of document.querySelectorAll('[contenteditable=""], [contenteditable="true"]')) {
+        if (document.activeElement === el && (el.textContent || '').trim()) n++;
+      }
+      return { dirty: n };
+    }
+
     const OPS = {
-      snapshot, find, point, click, type, submitCheck, focusField, checkField, select, pressKey, focusTarget, scroll, waitFor,
+      dirtyForms, snapshot, find, point, click, type, submitCheck, focusField, checkField, select, pressKey, focusTarget, scroll, waitFor,
+      uploadTarget, uploadBegin, uploadChunk, uploadApply, uploadAbort,
       verifyText, verifyElement, verifyValue, readable, html, drainResources, info, evaluate, evalValue, probe: probeResult,
       markAction, clearMarks, cue, cueHide, shotBegin, shotEnd,
       // The responsive layout probe (js/layout.js, appended to this library

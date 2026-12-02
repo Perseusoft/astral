@@ -251,15 +251,15 @@ const PRELUDE: &str = r#"(function (g, fns) {
     if (typeof loc === 'string') return /^e\d+$/.test(loc) ? { ref: loc } : { text: loc };
     if (loc && typeof loc === 'object' && !Array.isArray(loc)) {
       const a = {};
-      for (const k of ['ref', 'role', 'name', 'text', 'nth', 'exact']) if (loc[k] !== undefined) a[k] = loc[k];
+      for (const k of ['ref', 'role', 'name', 'text', 'css', 'nth', 'exact']) if (loc[k] !== undefined) a[k] = loc[k];
       return a;
     }
-    throw new TypeError('a locator is {role, name, text, nth, exact}, a ref like "e12", or a text');
+    throw new TypeError('a locator is {role, name, text, css, nth, exact}, a ref like "e12", or a text');
   }
   function locText(loc) {
     const a = locArgs(loc);
     if (a.ref) return 'ref ' + a.ref;
-    return [a.role, a.name !== undefined ? JSON.stringify(String(a.name)) : null, a.text !== undefined ? 'text ' + JSON.stringify(String(a.text)) : null, a.nth !== undefined ? 'nth ' + a.nth : null].filter(Boolean).join(' ');
+    return [a.role, a.name !== undefined ? JSON.stringify(String(a.name)) : null, a.text !== undefined ? 'text ' + JSON.stringify(String(a.text)) : null, a.css !== undefined ? 'css ' + JSON.stringify(String(a.css)) : null, a.nth !== undefined ? 'nth ' + a.nth : null].filter(Boolean).join(' ');
   }
   const timeoutOf = (o) => Math.min(30000, Math.max(0, Number(o && o.timeoutMs !== undefined ? o.timeoutMs : 5000) || 0));
   const expect = {
@@ -327,7 +327,27 @@ const PRELUDE: &str = r#"(function (g, fns) {
       return r.check;
     },
   };
+  // Stream messages (#161): wait for one, and record that it arrived.
+  expect.stream = async function (match, o) {
+    const a = Object.assign({}, o);
+    a.match = typeof match === 'string' ? { text: match } : match instanceof RegExp ? { regex: match.source } : match;
+    a.timeoutMs = timeoutOf(o);
+    const r = invoke('stream_wait', a);
+    const want = JSON.stringify(a.match);
+    return check({
+      kind: 'stream', description: 'a stream message matches ' + want, pass: !!r.matched, expected: want,
+      actual: r.matched ? undefined : 'no matching message in ' + r.waitedMs + ' ms (' + r.checked + ' checked)',
+      message: r.matched ? 'stream ' + r.stream + ', message ' + r.message.n : undefined,
+    });
+  };
   astral.expect = Object.freeze(expect);
+  // astral.streams.*: the stream tools, grouped (the same arguments as the tools).
+  astral.streams = Object.freeze({
+    list: async function (a) { return invoke('streams_list', a); },
+    messages: async function (a) { return invoke('stream_messages', a); },
+    wait: async function (a) { return invoke('stream_wait', a); },
+    send: async function (a) { return invoke('stream_send', a); },
+  });
   astral.assertLayout = expect.layout;
   astral.screenshot = async function (args) {
     if (!inTest) return invoke('screenshot', args);

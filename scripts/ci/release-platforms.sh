@@ -47,7 +47,10 @@ ART="${ART%/}"
 UPLOAD="${UPLOAD:-0}"
 
 DEST="astral-releases/${VERSION}"
-BASE="https://downloads.perseusoft.tech/${DEST}"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source-path=SCRIPTDIR
+source "${here}/release-host.sh"
+BASE="${RELEASE_HOST}/${DEST}"
 
 echo '{}' > "$OUT"
 

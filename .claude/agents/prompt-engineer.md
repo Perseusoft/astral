@@ -5,7 +5,7 @@ tools: Read, Write, Edit, Bash, Glob, Grep
 model: opus
 ---
 
-You write what models read in Astral, and you change it only for a reason you can state. Read `CLAUDE.md` first and follow its Working Rules: work in the worktree you were given, commit locally, never push. `docs/Astral_Agentic_Models.md` describes the models, the system prompts and the tool-calling flow.
+You write what models read in Astral, and you change it only for a reason you can state. Read `CLAUDE.md` first and follow its Working Rules: work in the main checkout on the branch you were given (never a worktree), commit locally, never push. `docs/Astral_Agentic_Models.md` describes the models, the system prompts and the tool-calling flow.
 
 ## Where the prompts are
 

@@ -83,6 +83,13 @@ jobs:
           # range scan below.
           fetch-depth: 0
 
+      - name: Both download hosts serve the release manifest
+        # #154: manifests point at the primary host and installed apps up to
+        # 0.2.11 still poll the legacy one. If the custom domain is missing on
+        # the R2 bucket, or the legacy one was dropped, fail before the builds.
+        shell: bash
+        run: bash scripts/ci/check-release-hosts.sh
+
       - name: The tag, Cargo.toml and tauri.conf.json name one version
         shell: bash
         run: |
@@ -338,13 +345,21 @@ jobs:
           if [ "$(uname -m)" = "$(lipo -archs "${APP}/Contents/MacOS/astral-mcp")" ]; then
             "${APP}/Contents/MacOS/astral-mcp" --version
           fi
+          # The second sidecar: the background service for saved tests (#160).
+          test -x "${APP}/Contents/MacOS/astrald"
+          codesign --verify --strict --verbose=2 "${APP}/Contents/MacOS/astrald"
+          codesign --display --verbose=2 "${APP}/Contents/MacOS/astrald" 2>&1 | grep -E "^(Identifier|Authority|Signature|CodeDirectory)" || true
+          lipo -archs "${APP}/Contents/MacOS/astrald"
+          if [ "$(uname -m)" = "$(lipo -archs "${APP}/Contents/MacOS/astrald")" ]; then
+            "${APP}/Contents/MacOS/astrald" --version
+          fi
 
-      - name: The bundled MCP bridge is inside the .deb and the AppImage (Linux)
+      - name: The bundled MCP bridge and astrald are inside the .deb and the AppImage (Linux)
         if: matrix.platform == 'ubuntu-22.04'
         shell: bash
         run: bash scripts/ci/check-linux-bundles.sh
 
-      - name: The bundled MCP bridge is inside the .msi and the NSIS installer (Windows)
+      - name: The bundled MCP bridge and astrald are inside the .msi and the NSIS installer (Windows)
         # The bundler copies every `externalBin` into both Windows installers,
         # beside astral.exe — where devmcp::resolve_bridge looks for it. The MSI
         # is unpacked with an administrative install (no system change), the
@@ -367,6 +382,13 @@ jobs:
           $listing = & 7z l $nsis.FullName
           if (-not ($listing | Select-String -SimpleMatch 'astral-mcp.exe')) { throw "astral-mcp.exe is not in $($nsis.Name)" }
           Write-Host "NSIS: astral-mcp.exe listed in $($nsis.Name)"
+          # The second sidecar: the background service for saved tests (#160).
+          $svc = Get-ChildItem -Recurse $dest -Filter astrald.exe | Select-Object -First 1
+          if (-not $svc) { throw "astrald.exe is not in $($msi.Name)" }
+          & $svc.FullName --version
+          if ($LASTEXITCODE -ne 0) { throw "astrald.exe --version exited $LASTEXITCODE" }
+          if (-not ($listing | Select-String -SimpleMatch 'astrald.exe')) { throw "astrald.exe is not in $($nsis.Name)" }
+          Write-Host "NSIS: astrald.exe listed in $($nsis.Name)"
 
       - name: List produced bundles (debug)
         shell: bash
@@ -587,6 +609,9 @@ jobs:
         run: |
           set -euo pipefail
           PUB=astral-test-publish
+          # Sourced before any upload: the log lines at the end must not be able
+          # to fail a job whose objects are already published.
+          source scripts/ci/release-host.sh
 
           put() {  # put <local file> <key> <content-type> <cache-control> [disposition]
             local args=(--endpoint-url "${R2_ENDPOINT}" --content-type "$3" --cache-control "$4")
@@ -634,8 +659,8 @@ jobs:
           put "${PUB}/latest.json" "astral-test/latest.json" "application/json" "public, max-age=300"
 
           echo "=== astral-test published ==="
-          echo "Manifest:  https://downloads.perseusoft.tech/astral-test/latest.json"
-          echo "Versioned: https://downloads.perseusoft.tech/astral-test/${VERSION}/"
+          echo "Manifest:  ${RELEASE_HOST}/astral-test/latest.json"
+          echo "Versioned: ${RELEASE_HOST}/astral-test/${VERSION}/"
 
   upload:
     needs: [gateway-contract, preflight, build]
@@ -827,6 +852,9 @@ jobs:
           R2_BUCKET: ${{ secrets.R2_BUCKET_NAME }}
         run: |
           DEST="astral-releases/${VERSION}"
+          # Sourced before the uploads: a failure here must not mark a published
+          # release as failed.
+          source scripts/ci/release-host.sh
 
           # Upload latest.json at root and versioned path
           aws s3 cp /tmp/latest.json "s3://${R2_BUCKET}/astral-releases/latest.json" \
@@ -838,5 +866,5 @@ jobs:
             --content-type "application/json"
 
           echo "=== Upload complete ==="
-          echo "Downloads at: https://downloads.perseusoft.tech/astral-releases/${VERSION}/"
+          echo "Downloads at: ${RELEASE_HOST}/astral-releases/${VERSION}/"
 

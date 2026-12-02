@@ -525,6 +525,9 @@ pub fn layout_width(metrics: &Value) -> Option<f64> {
 #[derive(Debug, Default)]
 pub struct SessionState {
     inner: Mutex<Inner>,
+    /// The WebSockets the protocol reported (`Network.webSocket*`), for hosts
+    /// that call [`Session::watch_sockets`] (#161).
+    sockets: crate::streams::NativeSockets,
 }
 
 #[derive(Debug, Default)]
@@ -553,10 +556,23 @@ impl SessionState {
         self.lock().context = None;
     }
 
+    /// The sockets the protocol reported for this page.
+    #[must_use]
+    pub fn sockets(&self) -> &crate::streams::NativeSockets {
+        &self.sockets
+    }
+
     /// A protocol event arrived: forget the context when the main frame
     /// navigated or every context was cleared. Returns whether it did.
     pub fn on_event(&self, method: &str, params: &Value) -> bool {
+        if crate::streams::NativeSockets::wants(method) {
+            self.sockets.on_event(method, params, crate::server::now_ms());
+        }
         let main_navigated = method == "Page.frameNavigated" && params.pointer("/frame/parentId").is_none_or(Value::is_null);
+        if main_navigated {
+            // The page's sockets died with its document.
+            self.sockets.clear();
+        }
         if main_navigated || method == "Runtime.executionContextsCleared" {
             self.invalidate();
             return true;
@@ -613,6 +629,26 @@ impl<C: Channel> Session<C> {
                 return Err(e);
             }
         }
+        Ok(())
+    }
+
+    /// Start receiving `Network.webSocket*` events (and nothing else of the
+    /// Network domain is kept: its buffers are set small). Once per session.
+    ///
+    /// # Errors
+    ///
+    /// The protocol error: a browser without a Network domain.
+    pub async fn watch_sockets(&self) -> Result<(), String> {
+        self.send(Command::new("Network.enable", json!({ "maxTotalBufferSize": 1_000_000, "maxResourceBufferSize": 100_000, "maxPostDataSize": 0 }))).await?;
+        // A Worker's sockets are reported on the Worker's own session: attach to Workers as they
+        // start (paused until the host has turned their Network domain on). A browser that cannot
+        // keeps the page's own sockets.
+        let _ = self
+            .send(Command::new(
+                "Target.setAutoAttach",
+                json!({ "autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true, "filter": [{ "type": "worker" }, { "type": "shared_worker" }, { "exclude": true }] }),
+            ))
+            .await;
         Ok(())
     }
 
@@ -817,6 +853,23 @@ impl<C: Channel> Session<C> {
                     }
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// Keep the page running as if it were visible and focused (`on`), or give
+    /// it back the browser's own scheduling: `Emulation.setFocusEmulationEnabled`
+    /// so it reports `visible`/focused, and `Page.setWebLifecycleState active`
+    /// so it is not frozen. The lifecycle call is best effort (it is
+    /// experimental in the protocol); the focus emulation is the one that counts.
+    ///
+    /// # Errors
+    ///
+    /// The protocol error of the focus emulation call.
+    pub async fn keep_active(&self, on: bool) -> Result<(), String> {
+        self.send(Command::new("Emulation.setFocusEmulationEnabled", json!({ "enabled": on }))).await?;
+        if on {
+            let _ = self.send(Command::new("Page.setWebLifecycleState", json!({ "state": "active" }))).await;
         }
         Ok(())
     }
@@ -1098,6 +1151,23 @@ mod tests {
         let s = session(&f);
         assert_eq!(s.page_state().await.unwrap(), ("https://x.test/a".into(), true));
         assert_eq!(s.title().await.unwrap(), "X");
+    }
+
+    #[tokio::test]
+    async fn keep_active_emulates_focus_and_wakes_the_page() {
+        let f = Fake::new(|m, p, _| match m {
+            "Emulation.setFocusEmulationEnabled" => {
+                assert!(p["enabled"].is_boolean());
+                Ok(json!({}))
+            }
+            "Page.setWebLifecycleState" => Err("not supported".into()),
+            _ => Err(format!("unexpected {m}")),
+        });
+        let s = session(&f);
+        s.keep_active(true).await.unwrap();
+        s.keep_active(false).await.unwrap();
+        let calls: Vec<String> = f.calls.lock().unwrap().iter().map(|(m, _)| m.clone()).collect();
+        assert_eq!(calls, ["Emulation.setFocusEmulationEnabled", "Page.setWebLifecycleState", "Emulation.setFocusEmulationEnabled"]);
     }
 
     #[tokio::test]

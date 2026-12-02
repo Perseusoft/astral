@@ -100,7 +100,7 @@ Todo esto en **Ajustes** (el engranaje del topbar), antes de la primera toma.
 | Ajuste | Dónde | Valor para grabar | Por qué |
 |--------|-------|-------------------|---------|
 | Idioma | Ajustes → General → Idioma | **Español** | El valor por defecto es inglés (`DEFAULT_LANGUAGE = 'en'`). El idioma controla a la vez la interfaz, el idioma de la respuesta del agente y el `Accept-Language` que se envía a los servicios. Si no lo cambias, grabarás una app en inglés. |
-| Modo demo | Ajustes → General | **Activado** (ya lo está) | Sin él, los servicios ligados a una cuenta (banco, correo, calendario, social) se filtran y Astral te dice que conectes una cuenta que aún no se puede conectar. |
+| Modo demo | Ajustes → General | **Activado** (hay que activarlo: por defecto está desactivado desde el 27 nov 2026) | Sin él, los servicios ligados a una cuenta (banco, correo, calendario, social) se filtran y Astral te dice que conectes una cuenta que aún no se puede conectar. |
 | Clave BYOK de OpenRouter | Ajustes → Claves API | **Ponla** | Es el ajuste más importante de toda la guía. Ver abajo. |
 | Reducir movimiento | Ajustes → General | **Desactivado** | Con él activado se suprimen las animaciones de entrada de los paneles y el anillo del tour: justo los fotogramas que el montaje necesita. |
 | Tema | Topbar, icono sol/luna | **Oscuro** | Ver §0.4. |
@@ -705,7 +705,9 @@ que un navegador de verdad es una ventana más dentro del lienzo.**
 Pulsa `⌘T` dos veces y el segundo panel cae píxel a píxel encima del primero.
 Hay que arrastrar uno **antes** de abrir el segundo.
 
-**(b) Un panel de navegador tapado se queda en blanco.** Como los webviews
+**(b) Un panel de navegador tapado se queda en blanco** (hasta #166; en macOS
+desde #166 el panel tapado sigue vivo y solo se recorta donde está el de
+delante, así que esta trampa ya no aplica allí). Como los webviews
 nativos se pintan siempre por encima del HTML, `isOccludedBySiblingPanel()`
 esconde el webview de cualquier panel que esté solapado por otro de Z mayor. El
 tapado muestra entonces una tarjeta con la inicial del dominio y el texto
@@ -1190,7 +1192,7 @@ Imprímela. Las cinco primeras antes de cada **sesión**; las demás antes de ca
 
 - [ ] Build de `main` posterior a `2283bab` (§0.2)
 - [ ] `curl` al manifiesto de `herald` devuelve `200` (§0.1)
-- [ ] Idioma = Español, Modo demo = activado, Reducir movimiento = desactivado
+- [ ] Idioma = Español, Modo demo = activado (actívalo a mano, viene desactivado), Reducir movimiento = desactivado
 - [ ] Clave BYOK de OpenRouter guardada en Ajustes → Claves API
 - [ ] Tema oscuro, 1920 × 1080, ventana maximizada, cursor visible
 - [ ] Modo concentración activado, Dock oculto, nada personal en pantalla

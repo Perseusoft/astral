@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Upload | DevLab</title>
+<link rel="stylesheet" href="/styles.css">
+<style>
+  .drop { border: 2px dashed #8a8fa3; border-radius: 8px; padding: 1rem; margin: 1rem 0; }
+  /* The way real apps do it: the input is hidden and a label/button stands in for it. */
+  #attach-input { display: none; }
+  .events { font: 13px/1.4 ui-monospace, monospace; }
+</style>
+</head>
+<body>
+<header><nav><a href="/" data-testid="nav-home">Store</a> <a href="/upload" aria-current="page" data-testid="nav-upload">Upload</a></nav></header>
+<main>
+  <h1>Upload</h1>
+  <p class="hint">A file input that only shows what the page received: name, size, type and a SHA-256 of the bytes. Nothing is sent anywhere.</p>
+
+  <section class="drop" aria-labelledby="single-h">
+    <h2 id="single-h">One file</h2>
+    <label for="single-input">Avatar</label>
+    <input id="single-input" type="file" accept="image/*" data-testid="single-input">
+  </section>
+
+  <section class="drop" aria-labelledby="multi-h">
+    <h2 id="multi-h">Several files, with a hidden input</h2>
+    <label for="attach-input" class="btn" data-testid="attach-button">Attach files</label>
+    <input id="attach-input" type="file" multiple data-testid="attach-input">
+    <button type="button" class="btn" id="open-picker" data-testid="open-picker">Browse…</button>
+  </section>
+
+  <h2>Received</h2>
+  <p data-testid="received-count" id="received-count">0 files</p>
+  <ul id="received" data-testid="received" aria-label="Received files"></ul>
+  <p class="events" data-testid="events" id="events">events: none</p>
+</main>
+<script>
+(function () {
+  var received = document.getElementById('received');
+  var count = document.getElementById('received-count');
+  var events = document.getElementById('events');
+  var seen = { input: 0, change: 0 };
+  function hex(buf) { return Array.prototype.map.call(new Uint8Array(buf), function (b) { return ('0' + b.toString(16)).slice(-2); }).join(''); }
+  function show(input) {
+    var files = Array.prototype.slice.call(input.files || []);
+    received.textContent = '';
+    count.textContent = files.length + (files.length === 1 ? ' file' : ' files');
+    files.forEach(function (f) {
+      var li = document.createElement('li');
+      li.setAttribute('data-testid', 'received-file');
+      li.textContent = f.name + ' | ' + f.size + ' bytes | ' + (f.type || 'unknown type');
+      received.appendChild(li);
+      f.arrayBuffer().then(function (buf) {
+        return crypto.subtle.digest('SHA-256', buf);
+      }).then(function (d) {
+        li.textContent += ' | sha256 ' + hex(d);
+        li.setAttribute('data-sha256', hex(d));
+      }, function () { li.textContent += ' | (could not read)'; });
+    });
+  }
+  function note() { events.textContent = 'events: input x' + seen.input + ', change x' + seen.change; }
+  ['single-input', 'attach-input'].forEach(function (id) {
+    var el = document.getElementById(id);
+    el.addEventListener('input', function () { seen.input++; note(); });
+    el.addEventListener('change', function () { seen.change++; note(); show(el); });
+  });
+  // A page that opens the picker from a button: the input is found by its type.
+  document.getElementById('open-picker').addEventListener('click', function () { document.getElementById('attach-input').click(); });
+})();
+</script>
+</body>
+</html>

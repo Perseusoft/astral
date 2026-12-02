@@ -11,6 +11,8 @@ interface Props {
    * may have been made for someone else.
    */
   derived?: unknown;
+  /** Icon only: the label is dropped (the tooltip still says it). */
+  compact?: boolean;
 }
 
 /** "3 min", "2 h", "1 d" — the age of a gateway derivation, for the tooltip. */
@@ -26,6 +28,11 @@ function derivedTitle(derived: unknown): string {
   if (by !== 'gateway') return t('source.derived');
   const age = derivedAgeSeconds({ derived });
   return t('source.derived_gateway', { age: ageWord(age ?? 0) });
+}
+
+/** What the badge says in full: its tooltip, and its row in the panel's overflow menu. */
+export function sourceBadgeTitle(source: DataSource, derived?: unknown): string {
+  return source === 'native' ? t('source.native') : source === 'derived' ? derivedTitle(derived) : t('source.adapter');
 }
 
 /**
@@ -46,7 +53,7 @@ export function SourceBadge(props: Props) {
           display: 'inline-flex',
           'align-items': 'center',
           gap: '4px',
-          padding: '2px 7px',
+          padding: props.compact ? '2px 5px' : '2px 7px',
           'border-radius': '999px',
           'font-size': '10px',
           'font-weight': '500',
@@ -70,13 +77,10 @@ export function SourceBadge(props: Props) {
                 ? '1px solid rgba(167, 139, 250, 0.32)'
                 : '1px solid rgba(255, 184, 77, 0.32)',
         }}
-        title={
-          props.source === 'native'
-            ? t('source.native')
-            : props.source === 'derived'
-              ? derivedTitle(props.derived)
-              : t('source.adapter')
-        }
+        title={sourceBadgeTitle(props.source, props.derived)}
+        aria-label={props.compact ? sourceBadgeTitle(props.source, props.derived) : undefined}
+        data-source-badge={props.source}
+        data-compact={props.compact ? 'true' : undefined}
       >
         <Show when={props.source === 'native'}>
           {/* Shield with checkmark — UADP native */}
@@ -94,7 +98,7 @@ export function SourceBadge(props: Props) {
             <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
             <path d="m9 12 2 2 4-4" />
           </svg>
-          UADP
+          <Show when={!props.compact}>UADP</Show>
         </Show>
         <Show when={props.source === 'adapter'}>
           {/* Plug / connector icon — scraping adapter */}
@@ -113,7 +117,7 @@ export function SourceBadge(props: Props) {
             <path d="M5 8h14v4a7 7 0 0 1-14 0V8z" />
             <path d="M12 19v3" />
           </svg>
-          Adapter
+          <Show when={!props.compact}>Adapter</Show>
         </Show>
         <Show when={props.source === 'derived'}>
           {/* Prism — light in, spectrum out: the client derived this */}
@@ -131,7 +135,7 @@ export function SourceBadge(props: Props) {
             <path d="M12 3 3 20h18L12 3z" />
             <path d="M2 12h3M19 10h3M19 14h3" />
           </svg>
-          Derived
+          <Show when={!props.compact}>Derived</Show>
         </Show>
       </div>
     </Show>

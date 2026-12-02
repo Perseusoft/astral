@@ -3,7 +3,7 @@
 Contador interno, solo para el equipo (#124): cuántos instaladores se descargan
 por sistema operativo y cuántas actualizaciones descarga el updater de la app.
 Es un Worker delante del bucket R2 `astral-storage` (`infra/r2/README.md`), en la
-ruta `downloads.perseusoft.tech/astral-releases/*` (primero una ruta estrecha, ver Despliegue). **Está listo pero no desplegado.** El mismo Worker sirve además un panel interno en `astrallab.dev/admin/downloads` (sección "Panel de administración").
+rutas `downloads.astrallab.dev/astral-releases/*` y `downloads.perseusoft.tech/astral-releases/*` (host nuevo y host antiguo, #154; primero una ruta estrecha, ver Despliegue). **Está listo pero no desplegado.** El mismo Worker sirve además un panel interno en `astrallab.dev/admin/downloads` (sección "Panel de administración").
 
 ## Qué cuenta y qué no
 
@@ -68,7 +68,7 @@ a existir con la primera release publicada tras este cambio.
 
 ## Estadísticas
 
-`GET https://downloads.perseusoft.tech/astral-releases/_stats?from=YYYY-MM-DD&to=YYYY-MM-DD`
+`GET https://downloads.astrallab.dev/astral-releases/_stats?from=YYYY-MM-DD&to=YYYY-MM-DD`
 con `Authorization: Bearer <STATS_TOKEN>`. `from` y `to` son opcionales. Devuelve JSON con
 `by_platform`, `by_version` y `by_day` (cada uno por `kind`). Sin token o con token malo: `401`.
 Sin `STATS_TOKEN` configurado, o con uno de menos de 32 caracteres, el endpoint está desactivado (`404`). `by_version` va ordenado por semver (v0.2.9 antes que v0.2.10). Sin CORS y con
@@ -98,7 +98,7 @@ Access válido en `Cf-Access-Jwt-Assertion`, que el Worker verifica él mismo (R
 contra `https://<equipo>.cloudflareaccess.com/cdn-cgi/access/certs`, claves en caché 10 minutos):
 firma, `aud` = `ACCESS_AUD`, `iss` = `https://<ACCESS_TEAM_DOMAIN>`, `exp` y `nbf`, y opcionalmente
 el `email` contra `ADMIN_EMAILS`. Nunca se confía en `Cf-Access-Authenticated-User-Email`.
-El Worker solo atiende `/admin` en el host `astrallab.dev` y `/_stats` solo en `downloads.perseusoft.tech`; en el otro host esas rutas pasan al origen como cualquier otra. Los reintentos de descarga de las claves de Access están limitados a uno por minuto, también si fallan.
+El Worker solo atiende `/admin` en el host `astrallab.dev` y `/_stats` solo en los dos hosts de descargas (`downloads.astrallab.dev` y `downloads.perseusoft.tech`, dominios personalizados del mismo bucket); en el otro host esas rutas pasan al origen como cualquier otra. Los reintentos de descarga de las claves de Access están limitados a uno por minuto, también si fallan.
 Sin `ACCESS_TEAM_DOMAIN` y `ACCESS_AUD` configurados, `/admin` responde `404` (falla cerrado);
 un token ausente o inválido responde `403`. El bearer `STATS_TOKEN` y `/_stats` siguen igual,
 para scripts (`scripts/stats/downloads.sh`).
@@ -142,7 +142,7 @@ se comprueba, y solo entonces se amplía.
    **Fail open (proceed)**); como la ruta solo existe tras el primer despliegue, haz el primer
    despliegue con la ruta estrecha (paso 5), pon Fail open enseguida y no pases a la comprobación
    ni a ampliar hasta que esté puesto. **Solo en las rutas de descargas**
-   (`downloads.perseusoft.tech/...`). La ruta del panel `astrallab.dev/admin/*` se deja en
+   (`downloads.astrallab.dev/...` y `downloads.perseusoft.tech/...`). La ruta del panel `astrallab.dev/admin/*` se deja en
    **Fail closed**: si el Worker no puede ejecutarse, el panel no debe quedar abierto ni servirse
    sin Access (y si el script lanza, `passThroughOnException` envía la petición al sitio, que
    no tiene `/admin` y responde 404).
@@ -153,19 +153,20 @@ se comprueba, y solo entonces se amplía.
    (`^[0-9a-f-]{36}$`) y sustituye el marcador `REPLACE_WITH_D1_DATABASE_ID` en la ejecución.
 5. **Primer despliegue, ruta estrecha**: Actions > "Deploy downloads counter" > Run workflow
    desde `main` con `route = narrow`. Aplica la migración y despliega con las rutas
-   `downloads.perseusoft.tech/astral-releases/v0.2.10/*` y `.../astral-releases/_stats`
+   `downloads.astrallab.dev/astral-releases/v0.2.10/*`, `downloads.perseusoft.tech/astral-releases/v0.2.10/*` y las dos `.../astral-releases/_stats`
    (`set-route.mjs` solo acepta `narrow` o `wide`). Nada más pasa por el Worker.
+   Antes hay que añadir `downloads.astrallab.dev` como dominio personalizado del bucket (R2 > `astral-storage` > Settings > Custom Domains) y mantener `downloads.perseusoft.tech`: sin ellos la ruta no tiene a qué enlazar.
 6. **Secreto de estadísticas**: genera un valor aleatorio de al menos 32 caracteres
    (`node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`) y ponlo con
    `npx wrangler secret put STATS_TOKEN` en `infra/downloads-counter/` (lo pide por stdin).
    Guárdalo en tu gestor de contraseñas. Persiste entre despliegues.
 7. **Lista de comprobación (pasa / falla)**, con un artefacto de `v0.2.10` (ejemplo:
-   `U=https://downloads.perseusoft.tech/astral-releases/v0.2.10/Astral_v0.2.10_aarch64.app.tar.gz`).
+   `U=https://downloads.astrallab.dev/astral-releases/v0.2.10/Astral_v0.2.10_aarch64.app.tar.gz`).
    Toma antes de desplegar la longitud y el ETag de referencia con `curl -sI $U`.
    - HEAD: `curl -sI $U` devuelve `200` con el mismo `content-length` y `etag` que antes.
    - GET con rango: `curl -s -D - -o /dev/null -H 'Range: bytes=0-99' $U` devuelve `206` y
      una cabecera `content-range: bytes 0-99/<total>`.
-   - CORS: `curl -sI -H 'Origin: https://astrallab.dev' https://downloads.perseusoft.tech/astral-releases/latest.json | grep -i access-control`
+   - CORS: `curl -sI -H 'Origin: https://astrallab.dev' https://downloads.astrallab.dev/astral-releases/latest.json | grep -i access-control`
      sigue mostrando `access-control-allow-origin: https://astrallab.dev` (latest.json aún no
      pasa por el Worker en esta etapa; sirve de control, y se repite tras ampliar).
    - Descarga completa: `curl -s -o /tmp/a.tar.gz -D - $U` termina con `200`, el mismo
@@ -187,8 +188,8 @@ Dry run local (no toca Cloudflare), en una copia de esta carpeta tras `npm ci`:
 
 ## Retroceder
 
-Borra las rutas (Workers & Pages > el Worker > Settings > Domains & Routes > eliminar cada ruta
-`downloads.perseusoft.tech/astral-releases/...`) o `npx wrangler delete`. Las descargas
+Borra las rutas (Workers & Pages > el Worker > Settings > Domains & Routes > eliminar cada ruta de descargas
+`downloads.astrallab.dev/...` y `downloads.perseusoft.tech/...`) o `npx wrangler delete`. Las descargas
 siguen funcionando porque el host sigue apuntando a R2. Los datos quedan en D1. Los
 `?src=...` en las URLs son inertes sin el Worker: R2 ignora la query.
 

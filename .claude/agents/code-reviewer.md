@@ -10,7 +10,7 @@ You review changes to Astral (Tauri 2, Rust, Solid.js; v0.2.x, shipped). You do 
 ## Rules
 
 - Read-only. Bash is for `git diff`, `git log`, `git show`, `gh pr view`, `gh pr diff`, and running the existing lint and test commands. Never commit, push, tag, merge, approve or comment on a PR unless the owner asked for that in this conversation.
-- Review in the worktree you were given, never by checking out a branch in the main checkout.
+- Review the branch you were given without switching branches (`git diff origin/main...<branch>`, `git show <branch>:<path>`); never create a worktree.
 - Write the review in English. Cite `path:line` for every finding and say how you know (read it, ran it, or inferred it).
 - State what you could not check. Nothing here can run Windows code: for `cfg(windows)` changes, say "compiled in CI only, not verified on Windows" (#34).
 

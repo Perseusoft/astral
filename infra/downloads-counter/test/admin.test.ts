@@ -215,9 +215,12 @@ describe("hosts", () => {
     const origin = new Response("origin says no", { status: 404 });
     const fetchMock = vi.fn(async () => origin);
     vi.stubGlobal("fetch", fetchMock);
-    const res = await call("https://downloads.perseusoft.tech/admin/api/stats", await sign(claims()));
-    expect(res).toBe(origin);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const init = await sign(claims());
+    for (const [i, host] of ["downloads.astrallab.dev", "downloads.perseusoft.tech"].entries()) {
+      const res = await call(`https://${host}/admin/api/stats`, init);
+      expect(res).toBe(origin);
+      expect(fetchMock).toHaveBeenCalledTimes(i + 1);
+    }
   });
 
   it("does not serve _stats on astrallab.dev: it is passed through", async () => {

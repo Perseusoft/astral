@@ -1,0 +1,36 @@
+[package]
+name = "astrald"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "Astral's background service: runs saved tests and collections for paired agents while the app is closed"
+
+[lib]
+name = "astrald"
+path = "src/lib.rs"
+
+[[bin]]
+name = "astrald"
+path = "src/main.rs"
+
+[dependencies]
+# The MCP server, the saved-test replay, the transport and the token are
+# astral-mcp's; the headless browser host and its launcher are astral-test's.
+# astrald adds the socket activation, the idle exit and the tool filter.
+astral-mcp = { path = "../astral-mcp" }
+astral-test = { path = "../astral-test" }
+# Keychain credentials ({"keychain": …} in .astral/config.json), read only here.
+identity-broker = { path = "../identity-broker" }
+serde_json.workspace = true
+tokio.workspace = true
+dirs = "5.0"
+url = "2"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"

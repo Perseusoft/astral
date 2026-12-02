@@ -1,16 +1,21 @@
-import { type Component, Show, Suspense, lazy, onMount, onCleanup, createEffect, createSignal } from 'solid-js';
+import { type Component, Show, Suspense, lazy, onMount, onCleanup, createEffect, createSignal, on } from 'solid-js';
 import { t } from '../../i18n';
 import { browserStore, browserOverlays } from '../../store/browser';
+import { isDetached } from '../../store/tabwin-state';
 import { draggingPanelId, resizingPanelId } from '../../store/selection';
 import { dataStore } from '../../store/data';
 import { nativeOcclusion } from '../../store/native-occlusion';
+import { nativeLayers } from '../../store/native-layers';
 import { occlusionLog, occluderKind, type HideReason } from '../../store/occlusion-log';
 import { type TabProfile } from '../../lib/commands';
 import { followPanelMotion, isPanelTransformAnimating, panelFrameOf, type PanelMotion } from '../../lib/panel-motion';
 import { DevtoolsButton } from '../dev/DevtoolsButton';
 import { drawerHeight, forgetTab, isDrawerOpen } from '../../store/devtools-activity';
 import { BookmarkStar } from '../bookmarks/BookmarkStar';
-import { ZoomPill } from './ZoomPill';
+import { ZoomDial } from './ZoomDial';
+import { FindStrip } from './FindStrip';
+import { FindRail, FIND_RAIL_WIDTH } from './FindRail';
+import { forgetTabFind, isFindOpen } from '../../store/browser-find';
 import { adoptZoomFocus, forgetTabZoom } from '../../store/browser-zoom';
 import { ReaderButton, ReaderView } from './ReaderView';
 import { isReaderCandidateUrl, readerDetect, readerExtract, readerShowsImages, type ReaderArticle } from '../../lib/reader';
@@ -80,6 +85,7 @@ export const BrowserPanelBody: Component<Props> = (props) => {
     occlusionLog.recordHide(props.panelId, reason, occluder);
     setIsHidden(true);
     nativeOcclusion.reportSurface(surfaceKey(), null);
+    nativeLayers.report(props.panelId, null);
     browserStore.hide(props.panelId);
   }
 
@@ -87,6 +93,7 @@ export const BrowserPanelBody: Component<Props> = (props) => {
   function hideUnderPopup(popupId: string) {
     occlusionLog.recordHide(props.panelId, 'popup', occluderKind(popupId));
     setIsHidden(true);
+    nativeLayers.report(props.panelId, null);
     browserStore.hide(props.panelId);
   }
 
@@ -108,7 +115,7 @@ export const BrowserPanelBody: Component<Props> = (props) => {
     const own = dataStore.panels.find(p => p.id === props.panelId);
     if (!own) return false;
     for (const p of dataStore.panels) {
-      if (p.id === props.panelId || p.hidden || p.minimized || p.zIndex <= own.zIndex) continue;
+      if (p.id === props.panelId || p.hidden || p.minimized || p.zIndex <= own.zIndex || isDetached(p.id)) continue;
       const el = document.querySelector(`[data-panel-id="${p.id}"]`) as HTMLElement | null;
       if (!el) continue;
       const other = el.getBoundingClientRect();
@@ -120,6 +127,18 @@ export const BrowserPanelBody: Component<Props> = (props) => {
 
   function syncBounds() {
     if (!placeholderRef) return;
+    // The page is in a window of its own (#165): nothing of it is on this canvas,
+    // and the panel is not drawn. No bounds, no hide: Rust leaves it alone.
+    if (isDetached(props.panelId)) {
+      nativeOcclusion.reportSurface(surfaceKey(), null);
+      // Restored after a restart: Rust redirects the open to the panel's window
+      // (`browser_tab_open`), so the tab is registered without a canvas frame.
+      if (!mounted) {
+        mounted = true;
+        if (!browserStore.isOpen(props.panelId)) void browserStore.mountHidden(props.panelId, props.initialUrl, undefined, props.profile);
+      }
+      return;
+    }
     // Minimized, or a full-screen sheet is up: stay hidden. Every caller —
     // the ResizeObserver, the panels effect, the first frame — goes through
     // here, and without this a panel created while the Settings sheet was
@@ -144,7 +163,11 @@ export const BrowserPanelBody: Component<Props> = (props) => {
       return;
     }
     const phRect = placeholderRef.getBoundingClientRect();
-    if (isOccludedBySiblingPanel(phRect)) {
+    // Where covered webviews stay live (#166, `store/native-layers.ts`), a
+    // panel in front or a popup does not hide this one: Rust stacks the
+    // webviews in canvas order and masks this one where that HTML must show.
+    const live = nativeLayers.masks();
+    if (!live && isOccludedBySiblingPanel(phRect)) {
       hideWebview('sibling', 'panel');
       return;
     }
@@ -190,12 +213,14 @@ export const BrowserPanelBody: Component<Props> = (props) => {
       return;
     }
     nativeOcclusion.reportSurface(surfaceKey(), bounds);
-    // A popup crossing this rect would be drawn under the webview.
-    const popupId = nativeOcclusion.overlappingPopupId(bounds);
+    // A popup crossing this rect would be drawn under the webview (unless it
+    // is masked out of it, see above).
+    const popupId = live ? null : nativeOcclusion.overlappingPopupId(bounds);
     if (popupId !== null) {
       hideUnderPopup(popupId);
       return;
     }
+    nativeLayers.report(props.panelId, bounds);
     occlusionLog.recordShow(props.panelId);
     setIsHidden(false);
     if (!mounted) {
@@ -225,20 +250,35 @@ export const BrowserPanelBody: Component<Props> = (props) => {
       observer?.disconnect();
       motion?.dispose();
       nativeOcclusion.reportSurface(surfaceKey(), null);
+      nativeLayers.report(props.panelId, null);
       forgetTab(props.panelId);
       forgetTabZoom(props.panelId);
+      forgetTabFind(props.panelId);
       occlusionLog.forget(props.panelId);
       browserStore.close(props.panelId);
     });
   });
+
+  // The page came back from its own window (#165): it is parked, so place it
+  // again whatever frame was sent last.
+  createEffect(on(() => isDetached(props.panelId), (now, was) => {
+    if (was === true && !now) {
+      browserStore.forgetBounds(props.panelId);
+      requestAnimationFrame(() => syncBounds());
+    } else if (now) {
+      nativeOcclusion.reportSurface(surfaceKey(), null);
+    }
+  }));
 
   // React to minimize/restore AND to overlay blockers: hide the webview when
   // minimized OR when any modal/sheet/dropdown is open elsewhere in the UI.
   // Native webviews always render above HTML in the OS layer, so without this
   // they'd cover dialogs and dropdowns.
   createEffect(() => {
-    // Popups opening/closing re-run this too (hide under one, restore after).
+    // Popups opening/closing re-run this too (hide under one, restore after),
+    // and so does the platform's answer about masks (#166).
     void nativeOcclusion.popupRects();
+    void nativeLayers.masks();
     const shouldHide = props.minimized || browserOverlays.isBlocked();
     if (shouldHide) {
       hideWebview(props.minimized ? 'minimized' : 'global');
@@ -408,6 +448,7 @@ export const BrowserPanelBody: Component<Props> = (props) => {
 
   function onUrlFocus() {
     if (urlInputRef) {
+      suggest.onFocus(urlInputRef.value);
       setTimeout(() => urlInputRef!.select(), 0);
     }
   }
@@ -485,6 +526,7 @@ export const BrowserPanelBody: Component<Props> = (props) => {
             aria-controls={suggest.count() > 0 ? `suggest-${props.panelId}` : undefined}
             aria-activedescendant={suggest.active() >= 0 ? `suggest-${props.panelId}-${suggest.active()}` : undefined}
             onFocus={onUrlFocus}
+            onClick={() => urlInputRef && suggest.onFocus(urlInputRef.value)}
             placeholder={t('browser.url_placeholder')}
             spellcheck={false}
             style={{
@@ -510,9 +552,12 @@ export const BrowserPanelBody: Component<Props> = (props) => {
               when the panel is minimised. */}
           <PasswordSuggest tabId={props.panelId} />
 
-          {/* "110 %" while the page is zoomed (#105); Cmd/Ctrl +/-/0 zoom the
-              page when pressed in this panel (store/browser-zoom.ts). */}
-          <ZoomPill panelId={props.panelId} />
+          {/* Zoom dial (#105, #156): always visible once a page is loaded;
+              Cmd/Ctrl +/-/0 zoom the page when pressed in this panel
+              (store/browser-zoom.ts). */}
+          <Show when={panelState()}>
+            <ZoomDial panelId={props.panelId} />
+          </Show>
 
           {/* Reader (#119): only when the loaded page looks like an article. */}
           <Show when={readable() || readerOpen()}>
@@ -637,7 +682,8 @@ export const BrowserPanelBody: Component<Props> = (props) => {
             position: 'absolute',
             top: '6px',
             left: '6px',
-            right: '6px',
+            // While find is open the rail takes its own strip beside the page.
+            right: isFindOpen(props.panelId) ? `${FIND_RAIL_WIDTH + 6}px` : '6px',
             bottom: '6px',
             background: 'var(--surface-2)',
             'border-radius': '6px',
@@ -700,6 +746,9 @@ export const BrowserPanelBody: Component<Props> = (props) => {
             })()}
           </Show>
         </div>
+        <Show when={isFindOpen(props.panelId)}>
+          <FindRail panelId={props.panelId} />
+        </Show>
         {/* Reader view (#119): Astral's own rendering of the article; the
             native webview is parked while it is open (see syncBounds). */}
         <Show when={article()}>
@@ -731,6 +780,11 @@ export const BrowserPanelBody: Component<Props> = (props) => {
           </svg>
         </div>
       </div>
+
+      {/* Find in page (#156): a flex sibling too, so the webview shrinks for it. */}
+      <Show when={!props.minimized && isFindOpen(props.panelId)}>
+        <FindStrip panelId={props.panelId} />
+      </Show>
 
       {/* DevTools drawer: a flex sibling of the page wrapper, so opening or
           resizing it shrinks the placeholder and the native webview with it. */}

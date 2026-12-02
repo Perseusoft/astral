@@ -269,6 +269,10 @@ impl super::Engine for Cdp {
         within(Duration::from_secs(3), async { session(webview).await?.0.hard_reload().await }).await
     }
 
+    async fn keep_active(webview: &tauri::Webview, on: bool) -> Result<(), String> {
+        within(Duration::from_secs(3), async { session(webview).await?.0.keep_active(on).await }).await
+    }
+
     async fn clear_site_data(webview: &tauri::Webview, host: String, kinds: Vec<SiteDataKind>) -> Result<Vec<String>, String> {
         let url = webview.url().map_err(|e| format!("could not read the tab's URL: {e}"))?;
         // The storage origin comes from the tab, so `host` must be the tab's

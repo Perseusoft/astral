@@ -1,4 +1,6 @@
-//! One WebSocket to a browser's DevTools endpoint, shared by every tab.
+//! One WebSocket to a browser's DevTools endpoint, shared by every tab, or the
+//! same protocol over a pipe pair (`--remote-debugging-pipe`: JSON messages
+//! separated by a NUL byte, [`Conn::over_pipe`]), which opens no port at all.
 //!
 //! Tabs are attached with `Target.attachToTarget { flatten: true }`, so
 //! their commands go over this same socket carrying a `sessionId`. A reader
@@ -16,6 +18,7 @@ use std::time::Duration;
 use astral_mcp::cdp::SessionState;
 use futures_util::{SinkExt as _, StreamExt as _};
 use serde_json::{json, Value};
+use tokio::io::{AsyncBufReadExt as _, AsyncRead, AsyncWrite, AsyncWriteExt as _, BufReader};
 use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::Message;
@@ -37,6 +40,10 @@ pub struct Conn {
     pending: Mutex<Pending>,
     next: AtomicU64,
     sessions: Mutex<HashMap<String, Arc<SessionState>>>,
+    /// Worker sessions auto-attached under a watched page: only their
+    /// `Network.webSocket*` events are of interest, and they go to the page's
+    /// own state (#161).
+    workers: Mutex<HashMap<String, Arc<SessionState>>>,
     detached: Mutex<HashSet<String>>,
     closed: Mutex<Option<String>>,
 }
@@ -67,15 +74,7 @@ impl Conn {
             .map_err(|_| format!("the DevTools endpoint {url} did not answer the WebSocket handshake within {} ms", limit.as_millis()))?
             .map_err(|e| format!("could not connect to the DevTools endpoint {url}: {e}"))?;
         let (mut sink, mut stream) = ws.split();
-        let (tx, mut rx) = mpsc::unbounded_channel::<String>();
-        let conn = Arc::new(Self {
-            out: tx,
-            pending: Mutex::new(HashMap::new()),
-            next: AtomicU64::new(1),
-            sessions: Mutex::new(HashMap::new()),
-            detached: Mutex::new(HashSet::new()),
-            closed: Mutex::new(None),
-        });
+        let (conn, mut rx) = Self::shell();
         tokio::spawn(async move {
             while let Some(m) = rx.recv().await {
                 if sink.send(Message::text(m)).await.is_err() {
@@ -102,6 +101,66 @@ impl Conn {
             }
         });
         Ok(conn)
+    }
+
+    /// A connection whose transport is still to be attached: the sender side
+    /// of its outgoing queue is in it, the receiver is returned.
+    fn shell() -> (Arc<Self>, mpsc::UnboundedReceiver<String>) {
+        let (tx, rx) = mpsc::unbounded_channel::<String>();
+        let conn = Arc::new(Self {
+            out: tx,
+            pending: Mutex::new(HashMap::new()),
+            next: AtomicU64::new(1),
+            sessions: Mutex::new(HashMap::new()),
+            workers: Mutex::new(HashMap::new()),
+            detached: Mutex::new(HashSet::new()),
+            closed: Mutex::new(None),
+        });
+        (conn, rx)
+    }
+
+    /// The protocol over a pipe pair (`--remote-debugging-pipe`): `write` is the
+    /// browser's fd 3, `read` its fd 4, each message ends with a NUL byte. No
+    /// port is opened, so nothing else on the machine can reach the browser.
+    pub fn over_pipe<R, W>(read: R, write: W) -> Arc<Self>
+    where
+        R: AsyncRead + Unpin + Send + 'static,
+        W: AsyncWrite + Unpin + Send + 'static,
+    {
+        let (conn, mut rx) = Self::shell();
+        tokio::spawn(async move {
+            let mut w = write;
+            while let Some(m) = rx.recv().await {
+                if w.write_all(m.as_bytes()).await.is_err() || w.write_all(&[0]).await.is_err() || w.flush().await.is_err() {
+                    break;
+                }
+            }
+            let _ = w.shutdown().await;
+        });
+        let weak = Arc::downgrade(&conn);
+        tokio::spawn(async move {
+            let mut r = BufReader::new(read);
+            let mut frame = Vec::new();
+            let reason = loop {
+                match read_frame(&mut r, &mut frame).await {
+                    Ok(true) => match weak.upgrade() {
+                        Some(c) => {
+                            if let Ok(t) = std::str::from_utf8(&frame) {
+                                c.dispatch(t);
+                            }
+                            frame.clear();
+                        }
+                        None => return,
+                    },
+                    Ok(false) => break "the browser closed the DevTools pipe".to_owned(),
+                    Err(e) => break format!("the DevTools pipe failed: {e}"),
+                }
+            };
+            if let Some(c) = weak.upgrade() {
+                c.fail_all(&reason);
+            }
+        });
+        conn
     }
 
     /// Why the connection is closed, if it is.
@@ -133,7 +192,7 @@ impl Conn {
     }
 
     /// One incoming message.
-    pub(crate) fn dispatch(&self, text: &str) {
+    pub(crate) fn dispatch(self: &Arc<Self>, text: &str) {
         let Ok(v) = serde_json::from_str::<Value>(text) else { return };
         if let Some(id) = v.get("id").and_then(Value::as_u64) {
             if let Some(tx) = lock(&self.pending).remove(&id) {
@@ -148,6 +207,34 @@ impl Conn {
                 if let Some(s) = params.get("sessionId").and_then(Value::as_str) {
                     lock(&self.detached).insert(s.to_owned());
                     lock(&self.sessions).remove(s);
+                    lock(&self.workers).remove(s);
+                }
+            }
+            // A Worker (or a frame in another process) of a page whose sockets are watched
+            // (`Session::watch_sockets`): it starts paused. Turn its Network domain on, so its
+            // sockets are reported too, and let it run.
+            "Target.attachedToTarget" => {
+                let parent = v.get("sessionId").and_then(Value::as_str);
+                let child = params.get("sessionId").and_then(Value::as_str);
+                if let (Some(parent), Some(child)) = (parent, child) {
+                    let state = lock(&self.sessions).get(parent).cloned();
+                    if let Some(state) = state {
+                        let kind = params.pointer("/targetInfo/type").and_then(Value::as_str).unwrap_or_default();
+                        let waiting = params.get("waitingForDebugger").and_then(Value::as_bool) == Some(true);
+                        if matches!(kind, "worker" | "shared_worker") {
+                            lock(&self.workers).insert(child.to_owned(), state);
+                        }
+                        let (conn, child) = (Arc::clone(self), child.to_owned());
+                        let watch = matches!(kind, "worker" | "shared_worker");
+                        tokio::spawn(async move {
+                            if watch {
+                                let _ = conn.call("Network.enable", json!({ "maxTotalBufferSize": 1_000_000, "maxResourceBufferSize": 100_000, "maxPostDataSize": 0 }), Some(&child)).await;
+                            }
+                            if waiting {
+                                let _ = conn.call("Runtime.runIfWaitingForDebugger", json!({}), Some(&child)).await;
+                            }
+                        });
+                    }
                 }
             }
             "Inspector.targetCrashed" => {
@@ -161,6 +248,11 @@ impl Conn {
             let state = lock(&self.sessions).get(s).cloned();
             if let Some(state) = state {
                 state.on_event(method, &params);
+            } else if astral_mcp::streams::NativeSockets::wants(method) {
+                let worker = lock(&self.workers).get(s).cloned();
+                if let Some(state) = worker {
+                    state.on_event(method, &params);
+                }
             }
         }
     }
@@ -197,6 +289,29 @@ impl Conn {
                 lock(&self.pending).remove(&id);
                 Err(format!("the browser did not answer {method} within {} s", CALL_TIMEOUT.as_secs()))
             }
+        }
+    }
+}
+
+/// Read one NUL-terminated message into `frame` (without the NUL): `true`
+/// when one is complete, `false` at the end of the stream.
+async fn read_frame<R: AsyncRead + Unpin>(r: &mut BufReader<R>, frame: &mut Vec<u8>) -> std::io::Result<bool> {
+    loop {
+        let chunk = r.fill_buf().await?;
+        if chunk.is_empty() {
+            return Ok(false);
+        }
+        let (take, done) = match chunk.iter().position(|b| *b == 0) {
+            Some(i) => (i + 1, true),
+            None => (chunk.len(), false),
+        };
+        frame.extend_from_slice(&chunk[..take - usize::from(done)]);
+        r.consume(take);
+        if done {
+            return Ok(true);
+        }
+        if frame.len() > MAX_MESSAGE {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "a DevTools message is too large"));
         }
     }
 }
@@ -283,6 +398,39 @@ mod tests {
         (format!("ws://{addr}"), h)
     }
 
+    /// The pipe transport: NUL-separated JSON both ways; the end of the pipe fails every call.
+    #[tokio::test]
+    async fn calls_go_over_a_nul_separated_pipe() {
+        let (ours, theirs) = tokio::io::duplex(1 << 16);
+        let (r, w) = tokio::io::split(ours);
+        let c = Conn::over_pipe(r, w);
+        let browser = tokio::spawn(async move {
+            let (br, mut bw) = tokio::io::split(theirs);
+            let mut br = BufReader::new(br);
+            let mut frame = Vec::new();
+            // Two calls, answered in reverse order, with an event in between.
+            let mut asked = Vec::new();
+            for _ in 0..2 {
+                assert!(read_frame(&mut br, &mut frame).await.unwrap());
+                asked.push(serde_json::from_slice::<Value>(&frame).unwrap());
+                frame.clear();
+            }
+            for v in asked.iter().rev() {
+                bw.write_all(json!({ "method": "Page.loadEventFired", "params": {} }).to_string().as_bytes()).await.unwrap();
+                bw.write_all(&[0]).await.unwrap();
+                bw.write_all(json!({ "id": v["id"], "result": { "method": v["method"] } }).to_string().as_bytes()).await.unwrap();
+                bw.write_all(&[0]).await.unwrap();
+            }
+            // Then the browser exits.
+        });
+        let (a, b) = tokio::join!(c.call("Browser.getVersion", json!({}), None), c.call("Target.getTargets", json!({}), None));
+        assert_eq!(a.unwrap()["method"], "Browser.getVersion");
+        assert_eq!(b.unwrap()["method"], "Target.getTargets");
+        browser.await.unwrap();
+        let e = c.call("Browser.getVersion", json!({}), None).await.unwrap_err();
+        assert!(e.contains("closed the DevTools pipe"), "{e}");
+    }
+
     #[tokio::test]
     async fn calls_are_matched_events_routed_and_a_close_fails_everything() {
         let (url, _h) = echo_server().await;
@@ -299,5 +447,28 @@ mod tests {
         let e = c.call("Browser.getVersion", json!({}), None).await.unwrap_err();
         assert!(e.contains("closed"), "{e}");
         assert!(c.closed().is_some());
+    }
+
+    #[tokio::test]
+    async fn a_workers_sockets_reach_the_pages_state_and_nothing_else_of_the_worker_does() {
+        let (url, _h) = echo_server().await;
+        let c = Conn::connect(&url).await.unwrap();
+        let state = Arc::new(SessionState::default());
+        c.register("PAGE", Arc::clone(&state));
+        // A Worker attaches under the page, and a frame in another process too.
+        c.dispatch(r#"{"method":"Target.attachedToTarget","sessionId":"PAGE","params":{"sessionId":"W1","waitingForDebugger":true,"targetInfo":{"type":"worker"}}}"#);
+        c.dispatch(r#"{"method":"Target.attachedToTarget","sessionId":"PAGE","params":{"sessionId":"F1","waitingForDebugger":true,"targetInfo":{"type":"iframe"}}}"#);
+        c.dispatch(r#"{"method":"Network.webSocketCreated","sessionId":"W1","params":{"requestId":"r1","url":"ws://127.0.0.1/ws"}}"#);
+        c.dispatch(r#"{"method":"Network.webSocketCreated","sessionId":"F1","params":{"requestId":"r2","url":"ws://127.0.0.1/frame"}}"#);
+        // A navigation event from the Worker's session must not drop the page's context.
+        c.dispatch(r#"{"method":"Page.frameNavigated","sessionId":"W1","params":{"frame":{"id":"F"}}}"#);
+        let listed: Value = serde_json::from_str(&state.sockets().merge_list(r#"{"streams":[]}"#).unwrap()).unwrap();
+        let urls: Vec<&str> = listed["streams"].as_array().unwrap().iter().filter_map(|s| s["url"].as_str()).collect();
+        assert_eq!(urls, ["ws://127.0.0.1/ws"], "the Worker's socket is the page's, the iframe's session is not watched");
+        // Gone with its session.
+        c.dispatch(r#"{"method":"Target.detachedFromTarget","params":{"sessionId":"W1"}}"#);
+        c.dispatch(r#"{"method":"Network.webSocketClosed","sessionId":"W1","params":{"requestId":"r1"}}"#);
+        let listed: Value = serde_json::from_str(&state.sockets().merge_list(r#"{"streams":[]}"#).unwrap()).unwrap();
+        assert_eq!(listed["streams"][0]["state"], "connecting", "events of a detached Worker are ignored");
     }
 }

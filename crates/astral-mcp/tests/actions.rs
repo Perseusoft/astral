@@ -62,6 +62,16 @@ struct Fake {
     tabs_override: Mutex<Option<Vec<TabInfo>>>,
     /// `Settings.scope` is `browser` (every browser tab reachable, shared or not).
     scope_browser: Mutex<bool>,
+    /// What `focusTarget` says about focus: an editable field has it.
+    editable: Mutex<bool>,
+    /// What `focusTarget` says about focus: it is on a frame or closed root Astral cannot look into.
+    focus_unknown: Mutex<bool>,
+    /// Any native key starts a navigation (a page shortcut, Backspace-as-back).
+    key_navigates: Mutex<bool>,
+    /// Any native key changes only the URL's #fragment.
+    key_hash: Mutex<bool>,
+    /// The arguments of every `focusField` call.
+    field_asks: Mutex<Vec<Value>>,
 }
 
 const TREE: &str = "- document \"Fake\" [url=https://fake.test/]\n  - button \"Go\" [ref=e1]\n  - link \"Next\" [ref=e2] [url=/next]\n  - text: 3 items";
@@ -90,6 +100,11 @@ impl Fake {
             nav_on_cue: Mutex::new(false),
             tabs_override: Mutex::new(None),
             scope_browser: Mutex::new(false),
+            editable: Mutex::new(false),
+            focus_unknown: Mutex::new(false),
+            key_navigates: Mutex::new(false),
+            key_hash: Mutex::new(false),
+            field_asks: Mutex::new(vec![]),
         }
     }
     /// Advance the simulated navigation; returns `loading`.
@@ -119,7 +134,7 @@ impl Host for Fake {
             return t;
         }
         let url = self.page.lock().unwrap().url.clone();
-        vec![TabInfo { id: "p1".into(), title: "Fake".into(), url, kind: TabKind::Browser, shared: true, active: true, profile: TabProfile::Default }]
+        vec![TabInfo { id: "p1".into(), title: "Fake".into(), url, kind: TabKind::Browser, shared: true, active: true, profile: TabProfile::Default, window: "main".into() }]
     }
     async fn call_isolated(&self, _tab: &str, op: &str, args_json: String, _timeout: Duration) -> Result<String, String> {
         let args: Value = serde_json::from_str(&args_json).unwrap();
@@ -164,11 +179,14 @@ impl Host for Fake {
                 }
                 ok(answer)
             }
-            "focusTarget" => ok(json!({"ref": "e1", "doc": doc, "url": url})),
+            "focusTarget" => ok(json!({"ref": "e1", "doc": doc, "url": url, "editable": *self.editable.lock().unwrap(), "focusUnknown": *self.focus_unknown.lock().unwrap(), "activeTag": "body"})),
             "select" => ok(json!({"selected": ["a"], "ref": "e1", "doc": doc, "url": url, "fingerprint": null})),
             "pressKey" => ok(json!({"effect": null})),
             "cueHide" => ok(json!({"hidden": true})),
-            "focusField" => ok(json!({"ref": "e5", "doc": doc, "url": url, "sensitive": true, "multiline": false, "fingerprint": null})),
+            "focusField" => {
+                self.field_asks.lock().unwrap().push(args.clone());
+                ok(json!({"ref": "e5", "doc": doc, "url": url, "sensitive": true, "multiline": false, "fingerprint": null}))
+            }
             "checkField" => ok(json!({"matches": true, "changed": true})),
             "probe" => ok(json!({"doc": doc, "armed": true, "trustedMouseDown": p.trusted_down, "trustedKeyDown": false})),
             "click" => {
@@ -222,6 +240,12 @@ impl Host for Fake {
                     p.nav_started = Some(Instant::now());
                 }
             }
+        }
+        if matches!(input, NativeInput::Keys(_)) && *self.key_navigates.lock().unwrap() {
+            p.nav_started = Some(Instant::now());
+        }
+        if matches!(input, NativeInput::Keys(_)) && *self.key_hash.lock().unwrap() {
+            p.url = "https://fake.test/#section".into();
         }
         p.native.push(input);
         Ok(NativeReport { app_active: false, window_key: false, on_screen: true })
@@ -447,6 +471,85 @@ async fn a_type_cues_before_the_field_is_focused_and_never_carries_the_text() {
     server.stop();
 }
 
+/// #143: `type({text})` with no ref or locator types into the focused element.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_type_without_a_target_types_into_the_focused_element() {
+    let (host, server, mut c, _d) = connect().await;
+    *host.cues.lock().unwrap() = Some(CueConfig { move_ms: 0 });
+    let r = c.call("type", json!({"tabId": "p1", "text": "hello"})).await;
+    assert_ne!(r["isError"], true, "{r}");
+    let v = body(&r);
+    assert_eq!(v["typed"], 5, "{v}");
+    let log = host.log.lock().unwrap().clone();
+    assert_eq!(&log[..3], ["cue:key", "focusField", "native"], "no target: the cue follows the focus: {log:?}");
+    let asked = host.field_asks.lock().unwrap().clone();
+    assert!(asked[0].get("ref").is_none() && asked[0].get("locator").is_none(), "{asked:?}");
+    server.stop();
+}
+
+/// #146: Backspace (and Alt/Cmd+Arrow) is the browser's back button when no
+/// text field has focus: `auto` sends it to the page only (with a note),
+/// `native` refuses, and neither takes the tab off the page.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn backspace_without_a_focused_field_goes_to_the_page_only_in_auto_and_is_refused_in_native() {
+    let (host, server, mut c, _d) = connect().await;
+    for key in ["Backspace", "Alt+ArrowLeft"] {
+        let r = c.call("press_key", json!({"tabId": "p1", "key": key})).await;
+        assert_ne!(r["isError"], true, "{key}: {r}");
+        let v = body(&r);
+        assert_eq!(v["input"], "synthetic", "{v}");
+        let note = v["inputNote"].as_str().unwrap_or_default();
+        assert!(note.contains(key) && note.contains("no editable element has focus"), "{v}");
+        let r = c.call("press_key", json!({"tabId": "p1", "key": key, "input": "native"})).await;
+        assert_eq!(r["isError"], true, "{key}: {r}");
+        let t = text(&r);
+        assert!(t.contains(key) && t.contains("no editable element has focus"), "{t}");
+    }
+    assert!(host.page.lock().unwrap().native.is_empty(), "nothing reached the page natively");
+    // Asking for synthetic is plain: no note.
+    let v = body(&c.call("press_key", json!({"tabId": "p1", "key": "Backspace", "input": "synthetic"})).await);
+    assert_eq!(v["input"], "synthetic");
+    assert!(v.get("inputNote").is_none(), "{v}");
+    assert!(host.page.lock().unwrap().native.is_empty());
+    // Focus inside a frame or closed root Astral cannot see: unknown, so the native key goes, with a note.
+    *host.focus_unknown.lock().unwrap() = true;
+    let v = body(&c.call("press_key", json!({"tabId": "p1", "ref": "e1", "key": "Backspace"})).await);
+    assert!(v["inputNote"].as_str().unwrap_or_default().contains("cannot inspect"), "{v}");
+    assert_eq!(host.page.lock().unwrap().native.len(), 1);
+    *host.focus_unknown.lock().unwrap() = false;
+    // With an editable field focused it is a plain edit.
+    *host.editable.lock().unwrap() = true;
+    let r = c.call("press_key", json!({"tabId": "p1", "ref": "e1", "key": "Backspace"})).await;
+    assert_ne!(r["isError"], true, "{r}");
+    assert_eq!(host.page.lock().unwrap().native.len(), 2);
+    server.stop();
+}
+
+/// #146: a navigation that any key caused is reported, not only Enter and Space.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_key_that_navigates_the_tab_says_so() {
+    let (host, server, mut c, _d) = connect().await;
+    let v = body(&c.call("press_key", json!({"tabId": "p1", "ref": "e1", "key": "Tab"})).await);
+    assert_eq!(v["navigated"], Value::Null, "a quiet key stays quiet: {v}");
+    *host.key_navigates.lock().unwrap() = true;
+    let v = body(&c.call("press_key", json!({"tabId": "p1", "ref": "e1", "key": "g"})).await);
+    assert_eq!(v["navigated"], true, "{v}");
+    assert_eq!(v["url"], "https://fake.test/next", "{v}");
+    server.stop();
+}
+
+/// A key that only changes the #fragment is not a navigation: no settle, no report.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_key_that_only_changes_the_hash_is_not_a_navigation() {
+    let (host, server, mut c, _d) = connect().await;
+    *host.key_hash.lock().unwrap() = true;
+    let t0 = Instant::now();
+    let v = body(&c.call("press_key", json!({"tabId": "p1", "ref": "e1", "key": "g"})).await);
+    assert_eq!(v["navigated"], Value::Null, "{v}");
+    assert!(t0.elapsed() < Duration::from_millis(1500), "no full settle: {:?}", t0.elapsed());
+    server.stop();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn no_cue_and_no_wait_when_cues_are_off_or_the_page_drew_nothing() {
     let (host, server, mut c, _d) = connect().await;
@@ -533,6 +636,7 @@ fn entry(url: &str, status: u16) -> astral_mcp::capture::NetworkEntry {
         body_truncated: false,
         error: None,
         timing: None,
+        initiated_by: None,
         extra: Default::default(),
     }
 }
@@ -557,7 +661,7 @@ async fn list_tabs_filters_shared_tabs_by_origin_or_prefix() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_new_tab_is_not_shared_and_the_share_hint_is_said_only_when_it_helps() {
     let (host, server, mut c, _d) = connect().await;
-    let tab = |id: &str| TabInfo { id: id.into(), title: "New".into(), url: "https://fake.test/new".into(), kind: TabKind::Browser, shared: false, active: true, profile: TabProfile::Default };
+    let tab = |id: &str| TabInfo { id: id.into(), title: "New".into(), url: "https://fake.test/new".into(), kind: TabKind::Browser, shared: false, active: true, profile: TabProfile::Default, window: "main".into() };
     // p1 (shared) was closed and a new tab p2 took its place: p2 is not shared, so it is not listed.
     host.hub.note_shared_closed("p1");
     *host.tabs_override.lock().unwrap() = Some(vec![tab("p2")]);

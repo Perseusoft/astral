@@ -1,0 +1,29 @@
+<!doctype html>
+<!--
+  DevLab: a page whose button opens a popup window with window.open, the way a
+  "Sign in with ..." button does (#152). The popup is DevLab's own sign-in page.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Popup | DevLab</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <main>
+    <h1>Popup</h1>
+    <p class="hint">The button opens a popup window on DevLab's sign-in page.</p>
+    <button type="button" class="btn" id="open-popup" data-testid="open-popup">Open popup</button>
+    <p id="popup-status" data-testid="popup-status" role="status">not opened</p>
+  </main>
+  <script>
+    var n = 0;
+    document.getElementById('open-popup').addEventListener('click', function () {
+      // A new name each time: a named window that already exists is reused, not opened.
+      var w = window.open('/login', 'devlab-popup-' + (++n), 'popup,width=420,height=520');
+      document.getElementById('popup-status').textContent = w ? 'opened' : 'blocked';
+    });
+  </script>
+</body>
+</html>

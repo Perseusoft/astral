@@ -108,13 +108,15 @@ pub struct ShotOpts {
     pub scale: Option<f64>,
     pub mask: Vec<String>,
     pub drawer: Option<DrawerOpts>,
+    /// `devtools: true`: also photograph the user's own `DevTools` drawer.
+    pub live_drawer: bool,
 }
 
 impl ShotOpts {
     /// The plain viewport or full-page screenshot (passwords still masked).
     #[must_use]
     pub fn viewport(full_page: bool) -> Self {
-        Self { full_page, selector: None, clip: None, scale: None, mask: Vec::new(), drawer: None }
+        Self { full_page, selector: None, clip: None, scale: None, mask: Vec::new(), drawer: None, live_drawer: false }
     }
 
     /// Validate `screenshot`'s arguments (the tab is checked by the policy).
@@ -170,6 +172,11 @@ impl ShotOpts {
             }
             Some(_) => return Err("mask must be a list of CSS selectors".into()),
         };
+        let live_drawer = match args.get("devtools") {
+            None | Some(Value::Null) => false,
+            Some(Value::Bool(b)) => *b,
+            Some(_) => return Err("devtools must be a boolean".into()),
+        };
         let drawer_on = match args.get("drawer") {
             None | Some(Value::Null) => false,
             Some(Value::Bool(b)) => *b,
@@ -205,11 +212,14 @@ impl ShotOpts {
         if drawer_on && region {
             return Err("the drawer is drawn over the viewport: leave out selector and clip".into());
         }
+        if live_drawer && (full_page || region || scale.is_some() || drawer_on) {
+            return Err("devtools: true takes the viewport and the drawer as they are: leave out fullPage, selector, clip, scale and drawer (mask is fine)".into());
+        }
         if let Some(c) = clip {
             check_output(c.w, c.h, scale.unwrap_or(1.0))?;
         }
         let drawer = drawer_on.then(|| DrawerOpts { request, detail: detail.unwrap_or(DrawerDetail::Response) });
-        Ok(Self { full_page, selector, clip, scale, mask, drawer })
+        Ok(Self { full_page, selector, clip, scale, mask, drawer, live_drawer })
     }
 }
 
@@ -331,12 +341,48 @@ impl<H: Host> Handler<H> {
     /// capture, always restore the page, then cap the result.
     pub(crate) async fn screenshot_tool(&self, id: &str, settings: &Settings, args: &Map<String, Value>) -> ToolOut {
         let opts = ShotOpts::parse(args)?;
+        if opts.live_drawer {
+            return self.screenshot_live_drawer(id, settings, &opts).await;
+        }
         self.screenshot_with(id, settings, &opts).await.map(Out::Image)
+    }
+
+    /// `screenshot` with `devtools: true`: the page, through the same masked,
+    /// fail-closed pipeline as any screenshot, and the user's own `DevTools`
+    /// drawer as the app draws it. Two pictures, because they are two
+    /// surfaces: the page is the panel's webview and the drawer is the app's.
+    ///
+    /// The drawer is the app's rendering of the user's feed, which holds
+    /// more than the agent may read (history from before the tab was shared,
+    /// bodies when the network group is off). So it is photographed only when
+    /// [`drawer_gate`] passes before and after the pictures; otherwise the
+    /// call is refused and nothing is returned.
+    async fn screenshot_live_drawer(&self, id: &str, settings: &Settings, opts: &ShotOpts) -> ToolOut {
+        let host = &*self.shared.host;
+        // Bring the feed up to date first, so the gate sees what the drawer shows.
+        refresh_capture(host, id).await;
+        drawer_gate(host, id, settings)?;
+        let page_opts = ShotOpts { live_drawer: false, ..opts.clone() };
+        let page = self.screenshot_with(id, settings, &page_opts).await?;
+        let picture = host.screenshot_devtools_drawer(id).await?;
+        refresh_capture(host, id).await;
+        drawer_gate(host, id, settings)?;
+        if !matches!(picture.view.as_str(), "issues" | "network" | "console" | "perf") {
+            return Err("the drawer shows a view this build does not capture".into());
+        }
+        if picture.png.len() > MAX_IMAGE_BYTES || page.len() > MAX_IMAGE_BYTES {
+            return Err("the images are over the size limit: use a smaller window or a shorter drawer".into());
+        }
+        let value = json!({ "tabId": id, "images": ["the page", format!("the DevTools drawer, {} view", picture.view)], "view": picture.view });
+        Ok(Out::Images { value, pngs: vec![page, picture.png] })
     }
 
     /// The pipeline behind the `screenshot` tool and `astral.screenshot` in
     /// a test run.
     pub(crate) async fn screenshot_with(&self, id: &str, settings: &Settings, opts: &ShotOpts) -> Result<Vec<u8>, String> {
+        if opts.live_drawer {
+            return Err("devtools: true is available in the screenshot tool only, not inside a script or a test run".into());
+        }
         let host = &*self.shared.host;
         let drawer = match &opts.drawer {
             None => None,
@@ -398,6 +444,54 @@ impl<H: Host> Handler<H> {
         check_output(region.w, region.h, scale)?;
         host.screenshot_region(id, region, scale).await
     }
+}
+
+/// May the user's own `DevTools` drawer for `tab` be photographed for an agent?
+///
+/// The drawer is not drawn from the agent's log but from the user's feed, so
+/// "same redaction as the screenshot" is not enough: the feed also holds what
+/// the agent could not read. Every one of these must hold, else the answer is
+/// an error and no picture:
+///
+/// * the network, console and read groups are on (the drawer's views show
+///   what those tools return, and the user can switch view at any moment);
+/// * the tab keeps bodies for the agent (the feed keeps body previews
+///   regardless, and the Response tab shows them);
+/// * the agent's log of the tab began before everything the feed holds, so
+///   nothing in the drawer predates the agent's access ([`DevHub::reach_floor`]).
+///
+/// The feed's own contents are already redacted by `capture.rs` like the
+/// agent's.
+///
+/// # Errors
+///
+/// Which rule failed, and what to do about it.
+pub(crate) fn drawer_gate<H: Host>(host: &H, tab: &str, settings: &Settings) -> Result<(), String> {
+    if !(settings.groups.network && settings.groups.console && settings.groups.read) {
+        return Err("devtools: true needs the read, network and console tool groups: the drawer shows what those tools return (the user turned one off)".into());
+    }
+    if !host.capture_bodies(tab) {
+        return Err("devtools: true is refused: this tab's capture does not keep bodies for agents, but the user's drawer shows them".into());
+    }
+    let floor = host.hub().reach_floor(tab);
+    let feed = &host.hub().feed;
+    let mut seqs: Vec<u64> = feed.network(tab, 0, None).0.iter().map(|r| r.seq).collect();
+    seqs.extend(feed.console(tab, 0, None).0.iter().map(|c| c.seq));
+    seqs.extend(feed.navigations(tab, 0).iter().map(|n| n.seq));
+    seqs.extend(feed.perf(tab, 0).0.iter().map(|p| p.seq));
+    history_after_reach(floor, seqs)
+}
+
+/// The pure part of [`drawer_gate`]: every feed item must be numbered after
+/// the agent's log began (`floor`). No floor, no access.
+pub(crate) fn history_after_reach(floor: Option<u64>, feed_seqs: impl IntoIterator<Item = u64>) -> Result<(), String> {
+    let Some(floor) = floor else {
+        return Err("devtools: true is refused: no agent may read this tab's capture yet".into());
+    };
+    if feed_seqs.into_iter().any(|s| s <= floor) {
+        return Err("devtools: true is refused: the user's DevTools drawer holds history from before this tab was shared with AI. Reload after the user clears the drawer's history, or open the page with open_tab".into());
+    }
+    Ok(())
 }
 
 /// The requests the drawer may draw: only those of the document on screen
@@ -552,6 +646,25 @@ mod tests {
         assert!(cover_intact(&Ok(json!({"cleared": true, "intact": true}))).is_ok());
         for bad in [Ok(json!({"cleared": true})), Ok(json!({"intact": false})), Ok(json!({"intact": "true"})), Err("timeout".to_owned())] {
             assert!(cover_intact(&bad).unwrap_err().contains("discarded"), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_live_drawer_is_refused_for_history_the_agent_could_not_read() {
+        assert!(history_after_reach(Some(10), [11, 12]).is_ok());
+        assert!(history_after_reach(Some(10), []).is_ok());
+        assert!(history_after_reach(Some(10), [11, 10]).unwrap_err().contains("before this tab was shared"));
+        assert!(history_after_reach(Some(10), [3]).is_err());
+        assert!(history_after_reach(None, []).unwrap_err().contains("no agent may read"));
+    }
+
+    #[test]
+    fn devtools_true_takes_the_viewport_and_masks_only() {
+        let o = ShotOpts::parse(&args(json!({"devtools": true, "mask": ["#a"]}))).unwrap();
+        assert!(o.live_drawer && o.mask == ["#a"]);
+        assert!(!ShotOpts::parse(&args(json!({}))).unwrap().live_drawer);
+        for bad in [json!({"devtools": true, "fullPage": true}), json!({"devtools": true, "scale": 2}), json!({"devtools": true, "selector": "a"}), json!({"devtools": true, "drawer": true}), json!({"devtools": "yes"})] {
+            assert!(ShotOpts::parse(&args(bad)).is_err());
         }
     }
 

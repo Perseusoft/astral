@@ -11,6 +11,7 @@ import { runAgentAction } from '../../lib/agent-action';
 import { setSnapPreview, snapArmed, snapPreview } from '../../store/arrangement';
 import { snapPanelTo } from '../../lib/arrange-actions';
 import { snapRect, snapTargetAt } from '../../lib/panel-arrangement';
+import { unsnapGeometry } from '../../lib/panel-snap';
 import { canvasOrigin, canvasSize } from '../../lib/canvas-bounds';
 import { interceptEmbeddedLinks, routeLink } from '../../lib/link-router';
 import { sanitizeArticleHtml } from '../../lib/article-html';
@@ -60,20 +61,31 @@ import { AgenticRenderStrip } from './AgenticRender';
 // panel `stopSpeaking()` cannot reach — which is how two languages ended up
 // talking over each other.
 import { speak as speakAloud, stopSpeaking } from '../../store/voice';
-import { SourceBadge } from './SourceBadge';
+import { SourceBadge, sourceBadgeTitle } from './SourceBadge';
 import { UadpInspector, InspectorDemoBar } from './UadpInspector';
 import { demoMode } from '../../store/demoMode';
-import { useBrowserBlocker } from '../../store/browser';
+import { browserStore, useBrowserBlocker } from '../../store/browser';
+import { detachPanel, isDetached } from '../../store/tabwin';
+import { releasedOutside } from '../../lib/panel-detach';
 import { ComparisonTableView } from './ComparisonTableView';
 import { parseComparisonTable } from '../../lib/comparison-table';
 import { BrowserPanelBody } from '../browser/BrowserPanelBody';
 import { StreamingPanelBody } from '../streaming/StreamingPanelBody';
 import { PluginPanelBody } from '../plugins/PluginPanelBody';
 // Loaded when first shown, so they stay out of the startup bundle (as the dialogs in App.tsx).
+/** How far (px) a snapped panel must be dragged before it leaves its slot and its group. */
+const SNAP_UNLINK_DISTANCE = 8;
+
 const TestsPanelBody = lazy(() => import('../tests/TestsPanelBody'));
-import { DevActivityBanner, DevAgentDot, DevShareToggle } from '../dev/DevMcpPanelChrome';
-import { ProfileBadge, ResourceChip } from '../dev/PanelResourceChrome';
-import BrowserDevMenu from '../dev/BrowserDevMenu';
+import { DevActivityBanner, DevAgentDot, DevShareToggle, DevUploadNotice } from '../dev/DevMcpPanelChrome';
+import { devmcpEnabled } from '../../store/devmcp';
+import { errorCounts } from '../../store/devtools-errors';
+import { openResourcesView } from '../../store/resources';
+import { isDefaultProfile } from '../../lib/browser-profile';
+import { planHeader, type HeaderItem } from '../../lib/panel-header-layout';
+import { ProfileBadge, ResourceChip, profileName, resourceChipLabel, resourceChipShown } from '../dev/PanelResourceChrome';
+import BrowserDevMenu, { type OverflowEntry } from '../dev/BrowserDevMenu';
+const ErrorInboxPopover = lazy(() => import('../dev/ErrorInbox').then((m) => ({ default: m.ErrorInboxPopover })));
 const ErrorBadge = lazy(() => import('../dev/ErrorInbox').then((m) => ({ default: m.ErrorBadge })));
 import { streamingStore } from '../../store/streaming';
 import { language } from '../../store/language';
@@ -607,6 +619,77 @@ const FloatingPanel: Component<Props> = (props) => {
     return 'generic';
   });
 
+  /* ── Header budget (#163) ──────────────────────────────────────────────
+   *
+   * The header measures itself with a ResizeObserver (one callback per size
+   * change, never per frame) and `planHeader` decides, from that width alone,
+   * which badges shrink to an icon and which move into the `⋯` menu. The
+   * widths below are the badges' designed sizes; the planner is pure and
+   * tested in `lib/panel-header-layout.test.ts`. */
+  let headerRef: HTMLDivElement | undefined;
+  const [headerWidth, setHeaderWidth] = createSignal(props.panel.width);
+  const [inboxOpen, setInboxOpen] = createSignal(false);
+  onMount(() => {
+    if (!headerRef || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver((entries) => {
+      const w = entries[entries.length - 1]?.contentRect.width;
+      if (typeof w === 'number' && w > 0 && Math.round(w) !== headerWidth()) setHeaderWidth(Math.round(w));
+    });
+    observer.observe(headerRef);
+    onCleanup(() => observer.disconnect());
+  });
+
+  const isBrowser = () => props.panel.kind === 'browser';
+  const hasSourceBadge = () =>
+    props.panel.kind !== 'streaming' &&
+    props.panel.kind !== 'plugin' &&
+    props.panel.kind !== 'tests' &&
+    inferDataSource(props.panel.serviceId) !== 'unknown';
+  const headerItems = createMemo<HeaderItem[]>(() => {
+    const items: HeaderItem[] = [];
+    const tab = devTabId();
+    const live = devmcpEnabled() && !props.panel.minimized;
+    if (isBrowser() && live && tab) items.push({ id: 'ai', full: 98, compact: 30 });
+    if (isBrowser() && live && errorCounts(tab).total > 0) items.push({ id: 'errors', full: 44, compact: 44 });
+    if (isBrowser() && !isDefaultProfile(props.panel.browserProfile)) items.push({ id: 'profile', full: 104, compact: 26 });
+    if (hasSourceBadge()) items.push({ id: 'source', full: 70, compact: 26 });
+    if ((isBrowser() || props.panel.kind === 'streaming') && live && resourceChipShown(tab)) items.push({ id: 'memory', full: 78, compact: 30 });
+    return items;
+  });
+  /** Everything in the header that is not a badge and never moves, in px. */
+  const headerFixed = createMemo(() => {
+    let buttons = 3; // service indicator, minimize, close
+    if (menu().count > 0 && !props.panel.minimized) buttons += 1;
+    if (reloadable()) buttons += 1;
+    if (inspectable()) buttons += 1;
+    if (props.panel.kind !== 'streaming' && props.panel.kind !== 'plugin' && props.panel.kind !== 'tests') buttons += 1; // search
+    if (!props.panel.minimized && !maximized()) buttons += 1; // arrange
+    if (props.panel.kind !== 'streaming') buttons += 1; // maximize
+    const count = props.panel.kind !== 'streaming' && props.panel.kind !== 'plugin' && props.panel.kind !== 'tests' ? 30 : 0;
+    return 20 + 16 + count + buttons * 24;
+  });
+  const menuAlways = () => isBrowser() && !props.panel.minimized;
+  const headerPlan = createMemo(() => planHeader(headerWidth(), headerFixed(), headerItems(), menuAlways()));
+  const compactItem = (id: HeaderItem['id']) => headerPlan().compact.has(id);
+  const movedItem = (id: HeaderItem['id']) => headerPlan().overflow.has(id);
+  const overflowEntries = createMemo<OverflowEntry[]>(() => {
+    const out: OverflowEntry[] = [];
+    const tab = devTabId();
+    if (movedItem('errors')) {
+      const c = errorCounts(tab);
+      out.push({ id: 'errors', label: t('devmenu.errors_item', { total: String(c.total), unseen: String(c.unseen) }), onSelect: () => setInboxOpen(true) });
+    }
+    if (movedItem('profile')) out.push({ id: 'profile', label: t('devmenu.profile_current', { profile: profileName(props.panel.browserProfile) }) });
+    if (movedItem('source')) {
+      out.push({
+        id: 'source',
+        label: sourceBadgeTitle(inferDataSource(props.panel.serviceId), (props.panel.items[0]?.data as { derived?: unknown } | undefined)?.derived),
+      });
+    }
+    if (movedItem('memory')) out.push({ id: 'memory', label: resourceChipLabel(tab), onSelect: () => openResourcesView(tab) });
+    return out;
+  });
+
   /**
    * Geometry drag — the one that carries a rectangle.
    *
@@ -633,16 +716,49 @@ const FloatingPanel: Component<Props> = (props) => {
     setDragging(true);
     setDraggingPanelId(props.panel.id);
     dragStart = { x: e.clientX, y: e.clientY, px: props.panel.x, py: props.panel.y };
+    // Where the drag began, for the drag-out gesture (#165): `dragStart` moves
+    // when a snapped panel is pulled free.
+    const grabbed = { x: e.clientX, y: e.clientY, px: props.panel.x, py: props.panel.y };
     const canvas = canvasSize();
     const origin = canvasOrigin();
-    const onMove = (ev: MouseEvent) => {
-      dataStore.movePanel(props.panel.id, dragStart.px + ev.clientX - dragStart.x, dragStart.py + ev.clientY - dragStart.y);
+    // A snapped panel stays in its slot (and linked) until the pointer has
+    // clearly gone somewhere else; a click on the header must not unsnap it.
+    let leftSlot = !props.panel.snap;
+    let lastEv: MouseEvent | null = null;
+    let frame = 0;
+    // Zones are recomputed once per frame, not once per mousemove: the panel
+    // follows the pointer every event, only the preview is throttled.
+    const updatePreview = () => {
+      frame = 0;
+      const ev = lastEv;
+      if (!ev || !leftSlot) return;
       const point = { x: ev.clientX - origin.x, y: ev.clientY - origin.y };
       const target = snapTargetAt(point, canvas, { enabled: !ev.altKey });
       const rect = target ? snapRect(target, canvas) : null;
       setSnapPreview(target && rect ? { target, rect, panelId: props.panel.id } : null);
     };
-    const onUp = () => {
+    const onMove = (ev: MouseEvent) => {
+      if (!leftSlot) {
+        if (Math.hypot(ev.clientX - dragStart.x, ev.clientY - dragStart.y) < SNAP_UNLINK_DISTANCE) return;
+        leftSlot = true;
+        const pre = dataStore.preSnapSize(props.panel.id) ?? { width: props.panel.width, height: props.panel.height };
+        const pointer = { x: ev.clientX - origin.x, y: ev.clientY - origin.y };
+        const box = unsnapGeometry(pointer, props.panel, pre, canvas);
+        dataStore.clearSnap(props.panel.id);
+        dataStore.resizePanel(props.panel.id, box.width, box.height);
+        dragStart = { x: ev.clientX, y: ev.clientY, px: box.x, py: box.y };
+      }
+      dataStore.movePanel(props.panel.id, dragStart.px + ev.clientX - dragStart.x, dragStart.py + ev.clientY - dragStart.y);
+      lastEv = ev;
+      if (!frame) frame = requestAnimationFrame(updatePreview);
+    };
+    const onUp = (ev: MouseEvent) => {
+      // The last move may still be waiting for its frame: settle it so the drop
+      // applies what the user last saw.
+      if (frame) {
+        cancelAnimationFrame(frame);
+        updatePreview();
+      }
       const armed = snapPreview();
       setSnapPreview(null);
       setDragging(false);
@@ -650,6 +766,21 @@ const FloatingPanel: Component<Props> = (props) => {
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
       cleanupDrag = null;
+      // Released outside Astral's window: the page moves to a window of its own
+      // (#165). The panel goes back to where it was grabbed, so "Return to
+      // canvas" finds it there. Only a live browser panel, and only a real drag.
+      if (
+        isBrowser() && !props.panel.minimized && browserStore.isOpen(props.panel.id) &&
+        releasedOutside({
+          x: ev.clientX, y: ev.clientY,
+          viewport: { width: window.innerWidth, height: window.innerHeight },
+          travelled: Math.hypot(ev.clientX - grabbed.x, ev.clientY - grabbed.y),
+        })
+      ) {
+        dataStore.movePanel(props.panel.id, grabbed.px, grabbed.py);
+        void detachPanel(props.panel.id).catch((err) => console.warn('[tabwin] detach failed:', err));
+        return;
+      }
       // After the drag flags are cleared, so the move animates into place rather
       // than teleporting — `panelTransitionStyles` suppresses transitions while
       // `dragging` is true.
@@ -658,6 +789,7 @@ const FloatingPanel: Component<Props> = (props) => {
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
     cleanupDrag = () => {
+      if (frame) cancelAnimationFrame(frame);
       setSnapPreview(null);
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
@@ -666,6 +798,8 @@ const FloatingPanel: Component<Props> = (props) => {
 
   function onResizeStart(e: MouseEvent) {
     e.preventDefault(); e.stopPropagation(); setResizing(true);
+    // Resizing by the corner grip is a hand-resize: the panel leaves its group.
+    dataStore.clearSnap(props.panel.id);
     setResizingPanelId(props.panel.id);
     resizeStart = { x: e.clientX, y: e.clientY, w: props.panel.width, h: props.panel.height };
     const onMove = (ev: MouseEvent) => dataStore.resizePanel(props.panel.id, resizeStart.w + ev.clientX - resizeStart.x, resizeStart.h + ev.clientY - resizeStart.y);
@@ -704,6 +838,7 @@ const FloatingPanel: Component<Props> = (props) => {
       setMaximized(false);
     } else {
       savedPos = { x: props.panel.x, y: props.panel.y, w: props.panel.width, h: props.panel.height };
+      dataStore.clearSnap(props.panel.id);
       const canvas = canvasSize();
       dataStore.movePanel(props.panel.id, 0, 0);
       dataStore.resizePanel(props.panel.id, canvas.width, canvas.height);
@@ -724,7 +859,7 @@ const FloatingPanel: Component<Props> = (props) => {
       "-webkit-backdrop-filter": 'var(--panel-blur)',
       border: `1px solid ${maximized() ? color() + '40' : 'var(--border-default)'}`,
       "border-radius": maximized() ? '0' : '10px',
-      overflow: 'hidden', display: 'flex', "flex-direction": 'column',
+      overflow: 'hidden', display: isDetached(props.panel.id) ? 'none' : 'flex', "flex-direction": 'column',
       "box-shadow": maximized() ? 'none' : '0 8px 32px rgba(0,0,0,0.5)',
       "transform-origin": exitAnim() === 'hide' ? 'top left' : 'center center',
       // During entrance animation (!hasMounted), suppress inline transform so CSS
@@ -810,7 +945,7 @@ const FloatingPanel: Component<Props> = (props) => {
       </Show>
 
       {/* Header */}
-      <div data-tour="panel-header" onMouseDown={onDragStart} style={{
+      <div ref={headerRef} data-tour="panel-header" data-header-width={headerWidth()} onMouseDown={onDragStart} style={{
         height: '36px', "flex-shrink": '0', display: 'flex', "align-items": 'center', "justify-content": 'space-between',
         padding: '0 10px', background: 'var(--surface-1)',
         "border-bottom": props.panel.minimized ? 'none' : '1px solid var(--border-subtle)',
@@ -820,8 +955,8 @@ const FloatingPanel: Component<Props> = (props) => {
           <div style={{ width: '8px', height: '8px', "border-radius": '50%', background: color(), "flex-shrink": '0' }} />
           <span style={{ "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-medium)', color: 'var(--text-secondary)', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>{props.panel.title}</span>
           <DevAgentDot tabId={devTabId()} />
-          <Show when={props.panel.kind === 'browser'}>
-            <ProfileBadge profile={props.panel.browserProfile} />
+          <Show when={props.panel.kind === 'browser' && !movedItem('profile')}>
+            <ProfileBadge profile={props.panel.browserProfile} compact={compactItem('profile')} />
           </Show>
           {/* An item count and a data-source badge are claims about objects a
               service sent. A mounted streaming surface has none — it is a
@@ -832,31 +967,43 @@ const FloatingPanel: Component<Props> = (props) => {
               {searchQuery() ? `${filteredItems().length}/${props.panel.items.length}` : props.panel.items.length}
             </span>
             <SourceBadge
-              source={inferDataSource(props.panel.serviceId)}
+              compact={compactItem('source')}
+              source={movedItem('source') ? 'unknown' : inferDataSource(props.panel.serviceId)}
               derived={(props.panel.items[0]?.data as { derived?: unknown } | undefined)?.derived}
             />
           </Show>
         </div>
-        <div style={{ display: 'flex', "align-items": 'center', gap: '2px' }}>
+        <div style={{ display: 'flex', "align-items": 'center', gap: '2px', "flex-shrink": '0' }}>
           {/* Developer mode: share this browser panel with a connected AI.
               Browser panels only — see DevShareToggle. */}
           <Show when={props.panel.kind === 'browser' && !props.panel.minimized}>
-            <DevShareToggle tabId={devTabId()} />
+            <DevShareToggle tabId={devTabId()} compact={compactItem('ai')} />
           </Show>
           {/* Error Inbox: unseen errors on this tab (store/devtools-errors.ts).
               Hidden at zero and while Developer mode is off. */}
-          <Show when={props.panel.kind === 'browser' && !props.panel.minimized}>
+          <Show when={devmcpEnabled() && props.panel.kind === 'browser' && !props.panel.minimized && !movedItem('errors')}>
             <Suspense>
               <ErrorBadge tabId={devTabId()} />
             </Suspense>
           </Show>
           {/* The tab's memory, live (store/resources.ts); opens Resources. */}
-          <Show when={(props.panel.kind === 'browser' || props.panel.kind === 'streaming') && !props.panel.minimized}>
-            <ResourceChip tabId={devTabId()} />
+          <Show when={devmcpEnabled() && (props.panel.kind === 'browser' || props.panel.kind === 'streaming') && !props.panel.minimized && !movedItem('memory')}>
+            <ResourceChip tabId={devTabId()} compact={compactItem('memory')} />
           </Show>
-          {/* Profile, clear site data, hard reload, resources. */}
-          <Show when={props.panel.kind === 'browser' && !props.panel.minimized}>
-            <BrowserDevMenu panelId={props.panel.id} accent={color()} />
+          {/* The `⋯` menu. A browser panel always has it, Developer mode or not:
+              open this page in a profile and clear site data live here. Any
+              panel gets it when badges did not fit (see the header budget). */}
+          <Show when={menuAlways() || overflowEntries().length > 0}>
+            <BrowserDevMenu panelId={props.panel.id} accent={color()} siteActions={isBrowser()} extra={overflowEntries()} />
+          </Show>
+          <Show when={inboxOpen() && devTabId()}>
+            <Suspense>
+              <ErrorInboxPopover
+                tabId={devTabId()!}
+                anchor={() => headerRef?.querySelector<HTMLElement>('[data-devmenu-button]') ?? undefined}
+                onClose={() => setInboxOpen(false)}
+              />
+            </Suspense>
           </Show>
           {/* Service indicator */}
           <div class="icon-btn" style={{ width: '20px', height: '20px', opacity: '0.5', cursor: 'default' }} title={props.panel.serviceId}>
@@ -1019,6 +1166,7 @@ const FloatingPanel: Component<Props> = (props) => {
           flow under the header, never over the native webview below it. */}
       <Show when={!props.panel.minimized}>
         <DevActivityBanner tabId={devTabId()} />
+        <DevUploadNotice tabId={devTabId()} />
       </Show>
 
       {/* Content language (§19) — Astral's chrome, deliberately above the body and

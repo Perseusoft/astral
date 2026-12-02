@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-tabwin-activate-tab"
+description = "Enables the tabwin_activate_tab command without any pre-configured scope."
+commands.allow = ["tabwin_activate_tab"]
+
+[[permission]]
+identifier = "deny-tabwin-activate-tab"
+description = "Denies the tabwin_activate_tab command without any pre-configured scope."
+commands.deny = ["tabwin_activate_tab"]

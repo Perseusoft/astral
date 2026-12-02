@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-browser-layer-sync"
+description = "Enables the browser_layer_sync command without any pre-configured scope."
+commands.allow = ["browser_layer_sync"]
+
+[[permission]]
+identifier = "deny-browser-layer-sync"
+description = "Denies the browser_layer_sync command without any pre-configured scope."
+commands.deny = ["browser_layer_sync"]

@@ -7,6 +7,8 @@
 //! 3. The Tauri crates in `Cargo.lock` and the `@tauri-apps/*` packages in
 //!    `pnpm-lock.yaml` agree in major.minor (`tauri build` refuses otherwise,
 //!    which is how v0.2.0 failed after the tag).
+//!    `crates/astral-mcp/whats-new.md` (hand-written) is not older than the
+//!    version in the tree.
 //! 4. (not with `--checks-only`) gitleaks finds nothing in what is about to be committed (`--staged`) and
 //!    in the commits since the last tag — the same range the release workflow
 //!    scans. Whole history is deliberately not scanned: it holds old,
@@ -41,6 +43,7 @@ pub fn run(root: &Path, scope: &Scope) -> Result<(), String> {
     check_release_notes(root)?;
     check_tauri_versions(root)?;
     println!("ok  tauri crates and @tauri-apps packages agree in major.minor");
+    check_whats_new(root)?;
     check_toolchain_pin(root)?;
     println!("ok  workflows install the toolchain rust-toolchain.toml pins");
 
@@ -116,6 +119,34 @@ pub fn check_release_notes(root: &Path) -> Result<(), String> {
     };
     changelog::validate_notes(&body).map_err(|e| format!("CHANGELOG [{label}] notes {e}"))?;
     println!("ok  release notes ([{label}], {} characters)", body.chars().count());
+    Ok(())
+}
+
+/// `crates/astral-mcp/whats-new.md` is hand-written, and `cargo xtask bump`
+/// cannot rewrite it. Its first line (`New in X.Y.Z`) must name the version in
+/// the tree (a release) or a later one (the next release, written ahead).
+/// An older one is a release that forgot to rewrite it.
+///
+/// # Errors
+///
+/// When the file is stale or malformed.
+pub fn check_whats_new(root: &Path) -> Result<(), String> {
+    let current = bump::current_version(root)?;
+    let text = std::fs::read_to_string(root.join(bump::WHATS_NEW))
+        .map_err(|e| format!("cannot read {}: {e}", bump::WHATS_NEW))?;
+    let named = bump::whats_new_version(&text)?;
+    whats_new_drift(&current, &named)?;
+    println!("ok  {} says `New in {named}` (tree is {current})", bump::WHATS_NEW);
+    Ok(())
+}
+
+fn whats_new_drift(current: &semver::Version, named: &semver::Version) -> Result<(), String> {
+    if named < current {
+        return Err(format!(
+            "{} says `New in {named}` but the tree is {current}: rewrite it for {current} (what agents gain in this release) before releasing",
+            bump::WHATS_NEW
+        ));
+    }
     Ok(())
 }
 
@@ -320,6 +351,20 @@ mod tests {
         check_release_notes(root).unwrap();
         check_tauri_versions(root).unwrap();
         check_toolchain_pin(root).unwrap();
+    }
+
+    #[test]
+    fn a_stale_whats_new_is_refused_and_current_or_ahead_passes() {
+        let v = |s: &str| semver::Version::parse(s).unwrap();
+        assert!(whats_new_drift(&v("0.2.12"), &v("0.2.12")).is_ok());
+        assert!(whats_new_drift(&v("0.2.11"), &v("0.2.12")).is_ok());
+        let err = whats_new_drift(&v("0.2.12"), &v("0.2.11")).unwrap_err();
+        assert!(err.contains("New in 0.2.11") && err.contains("0.2.12") && err.contains("rewrite"), "{err}");
+    }
+
+    #[test]
+    fn the_repository_whats_new_passes() {
+        check_whats_new(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap()).unwrap();
     }
 
     #[test]

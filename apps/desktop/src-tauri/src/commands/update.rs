@@ -320,6 +320,9 @@ pub async fn update_install(app: AppHandle, expected_version: String) -> Result<
     // running marker behind and read as a crash next launch (#94). If the
     // install fails the app keeps running, so the marker goes back.
     crate::reports::on_exit();
+    // The MSI (and the NSIS installer) cannot replace a running astrald.exe: end
+    // its task first (Windows only; not verified on Windows). Errors are ignored.
+    let _ = tokio::task::spawn_blocking(|| astral_mcp::daemon::supervisor::Supervisor::for_user().map(|s| s.stop_for_update())).await;
     if let Err(err) = update.install(bytes) {
         crate::reports::resume_running();
         return Err(err.to_string());

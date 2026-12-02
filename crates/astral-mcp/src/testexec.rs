@@ -33,7 +33,7 @@ use crate::testrun::{
 };
 
 /// Tools whose calls a run records as actions (and marks on the page).
-const ACTING: &[&str] = &["navigate", "back", "forward", "reload", "hard_reload", "open_tab", "click", "type", "select", "press_key", "scroll", "wait_for", "batch", "evaluate", "page_fetch"];
+const ACTING: &[&str] = &["navigate", "back", "forward", "reload", "hard_reload", "open_tab", "click", "type", "select", "press_key", "scroll", "wait_for", "batch", "evaluate", "page_fetch", "upload", "stream_send"];
 /// …and of those, the ones marked on the page and photographed in `actions` mode.
 const MARKED: &[&str] = &["navigate", "back", "forward", "reload", "hard_reload", "click", "type", "select", "press_key"];
 /// Runs per `run_script` call.
@@ -166,6 +166,9 @@ fn target_desc(args: &Value) -> Option<String> {
     if let Some(t) = loc.get("text").and_then(Value::as_str) {
         parts.push(format!("text \"{}\"", clean_text(t, 80, false)));
     }
+    if let Some(c) = loc.get("css").and_then(Value::as_str) {
+        parts.push(format!("css \"{}\"", clean_text(c, 80, false)));
+    }
     if let Some(n) = loc.get("nth").and_then(Value::as_u64) {
         parts.push(format!("nth {n}"));
     }
@@ -220,6 +223,16 @@ fn caption_with(tool: &str, args: &Value, lang: Lang, result: Option<&Value>) ->
             let method = args.get("method").and_then(Value::as_str).map_or_else(|| "GET".to_owned(), |m| clean_text(&m.to_ascii_uppercase(), 10, false));
             let url = args.get("url").and_then(Value::as_str).map(crate::pagefetch::shown_arg).map(|u| clean_text(&u, 100, false)).unwrap_or_default();
             format!("fetch {method} {url}")
+        }
+        // Not localised, like fetch: names and sizes only, never a path.
+        "upload" => {
+            let n = args.get("paths").and_then(Value::as_array).map_or(0, Vec::len);
+            format!("upload {n} file{}", if n == 1 { "" } else { "s" })
+        }
+        // Not localised: what the agent injected into a live socket, by kind and size.
+        "stream_send" => {
+            let binary = args.get("binary").and_then(Value::as_bool) == Some(true);
+            format!("send a {} message on a WebSocket", if binary { "binary" } else { "text" })
         }
         "back" => t.back.into(),
         "forward" => t.forward.into(),
@@ -327,6 +340,7 @@ impl<H: Host> Handler<H> {
         let t = tabs.into_iter().find(|t| t.id == tab);
         let facts = t.as_ref().map(|t| policy::TabFacts { kind: t.kind, shared: t.shared });
         policy::authorize(&settings, tool, Some(tab), facts).map_err(|e| e.to_string())?;
+        self.shared.guard_tab(self.session, tool, tab)?;
         t.map(|t| (settings, t)).ok_or_else(|| format!("tab {tab} does not exist or is not shared with AI"))
     }
 
@@ -418,6 +432,7 @@ impl<H: Host> Handler<H> {
         let tab = s_of(args, "tabId").or_else(|| default_tab.map(str::to_owned));
         if let Some(t) = &tab {
             self.allowed("list_tabs", t).await.ok();
+            self.shared.guard_tab(self.session, "test_run", t)?;
             let tabs = self.shared.host.list_tabs().await;
             if !tabs.iter().any(|x| &x.id == t && policy::tab_reachable(settings, x.kind, x.shared)) {
                 return Err(format!("tab {} does not exist or is not shared with AI", clean_text(t, 80, false)));
@@ -1036,6 +1051,17 @@ impl<H: Host> Handler<H> {
         if tool == "page_fetch" {
             self.fetch_protected_check(&|u: &str| g.protects(u), args, tab).await?;
         }
+        if tool == "stream_send" {
+            // The direct tool refuses it on every protected env this session knows
+            // of; a saved test judges the env it runs in as well.
+            let url = match tab {
+                Some(t) => self.tab_url_now(t).await.map_err(|e| format!("refused: {e}, so a protected origin cannot be ruled out"))?,
+                None => return Err("refused: stream_send on a protected project needs a tab whose address can be read".into()),
+            };
+            if g.protects(&url) {
+                return Err("refused: stream_send never sends messages into a protected env's services".into());
+            }
+        }
         Ok(())
     }
 
@@ -1203,6 +1229,24 @@ impl<H: Host> Handler<H> {
                 }
             }
             detail = Some(if secret { MASK.to_owned() } else { clean_text(shown, 200, false) });
+        } else if tool_name == "stream_send" {
+            // What the agent injected, as the message list shows it: redacted, short.
+            let binary = args.get("binary").and_then(Value::as_bool) == Some(true);
+            let size = result.as_ref().ok().and_then(|v| v.get("size")).and_then(Value::as_u64);
+            let sent = args.get("data").and_then(Value::as_str).filter(|_| !binary).map(|d| crate::capture::redact_body_capped(d, 120).0);
+            detail = Some(clean_text(&format!("initiator agent, {}{}{}", if binary { "binary" } else { "text" }, size.map_or(String::new(), |n| format!(" {n} bytes")), sent.map_or(String::new(), |d| format!(": {d}"))), 200, false));
+        } else if tool_name == "upload" {
+            // The names and sizes the page took, never the paths asked for.
+            let names: Vec<String> = result
+                .as_ref()
+                .ok()
+                .and_then(|v| v.get("uploaded"))
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(|f| f.get("name").and_then(Value::as_str)).map(str::to_owned).collect())
+                .unwrap_or_default();
+            if !names.is_empty() {
+                detail = Some(clean_text(&names.join(", "), 200, false));
+            }
         } else if tool_name == "type" {
             let text = args.get("text").and_then(Value::as_str).unwrap_or_default().to_owned();
             secret = typed_secret(&args, &orig, &result, sensitive);
@@ -1242,6 +1286,7 @@ impl<H: Host> Handler<H> {
         let target = target_desc(&args).or_else(|| match tool_name {
             "navigate" | "open_tab" => args.get("url").and_then(Value::as_str).map(|u| clean_text(&redact_url(u), 200, false)),
             "press_key" => args.get("key").and_then(Value::as_str).map(|k| format!("key {}", clean_text(k, 30, false))),
+            "stream_send" => args.get("streamId").and_then(Value::as_str).map(|i| clean_text(&format!("stream {i}"), 80, false)),
             "page_fetch" => args.get("url").and_then(Value::as_str).map(|u| {
                 let m = args.get("method").and_then(Value::as_str).map_or_else(|| "GET".to_owned(), |m| clean_text(&m.to_ascii_uppercase(), 10, false));
                 clean_text(&format!("{m} {}", crate::pagefetch::shown_arg(u)), 200, false)
@@ -1913,6 +1958,7 @@ impl<H: Host> Handler<H> {
             let tabs = host.list_tabs().await;
             let facts = tabs.iter().find(|t| t.id == tab).map(|t| policy::TabFacts { kind: t.kind, shared: t.shared });
             policy::authorize(&settings, "type", Some(tab), facts).map_err(|e| e.to_string())?;
+            self.shared.guard_tab(self.session, "type", tab)?;
             Ok(tab.to_owned())
         }
         .await;
@@ -1963,6 +2009,7 @@ impl<H: Host> Handler<H> {
         let info = tabs.iter().find(|t| t.id == tab);
         let facts = info.map(|t| policy::TabFacts { kind: t.kind, shared: t.shared });
         policy::authorize(&settings, "type", Some(tab), facts).map_err(|e| e.to_string())?;
+        self.shared.guard_tab(self.session, "type", tab)?;
         // Where the tab is, as WebKit says — never what the page claims.
         let want = env.origin();
         let origin_of = |u: &str| url::Url::parse(u).ok().map(|u| crate::project::origin_of(&u));

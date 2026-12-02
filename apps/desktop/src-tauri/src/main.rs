@@ -23,6 +23,7 @@ mod passwords;
 mod pip;
 mod reports;
 mod sentinel;
+mod tabwin;
 mod zoom_menu;
 
 use agent_runtime::commands::{
@@ -319,12 +320,17 @@ fn main() {
         // top-level call because the main window does not exist until here.
         .setup(|app| {
             pip::init(app.handle());
+            // Tab windows (#165): saved detached panels, and the main window's close hook.
+            tabwin::init(app.handle());
             #[cfg(target_os = "macos")]
             zoom_menu::install(app.handle());
             os_media::init(app.handle());
             // Developer mode (MCP). Off by default; starts the socket only if
             // the user left it on.
             devmcp::init(app.handle());
+            // Agent files Astral installed earlier (skill, subagent, AGENTS.md
+            // section): refreshed once per new version (#167).
+            devmcp::agent_files::on_startup(app.handle());
             // Error reports (#94): running marker, the previous session's
             // abnormal exit, and the consent applied to what is waiting.
             reports::init(app.handle());
@@ -368,7 +374,21 @@ fn main() {
             commands::browser::browser_tab_navigate,
             commands::browser::browser_tab_close,
             commands::browser::browser_tab_set_zoom,
+            commands::browser_layers::browser_layer_caps,
+            commands::browser_layers::browser_layer_sync,
+            commands::browser_find::browser_find,
+            commands::browser_find::browser_find_go,
+            commands::browser_find::browser_find_clear,
             commands::browser::browser_tab_toggle_devtools,
+            tabwin::browser_detach,
+            tabwin::browser_attach,
+            tabwin::tabwin_list,
+            tabwin::tabwin_info,
+            tabwin::tabwin_set_chrome_height,
+            tabwin::tabwin_nav,
+            tabwin::tabwin_activate_tab,
+            tabwin::tabwin_close_tab,
+            tabwin::tabwin_set_shared,
             commands::reader::browser_tab_reader,
             // Per-panel data profiles and site data (`commands/browser_profile.rs`,
             // `commands/browser_site_data.rs`). The profile list/delete and the
@@ -454,13 +474,19 @@ fn main() {
             devmcp::devmcp_get_settings,
             devmcp::devmcp_set_settings,
             devmcp::devmcp_set_tab_shared,
+            devmcp::devmcp_get_auto_share,
+            devmcp::devmcp_set_auto_share,
             devmcp::devmcp_disconnect,
             devmcp::devmcp_status,
+            devmcp::background::devmcp_background_status,
+            devmcp::background::devmcp_background_restart,
             // One-click MCP client setup: only ever run from a user button.
             devmcp::clients::devmcp_client_targets,
             devmcp::clients::devmcp_client_install,
             devmcp::clients::devmcp_client_uninstall,
             devmcp::clients::devmcp_client_install_skills,
+            devmcp::agent_files::devmcp_agent_files_status,
+            devmcp::agent_files::devmcp_agent_files_update,
             devmcp::devtools_errors_list,
             devmcp::devtools_errors_clear,
             devmcp::devtools_errors_summary,
@@ -472,6 +498,7 @@ fn main() {
             devmcp::devtools_activity_clear,
             // Page performance (#33). Main window only.
             devmcp::devtools_perf_list,
+            devmcp::devtools_streams,
             devmcp::devtools_perf_history,
             // Test runs (#31): list them and open a report. Main window only.
             devmcp::devtools_test_runs_list,
@@ -491,6 +518,9 @@ fn main() {
             devmcp::saved_tests::astral_projects_list,
             devmcp::saved_tests::astral_projects_add,
             devmcp::saved_tests::astral_projects_remove,
+            devmcp::saved_tests::upload_folders_list,
+            devmcp::saved_tests::upload_folders_add,
+            devmcp::saved_tests::upload_folders_remove,
             devmcp::saved_tests::astral_config_get,
             devmcp::saved_tests::astral_secret_set,
             devmcp::saved_tests::astral_secret_clear,
@@ -554,6 +584,7 @@ fn main() {
             // Local browsing history for address-bar suggestions (`commands/history.rs`, #132). Main window only.
             commands::history::history_query,
             commands::history::history_note_typed,
+            commands::history::history_recent,
             commands::history::history_remove,
             commands::history::history_clear,
             commands::history::history_enabled_get,
@@ -582,6 +613,10 @@ fn main() {
             }
             #[cfg(not(target_os = "macos"))]
             let _ = app;
+            // Detached windows are written down before any window starts to go (#165).
+            if let tauri::RunEvent::ExitRequested { .. } = &event {
+                tabwin::set_quitting();
+            }
             // No socket or token may outlive the app.
             if let tauri::RunEvent::Exit = event {
                 devmcp::shutdown();

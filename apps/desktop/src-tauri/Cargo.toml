@@ -187,8 +187,17 @@ objc2-media-player = { version = "0.3", default-features = false, features = [
 ] }
 # `NSEvent`/`NSWindow`/`NSGraphicsContext`/`NSApplication`: `devmcp/engine/mac.rs`
 # builds trusted mouse and key events and hands them to a tab's `WKWebView`.
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "NSWorkspace", "NSImage", "NSBitmapImageRep", "NSImageRep", "NSView", "NSResponder", "NSEvent", "NSWindow", "NSGraphicsContext", "NSApplication"] }
+# `NSUserInterfaceItemIdentification` and `objc2-quartz-core`: `commands/browser_layers.rs`
+# (#166) tags each panel's view with its label and reaches its backing `CALayer`.
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "NSWorkspace", "NSImage", "NSBitmapImageRep", "NSImageRep", "NSView", "NSResponder", "NSEvent", "NSWindow", "NSGraphicsContext", "NSApplication", "NSUserInterfaceItemIdentification", "objc2-quartz-core"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes"] }
+# `commands/browser_layers.rs` (#166): a panel's webview is masked where Astral's
+# own HTML (the header of a panel in front, a menu) must show above it, with a
+# `CAShapeLayer` whose even-odd `CGPath` is the view minus those rectangles.
+# Both crates are already compiled into this binary through `objc2-app-kit`
+# (tao, muda), so naming them adds no crate and no build time.
+objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer", "CAShapeLayer", "CATransaction", "objc2-core-graphics"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGPath", "CGAffineTransform"] }
 
 # Windows Developer mode engine (`devmcp/engine/cdp.rs`): the tab's WebView2
 # reached through `with_webview` → `ICoreWebView2::CallDevToolsProtocolMethod`.

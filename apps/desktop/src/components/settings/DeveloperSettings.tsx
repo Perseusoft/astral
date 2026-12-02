@@ -2,9 +2,23 @@ import { type Component, For, Show, createSignal, onCleanup, onMount } from 'sol
 import { Switch } from '@astral/astral-ui';
 
 import { t } from '../../i18n';
-import { DEFAULT_ACTION_CUES, DEFAULT_SLOW_API_MS, type DevMcpGroups, type DevMcpScope, type DevMcpSettings } from '../../lib/commands';
+import {
+  DEFAULT_ACTION_CUES,
+  DEFAULT_AGENT_WINDOWS,
+  DEFAULT_AUTO_UPDATE_AGENT_FILES,
+  DEFAULT_BACKGROUND_SERVICE,
+  DEFAULT_SLOW_API_MS,
+  devmcpBackgroundRestart,
+  devmcpBackgroundStatus,
+  type BackgroundStatus,
+  type DevMcpGroups,
+  type DevMcpScope,
+  type DevMcpSettings,
+} from '../../lib/commands';
 import { formatDateTime } from '../../lib/format-locale';
 import ProjectsCard from './ProjectsCard';
+import UploadFoldersCard from './UploadFoldersCard';
+import AutoShareCard from './AutoShareCard';
 import BrowserProfilesCard from './BrowserProfilesCard';
 import McpClientsCard from './McpClientsCard';
 import {
@@ -70,7 +84,7 @@ export function parseCueMoveMs(raw: string): number | null {
 
 const SCOPES: readonly DevMcpScope[] = ['shared', 'browser', 'browser_and_streaming'];
 
-/** In the order the pane lists them. The last two are off by default and marked risky. */
+/** In the order the pane lists them. The last five are off by default and marked risky. */
 const GROUPS: ReadonlyArray<{ key: keyof DevMcpGroups; risky: boolean }> = [
   { key: 'read', risky: false },
   { key: 'navigate', risky: false },
@@ -81,6 +95,9 @@ const GROUPS: ReadonlyArray<{ key: keyof DevMcpGroups; risky: boolean }> = [
   { key: 'evaluate', risky: true },
   { key: 'fetch', risky: true },
   { key: 'passwordFields', risky: true },
+  { key: 'upload', risky: true },
+  { key: 'tabsManage', risky: true },
+  { key: 'streamSend', risky: true },
 ];
 
 const HINT = { 'font-size': 'var(--font-caption)', color: 'var(--text-muted)', 'line-height': '1.5' } as const;
@@ -227,6 +244,101 @@ function CopyButton(props: CopyButtonProps) {
     </button>
   );
 }
+/** What the background service's status line says. */
+export function backgroundStateText(st: BackgroundStatus | null, on: boolean): string {
+  if (!on) return t('devmcp.background.state.off');
+  if (!st) return t('devmcp.background.state.unknown');
+  if (st.note) return st.note;
+  if (st.gaveUp) return t('devmcp.background.state.gave_up');
+  switch (st.state) {
+    case 'running':
+      return t('devmcp.background.state.running');
+    case 'idle':
+      return t('devmcp.background.state.idle');
+    case 'crashed':
+      return t('devmcp.background.state.crashed');
+    default:
+      return t('devmcp.background.state.not_installed');
+  }
+}
+
+/** Settings → Developer → "Keep agents available in the background" (#160). */
+function BackgroundServiceRow(props: { on: boolean; disabled: boolean; onToggle: () => Promise<void> }) {
+  const [st, setSt] = createSignal<BackgroundStatus | null>(null);
+  const [busy, setBusy] = createSignal(false);
+  const [error, setError] = createSignal<string | null>(null);
+  async function refresh() {
+    try {
+      setSt((await devmcpBackgroundStatus()) ?? null);
+    } catch {
+      setSt(null);
+    }
+  }
+  onMount(() => void refresh());
+  async function toggle() {
+    setError(null);
+    await props.onToggle();
+    await refresh();
+  }
+  async function restart() {
+    setBusy(true);
+    setError(null);
+    try {
+      setSt((await devmcpBackgroundRestart()) ?? null);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const crashed = () => props.on && st()?.state === 'crashed';
+  return (
+    <SettingsRow
+      data-devmcp-background-service
+      label={t('devmcp.background.title')}
+      description={
+        <span id="devmcp-background-desc">
+          {t('devmcp.background.desc')}
+          <span data-devmcp-background-state role="status" style={{ display: 'block', 'margin-top': '4px', color: crashed() ? RISK : 'var(--text-secondary)' }}>
+            {backgroundStateText(st(), props.on)}
+            <Show when={crashed() && st()?.lastError}>
+              {(why) => <span data-devmcp-background-error style={{ display: 'block' }}>{t('devmcp.background.last_error', { error: why() })}</span>}
+            </Show>
+            <Show when={props.on && st()?.versionMismatch}>
+              <span data-devmcp-background-version style={{ display: 'block' }}>{t('devmcp.background.version_mismatch')}</span>
+            </Show>
+            <Show when={error()}>{(e) => <span data-devmcp-background-restart-error style={{ display: 'block', color: RISK }}>{e()}</span>}</Show>
+          </span>
+        </span>
+      }
+    >
+      <div style={{ display: 'flex', 'align-items': 'center', gap: '8px' }}>
+        <button
+          type="button"
+          data-devmcp-background-restart
+          disabled={props.disabled || !props.on || busy()}
+          onClick={() => void restart()}
+          title={t('devmcp.background.restart_tip')}
+          style={{
+            height: '28px',
+            padding: '0 10px',
+            'border-radius': 'var(--radius-md)',
+            border: '1px solid var(--border-default)',
+            background: 'transparent',
+            color: props.disabled || !props.on ? 'var(--text-muted)' : 'var(--text-primary)',
+            cursor: props.disabled || !props.on || busy() ? 'not-allowed' : 'pointer',
+            'font-size': 'var(--font-small)',
+            'font-family': 'inherit',
+          }}
+        >
+          {t('devmcp.background.restart')}
+        </button>
+        <ToggleSwitch testId="backgroundService" checked={props.on} label={t('devmcp.background.title')} describedBy="devmcp-background-desc" disabled={props.disabled} onToggle={() => void toggle()} />
+      </div>
+    </SettingsRow>
+  );
+}
+
 const DeveloperSettings: Component = () => {
   const [saveError, setSaveError] = createSignal<string | null>(null);
 
@@ -314,6 +426,18 @@ const DeveloperSettings: Component = () => {
     const d = cueDraft();
     return d !== null && parseCueMoveMs(d) === null;
   };
+  // Each agent's tabs in a window of its own (#165). On unless Rust says otherwise.
+  const agentWindowsOn = () => settings()?.agentWindows ?? DEFAULT_AGENT_WINDOWS;
+  const setAgentWindows = (value: boolean) => save((s) => ({ ...s, agentWindows: value }));
+  // Refresh the skill, subagent and AGENTS.md section Astral installed, when it updates (#167).
+  const autoUpdateAgentFilesOn = () => settings()?.autoUpdateAgentFiles ?? DEFAULT_AUTO_UPDATE_AGENT_FILES;
+  const setAutoUpdateAgentFiles = (value: boolean) => save((s) => ({ ...s, autoUpdateAgentFiles: value }));
+  // Saved tests while Astral is closed: the background service (#160). On unless Rust says otherwise.
+  const backgroundOn = () => settings()?.backgroundService ?? DEFAULT_BACKGROUND_SERVICE;
+  const setBackground = (value: boolean) => save((s) => ({ ...s, backgroundService: value }));
+  // A plain accessor: `on={a() && b()}` would compile to a memo, read from the switch's click handler.
+  const backgroundRowOn = () => enabled() && backgroundOn();
+
   const setCuesEnabled = (value: boolean) =>
     save((s) => ({ ...s, actionCues: { ...(s.actionCues ?? DEFAULT_ACTION_CUES), enabled: value } }));
   function commitCue() {
@@ -606,6 +730,12 @@ const DeveloperSettings: Component = () => {
             </SettingsRow>
           </SettingsGroup>
 
+          {/* Folders an agent's upload may read from (#151). */}
+          <UploadFoldersCard />
+
+          {/* Share new tabs on listed origins with the AI automatically (#162). */}
+          <AutoShareCard />
+
           {/* Advanced: Error Inbox threshold and action cues. */}
           <SettingsGroup label={t('devmcp.section.advanced')}>
             <SettingsRow
@@ -705,6 +835,37 @@ const DeveloperSettings: Component = () => {
                 />
               </SettingsRow>
             </Show>
+
+            <SettingsRow
+              data-devmcp-agent-windows
+              label={t('devmcp.agent_windows.title')}
+              description={<span id="devmcp-agent-windows-desc">{t('devmcp.agent_windows.desc')}</span>}
+            >
+              <ToggleSwitch
+                testId="agentWindows"
+                checked={agentWindowsOn()}
+                label={t('devmcp.agent_windows.title')}
+                describedBy="devmcp-agent-windows-desc"
+                disabled={!enabled()}
+                onToggle={() => void setAgentWindows(!agentWindowsOn())}
+              />
+            </SettingsRow>
+
+            <SettingsRow
+              data-devmcp-auto-update-agent-files
+              label={t('devmcp.auto_update_agent_files.title')}
+              description={<span id="devmcp-auto-update-agent-files-desc">{t('devmcp.auto_update_agent_files.desc')}</span>}
+            >
+              <ToggleSwitch
+                testId="autoUpdateAgentFiles"
+                checked={autoUpdateAgentFilesOn()}
+                label={t('devmcp.auto_update_agent_files.title')}
+                describedBy="devmcp-auto-update-agent-files-desc"
+                onToggle={() => void setAutoUpdateAgentFiles(!autoUpdateAgentFilesOn())}
+              />
+            </SettingsRow>
+
+            <BackgroundServiceRow on={backgroundRowOn()} disabled={!enabled()} onToggle={() => setBackground(!backgroundOn())} />
           </SettingsGroup>
 
           {/* Connection */}

@@ -7,7 +7,7 @@ import Canvas from './components/canvas/Canvas';
 import MiniTv from './components/canvas/MiniTv';
 import { installMiniTvPopoutBridge } from './lib/minitv-popout';
 import { installStreamingMediaBridge } from './store/streaming-media';
-import { installDevMcpBridge } from './store/devmcp';
+import { devmcpEnabled, installDevMcpBridge } from './store/devmcp';
 import { installDefaultBrowserBridge } from './store/default-browser';
 import { SHOW_CHAT_EVENT, installBrowserAgentBridge } from './store/browser-agent';
 import { installChatConfirmBridge } from './store/chat-confirm';
@@ -24,11 +24,14 @@ const WelcomeDialog = lazy(() => import('./components/shell/WelcomeDialog'));
 import LinkOpenDialog from './components/shell/LinkOpenDialog';
 const WhatsNewDialog = lazy(() => import('./components/shell/WhatsNewDialog'));
 const ErrorReportsNotice = lazy(() => import('./components/shell/ErrorReportsNotice'));
+const AgentFilesNotice = lazy(() => import('./components/shell/AgentFilesNotice'));
 const UpdateNotice = lazy(() => import('./components/shell/UpdateNotice'));
 const BookmarksImportDialog = lazy(() => import('./components/bookmarks/BookmarksImportDialog'));
 import { isBookmarkShortcut, toggleStarForPanel } from './components/bookmarks/BookmarkStar';
 import { installBookmarksBridge } from './store/bookmarks';
 import { installBrowserZoomBridge } from './store/browser-zoom';
+import { installBrowserFindBridge } from './store/browser-find';
+import { installTabwinBridge } from './store/tabwin';
 const TourGuide = lazy(() => import('./components/shell/TourGuide'));
 import { cartStore } from './store/cart';
 import { chatStore } from './store/chat';
@@ -53,6 +56,7 @@ import { initVoiceBridge } from './store/voice';
 import { startUpdateWatch } from './store/updates';
 import { startWhatsNewWatch } from './store/whats-new';
 import { startErrorReportsWatch } from './store/error-reports';
+import { startAgentFilesWatch } from './store/agent-files';
 import { restoreModelChoice } from './lib/model-restore';
 import { modelChoice, setModelChoice } from './store/model-choice';
 import { isMac, isTauri } from './lib/platform';
@@ -149,6 +153,9 @@ const App: Component = () => {
 
     // Error reports (#94): a non-modal notice when a report waits for a decision.
     onCleanup(startErrorReportsWatch());
+
+    // Agent files Astral installed (#167): what a startup refresh updated, or what is still old.
+    onCleanup(startAgentFilesWatch());
 
     // Restore chat
     const savedChat = loadSession<{ messages: any[] }>('chat');
@@ -475,6 +482,12 @@ const App: Component = () => {
     // Page zoom (#105): remembered per site, and the native menu's Cmd/Ctrl +/-/0.
     onCleanup(installBrowserZoomBridge());
 
+    // Find in page (#156): the native menu's Cmd/Ctrl+F/G and the page-loaded re-run.
+    onCleanup(installBrowserFindBridge());
+
+    // Panels pulled out into their own windows (#165): the events, and one sync at startup.
+    onCleanup(installTabwinBridge());
+
     // Cmd+D / Ctrl+D — the frontmost browser panel's ☆/★: bookmark the page
     // (Bookmarks bar) and open the edit popover, or open it on the existing
     // bookmark; pressed again, close it. Like the other tab shortcuts, only
@@ -558,7 +571,7 @@ const App: Component = () => {
       <TooltipLayer />
 
       {/* Resources (RAM/CPU) — opened from a panel's chip, its Dev menu or the top bar. */}
-      <Suspense><ResourcesView /></Suspense>
+      <Show when={devmcpEnabled()}><Suspense><ResourcesView /></Suspense></Show>
 
       {/* Single unified top bar — logo + presence + controls */}
       <Topbar chatHidden={chatMode() === 'hidden'} onShowChat={() => setChatMode('sidebar')} />
@@ -627,6 +640,7 @@ const App: Component = () => {
         <WhatsNewDialog suppressed={welcomeStore.open || tourStore.active || pendingLink() !== null} />
         <ErrorReportsNotice />
         <UpdateNotice />
+        <AgentFilesNotice />
       </Suspense>
 
       {/* Guided tour — spotlight + bubble over the live app */}

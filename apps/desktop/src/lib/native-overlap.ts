@@ -12,6 +12,12 @@
  *     intersects the popup are hidden while it is open
  *     (`store/native-occlusion.ts`); this module only answers "do these two
  *     rectangles overlap" ({@link intersects}).
+ *  3. **Live layers** (#166) — where the platform can mask a native webview
+ *     (`browser_layer_caps`, macOS), a covered browser panel is not hidden at
+ *     all: its webview is stacked in canvas order and masked where HTML in
+ *     front of it must show ({@link computeLayers}, sent by
+ *     `store/native-layers.ts`). Points 1 and 2 still apply to the platforms
+ *     without masks and to streaming panels.
  *
  * All coordinates are CSS pixels in the main window's viewport, which is the
  * same logical-pixel space `browser_tab_set_bounds` takes (Rust uses
@@ -132,4 +138,66 @@ export function placePopup(input: PlacementInput): Placement {
   // `raw` is never empty, so the first candidate always set `fallback`.
   const first = fallback as Placement;
   return { ...first, overlaps: input.obstacles.some((o) => intersects({ x: first.left, y: first.top, w, h }, o)) };
+}
+
+/* ── Live overlapping panels: native order and masks (#166) ─────────────── */
+
+/** One canvas panel as {@link computeLayers} sees it. */
+export interface LayerPanel {
+  /** The panel id, which is also its tab id for a browser panel. */
+  id: string;
+  /** Canvas stacking; higher is in front. */
+  z: number;
+  /** The whole panel (header, chrome and body) on screen. */
+  rect: Rect;
+  /** Where its native webview is shown, or `null` when it has none on screen. */
+  surface: Rect | null;
+}
+
+/** The `browser_layer_sync` payload. */
+export interface LayerSync {
+  /** Panels with a webview on screen, back to front. */
+  order: string[];
+  /** For each of them, what Astral's HTML must show through (empty = no mask). */
+  masks: Record<string, Rect[]>;
+}
+
+/** `a ∩ b` grown to whole pixels (so a hole never leaves a hairline of page), or `null`. */
+export function clipRect(a: Rect, b: Rect): Rect | null {
+  const x0 = Math.floor(Math.max(a.x, b.x));
+  const y0 = Math.floor(Math.max(a.y, b.y));
+  const x1 = Math.ceil(Math.min(a.x + a.w, b.x + b.w));
+  const y1 = Math.ceil(Math.min(a.y + a.h, b.y + b.h));
+  return x1 > x0 && y1 > y0 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : null;
+}
+
+/**
+ * Native order and masks for the canvas's browser webviews.
+ *
+ * The order is the canvas's (ties keep the input order). A webview is masked
+ * by every panel in front of it — the whole panel rect: its header and chrome
+ * are HTML that must show, and the part over its own webview is covered by
+ * that webview anyway, which is stacked above — and by every open popup that
+ * crosses it. Holes are clipped to the webview.
+ */
+export function computeLayers(panels: readonly LayerPanel[], popups: readonly Rect[]): LayerSync {
+  const sorted = panels.map((p, i) => ({ p, i })).sort((a, b) => a.p.z - b.p.z || a.i - b.i).map((e) => e.p);
+  const order: string[] = [];
+  const masks: Record<string, Rect[]> = {};
+  sorted.forEach((p, i) => {
+    const surface = p.surface;
+    if (!surface || surface.w <= 0 || surface.h <= 0) return;
+    order.push(p.id);
+    const holes: Rect[] = [];
+    for (const front of sorted.slice(i + 1)) {
+      const c = clipRect(front.rect, surface);
+      if (c) holes.push(c);
+    }
+    for (const pop of popups) {
+      const c = clipRect(pop, surface);
+      if (c) holes.push(c);
+    }
+    masks[p.id] = holes;
+  });
+  return { order, masks };
 }

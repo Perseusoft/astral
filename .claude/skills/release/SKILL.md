@@ -23,7 +23,7 @@ Everything before step 5 below is local and reversible.
 
 ### 1. Preconditions
 
-- Work in a worktree on a branch from `origin/main`, never in the main checkout.
+- Work in the main checkout on a branch from `origin/main` (never a worktree; see CLAUDE.md → Working Rules).
 - `CHANGELOG.md` → `## [Unreleased]` says, for users, what this release changes (`### Added` / `### Changed` / `### Fixed`). The bump refuses an empty section. These notes are shown inside the app, before and after updating.
 - `gitleaks` is installed (`brew install gitleaks`).
 - `Cargo.lock` is committed and current; the Tauri crates and the `@tauri-apps/*` npm packages agree in major.minor. `tauri build` refuses to bundle otherwise, and that is how v0.2.0 failed.
@@ -86,9 +86,9 @@ Jobs, in order: `gateway-contract`, `preflight`, `build` (macOS arm64 and x86_64
 ### 7. Verify what was published
 
 ```bash
-curl -s https://downloads.perseusoft.tech/astral-releases/latest.json | jq 'keys, (.platforms | keys)'
-curl -fsS https://downloads.perseusoft.tech/astral-test/latest.json | jq .version
-curl -fsSI https://downloads.perseusoft.tech/astral-test/latest/astral-test-x86_64-unknown-linux-gnu.tar.gz | head -1
+curl -s https://downloads.astrallab.dev/astral-releases/latest.json | jq 'keys, (.platforms | keys)'
+curl -fsS https://downloads.astrallab.dev/astral-test/latest.json | jq .version
+curl -fsSI https://downloads.astrallab.dev/astral-test/latest/astral-test-x86_64-unknown-linux-gnu.tar.gz | head -1
 ```
 
 The first must show `assets` and `platforms` and the new version; the second the new version.

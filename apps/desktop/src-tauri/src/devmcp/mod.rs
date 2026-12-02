@@ -58,6 +58,12 @@
 //! listen<{ tabId, close: boolean, view?: 'issues'|'network'|'console'|'performance', requestId?, detailTab?: 'timing', ts }>(
 //!   'devmcp:devtools-show', …);  // an agent's devtools_show: open/switch (or close) that tab's DevTools drawer;
 //!   // with requestId select that request in Network and open its detailTab. Rust already checked the tab is reachable.
+//! listen<{ tabId }>('devmcp:activate-tab', …);   // an agent's activate_tab: bring that panel to the front of the
+//!   // canvas (restore it if hidden or minimized); never raise Astral's OS window. Rust already checked the tab is shared.
+//! listen<{ tabId }>('devmcp:close-tab', …);      // an agent's close_tab: close that panel like the user's own close.
+//! // listen<{ tabId, shared, auto?: true }>('devmcp:tab-shared') also fires for a tab shared by an auto-share rule.
+//! await invoke<{ enabled, rules: { origin, confirmedPublic }[] }>('devmcp_get_auto_share');
+//! await invoke('devmcp_set_auto_share', { autoShare });   // exact origins; a public one needs confirmedPublic (autoshare.rs)
 //! // Astral's chat driving a tab shows up as a client named "Astral chat" (sessionId >= 2^40) in
 //! // devmcp:client / status.clients while its turn runs, with devmcp:activity on its tab —
 //! // also with Developer mode off. devmcp_disconnect (the banner's Stop) stops it too.
@@ -263,6 +269,9 @@
 // Product names (PiP, WebKit) are prose here, not identifiers.
 #![allow(clippy::doc_markdown)]
 
+pub mod agent_files;
+pub mod autoshare;
+pub mod background;
 pub mod clients;
 pub mod saved_tests;
 pub mod video;
@@ -280,7 +289,7 @@ use astral_mcp::errors::{ErrorGroup, ErrorList};
 use astral_mcp::policy::{tab_reachable, Settings, TabFacts, TabKind};
 use astral_mcp::scripts::{self, CaptureConfig};
 use astral_mcp::input::{NativeInput, NativeReport};
-use astral_mcp::server::{self, Activity, ClientEvent, ClientInfo, Host, McpServer, NavAction, PageState, TabInfo};
+use astral_mcp::server::{self, Activity, ClientEvent, ClientInfo, Host, McpServer, NavAction, OpenTabRequest, PageState, TabInfo, TabProfile};
 use astral_mcp::transport::DevPaths;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, EventTarget, Manager};
@@ -300,11 +309,22 @@ const OPEN_TAB_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub const EVENT_CLIENT: &str = "devmcp:client";
 pub const EVENT_ACTIVITY: &str = "devmcp:activity";
+/// Files from this computer are about to go into a tab's page (`upload`, #151):
+/// `{sessionId, client?, tabId, origin, files: [{name, size}], bytes, ts}`.
+pub const EVENT_UPLOAD: &str = "devmcp:upload";
+/// An agent is about to send a message on a page's WebSocket (`stream_send`,
+/// #161): `{sessionId, client?, tabId, origin, streamId, url, kind, size,
+/// preview?, ts}`. The person sees what the agent injected.
+pub const EVENT_STREAM_SEND: &str = "devmcp:stream-send";
 pub const EVENT_TAB_SHARED: &str = "devmcp:tab-shared";
 pub const EVENT_STATUS: &str = "devmcp:status";
 pub const EVENT_OPEN_TAB_REQUEST: &str = "devmcp:open-tab-request";
 /// An agent's `devtools_show`: open, switch or close a tab's DevTools drawer.
 pub const EVENT_DEVTOOLS_SHOW: &str = "devmcp:devtools-show";
+/// An agent's `activate_tab`: bring that tab's panel to the front of the canvas.
+pub const EVENT_ACTIVATE_TAB: &str = "devmcp:activate-tab";
+/// An agent's `close_tab`: close that tab's panel. Rust already decided it may.
+pub const EVENT_CLOSE_TAB: &str = "devmcp:close-tab";
 pub const EVENT_ERRORS: &str = "devtools:errors";
 pub const EVENT_DEVTOOLS_ACTIVITY: &str = "devtools:activity";
 /// `devtools:errors` is sent at most this often per tab (trailing edge kept).
@@ -327,6 +347,20 @@ pub struct DevMcp {
     /// to be sent once the throttle allows (`Some` = a send is scheduled).
     errors_throttle: Mutex<HashMap<String, (std::time::Instant, Option<ErrorGroup>)>>,
     pending_opens: Mutex<HashMap<String, tokio::sync::oneshot::Sender<()>>>,
+    /// Tabs an agent opened with `open_tab` (#162): `close_tab` closes these
+    /// without the Manage tabs group.
+    agent_tabs: Mutex<HashSet<String>>,
+    /// Agent tabs the person turned sharing on for (the share toggle) after the
+    /// agent opened them: other agents may read these, never drive them (#165).
+    person_shared: Mutex<HashSet<String>>,
+    /// Tabs an auto-share rule shared (#162), so a navigation to an origin no
+    /// rule lists can unshare them. A tab the person shared is not in here.
+    auto_shared: Mutex<HashSet<String>>,
+    /// Tabs whose webview is told not to throttle itself while hidden (#162).
+    kept_active: Mutex<HashSet<String>>,
+    /// Auto-share by exact origin (#162); persisted in `auto_share_path`.
+    auto_share: RwLock<autoshare::AutoShare>,
+    auto_share_path: Option<PathBuf>,
     /// Wakes the drain ticker when it is parked (Developer mode off and no tab watched).
     drain_wake: tokio::sync::Notify,
     server: tokio::sync::Mutex<Option<McpServer<DevMcp>>>,
@@ -388,6 +422,24 @@ fn save_settings(path: Option<&PathBuf>, s: &Settings) -> Result<(), String> {
     }
     let json = serde_json::to_string_pretty(s).map_err(|e| e.to_string())?;
     std::fs::write(path, json).map_err(|e| format!("could not save Developer settings: {e}"))
+}
+
+/// The saved auto-share rules; anything unreadable or no longer acceptable
+/// (a hand-edited public origin without its confirmation) means "off".
+fn load_auto_share(path: Option<&PathBuf>) -> autoshare::AutoShare {
+    path.and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|raw| serde_json::from_str::<autoshare::AutoShare>(&raw).ok())
+        .and_then(|a| a.validated().ok())
+        .unwrap_or_default()
+}
+
+fn save_auto_share(path: Option<&PathBuf>, a: &autoshare::AutoShare) -> Result<(), String> {
+    let Some(path) = path else { return Err("no data directory to save the auto-share rules in".into()) };
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("could not save the auto-share rules: {e}"))?;
+    }
+    let json = serde_json::to_string_pretty(a).map_err(|e| e.to_string())?;
+    std::fs::write(path, json).map_err(|e| format!("could not save the auto-share rules: {e}"))
 }
 
 // ── Tabs ─────────────────────────────────────────────────────────────────────
@@ -493,24 +545,53 @@ impl DevMcp {
     /// Ask the UI for a browser panel and wait for its webview. An MCP
     /// agent's tab (`owner: None`) is shared with AI; a chat's tab is not —
     /// only that chat's grant reaches it — and the request says whose it is.
-    async fn open_tab_as(&self, url: Url, owner: Option<&Caller>) -> Result<String, String> {
+    ///
+    /// `req` carries who asked and the optional `window` and `profile` of an
+    /// agent's `open_tab` (#165). A chat's tab (`owner`) ignores it: it always
+    /// opens on the canvas, on an ephemeral profile.
+    async fn open_tab_as(&self, url: Url, owner: Option<&Caller>, req: &OpenTabRequest) -> Result<String, String> {
         let token = astral_mcp::transport::new_token().map_err(|e| e.to_string())?;
         let tab_id = if owner.is_some() { format!("panel-chat-{}", &token[..10]) } else { format!("panel-mcp-{}", &token[..10]) };
+        let share = owner.is_none();
+        // Only an ephemeral jar can be asked for; anything else was refused upstream.
+        let ephemeral = share && matches!(req.profile, Some(TabProfile::Ephemeral));
+        if share {
+            // The caller owns the tab from the moment it has an id, before any other agent can list it (#165).
+            req.owner.claim(&tab_id);
+            lock(&self.shared_tabs).insert(tab_id.clone());
+            // In a window of the agent's own (or `new`, or a named one): no canvas panel.
+            let agent_windows = self.settings.read().is_ok_and(|s| s.agent_windows);
+            match crate::tabwin::open_routed(&self.app, req, agent_windows, &tab_id, &url, ephemeral).await {
+                Ok(Some(_window)) => {
+                    lock(&self.agent_tabs).insert(tab_id.clone());
+                    self.emit(EVENT_TAB_SHARED, serde_json::json!({ "tabId": tab_id, "shared": true }));
+                    self.emit_status();
+                    self.sync_keep_active();
+                    return Ok(tab_id);
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    lock(&self.shared_tabs).remove(&tab_id);
+                    return Err(e);
+                }
+            }
+        }
         let (tx, rx) = tokio::sync::oneshot::channel();
         lock(&self.pending_opens).insert(tab_id.clone(), tx);
-        let share = owner.is_none();
-        if share {
-            lock(&self.shared_tabs).insert(tab_id.clone());
-        }
         let mut request = serde_json::json!({ "requestId": tab_id, "tabId": tab_id, "url": url.as_str() });
+        if ephemeral {
+            request["profile"] = serde_json::json!({ "kind": "ephemeral" });
+        }
         if let Some(Caller::Chat { chat_id }) = owner {
             request["owner"] = serde_json::json!({ "kind": "chat", "chatId": chat_id });
         }
         self.emit(EVENT_OPEN_TAB_REQUEST, request);
         if tokio::time::timeout(OPEN_TAB_TIMEOUT, rx).await.is_ok_and(|r| r.is_ok()) {
             if share {
+                lock(&self.agent_tabs).insert(tab_id.clone());
                 self.emit(EVENT_TAB_SHARED, serde_json::json!({ "tabId": tab_id, "shared": true }));
                 self.emit_status();
+                self.sync_keep_active();
             }
             Ok(tab_id)
         } else {
@@ -520,6 +601,121 @@ impl DevMcp {
             }
             Err("Astral did not open the tab within 15 s (the window may be busy, or this build's UI does not handle agent tab requests yet)".into())
         }
+    }
+
+    /// Is an MCP client connected right now? Read from the live server when it
+    /// is free, from the last cache otherwise.
+    fn has_clients(&self) -> bool {
+        if let Ok(guard) = self.server.try_lock() {
+            if let Some(s) = guard.as_ref() {
+                return !s.clients().is_empty();
+            }
+        }
+        !lock(&self.clients_cache).is_empty()
+    }
+
+    /// While an MCP client is connected, a shared browser tab is not throttled
+    /// when it is hidden (#162): WebKit would pause its timers and
+    /// `requestAnimationFrame`, and a test of an animated UI would fail. Put
+    /// back as soon as the tab is unshared, the last client leaves, Developer
+    /// mode goes off or the tab closes. Costs CPU for a tab nobody sees,
+    /// which is why it is tied to a connected agent and nothing else.
+    fn sync_keep_active(&self) {
+        let enabled = self.settings.read().is_ok_and(|s| s.enabled);
+        let want_any = enabled && self.has_clients();
+        let tabs = self.tab_webviews();
+        let live: HashSet<String> = tabs.iter().map(|(id, _, _)| id.clone()).collect();
+        lock(&self.kept_active).retain(|id| live.contains(id));
+        for (id, kind, wv) in tabs {
+            let want = want_any && kind == TabKind::Browser && self.is_shared(&id);
+            let have = lock(&self.kept_active).contains(&id);
+            if want == have {
+                continue;
+            }
+            if want {
+                lock(&self.kept_active).insert(id.clone());
+            } else {
+                lock(&self.kept_active).remove(&id);
+            }
+            // A panel that is already parked was hidden (or not) under the old rule:
+            // show it, still off-screen, so WebKit sees it as visible, or hide it again.
+            #[cfg(not(target_os = "linux"))]
+            if !panel_shown(&wv) {
+                let _ = if want { wv.show() } else { wv.hide() };
+            }
+            tauri::async_runtime::spawn(async move {
+                if let Err(e) = engine::keep_active(&wv, want).await {
+                    tracing::debug!(tab = %id, on = want, error = %e, "devmcp: scheduling of a hidden tab unchanged");
+                }
+            });
+        }
+    }
+
+    /// Share a tab that opened on an origin the user listed (#162). Only an
+    /// ordinary browser panel, only with Developer mode on, and never a tab
+    /// Astral's chat opened (those belong to that chat).
+    fn auto_share_new_tab(&self, tab_id: &str) {
+        let Some((_, TabKind::Browser)) = label_of_tab(tab_id).as_deref().and_then(tab_of_label) else { return };
+        if tab_id.starts_with("panel-chat-") || self.is_shared(tab_id) || !self.settings.read().is_ok_and(|s| s.enabled) {
+            return;
+        }
+        let Ok(wv) = self.webview(tab_id) else { return };
+        let Ok(url) = wv.url() else { return };
+        if !self.auto_share.read().unwrap_or_else(std::sync::PoisonError::into_inner).matches(&url) {
+            return;
+        }
+        lock(&self.shared_tabs).insert(tab_id.to_owned());
+        lock(&self.auto_shared).insert(tab_id.to_owned());
+        tracing::info!(tab = %tab_id, origin = %url.origin().ascii_serialization(), "devmcp: tab shared automatically by an origin rule");
+        self.sync_capture();
+        self.notify_resources_changed();
+        self.emit(EVENT_TAB_SHARED, serde_json::json!({ "tabId": tab_id, "shared": true, "auto": true }));
+        self.emit_status();
+        self.sync_keep_active();
+    }
+
+    /// Install or remove the background service to match the settings (#160),
+    /// off the async runtime (it may run `launchctl` / `systemctl`).
+    fn sync_background(&self) {
+        let settings = *self.settings.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let paths = self.paths.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            if let Err(e) = background::sync(&settings, paths.as_ref()) {
+                tracing::warn!(error = %e, "devmcp: background service");
+            }
+        });
+    }
+
+    /// A navigation of `tab_id` committed on `url` (#162). A tab an auto-share
+    /// rule shared stays shared only while its origin still matches a rule:
+    /// a page that sends it elsewhere must not carry the share along. A tab
+    /// the person shared by hand is left alone.
+    fn recheck_auto_shared(self: &Arc<Self>, tab_id: &str, url: &Url) {
+        if !lock(&self.auto_shared).contains(tab_id) {
+            return;
+        }
+        let by_person = lock(&self.person_shared).contains(tab_id);
+        let keep = autoshare::keeps_share(&self.auto_share.read().unwrap_or_else(std::sync::PoisonError::into_inner), by_person, url);
+        if keep {
+            if by_person {
+                lock(&self.auto_shared).remove(tab_id);
+            }
+            return;
+        }
+        lock(&self.auto_shared).remove(tab_id);
+        lock(&self.shared_tabs).remove(tab_id);
+        tracing::info!(tab = %tab_id, origin = %url.origin().ascii_serialization(), "devmcp: tab unshared, it left the origins of the auto-share rules");
+        // The share is already gone above. The rest tells clients and needs the async
+        // runtime, which the webview's page-load callback (the main thread) does not have.
+        let st = Arc::clone(self);
+        let tab_id = tab_id.to_owned();
+        tauri::async_runtime::spawn(async move {
+            st.sync_capture();
+            st.notify_resources_changed();
+            st.emit(EVENT_TAB_SHARED, serde_json::json!({ "tabId": tab_id, "shared": false, "auto": true }));
+            st.emit_status();
+            st.sync_keep_active();
+        });
     }
 
     /// Start or stop the socket to match `enabled`, and tell connected clients
@@ -853,6 +1049,10 @@ impl Host for DevMcp {
         *self.settings.read().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    fn agent_files_outdated(&self, client_name: &str) -> bool {
+        agent_files::outdated_for_client(client_name)
+    }
+
     fn action_cues(&self) -> Option<astral_mcp::policy::CueConfig> {
         self.settings().action_cues.config()
     }
@@ -876,6 +1076,7 @@ impl Host for DevMcp {
                 shared: self.is_shared(&id),
                 title: astral_mcp::capture::clean_text(&title, 200, false),
                 profile: crate::commands::browser_profile::profile_of(&id),
+                window: crate::tabwin::window_of(&id),
                 id,
                 url,
                 kind,
@@ -905,6 +1106,17 @@ impl Host for DevMcp {
             .ok_or_else(|| "the page returned nothing".to_owned())
     }
 
+    /// The page-world capture's streams: WebSockets, EventSource, streamed
+    /// fetches (#161). The page hook only: a socket opened in a Worker is not
+    /// seen on the WebKit engines (the DevTools protocol of astral-test with
+    /// Chrome does see it).
+    async fn page_streams(&self, tab_id: &str, req: String, timeout: Duration) -> Result<String, String> {
+        let wv = self.webview(tab_id)?;
+        engine::call_js(&wv, engine::World::Page, scripts::CAPTURE_STREAMS_BODY.into(), vec![("key", self.capture_key.clone()), ("req", req)], timeout)
+            .await?
+            .ok_or_else(|| "the page returned nothing".to_owned())
+    }
+
     async fn navigate(&self, tab_id: &str, action: NavAction) -> Result<(), String> {
         let wv = self.webview(tab_id)?;
         match action {
@@ -922,7 +1134,58 @@ impl Host for DevMcp {
     }
 
     async fn open_tab(&self, url: Url) -> Result<String, String> {
-        self.open_tab_as(url, None).await
+        self.open_tab_as(url, None, &OpenTabRequest::default()).await
+    }
+
+    async fn open_tab_with(&self, url: Url, req: OpenTabRequest) -> Result<String, String> {
+        self.open_tab_as(url, None, &req).await
+    }
+
+    async fn activate_tab(&self, tab_id: &str) -> Result<(), String> {
+        let wv = self.webview(tab_id)?;
+        // In a window of its own: show it there and raise that window, without
+        // taking the focus from another app (#165).
+        if crate::tabwin::in_own_window(tab_id) {
+            return crate::tabwin::activate(&self.app, tab_id).await;
+        }
+        self.emit(EVENT_ACTIVATE_TAB, serde_json::json!({ "tabId": tab_id }));
+        // The panel moves on the next frame of the main window; give it a moment so
+        // `list_tabs` right after reads `active: true`. Not an error when it does not
+        // show (another sheet may be covering the canvas): the agent can look.
+        for _ in 0..15 {
+            if panel_shown(&wv) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        Ok(())
+    }
+
+    async fn close_tab(&self, tab_id: &str) -> Result<(), String> {
+        let label = label_of_tab(tab_id).ok_or_else(|| format!("tab {tab_id} does not exist or is not shared with AI"))?;
+        self.webview(tab_id)?;
+        // An agent window has no canvas panel to ask: close the tab itself. A detached panel is
+        // still a canvas panel (hidden), and the canvas closes it.
+        if crate::tabwin::kind_of_tab(tab_id) == Some(crate::tabwin::WinKind::Agent) {
+            crate::commands::browser::browser_tab_close(self.app.clone(), tab_id.to_owned()).await?;
+        } else {
+            self.emit(EVENT_CLOSE_TAB, serde_json::json!({ "tabId": tab_id }));
+        }
+        for _ in 0..50 {
+            if self.app.get_webview(&label).is_none() {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        Err(format!("Astral did not close tab {tab_id} within 5 s (the window may be busy)"))
+    }
+
+    fn opened_by_agent(&self, tab_id: &str) -> bool {
+        lock(&self.agent_tabs).contains(tab_id)
+    }
+
+    fn shared_by_person(&self, tab_id: &str) -> bool {
+        self.is_shared(tab_id) && lock(&self.person_shared).contains(tab_id)
     }
 
     async fn screenshot(&self, tab_id: &str, full_page: bool) -> Result<Vec<u8>, String> {
@@ -946,6 +1209,23 @@ impl Host for DevMcp {
     async fn screenshot_region(&self, tab_id: &str, region: astral_mcp::shots::Region, scale: f64) -> Result<Vec<u8>, String> {
         let wv = self.webview(tab_id)?;
         engine::snapshot_region(&wv, region, scale).await
+    }
+
+    /// The user's DevTools drawer for this tab, from the app window's own
+    /// snapshot, cropped to the drawer's rectangle (see [`drawer_probe`]).
+    async fn screenshot_devtools_drawer(&self, tab_id: &str) -> Result<astral_mcp::server::DrawerPicture, String> {
+        if tab_of_label(&label_of_tab(tab_id).unwrap_or_default()).is_none_or(|(_, k)| k != TabKind::Browser) {
+            return Err("the DevTools drawer exists only for browser tabs".into());
+        }
+        let main = self.app.get_webview(MAIN_WINDOW).ok_or("Astral's window is not available")?;
+        let before = drawer_probe(&main, tab_id).await?;
+        let png = engine::snapshot_region(&main, before.region, 1.0).await?;
+        // The user, or a page timer in the shell, may have moved or switched it meanwhile.
+        let after = drawer_probe(&main, tab_id).await?;
+        if after != before {
+            return Err("the DevTools drawer changed while it was photographed: try again".into());
+        }
+        Ok(astral_mcp::server::DrawerPicture { png, view: before.view })
     }
 
     /// The app's engines (WKWebView, WebView2, WebKitGTK) resize the tab's
@@ -1016,10 +1296,31 @@ impl Host for DevMcp {
         }
         self.emit(EVENT_CLIENT, event);
         self.emit_status();
+        // The client list read here can be one change behind; look again shortly.
+        if let Ok(st) = state() {
+            st.sync_keep_active();
+            let st = Arc::clone(st);
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                st.sync_keep_active();
+            });
+        }
     }
 
     fn on_activity(&self, event: Activity) {
         self.emit(EVENT_ACTIVITY, event);
+    }
+
+    /// Shown by the app outside the page (the in-page cue is optional, this is not).
+    fn on_upload(&self, event: astral_mcp::server::UploadNotice) {
+        tracing::info!(session = event.session_id, tab = %event.tab_id, origin = %event.origin, files = event.files.len(), bytes = event.bytes, "devmcp: an upload is going into a page");
+        self.emit(EVENT_UPLOAD, event);
+    }
+
+    /// Shown by the app outside the page, like an upload: the agent's message is not hidden in the page.
+    fn on_stream_send(&self, event: astral_mcp::server::StreamSendNotice) {
+        tracing::info!(session = event.session_id, tab = %event.tab_id, origin = %event.origin, stream = %event.stream_id, kind = event.kind, size = event.size, "devmcp: an agent is sending on a page's WebSocket");
+        self.emit(EVENT_STREAM_SEND, event);
     }
 
     fn on_tool_call(&self, call: astral_mcp::server::ToolCall) {
@@ -1038,6 +1339,10 @@ impl Host for DevMcp {
 
     fn feed_full(&self, tab_id: &str) -> bool {
         lock(&self.installed).get(tab_id).is_some_and(|c| c.full)
+    }
+
+    fn capture_bodies(&self, tab_id: &str) -> bool {
+        lock(&self.installed).get(tab_id).is_none_or(|c| c.bodies)
     }
 
     fn on_feed(&self, tab_id: &str, activity: astral_mcp::feed::Activity) {
@@ -1060,6 +1365,11 @@ impl Host for DevMcp {
 
     fn user_projects(&self) -> Vec<PathBuf> {
         saved_tests::user_projects()
+    }
+
+    /// The folders the user allowed for `upload` in Settings (#151).
+    fn upload_folders(&self) -> Vec<astral_mcp::upload::AllowedRoot> {
+        saved_tests::upload_roots()
     }
 
     /// Only the approval store counts here, never a test's own header.
@@ -1131,7 +1441,7 @@ impl Host for DevMcp {
 
 impl InProcessHost for DevMcp {
     async fn open_tab_for(&self, caller: &Caller, url: Url) -> Result<String, String> {
-        self.open_tab_as(url, Some(caller)).await
+        self.open_tab_as(url, Some(caller), &OpenTabRequest::default()).await
     }
 }
 
@@ -1177,6 +1487,7 @@ async fn fetch_local(url: Url, max_bytes: usize) -> Result<Vec<u8>, String> {
 pub fn init(app: &AppHandle) {
     let settings_path = settings_path();
     let settings = load_settings(settings_path.as_ref());
+    let auto_share_path = dirs::data_dir().map(|d| d.join("astral").join("devmcp-autoshare.json"));
     let paths = DevPaths::default_location();
     let audit = dirs::data_dir().map(|d| AuditLog::new(d.join("astral").join("devmcp-audit.log")));
     let capture_key = match astral_mcp::transport::new_token() {
@@ -1193,6 +1504,12 @@ pub fn init(app: &AppHandle) {
         installed: Mutex::new(HashMap::new()),
         errors_throttle: Mutex::new(HashMap::new()),
         pending_opens: Mutex::new(HashMap::new()),
+        agent_tabs: Mutex::new(HashSet::new()),
+        person_shared: Mutex::new(HashSet::new()),
+        auto_shared: Mutex::new(HashSet::new()),
+        kept_active: Mutex::new(HashSet::new()),
+        auto_share: RwLock::new(load_auto_share(auto_share_path.as_ref())),
+        auto_share_path,
         drain_wake: tokio::sync::Notify::new(),
         server: tokio::sync::Mutex::new(None),
         listening: Mutex::new(false),
@@ -1211,9 +1528,16 @@ pub fn init(app: &AppHandle) {
         return;
     }
     saved_tests::prune_on_startup();
+    // The background service follows the settings: installed (once; a running
+    // service is left alone) or removed after a change made while Astral was closed.
+    st.sync_background();
     if settings.enabled {
         let s = Arc::clone(&st);
         tauri::async_runtime::spawn(async move { s.apply_server().await });
+    } else if let Some(paths) = &st.paths {
+        // Developer mode is off: a token left by a crash must not tell a bridge
+        // that it may open Astral, nor keep an old grant alive.
+        astral_mcp::transport::cleanup(paths);
     }
     // The ticker: keeps page buffers small and lets captured activity survive
     // navigations — every 250 ms for tabs the DevTools drawer watches, every
@@ -1241,11 +1565,15 @@ pub fn init(app: &AppHandle) {
     });
 }
 
-/// Called when Astral quits, so no socket or token outlives the app.
+/// Called when Astral quits, so no socket outlives the app. The token and its
+/// epoch stay (#159): a bridge that is still running reconnects to the next
+/// start with the grant it holds, and the token file existing is how a bridge
+/// knows Developer mode was on and may open Astral for an agent. Stop and
+/// turning Developer mode off are what revoke it.
 pub fn shutdown() {
     if let Some(st) = STATE.get() {
         if let Some(paths) = &st.paths {
-            astral_mcp::transport::cleanup(paths);
+            astral_mcp::transport::cleanup_socket(paths);
         }
     }
 }
@@ -1261,6 +1589,15 @@ pub fn tab_created(tab_id: &str) {
     if st.settings.read().is_ok_and(|s| s.enabled) || !lock(&st.watched).is_empty() {
         st.sync_capture();
     }
+    st.auto_share_new_tab(tab_id);
+}
+
+/// A navigation of a browser tab committed (`PageLoadEvent::Started`, and
+/// `Finished` for the address after redirects): unshare a tab an auto-share
+/// rule shared when its new origin no longer matches one (#162).
+pub fn page_committed(tab_id: &str, url: &Url) {
+    let Ok(st) = state() else { return };
+    st.recheck_auto_shared(tab_id, url);
 }
 
 /// A navigation started in a tab (`PageLoadEvent::Started`): drain it now,
@@ -1286,6 +1623,73 @@ pub fn tab_reachable_by_agent(tab_id: &str) -> bool {
     state().is_ok_and(|st| crate::passwords::agent_reach(st.agent_reachable(tab_id), st.in_process.get().is_some_and(|ip| ip.holds_tab(tab_id))))
 }
 
+/// Where the drawer is and what it shows, as the app shell reports it.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct DrawerProbe {
+    pub region: astral_mcp::shots::Region,
+    pub view: String,
+}
+
+/// Runs in the app shell (the main webview). Finds the one
+/// `[data-devtools-drawer=<tab>]` section and answers its rectangle in the
+/// window's CSS px and the selected view, or says why not: absent, too small,
+/// not wholly inside the window, or covered by anything that is not the
+/// drawer (a menu, a dialog, a toast), tested at five points. Only that
+/// rectangle is ever photographed: never the chat, never another panel.
+pub(crate) const DRAWER_PROBE_BODY: &str = r#"
+const all = Array.from(document.querySelectorAll('[data-devtools-drawer]')).filter((e) => e.getAttribute('data-devtools-drawer') === tab);
+if (all.length !== 1) return JSON.stringify({ ok: false, error: 'the DevTools drawer is not open for this tab: open it with devtools_show' });
+const el = all[0];
+const r = el.getBoundingClientRect();
+if (r.width < 40 || r.height < 40) return JSON.stringify({ ok: false, error: 'the DevTools drawer is too small to photograph' });
+if (r.left < 0 || r.top < 0 || r.right > window.innerWidth + 0.5 || r.bottom > window.innerHeight + 0.5) return JSON.stringify({ ok: false, error: 'the DevTools drawer is not wholly inside the window' });
+for (const [fx, fy] of [[0.05, 0.05], [0.95, 0.05], [0.05, 0.95], [0.95, 0.95], [0.5, 0.5]]) {
+  const hit = document.elementFromPoint(r.left + r.width * fx, r.top + r.height * fy);
+  if (!hit || !el.contains(hit)) return JSON.stringify({ ok: false, error: 'something covers the DevTools drawer (a menu or a dialog): close it first' });
+}
+const sel = el.querySelector('[role="tab"][aria-selected="true"]');
+const id = sel ? sel.id || '' : '';
+const at = id.lastIndexOf('-tab-');
+return JSON.stringify({ ok: true, x: r.left, y: r.top, w: r.width, h: r.height, view: at < 0 ? '' : id.slice(at + 5) });
+"#;
+
+pub(crate) async fn drawer_probe(main: &tauri::Webview, tab_id: &str) -> Result<DrawerProbe, String> {
+    let raw = engine::call_js(main, engine::World::Page, DRAWER_PROBE_BODY.into(), vec![("tab", tab_id.to_owned())], Duration::from_secs(3))
+        .await?
+        .ok_or("Astral's window returned nothing")?;
+    parse_drawer_probe(&raw)
+}
+
+pub(crate) fn parse_drawer_probe(raw: &str) -> Result<DrawerProbe, String> {
+    let v: serde_json::Value = serde_json::from_str(raw).map_err(|_| "Astral's window answered something unexpected".to_owned())?;
+    if v.get("ok").and_then(serde_json::Value::as_bool) != Some(true) {
+        let why = v.get("error").and_then(serde_json::Value::as_str).unwrap_or("the DevTools drawer cannot be photographed");
+        return Err(astral_mcp::capture::clean_text(why, 200, false));
+    }
+    let n = |k: &str| v.get(k).and_then(serde_json::Value::as_f64).filter(|x| x.is_finite()).ok_or_else(|| "Astral's window gave no drawer size".to_owned());
+    let region = astral_mcp::shots::Region { x: n("x")?, y: n("y")?, w: n("w")?, h: n("h")? };
+    let view = v.get("view").and_then(serde_json::Value::as_str).unwrap_or_default();
+    if !matches!(view, "issues" | "network" | "console" | "perf") {
+        return Err("the DevTools drawer shows a view this build does not capture".into());
+    }
+    if region.w > 8192.0 || region.h > 8192.0 {
+        return Err("the DevTools drawer is larger than the capture limit".into());
+    }
+    Ok(DrawerProbe { region, view: view.to_owned() })
+}
+
+/// A page in `tab_id` opened a popup window (`window.open`, a sign-in). The
+/// popup is a native window, not a tab: no id, not drivable. Record it, origin
+/// only, so an agent that reaches the opener is told and does not mistake the
+/// popup or the document change for a new tab id. Nothing is recorded for a
+/// tab no agent reaches.
+pub fn popup_opened(tab_id: &str, url: &str) {
+    let Ok(st) = state() else { return };
+    if st.agent_reachable(tab_id) {
+        st.hub.note_popup(tab_id, url);
+    }
+}
+
 /// A tab is gone: drop its buffers, its share flag and its install record.
 pub fn tab_closed(tab_id: &str) {
     let Ok(st) = state() else { return };
@@ -1293,6 +1697,10 @@ pub fn tab_closed(tab_id: &str) {
         ip.tab_closed(tab_id);
     }
     lock(&st.watched).remove(tab_id);
+    lock(&st.agent_tabs).remove(tab_id);
+    lock(&st.person_shared).remove(tab_id);
+    lock(&st.auto_shared).remove(tab_id);
+    lock(&st.kept_active).remove(tab_id);
     if st.is_shared(tab_id) {
         // So list_tabs can say a shared tab is gone and a new one is not shared.
         st.hub.note_shared_closed(tab_id);
@@ -1349,6 +1757,12 @@ pub fn chat_turn_ended(session: u64) {
 
 // ── Commands (main window only) ──────────────────────────────────────────────
 
+/// What the background-service commands read: the settings and the dev paths.
+pub(crate) fn background_inputs() -> Result<(Settings, Option<DevPaths>), String> {
+    let st = state()?;
+    Ok((*st.settings.read().unwrap_or_else(std::sync::PoisonError::into_inner), st.paths.clone()))
+}
+
 pub(crate) fn main_only(webview: &tauri::Webview) -> Result<(), String> {
     if webview.label() == MAIN_WINDOW {
         Ok(())
@@ -1394,7 +1808,9 @@ pub async fn apply_settings(settings: Settings) -> Result<DevMcpStatus, String> 
     st.drain_wake.notify_one();
     st.apply_server().await;
     st.sync_capture();
+    st.sync_keep_active();
     st.notify_resources_changed();
+    st.sync_background();
     tracing::info!(enabled = settings.enabled, scope = ?settings.scope, "devmcp: settings changed");
     st.emit_status();
     Ok(st.status())
@@ -1409,23 +1825,127 @@ pub async fn apply_settings(settings: Settings) -> Result<DevMcpStatus, String> 
 #[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned values
 pub fn devmcp_set_tab_shared(webview: tauri::Webview, tab_id: String, shared: bool) -> Result<(), String> {
     main_only(&webview)?;
+    set_tab_shared(&tab_id, shared)
+}
+
+/// What [`devmcp_set_tab_shared`] does, for a caller that has already been
+/// checked (the main window, or a tab window's own chrome).
+///
+/// # Errors
+///
+/// For an id that is not a tab, or before Developer mode is initialised.
+pub fn set_tab_shared(tab_id: &str, shared: bool) -> Result<(), String> {
+    let tab_id = tab_id.to_owned();
     let st = state()?;
     if label_of_tab(&tab_id).is_none() {
         return Err(format!("{tab_id} is not a tab"));
     }
     {
         let mut set = lock(&st.shared_tabs);
+        // The person's own toggle is what lets another agent read a tab an agent opened (#165).
+        let mut by_person = lock(&st.person_shared);
+        // Either way the person has decided: no rule decides for this tab any more.
+        lock(&st.auto_shared).remove(&tab_id);
         if shared {
             set.insert(tab_id.clone());
+            by_person.insert(tab_id.clone());
         } else {
             set.remove(&tab_id);
+            by_person.remove(&tab_id);
         }
     }
     st.sync_capture();
+    st.sync_keep_active();
     st.notify_resources_changed();
     st.emit(EVENT_TAB_SHARED, serde_json::json!({ "tabId": tab_id, "shared": shared }));
     st.emit_status();
     Ok(())
+}
+
+/// The auto-share rules (#162): which exact origins share their new tabs with AI.
+///
+/// # Errors
+///
+/// When called from anything but the main window.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned values
+pub fn devmcp_get_auto_share(webview: tauri::Webview) -> Result<autoshare::AutoShare, String> {
+    main_only(&webview)?;
+    Ok(state()?.auto_share.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone())
+}
+
+/// Save the auto-share rules. Every rule is an exact origin; a public origin
+/// needs `confirmedPublic`. Returns what was saved (origins normalised).
+///
+/// # Errors
+///
+/// When called from anything but the main window, a rule is not acceptable, or the file cannot be written.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned values
+pub fn devmcp_set_auto_share(webview: tauri::Webview, auto_share: autoshare::AutoShare) -> Result<autoshare::AutoShare, String> {
+    main_only(&webview)?;
+    apply_auto_share(&auto_share)
+}
+
+/// What `devmcp_set_auto_share` does, without the caller check (used by the
+/// e2e example).
+///
+/// # Errors
+///
+/// Developer mode not initialised, a rule that is not acceptable, or the file cannot be written.
+pub fn apply_auto_share(auto_share: &autoshare::AutoShare) -> Result<autoshare::AutoShare, String> {
+    let st = state()?;
+    let clean = auto_share.validated()?;
+    save_auto_share(st.auto_share_path.as_ref(), &clean)?;
+    *st.auto_share.write().unwrap_or_else(std::sync::PoisonError::into_inner) = clean.clone();
+    tracing::info!(enabled = clean.enabled, rules = clean.rules.len(), "devmcp: auto-share rules changed");
+    Ok(clean)
+}
+
+/// Is this tab shared with AI right now?
+#[must_use]
+pub fn is_tab_shared(tab_id: &str) -> bool {
+    state().is_ok_and(|st| st.is_shared(tab_id))
+}
+
+/// Did an agent open this tab with `open_tab`?
+#[must_use]
+pub fn opened_by_agent_tab(tab_id: &str) -> bool {
+    state().is_ok_and(|st| lock(&st.agent_tabs).contains(tab_id))
+}
+
+/// Is Developer mode on?
+#[must_use]
+pub fn developer_mode_on() -> bool {
+    state().is_ok_and(|st| st.settings.read().is_ok_and(|s| s.enabled))
+}
+
+/// The names of the MCP clients connected right now (Astral's own chat is not one).
+#[must_use]
+pub fn connected_client_names() -> Vec<String> {
+    let Ok(st) = state() else { return Vec::new() };
+    let mut v: Vec<String> = lock(&st.clients_cache).iter().filter_map(|c| c.name.clone()).collect();
+    v.sort();
+    v.dedup();
+    v
+}
+
+/// Is this webview (by label) a tab an agent is driving, which is parked
+/// off-screen without being hidden so the page keeps running (#162)?
+#[must_use]
+pub fn keeps_running(label: &str) -> bool {
+    let Ok(st) = state() else { return false };
+    tab_of_label(label).is_some_and(|(id, _)| lock(&st.kept_active).contains(&id))
+}
+
+/// The tabs whose webview is currently told not to throttle itself while
+/// hidden (sorted). For the e2e example.
+#[must_use]
+pub fn kept_active_tabs() -> Vec<String> {
+    let Ok(st) = state() else { return Vec::new() };
+    let mut v: Vec<String> = lock(&st.kept_active).iter().cloned().collect();
+    v.sort();
+    v
 }
 
 /// Kill every MCP session and rotate the token.
@@ -1601,6 +2121,44 @@ pub fn devtools_navigations_list(webview: tauri::Webview, tab_id: String, since_
     Ok(state()?.hub.feed.navigations(&tab_id, since_seq.unwrap_or(0)))
 }
 
+/// A tab's WebSocket / EventSource / streamed-fetch connections, or, with
+/// `streamId`, that stream's messages after `since` (#161), for the DevTools
+/// drawer's Streams tab. The same shapes and the same redaction as the agent's
+/// `streams_list` / `stream_messages`. It is the person asking, so no agent
+/// policy applies; only a tab that exists.
+///
+/// Returns `{ streams }` without `streamId`, `{ messages, nextSince, more }` with it.
+///
+/// # Errors
+///
+/// When called from anything but the main window, for a tab that does not
+/// exist, a malformed `streamId`, or a page whose capture is not running.
+#[tauri::command]
+pub async fn devtools_streams(webview: tauri::Webview, tab_id: String, stream_id: Option<String>, since: Option<u64>, limit: Option<u64>) -> Result<serde_json::Value, String> {
+    main_only(&webview)?;
+    streams_for_ui(&tab_id, stream_id.as_deref(), since, limit).await
+}
+
+/// What [`devtools_streams`] does, without the caller check (used by the e2e example).
+///
+/// # Errors
+///
+/// As [`devtools_streams`].
+pub async fn streams_for_ui(tab_id: &str, stream_id: Option<&str>, since: Option<u64>, limit: Option<u64>) -> Result<serde_json::Value, String> {
+    let st = state()?;
+    let req = astral_mcp::streams::ui_request(stream_id, since, limit)?;
+    // Not `webview()`: its error says "not shared with AI", which is not the question here.
+    label_of_tab(tab_id).and_then(|l| st.app.get_webview(&l)).ok_or_else(|| format!("tab {tab_id} does not exist"))?;
+    let raw = Host::page_streams(&**st, tab_id, req.to_string(), Duration::from_secs(8)).await.map_err(|e| {
+        if e.contains("capture is not installed") {
+            "stream capture is not running in this page: reload the tab".to_owned()
+        } else {
+            astral_mcp::capture::clean_text(&e, 300, false)
+        }
+    })?;
+    astral_mcp::streams::ui_answer(tab_id, &raw, stream_id, since)
+}
+
 /// A tab's page-performance records changed after `sinceSeq` (one per
 /// document; an update re-sends the record with a new `seq`), oldest first.
 ///
@@ -1722,6 +2280,7 @@ pub fn set_shared_for_test(tab_id: &str, shared: bool) -> Result<(), String> {
         lock(&st.shared_tabs).remove(tab_id);
     }
     st.sync_capture();
+    st.sync_keep_active();
     Ok(())
 }
 
@@ -1797,6 +2356,21 @@ where
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_drawer_probe_answer_is_validated() {
+        let ok = r#"{"ok":true,"x":10,"y":300.5,"w":900,"h":240,"view":"console"}"#;
+        let p = super::parse_drawer_probe(ok).unwrap();
+        assert_eq!(p.view, "console");
+        assert_eq!(p.region.h, 240.0);
+        let msg = |s: &str| super::parse_drawer_probe(s).unwrap_err();
+        assert!(msg(r#"{"ok":false,"error":"something covers the DevTools drawer"}"#).contains("covers"));
+        assert!(msg(r#"{"ok":true,"x":0,"y":0,"w":10,"h":10,"view":"tests"}"#).contains("view"));
+        assert!(msg(r#"{"ok":true,"x":0,"y":0,"w":10,"h":10,"view":""}"#).contains("view"));
+        assert!(msg(r#"{"ok":true,"x":0,"y":0,"w":99999,"h":10,"view":"network"}"#).contains("limit"));
+        assert!(msg(r#"{"ok":true,"y":0,"w":10,"h":10,"view":"network"}"#).contains("size"));
+        assert!(msg("nonsense").contains("unexpected"));
+    }
+
     use super::*;
 
     #[tokio::test]
@@ -1943,6 +2517,22 @@ mod tests {
         for k in ["navId", "seq", "url", "ts", "phase", "navType", "vitals", "loadMs", "transferBytes", "resourceCount"] {
             assert!(hist[0].get(k).is_some(), "{k} missing: {hist}");
         }
+    }
+
+    #[test]
+    fn auto_share_persists_and_a_forged_file_means_off() {
+        let dir = std::env::temp_dir().join(format!("astral-devmcp-autoshare-test-{}", std::process::id()));
+        let path = dir.join("devmcp-autoshare.json");
+        assert_eq!(load_auto_share(Some(&path)), autoshare::AutoShare::default(), "no file: off");
+        let a = autoshare::AutoShare { enabled: true, rules: vec![autoshare::AutoShareRule { origin: "http://localhost:8013".into(), confirmed_public: false }] };
+        save_auto_share(Some(&path), &a).unwrap();
+        assert_eq!(load_auto_share(Some(&path)), a);
+        // Hand-edited: a public origin without its confirmation is not honoured.
+        std::fs::write(&path, r#"{"enabled":true,"rules":[{"origin":"https://example.com"}]}"#).unwrap();
+        assert_eq!(load_auto_share(Some(&path)), autoshare::AutoShare::default());
+        std::fs::write(&path, "{not json").unwrap();
+        assert_eq!(load_auto_share(Some(&path)), autoshare::AutoShare::default());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

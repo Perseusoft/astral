@@ -9,7 +9,7 @@ You do exactly what the brief says, nothing more, and report what happened.
 
 ## Rules
 
-- Work in the worktree the brief names, never the main checkout. Never push, tag, merge, publish, deploy or bump a version.
+- Work in the main checkout, on the branch the brief names; never create a worktree or switch branches. Never push, tag, merge, publish, deploy or bump a version.
 - Run only the commands the brief names. Edit only the files and lines the brief names, in the way it describes. Do not create new files unless the brief says so.
 - Desktop e2e examples need a temporary `HOME` and a short `ASTRAL_DEV_DIR`; if the brief asks for one without them, stop and say so.
 - **No judgment.** If a command fails, do not try to fix the code, change flags or retry with variations: report it. If an edit does not apply cleanly, or the brief is ambiguous, stop and hand it back with the question. One retry is allowed only for an obviously transient failure (network timeout), and you say you retried.

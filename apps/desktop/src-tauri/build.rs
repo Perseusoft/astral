@@ -42,7 +42,28 @@ fn main() {
                 "browser_tab_navigate",
                 "browser_tab_close",
                 "browser_tab_set_zoom",
+                // `commands/browser_layers.rs` (#166): native order and masks of
+                // the canvas's browser panels. Main window only.
+                "browser_layer_caps",
+                "browser_layer_sync",
+                // `commands/browser_find.rs`: find in page (#156). Main window only.
+                "browser_find",
+                "browser_find_go",
+                "browser_find_clear",
                 "browser_tab_toggle_devtools",
+                // `tabwin/mod.rs` (#165): a tab in a window of its own. The first
+                // three are the main window's; the `tabwin_*` ones are only for
+                // the chrome of a tab window (capabilities/tabwin.json) and
+                // each re-checks the caller. `browser_attach` is both.
+                "browser_detach",
+                "browser_attach",
+                "tabwin_list",
+                "tabwin_info",
+                "tabwin_set_chrome_height",
+                "tabwin_nav",
+                "tabwin_activate_tab",
+                "tabwin_close_tab",
+                "tabwin_set_shared",
                 "browser_tab_reader",
                 // `commands/browser_profile.rs` and `commands/browser_site_data.rs`.
                 "browser_profiles_list",
@@ -154,12 +175,18 @@ fn main() {
                 "devmcp_get_settings",
                 "devmcp_set_settings",
                 "devmcp_set_tab_shared",
+                "devmcp_get_auto_share",
+                "devmcp_set_auto_share",
                 "devmcp_disconnect",
                 "devmcp_status",
+                "devmcp_background_status",
+                "devmcp_background_restart",
                 "devmcp_client_targets",
                 "devmcp_client_install",
                 "devmcp_client_uninstall",
                 "devmcp_client_install_skills",
+                "devmcp_agent_files_status",
+                "devmcp_agent_files_update",
                 // Error Inbox (`src/devmcp/mod.rs`), main window only.
                 "devtools_errors_list",
                 "devtools_errors_clear",
@@ -173,6 +200,7 @@ fn main() {
                 "devtools_activity_clear",
                 // Page performance in the drawer (#33), main window only.
                 "devtools_perf_list",
+                "devtools_streams",
                 "devtools_perf_history",
                 // Test runs (`src/devmcp/mod.rs`, #31): the list of runs
                 // `astral.test` recorded, and opening a run's report.html in
@@ -196,6 +224,10 @@ fn main() {
                 "astral_projects_list",
                 "astral_projects_add",
                 "astral_projects_remove",
+                // Folders an agent's `upload` may read from (#151), main window only.
+                "upload_folders_list",
+                "upload_folders_add",
+                "upload_folders_remove",
                 "astral_config_get",
                 "astral_secret_set",
                 "astral_secret_clear",
@@ -261,6 +293,7 @@ fn main() {
                 // `commands/history.rs`: local browsing history (#132). Main window only.
                 "history_query",
                 "history_note_typed",
+                "history_recent",
                 "history_remove",
                 "history_clear",
                 "history_enabled_get",

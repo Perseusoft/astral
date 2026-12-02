@@ -1,6 +1,21 @@
 /**
- * A browser panel's "Dev" menu: profile, clear site data, hard reload,
- * resources, and the way to Developer mode settings.
+ * A panel's `⋯` menu: site actions for everyone (open this page in a profile,
+ * clear site data), the developer items while Developer mode is on, and
+ * whatever the header had no room for (#163).
+ *
+ * ## Who sees what
+ *
+ * "Open this page in…" and "Clear site data" are ordinary browsing controls,
+ * not developer tools, so a browser panel has this menu with Developer mode
+ * off. Hard reload, Resources and the way to Developer mode settings are
+ * developer-only (#158) and are drawn only while the mode is on.
+ *
+ * ## The header's overflow
+ *
+ * The panel header (`FloatingPanel`) measures itself and, when a badge does
+ * not fit, hands it here as an `extra` entry: full text, same action. This
+ * menu is therefore also what a panel without site actions (a streaming
+ * panel's memory chip) shows when its header is narrow.
  *
  * ## One menu, several views
  *
@@ -37,9 +52,11 @@ import { openSettingsTab } from '../../lib/connector-intents';
 import { placePopup, toRect } from '../../lib/native-overlap';
 import { cmdKeyLabel, isMac } from '../../lib/platform';
 import { browserStore } from '../../store/browser';
+import { devmcpEnabled } from '../../store/devmcp';
 import { browserProfiles, openPanelInProfile, refreshBrowserProfiles } from '../../store/browser-profiles';
 import { dataStore } from '../../store/data';
 import { nativeOcclusion } from '../../store/native-occlusion';
+import { detachPanel } from '../../store/tabwin';
 import { openResourcesView } from '../../store/resources';
 import { profileName } from './PanelResourceChrome';
 
@@ -61,7 +78,22 @@ export function hardReloadShortcutLabel(): string {
   return isMac() ? '⇧⌘R' : `Shift+${cmdKeyLabel()}+R`;
 }
 
-export const BrowserDevMenu: Component<{ panelId: string; accent: string }> = (props) => {
+/** A header item that did not fit: its full text and, when it has one, its action. */
+export interface OverflowEntry {
+  id: string;
+  label: string;
+  onSelect?: () => void;
+}
+
+export const BrowserDevMenu: Component<{
+  panelId: string;
+  accent: string;
+  /** Profile and site-data actions; false for panels that are not a web page. */
+  siteActions?: boolean;
+  /** Header items that moved here. */
+  extra?: readonly OverflowEntry[];
+}> = (props) => {
+  const siteActions = () => props.siteActions !== false;
   const [open, setOpen] = createSignal(false);
   const [view, setView] = createSignal<View>('main');
   const [closeOld, setCloseOld] = createSignal(false);
@@ -218,6 +250,16 @@ export const BrowserDevMenu: Component<{ panelId: string; accent: string }> = (p
     }
   }
 
+  /** "Open in new window" (#165): the page moves to a window of its own, not reloaded. */
+  async function openInWindow() {
+    try {
+      await detachPanel(props.panelId);
+      closeMenu(false);
+    } catch (error) {
+      setStatus({ tone: 'error', text: t('devmenu.new_window_failed', { error: String(error) }) });
+    }
+  }
+
   async function hardReload() {
     try {
       await browserStore.hardReload(props.panelId);
@@ -363,8 +405,9 @@ export const BrowserDevMenu: Component<{ panelId: string; accent: string }> = (p
         }}
       >
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
-          <circle cx="12" cy="12" r="3" />
+          <circle cx="5" cy="12" r="1.3" fill="currentColor" />
+          <circle cx="12" cy="12" r="1.3" fill="currentColor" />
+          <circle cx="19" cy="12" r="1.3" fill="currentColor" />
         </svg>
       </button>
 
@@ -403,6 +446,47 @@ export const BrowserDevMenu: Component<{ panelId: string; accent: string }> = (p
           >
             <Switch>
               <Match when={view() === 'main'}>
+                <Show when={(props.extra?.length ?? 0) > 0}>
+                  <div role="group" aria-label={t('devmenu.overflow_heading')} data-devmenu-overflow-group>
+                    <Heading text={t('devmenu.overflow_heading')} />
+                    <For each={props.extra}>
+                      {(entry) => (
+                        <Show
+                          when={entry.onSelect}
+                          fallback={
+                            <div
+                              role="presentation"
+                              data-devmenu-overflow={entry.id}
+                              style={{ padding: '5px 8px', 'font-size': '11.5px', color: 'var(--text-secondary)', 'line-height': '1.4' }}
+                            >
+                              {entry.label}
+                            </div>
+                          }
+                        >
+                          <Item
+                            id={`overflow-${entry.id}`}
+                            label={entry.label}
+                            onSelect={() => {
+                              closeMenu(false);
+                              entry.onSelect?.();
+                            }}
+                          />
+                        </Show>
+                      )}
+                    </For>
+                  </div>
+                  <Show when={siteActions()}>
+                    <Separator />
+                  </Show>
+                </Show>
+                <Show when={siteActions()}>
+                <Item
+                  id="new-window"
+                  label={t('devmenu.new_window')}
+                  tip={t('devmenu.new_window_tip')}
+                  onSelect={() => void openInWindow()}
+                />
+                <Separator />
                 <div
                   data-devmenu-profile={profile()?.kind ?? 'default'}
                   style={{ padding: '6px 8px', 'font-size': '11px', color: 'var(--text-secondary)', 'font-weight': '600' }}
@@ -463,6 +547,10 @@ export const BrowserDevMenu: Component<{ panelId: string; accent: string }> = (p
                   tip={host() ? t('devmenu.clear') : t('devmenu.clear.no_host')}
                   onSelect={() => go('clear')}
                 />
+                </Show>
+                <Show when={devmcpEnabled() && siteActions()}>
+                  <Separator />
+                  <Heading text={t('devmenu.dev_heading')} />
                 <Item
                   id="hard-reload"
                   label={t('devmenu.hard_reload')}
@@ -487,6 +575,7 @@ export const BrowserDevMenu: Component<{ panelId: string; accent: string }> = (p
                     closeMenu(false);
                   }}
                 />
+                </Show>
                 <Show when={status()}>
                   {(s) => (
                     <div role="status" data-devmenu-status={s().tone}>

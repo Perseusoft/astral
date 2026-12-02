@@ -12,3 +12,5 @@ e4807dca7f90c8f899678bf1d31317b56877eeb2:crates/astral-mcp/src/redact.rs:stripe-
 e4807dca7f90c8f899678bf1d31317b56877eeb2:crates/astral-mcp/src/redact.rs:jwt:290
 e4807dca7f90c8f899678bf1d31317b56877eeb2:crates/astral-mcp/src/redact.rs:gcp-api-key:296
 720bc4fa29661146b81252fd77b2af9e98d187a6:crates/astral-mcp/src/errors.rs:jwt:918
+a13b355caf1c20bac3a36a127b42244606bbc147:crates/astral-mcp/src/streams.rs:generic-api-key:1056
+fde9dab785645ffaa8a0d40ef644c268ac9cad44:apps/desktop/src-tauri/examples/agent_tools_e2e.rs:generic-api-key:1118

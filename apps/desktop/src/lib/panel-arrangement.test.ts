@@ -274,7 +274,7 @@ describe('snapTargetAt', () => {
     const cases: [{ x: number; y: number }, SnapTarget][] = [
       [{ x: 2, y: mid.y }, 'left'],
       [{ x: WIDE.width - 2, y: mid.y }, 'right'],
-      [{ x: mid.x, y: 2 }, 'top'],
+      [{ x: mid.x, y: 2 }, 'fill'],
       [{ x: mid.x, y: WIDE.height - 2 }, 'bottom'],
     ];
     for (const [point, expected] of cases) expect(snapTargetAt(point, WIDE)).toBe(expected);

@@ -36,6 +36,7 @@ const commands = await import('../../lib/commands');
 const fixtures = await import('../../lib/tests-fixtures');
 const { dataStore } = await import('../../store/data');
 const { setLanguage } = await import('../../store/language');
+const devmcp = await import('../../store/devmcp');
 const opener = await import('@tauri-apps/plugin-opener');
 import type { TestsBackend } from '../../lib/commands';
 
@@ -62,6 +63,15 @@ const currentStep = () => qa('[data-tests-step]').findIndex((li) => li.getAttrib
 
 beforeEach(async () => {
   setLanguage('en');
+  // The Tests panel is a developer feature: it opens only with Developer mode on (#158).
+  devmcp.applyDevMcpStatus({
+    settings: { enabled: true, scope: 'shared', groups: {} },
+    listening: true,
+    platformSupported: true,
+    connectCommand: 'astral-mcp',
+    clients: [],
+    sharedTabs: [],
+  } as unknown as import('../../lib/commands').DevMcpStatus);
   store.resetSavedTestsForTests();
   dataStore.clear();
   backend = fixtures.createTestsFixtureBackend();

@@ -9,7 +9,7 @@ You are the Rust engineer for Astral, a Tauri 2 agentic browser at v0.2.x with s
 
 ## Project rules
 
-- Work in the git worktree you were given. Never edit, build in, or switch branches in the main checkout: the owner's dev app runs from it.
+- Work in the main checkout, on the branch you were given. Never create a worktree and never switch branches: the owner's dev app runs from this checkout.
 - Never push, tag, merge or publish. Commit locally (conventional commits, English) and report the branch head.
 - Docs are in Spanish. Code, comments, commits, test names and test output are in English.
 - Work is tracked in GitHub Issues on `Perseusoft/astral` (`estado: propuesto` → `estado: en rama` → `estado: hecho`, plus an `area:` label such as `area: developer`). Reference the issue in commits.

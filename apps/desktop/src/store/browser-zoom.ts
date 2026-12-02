@@ -25,6 +25,19 @@ export function tabZoom(panelId: string): number {
   return zoomState[panelId] ?? 1;
 }
 
+// Bumped when a keyboard shortcut zoomed a tab, so the dial can flash: the
+// user pressed a key in the page and has nothing else to tell them it worked.
+const [zoomPulses, setZoomPulses] = createStore<Record<string, number>>({});
+
+/** Counts the shortcut zooms of a tab (0 before the first). */
+export function zoomPulse(panelId: string): number {
+  return zoomPulses[panelId] ?? 0;
+}
+
+function pulse(panelId: string): void {
+  setZoomPulses(panelId, (zoomPulses[panelId] ?? 0) + 1);
+}
+
 /** Two sources (DOM keydown, native menu) reporting one key press land within this. */
 const DUPLICATE_WINDOW_MS = 80;
 let lastKeyboard: { source: 'dom' | 'menu'; action: ZoomAction; at: number } | null = null;
@@ -118,6 +131,7 @@ export function zoomTab(panelId: string, action: ZoomAction): Promise<number | n
 /** The tab closed: drop what was held for it. */
 export function forgetTabZoom(panelId: string): void {
   setZoomState(panelId, undefined as never);
+  setZoomPulses(panelId, undefined as never);
   latest.delete(panelId);
   chain.delete(panelId);
   if (focusedPanel === panelId) focusedPanel = null;
@@ -135,12 +149,17 @@ export function forgetTabZoom(panelId: string): void {
  */
 let focusedPanel: string | null = null;
 
-function panelIdOf(target: EventTarget | null): string | null {
+export function panelIdOf(target: EventTarget | null): string | null {
   if (!(target instanceof Element)) return null;
   const own = target.closest<HTMLElement>('[data-browser-panel]');
   if (own) return own.dataset.browserPanel ?? null;
   const frame = target.closest('.astral-floating-panel');
   return frame?.querySelector<HTMLElement>('[data-browser-panel]')?.dataset.browserPanel ?? null;
+}
+
+/** The browser panel the user last used (chrome focus or pointer), if still open and visible. */
+export function lastUsedBrowserPanel(): string | null {
+  return resolveZoomTarget(focusedPanel, dataStore.panels);
 }
 
 /** A freshly mounted browser panel has focus until the user goes elsewhere. */
@@ -160,7 +179,10 @@ function onKeyDown(e: KeyboardEvent): void {
   const id = resolveZoomTarget(panelIdOf(e.target), dataStore.panels);
   if (!id) return;
   e.preventDefault();
-  if (shouldApply('dom', action)) void zoomTab(id, action);
+  if (shouldApply('dom', action)) {
+    pulse(id);
+    void zoomTab(id, action);
+  }
 }
 
 function onFocusEvent(e: Event): void {
@@ -198,6 +220,7 @@ export function installBrowserZoomBridge(): () => void {
     if (action !== 'in' && action !== 'out' && action !== 'reset') return;
     const id = resolveZoomTarget(focusedPanel, dataStore.panels);
     if (!id || !shouldApply('menu', action)) return;
+    pulse(id);
     void zoomTab(id, action);
   }));
   // The macOS menu accelerator takes the key before the page sees it; Windows

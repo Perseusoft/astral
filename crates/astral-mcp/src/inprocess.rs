@@ -221,6 +221,9 @@ impl Grant {
                 screenshot: false,
                 evaluate: false,
                 fetch: false,
+                upload: false,
+                stream_send: false,
+                tabs_manage: false,
                 password_fields: false,
                 script: false,
                 tests: false,
@@ -448,7 +451,7 @@ impl<H: InProcessHost> InProcess<H> {
         Arc::clone(chats.entry(caller.key()).or_insert_with(|| {
             let session = CHAT_SESSION_BASE + self.next.fetch_add(1, Ordering::Relaxed);
             self.shared.name_session(session, caller.client_name());
-            Arc::new(ChatEntry { handler: Handler { shared: Arc::clone(&self.shared), session, snaps: Mutex::new(HashMap::new()) }, grant: Mutex::new(Grant::chat_default()), pending: Mutex::new(HashMap::new()) })
+            Arc::new(ChatEntry { handler: Handler { shared: Arc::clone(&self.shared), session, snaps: Mutex::new(HashMap::new()), replay_root: Mutex::new(None) }, grant: Mutex::new(Grant::chat_default()), pending: Mutex::new(HashMap::new()) })
         }))
     }
 
@@ -946,6 +949,7 @@ fn out_text(out: Out) -> String {
         Out::Plain(v) => json_compact(&v),
         Out::Failed { message, .. } => message,
         Out::Image(_) => "(an image: images are not sent to the chat model)".into(),
+        Out::Images { value, .. } => format!("{}\n(images were omitted)", json_compact(&value)),
         Out::PageImage { what, value, .. } => {
             let mut s = untrusted::wrap(&what, &capped(&json_compact(&value)));
             s.push_str("\n(an image was omitted)");
@@ -1023,7 +1027,7 @@ mod tests {
                 .lock()
                 .unwrap()
                 .iter()
-                .map(|(id, url, kind, _)| TabInfo { id: id.clone(), title: "T".into(), url: url.clone(), kind: *kind, shared: id == "panel-b", active: true, profile: TabProfile::Default })
+                .map(|(id, url, kind, _)| TabInfo { id: id.clone(), title: "T".into(), url: url.clone(), kind: *kind, shared: id == "panel-b", active: true, profile: TabProfile::Default, window: "main".into() })
                 .collect()
         }
         async fn call_isolated(&self, tab_id: &str, op: &str, args_json: String, _timeout: Duration) -> Result<String, String> {

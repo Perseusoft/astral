@@ -477,8 +477,12 @@ impl PipState {
 }
 
 /// Is the surface's window currently present?
+///
+/// `get_window`, not `get_webview_window`: the main window stops being a
+/// "webview window" for Tauri as soon as a browser panel's webview is its
+/// child, and the main surface then read as gone.
 fn surface_alive(app: &AppHandle, surface: Surface) -> bool {
-    app.get_webview_window(surface.label()).is_some()
+    app.get_window(surface.label()).is_some()
 }
 
 fn now_ms() -> u64 {
@@ -987,7 +991,8 @@ fn on_surface_gone(app: &AppHandle, surface: Surface) {
 pub fn init(app: &AppHandle) {
     app.manage(PipState::new());
 
-    if let Some(main) = app.get_webview_window(MAIN_LABEL) {
+    // `get_window`: see `surface_alive`.
+    if let Some(main) = app.get_window(MAIN_LABEL) {
         let app = app.clone();
         main.on_window_event(move |event| {
             if matches!(event, WindowEvent::Destroyed) {

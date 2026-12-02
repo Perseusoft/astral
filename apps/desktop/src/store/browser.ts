@@ -17,6 +17,7 @@ import {
 } from '../lib/commands';
 import { recordSiteVisit } from './visited-sites';
 import { searchHome, searchUrlFor } from './search-engine';
+import { isDetached } from './tabwin-state';
 
 export interface BrowserPanelState {
   history: string[];
@@ -210,6 +211,8 @@ export const browserStore = {
   /** Move/show the tab. Skipped when Rust already has exactly this frame. */
   async setBounds(panelId: string, bounds: Bounds) {
     if (!state.panels[panelId]) return;
+    // The page lives in its own window (#165): the canvas does not place it.
+    if (isDetached(panelId)) return;
     const last = lastBounds.get(panelId);
     if (last && sameBounds(last, bounds) && !hiddenTabs.has(panelId)) return;
     lastBounds.set(panelId, bounds);
@@ -295,9 +298,19 @@ export const browserStore = {
     await browserTabToggleDevtools(panelId).catch((e) => console.warn('[browser] devtools toggle failed:', e));
   },
 
+  /**
+   * Forget the frame Rust is believed to have, so the next `setBounds` sends it
+   * even if it is the same one. For a tab that came back from its own window
+   * (#165): it is parked, whatever the canvas last sent.
+   */
+  forgetBounds(panelId: string) {
+    lastBounds.delete(panelId);
+    hiddenTabs.delete(panelId);
+  },
+
   /** Park the tab off-screen. Skipped when it is already hidden. */
   async hide(panelId: string) {
-    if (hiddenTabs.has(panelId)) return;
+    if (isDetached(panelId) || hiddenTabs.has(panelId)) return;
     hiddenTabs.add(panelId);
     await browserTabHide(panelId).catch((e) => {
       hiddenTabs.delete(panelId);

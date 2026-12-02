@@ -26,20 +26,25 @@ struct Fake {
     calls: Mutex<Vec<(String, String, String)>>,
     clients: Mutex<Vec<ClientEvent>>,
     activity: Mutex<Vec<Activity>>,
+    /// What `agent_files_outdated` answers for a client named `claude-code`.
+    outdated: std::sync::atomic::AtomicBool,
 }
 
 impl Host for Fake {
     fn settings(&self) -> Settings {
         *self.settings.lock().unwrap()
     }
+    fn agent_files_outdated(&self, client_name: &str) -> bool {
+        client_name == "claude-code" && self.outdated.load(std::sync::atomic::Ordering::SeqCst)
+    }
     fn hub(&self) -> &DevHub {
         &self.hub
     }
     async fn list_tabs(&self) -> Vec<TabInfo> {
         vec![
-            TabInfo { id: "panel-1".into(), title: "Shared".into(), url: "https://shared.example/".into(), kind: TabKind::Browser, shared: true, active: true, profile: TabProfile::Default },
-            TabInfo { id: "panel-2".into(), title: "Private".into(), url: "https://bank.example/".into(), kind: TabKind::Browser, shared: false, active: false, profile: TabProfile::Default },
-            TabInfo { id: "streaming-app-netflix".into(), title: "Netflix".into(), url: "https://www.netflix.com/".into(), kind: TabKind::Streaming, shared: false, active: false, profile: TabProfile::Default },
+            TabInfo { id: "panel-1".into(), title: "Shared".into(), url: "https://shared.example/".into(), kind: TabKind::Browser, shared: true, active: true, profile: TabProfile::Default, window: "main".into() },
+            TabInfo { id: "panel-2".into(), title: "Private".into(), url: "https://bank.example/".into(), kind: TabKind::Browser, shared: false, active: false, profile: TabProfile::Default, window: "main".into() },
+            TabInfo { id: "streaming-app-netflix".into(), title: "Netflix".into(), url: "https://www.netflix.com/".into(), kind: TabKind::Streaming, shared: false, active: false, profile: TabProfile::Default, window: "main".into() },
         ]
     }
     async fn call_isolated(&self, tab_id: &str, op: &str, args_json: String, _timeout: Duration) -> Result<String, String> {
@@ -49,6 +54,7 @@ impl Host for Fake {
             "type" => json!({"ok": true, "value": {"typed": 3, "args": serde_json::from_str::<Value>(&args_json).unwrap()}}),
             "focusField" => json!({"ok": true, "value": {"ref": "e1", "doc": "d1", "url": "https://shared.example/", "multiline": false, "fingerprint": {"role": "textbox", "name": "Q"}}}),
             "html" => json!({"ok": true, "value": {"html": "<title>Shared page</title><script type=\"application/ld+json\">{\"@type\":\"Article\",\"headline\":\"Hello\"}</script>"}}),
+            "readable" => json!({"ok": true, "value": {"url": "https://shared.example/", "title": "Shared page", "text": "Readable body text.", "truncated": false, "headings": [], "links": [], "linksTotal": 0}}),
             "readerText" => json!({"ok": true, "value": {"article": {"title": "Hello", "byline": "Ada", "text": "Clean article text.", "length": 19, "truncated": false}}}),
             "drainResources" => json!({"ok": true, "value": {"resources": []}}),
             // The screenshot's masking step: a region only when it was asked for one.
@@ -221,6 +227,8 @@ async fn a_scripted_session_end_to_end() {
     // Readability's clean text rides along, and the call went to the reader op.
     assert!(page.contains("\"article\"") && page.contains("Clean article text."), "{page}");
     assert!(host.calls.lock().unwrap().iter().any(|(_, op, a)| op == "readerText" && a.contains("12000")));
+    // #147: a Prism-typed page still carries the page's readable text.
+    assert!(page.contains("\"readable\"") && page.contains("Readable body text."), "{page}");
 
     // The typed shape survives in a script: `uadp_type` is still top level with the article beside it.
     host.settings.lock().unwrap().groups.script = true;
@@ -269,7 +277,7 @@ async fn a_scripted_session_end_to_end() {
     // ── …as a resource, with live updates for subscribers ──
     let (res, _) = c.request("resources/list", json!({})).await;
     let uris: Vec<&str> = res["result"]["resources"].as_array().unwrap().iter().filter_map(|r| r["uri"].as_str()).collect();
-    assert_eq!(uris, vec!["astral://tabs/panel-1/errors"], "{res}");
+    assert_eq!(uris, vec!["astral://whats-new", "astral://tabs/panel-1/errors"], "{res}");
     let (read, _) = c.request("resources/read", json!({"uri": "astral://tabs/panel-1/errors"})).await;
     assert!(read["result"]["contents"][0]["text"].as_str().unwrap().contains("POST /api/pay"), "{read}");
     let (sub, _) = c.request("resources/subscribe", json!({"uri": "astral://tabs/panel-1/errors"})).await;
@@ -369,7 +377,8 @@ async fn a_scripted_session_end_to_end() {
     let old_token = transport::read_token(&paths).unwrap();
     server.disconnect_all().unwrap();
     let ended = tokio::time::timeout(Duration::from_secs(5), bridge_task).await.expect("bridge did not end").unwrap();
-    assert!(ended.unwrap_err().contains("closed the MCP session"));
+    let why = ended.unwrap_err();
+    assert!(why.contains("refused") && why.contains("bad token"), "{why}");
     assert_ne!(transport::read_token(&paths).unwrap(), old_token);
 
     let mut s = tokio::net::UnixStream::connect(&paths.socket).await.unwrap();
@@ -383,6 +392,28 @@ async fn a_scripted_session_end_to_end() {
 
     server.stop();
     assert!(!paths.socket.exists() && !paths.token.exists());
+}
+
+/// Stop must hold even when the new token cannot be written: the old token
+/// stops working at once and the error is still reported.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stop_holds_when_the_token_file_cannot_be_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = DevPaths::in_dir(dir.path().join("dev"));
+    let host = Arc::new(Fake::default());
+    *host.settings.lock().unwrap() = Settings { enabled: true, ..Settings::default() };
+    let server = McpServer::start(Arc::clone(&host), paths.clone(), None).unwrap();
+    let old_token = transport::read_token(&paths).unwrap();
+
+    // A non-empty directory where the token file goes: the rename cannot replace it.
+    std::fs::remove_file(&paths.token).unwrap();
+    std::fs::create_dir_all(paths.token.join("blocker")).unwrap();
+    assert!(server.disconnect_all().is_err(), "the write failure must still be reported");
+
+    let mut s = tokio::net::UnixStream::connect(&paths.socket).await.unwrap();
+    let refused = transport::client_handshake(&mut s, &old_token).await.unwrap_err();
+    assert!(refused.to_string().contains("bad token"), "{refused}");
+    server.stop();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -499,11 +530,15 @@ async fn the_bridge_explains_when_astral_is_not_reachable() {
     let paths = DevPaths::in_dir(dir.path().join("dev"));
     let (mut c, task) = start_bridge(paths);
     let (r, _) = c.request("initialize", json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "x", "version": "1"}})).await;
+    // The bridge answers `initialize` itself, so the agent never marks it failed ...
+    assert_eq!(r["result"]["serverInfo"]["name"], "astral", "{r}");
+    // ... and a tool call, with Developer mode off, says how to turn it on.
+    let (r, _) = c.request("tools/call", json!({"name": "list_tabs", "arguments": {}})).await;
     assert_eq!(r["error"]["code"], bridge::UNAVAILABLE_CODE);
     let msg = r["error"]["message"].as_str().unwrap();
     assert!(msg.contains("not running") && msg.contains("Settings → Developer"), "{msg}");
     drop(c);
-    assert!(task.await.unwrap().is_err());
+    assert!(task.await.unwrap().is_ok());
 }
 
 #[tokio::test]
@@ -521,5 +556,71 @@ async fn a_disabled_server_lists_nothing_and_refuses_everything() {
     assert!(list["result"]["tools"].as_array().unwrap().is_empty());
     let r = c.call("list_tabs", json!({})).await;
     assert_eq!(r["isError"], true);
+    server.stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stop_rotates_the_token_and_the_epoch_and_turning_developer_mode_off_ends_the_grant() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = DevPaths::in_dir(dir.path().join("dev"));
+    let host = Arc::new(Fake::default());
+    *host.settings.lock().unwrap() = Settings { enabled: true, ..Settings::default() };
+    let server = McpServer::start(Arc::clone(&host), paths.clone(), None).unwrap();
+    let first = astral_mcp::transport::read_credentials(&paths).unwrap();
+    assert!(first.epoch.is_some());
+
+    // Stop: both change.
+    server.disconnect_all().unwrap();
+    let after_stop = astral_mcp::transport::read_credentials(&paths).unwrap();
+    assert_ne!(after_stop.token, first.token);
+    assert_ne!(after_stop.epoch, first.epoch);
+
+    // Developer mode off removes the token; on again is a new grant.
+    server.stop();
+    assert!(!paths.token.exists());
+    let server = McpServer::start(Arc::clone(&host), paths.clone(), None).unwrap();
+    let on_again = astral_mcp::transport::read_credentials(&paths).unwrap();
+    assert_ne!(on_again.token, after_stop.token);
+    assert_ne!(on_again.epoch, after_stop.epoch);
+    server.stop();
+}
+
+/// #167: an agent learns what is new in its first session, and is told when the
+/// skill installed for it is out of date and Astral is not updating it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_instructions_carry_whats_new_and_the_outdated_hint_only_when_it_applies() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = DevPaths::in_dir(dir.path().join("dev"));
+    let host = Arc::new(Fake::default());
+    *host.settings.lock().unwrap() = Settings { enabled: true, ..Settings::default() };
+    let server = McpServer::start(Arc::clone(&host), paths.clone(), None).unwrap();
+    let hello = |name: &str| json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": name, "version": "1"}});
+
+    let (mut c, _t) = start_bridge(paths.clone());
+    let (init, _) = c.request("initialize", hello("claude-code")).await;
+    let instructions = init["result"]["instructions"].as_str().unwrap().to_owned();
+    assert!(instructions.contains(&format!("New in {}", astral_mcp::whatsnew::version())) && instructions.contains("stream_send") && instructions.contains("astral://whats-new"), "{instructions}");
+    assert!(!instructions.contains("out of date"), "no hint while the files are current: {instructions}");
+    assert_eq!(instructions, astral_mcp::server::instructions(false));
+
+    // The resource is listed and readable, and the prompt answers.
+    c.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).await;
+    let (list, _) = c.request("resources/list", json!({})).await;
+    assert!(list["result"]["resources"].as_array().unwrap().iter().any(|r| r["uri"] == "astral://whats-new"), "{list}");
+    let (read, _) = c.request("resources/read", json!({"uri": "astral://whats-new"})).await;
+    let body = read["result"]["contents"][0]["text"].as_str().unwrap();
+    assert!(body.starts_with("New in ") && body.contains("activate_tab") && body.len() <= 1200, "{read}");
+    let (prompt, _) = c.request("prompts/get", json!({"name": "whats-new"})).await;
+    assert!(prompt["result"]["messages"][0]["content"]["text"].as_str().unwrap().contains("New in "), "{prompt}");
+
+    // Outdated files: only the client they belong to is told.
+    host.outdated.store(true, std::sync::atomic::Ordering::SeqCst);
+    let (mut c2, _t2) = start_bridge(paths.clone());
+    let (init, _) = c2.request("initialize", hello("claude-code")).await;
+    let hinted = init["result"]["instructions"].as_str().unwrap();
+    assert!(hinted.contains("out of date") && hinted.contains("Settings → Developer") && hinted.contains("astral-mcp setup --skills"), "{hinted}");
+    let (mut c3, _t3) = start_bridge(paths);
+    let (init, _) = c3.request("initialize", hello("some-other-client")).await;
+    assert!(!init["result"]["instructions"].as_str().unwrap().contains("out of date"));
     server.stop();
 }

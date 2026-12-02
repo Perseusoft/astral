@@ -1,3 +1,4 @@
+import { windowOfTab } from '../../store/tabwin-state';
 import { type Component, Show } from 'solid-js';
 
 import { t } from '../../i18n';
@@ -28,7 +29,7 @@ export function profileName(p: TabProfile | null | undefined): string {
 const EPHEMERAL = '#0ea5e9';
 const PROJECT = '#10b981';
 
-export const ProfileBadge: Component<{ profile: TabProfile | null | undefined }> = (props) => (
+export const ProfileBadge: Component<{ profile: TabProfile | null | undefined; compact?: boolean }> = (props) => (
   <Show when={!isDefaultProfile(props.profile) ? props.profile : null}>
     {(p) => {
       const ephemeral = () => p().kind === 'ephemeral';
@@ -46,6 +47,7 @@ export const ProfileBadge: Component<{ profile: TabProfile | null | undefined }>
       return (
         <span
           data-profile-badge={p().kind}
+          data-compact={props.compact ? 'true' : undefined}
           title={tip()}
           aria-label={tip()}
           role="img"
@@ -83,7 +85,9 @@ export const ProfileBadge: Component<{ profile: TabProfile | null | undefined }>
               <path d="M4 4l16 16" />
             </svg>
           </Show>
-          <span style={{ overflow: 'hidden', 'text-overflow': 'ellipsis' }}>{text()}</span>
+          <Show when={!props.compact}>
+            <span style={{ overflow: 'hidden', 'text-overflow': 'ellipsis' }}>{text()}</span>
+          </Show>
         </span>
       );
     }}
@@ -95,6 +99,9 @@ export function tabLabelName(label: string): string {
   const id = label.startsWith('astral-tab-') ? label.slice('astral-tab-'.length) : label;
   const panel = dataStore.panels.find((p) => p.id === id || (p.kind === 'streaming' && streamingStore.tabId(p.id) === id));
   if (panel) return panel.title;
+  // An agent's tab lives in its window and has no canvas panel (#165): name the window.
+  const win = windowOfTab(id);
+  if (win?.kind === 'agent') return win.title;
   if (label === 'main') return t('resources.label.main');
   return id;
 }
@@ -107,29 +114,43 @@ export function tabLabelName(label: string): string {
  * (`sharedWith`), the figure is that process's, and the chip says "shared"
  * instead of presenting it as this tab's own number.
  */
-export const ResourceChip: Component<{ tabId: string | null }> = (props) => {
+export function resourceChipTip(tabId: string | null | undefined): string {
+  const u = tabUsage(tabId);
+  if (!u || u.footprintBytes == null) return t('resources.chip_waiting');
+  const mem = formatBytes(u.footprintBytes);
+  const peers = sharedPeers(u);
+  if (peers.length > 0) return t('resources.chip_shared_tip', { tabs: peers.map(tabLabelName).join(', '), mem });
+  return t('resources.chip_tip', { mem, cpu: formatCpu(u.cpuPercent) });
+}
+
+/** The chip's text for the overflow menu: "Memory 644 MB". Reactive. */
+export function resourceChipLabel(tabId: string | null | undefined): string {
+  const u = tabUsage(tabId);
+  return t('resources.chip_label', { mem: u?.footprintBytes != null ? formatBytes(u.footprintBytes) : '…' });
+}
+
+/** Whether the chip would render for this tab. Reactive. */
+export function resourceChipShown(tabId: string | null | undefined): boolean {
+  return !!tabId && resourcesSnapshotSignal()?.platformSupported !== false;
+}
+
+export const ResourceChip: Component<{ tabId: string | null; compact?: boolean }> = (props) => {
   useResources();
   const usage = () => tabUsage(props.tabId);
   const supported = () => resourcesSnapshotSignal()?.platformSupported !== false;
-  const peers = () => {
+  const shared = () => {
     const u = usage();
-    return u ? sharedPeers(u) : [];
+    return !!u && sharedPeers(u).length > 0;
   };
-  const shared = () => peers().length > 0;
   const heavy = () => (usage()?.footprintBytes ?? 0) >= HEAVY_TAB_BYTES;
-  const tip = () => {
-    const u = usage();
-    if (!u || u.footprintBytes == null) return t('resources.chip_waiting');
-    const mem = formatBytes(u.footprintBytes);
-    if (shared()) return t('resources.chip_shared_tip', { tabs: peers().map(tabLabelName).join(', '), mem });
-    return t('resources.chip_tip', { mem, cpu: formatCpu(u.cpuPercent) });
-  };
+  const tip = () => resourceChipTip(props.tabId);
   return (
     <Show when={props.tabId && supported()}>
       <button
         type="button"
         data-resource-chip={props.tabId!}
         data-shared={shared() ? 'true' : undefined}
+        data-compact={props.compact ? 'true' : undefined}
         title={tip()}
         aria-label={tip()}
         onMouseDown={(e: MouseEvent) => e.stopPropagation()}
@@ -156,10 +177,12 @@ export const ResourceChip: Component<{ tabId: string | null }> = (props) => {
           <rect x="4" y="6" width="16" height="12" rx="2" />
           <path d="M8 10v4M12 10v4M16 10v4M4 18v2M20 18v2M4 4v2M20 4v2" />
         </svg>
-        <span class="mono" data-resource-chip-value>
-          {usage()?.footprintBytes != null ? formatBytes(usage()!.footprintBytes) : '…'}
-        </span>
-        <Show when={shared()}>
+        <Show when={!props.compact}>
+          <span class="mono" data-resource-chip-value>
+            {usage()?.footprintBytes != null ? formatBytes(usage()!.footprintBytes) : '…'}
+          </span>
+        </Show>
+        <Show when={shared() && !props.compact}>
           <span data-resource-chip-shared style={{ 'font-size': '9px', opacity: '0.8' }}>
             {t('resources.chip_shared')}
           </span>

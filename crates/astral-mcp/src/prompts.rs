@@ -2,6 +2,7 @@
 //!
 //! * `create-test-for-ticket` — turn a ticket into a saved, reproducible test
 //!   the user can watch with ▶ Play in Astral (#32).
+//! * `whats-new` — what this version of Astral added for agents (#167).
 //! * `write-guide` — turn a real walkthrough of a web app into a user guide
 //!   (Markdown + HTML, screenshots, a recording) in a requested language (#48).
 
@@ -10,6 +11,7 @@ use serde_json::{Map, Value};
 
 pub const CREATE_TEST_FOR_TICKET: &str = "create-test-for-ticket";
 pub const WRITE_GUIDE: &str = "write-guide";
+pub const WHATS_NEW: &str = "whats-new";
 
 #[must_use]
 pub fn list() -> Vec<Prompt> {
@@ -33,6 +35,7 @@ pub fn list() -> Vec<Prompt> {
                 PromptArgument::new("audience").with_description("end-user (default: plain language) or internal (may name components, environments and test ids)").with_required(false),
             ]),
         ),
+        Prompt::new(WHATS_NEW, Some("What is new in this version of Astral for agents: new tools and modes, one line each"), None),
     ]
 }
 
@@ -43,6 +46,10 @@ pub fn list() -> Vec<Prompt> {
 /// An unknown prompt or a missing ticket.
 pub fn get(name: &str, args: Option<&Map<String, Value>>) -> Result<GetPromptResult, String> {
     let arg = |k: &str| args.and_then(|a| a.get(k)).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(|s| s.chars().take(500).collect::<String>());
+    if name == WHATS_NEW {
+        let text = format!("{}\n\nUse what applies to the task, and tell the user about anything that changes how you work with their browser.", crate::whatsnew::block());
+        return Ok(GetPromptResult::new(vec![PromptMessage::new_text(Role::User, text)]).with_description(format!("What is new in Astral {}", crate::whatsnew::version())));
+    }
     if name == WRITE_GUIDE {
         return write_guide(&arg);
     }
@@ -55,9 +62,9 @@ pub fn get(name: &str, args: Option<&Map<String, Value>>) -> Result<GetPromptRes
     let text = format!(
         "Create a reproducible Astral test for ticket {ticket}, covering {flow}.{env}\n\
 1. Call astral_project_info() to see the project's envs and credential names (never values). If a login needs a credential that is not declared, ask me to add it to .astral/config.json as a reference (keychain set in Astral, env ASTRAL_TEST_…, or local in a gitignored .astral/secrets.local.json). Never write a password anywhere.\n\
-2. Write the script with run_script: one astral.test(name, async () => {{…}}, {{record: 'actions'}}) with an astral.step per stage; navigate with astral.url('/path'); log in with astral.fill({{locator, credential: '<name>', field: 'username'|'password'|'otp'}}); check outcomes with astral.expect.visible/text/url/request/noErrors. Write the test name, step names, screenshot names and expectations in English, even if I, the ticket or the page use another language (locators keep the page's own text). Run it until it passes (or fails for the reason the ticket reports).\n\
+2. Open your own tab with open_tab at the env's base URL and pass its tabId to run_script; do not drive a tab you did not open unless I give it to you. Write the script with run_script: one astral.test(name, async () => {{…}}, {{record: 'actions'}}) with an astral.step per stage; navigate with astral.url('/path'); log in with astral.fill({{locator, credential: '<name>', field: 'username'|'password'|'otp'}}); check outcomes with astral.expect.visible/text/url/request/noErrors. Write the test name, step names, screenshot names and expectations in English, even if I, the ticket or the page use another language (locators keep the page's own text). Run it until it passes (or fails for the reason the ticket reports).\n\
 3. Save it: test_save({{name, script, ticket: \"{ticket}\"}}) (temporary: true if I only need it for now).\n\
-4. Call test_open_in_astral({{id}}) and tell me it is ready: I will press ▶ Play in Astral to watch it. Then, if I ask, post the run's markdown summary (test_run_get) as a comment on the ticket and attach the screenshots it lists (they are in the run folder)."
+4. Call test_open_in_astral({{id}}) and tell me it is ready: I will press ▶ Play in Astral to watch it. Then, if I ask, post the run's markdown summary (test_run_get) as a comment on the ticket and attach the screenshots it lists (they are in the run folder). Close the tabs you opened with close_tab when you are done."
     );
     Ok(GetPromptResult::new(vec![PromptMessage::new_text(Role::User, text)]).with_description(format!("Reproducible Astral test for {ticket}")))
 }
@@ -66,7 +73,7 @@ pub fn get(name: &str, args: Option<&Map<String, Value>>) -> Result<GetPromptRes
 fn write_guide(arg: &dyn Fn(&str) -> Option<String>) -> Result<GetPromptResult, String> {
     let task = arg("task").ok_or("the task argument is required")?;
     let lang = arg("lang").unwrap_or_else(|| "en".to_owned());
-    let start = arg("url").map_or_else(|| "the tab I have open (list_tabs)".to_owned(), |u| format!("{u} (open it with astral.navigate)"));
+    let start = arg("url").map_or_else(|| "the tab I have open (list_tabs)".to_owned(), |u| format!("{u} (open it in your own tab with open_tab and pass that tabId to run_script)"));
     let audience = match arg("audience").map(|a| a.to_ascii_lowercase()).as_deref() {
         None | Some("end-user") => "Audience: end users. Write in plain language: no internal jargon, selectors, element ids, component names, environments or test ids anywhere in the guide (step names, title, intro).",
         Some("internal") => "Audience: the internal team. The guide may mention components, environments and test ids where that helps a colleague reproduce or maintain the flow.",
@@ -97,6 +104,13 @@ mod tests {
         assert!(v.contains("test_save") && v.contains("test_open_in_astral") && v.contains("Perseusoft/astral#31") && v.contains("credential") && v.contains("in English"), "{v}");
         assert!(get(CREATE_TEST_FOR_TICKET, None).is_err());
         assert!(get("nope", Some(&a)).is_err());
+    }
+
+    #[test]
+    fn the_whats_new_prompt() {
+        assert!(list().iter().any(|p| p.name == WHATS_NEW));
+        let v = serde_json::to_value(get(WHATS_NEW, None).unwrap()).unwrap().to_string();
+        assert!(v.contains("New in ") && v.contains("stream_send") && v.contains("activate_tab"), "{v}");
     }
 
     #[test]

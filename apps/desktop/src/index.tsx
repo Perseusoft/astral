@@ -19,7 +19,7 @@ import './store/render-prefs';
 setRendererTranslator(t);
 
 // `uadp:download` objects resolve their version from a release manifest on
-// downloads.perseusoft.tech, which allowlists exactly one CORS origin — the
+// downloads.astrallab.dev, which allowlists exactly one CORS origin — the
 // landing site. A webview fetch from tauri://localhost gets no
 // Access-Control-Allow-Origin and is blocked, so inside Tauri the read goes
 // through Rust, which has no such rule. Outside Tauri (playground, dev server)

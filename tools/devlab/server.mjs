@@ -917,6 +917,163 @@ async function orderDetail(req, res, id) {
   }, { timing: { db } });
 }
 
+
+// ---------------------------------------------------------------------------
+// Streams (#161): a WebSocket echo/push endpoint, an SSE endpoint and a
+// streamed fetch body, for Astral's stream tools. The WebSocket handshake and
+// framing are implemented here (RFC 6455, enough for text, binary, ping and
+// close) so the lab stays dependency-free.
+// ---------------------------------------------------------------------------
+
+const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+/** @type {Set<import('node:net').Socket>} */
+const wsClients = new Set();
+/** @type {Set<import('node:http').ServerResponse>} */
+const sseClients = new Set();
+let wsSeq = 0;
+let ssePushId = 100;
+
+/** One unmasked server frame. */
+function wsFrame(opcode, payload) {
+  const len = payload.length;
+  const head = len < 126 ? Buffer.from([0x80 | opcode, len]) : len < 65536 ? Buffer.from([0x80 | opcode, 126, len >> 8, len & 255]) : (() => {
+    const b = Buffer.alloc(10);
+    b[0] = 0x80 | opcode; b[1] = 127; b.writeBigUInt64BE(BigInt(len), 2);
+    return b;
+  })();
+  return Buffer.concat([head, payload]);
+}
+const wsText = (sock, text) => { if (!sock.destroyed) sock.write(wsFrame(1, Buffer.from(String(text)))); };
+function wsClose(sock, code = 1000, reason = '') {
+  if (sock.destroyed) return;
+  const r = Buffer.from(reason);
+  const body = Buffer.alloc(2 + r.length);
+  body.writeUInt16BE(code, 0); r.copy(body, 2);
+  sock.write(wsFrame(8, body));
+  sock.end();
+}
+
+/** Parses client frames out of `buf`; returns the unconsumed rest. */
+function wsDrain(sock, state, chunk) {
+  state.buf = Buffer.concat([state.buf, chunk]);
+  for (;;) {
+    const b = state.buf;
+    if (b.length < 2) return;
+    const opcode = b[0] & 0x0f;
+    const fin = (b[0] & 0x80) !== 0;
+    const masked = (b[1] & 0x80) !== 0;
+    let len = b[1] & 0x7f;
+    let off = 2;
+    if (len === 126) { if (b.length < 4) return; len = b.readUInt16BE(2); off = 4; }
+    else if (len === 127) { if (b.length < 10) return; len = Number(b.readBigUInt64BE(2)); off = 10; }
+    if (!masked) return wsClose(sock, 1002, 'client frames must be masked');
+    if (len > 4 * 1024 * 1024) return wsClose(sock, 1009, 'too big');
+    if (b.length < off + 4 + len) return;
+    const mask = b.subarray(off, off + 4);
+    const data = Buffer.from(b.subarray(off + 4, off + 4 + len));
+    for (let i = 0; i < data.length; i++) data[i] ^= mask[i % 4];
+    state.buf = b.subarray(off + 4 + len);
+    if (opcode === 8) { wsClose(sock, 1000, 'bye'); return; }
+    if (opcode === 9) { sock.write(wsFrame(10, data)); continue; }
+    if (opcode === 10) continue;
+    if (opcode === 1 || opcode === 2) { state.kind = opcode; state.parts = [data]; }
+    else if (opcode === 0) state.parts.push(data);
+    if (!fin) continue;
+    wsMessage(sock, state.kind, Buffer.concat(state.parts));
+    state.parts = [];
+  }
+}
+
+/** What the lab does with a client message: echo it; `{"cmd":"close"}` closes; `{"cmd":"burst","n":3}` pushes n messages. */
+function wsMessage(sock, kind, data) {
+  if (kind === 2) { sock.write(wsFrame(2, data)); return; }
+  const text = data.toString('utf8');
+  let parsed;
+  try { parsed = JSON.parse(text); } catch { parsed = undefined; }
+  if (parsed && parsed.cmd === 'close') return wsClose(sock, 4000, 'closed on request');
+  if (parsed && parsed.cmd === 'burst') {
+    const n = Math.min(Number(parsed.n) || 3, 50);
+    for (let i = 1; i <= n; i++) wsText(sock, JSON.stringify({ event: 'burst', i, of: n }));
+    return;
+  }
+  wsText(sock, JSON.stringify({ event: 'echo', echo: parsed === undefined ? text : parsed }));
+}
+
+function wsUpgrade(req, sock) {
+  const url = new URL(req.url ?? '/', `http://${HOST}`);
+  const origin = req.headers.origin;
+  const key = req.headers['sec-websocket-key'];
+  const okOrigin = !origin || /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin);
+  if (url.pathname !== '/ws' || !key || !okOrigin || String(req.headers.upgrade).toLowerCase() !== 'websocket') {
+    sock.write(`HTTP/1.1 ${okOrigin ? 404 : 403} ${okOrigin ? 'Not Found' : 'Forbidden'}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+    sock.destroy();
+    return;
+  }
+  const wanted = String(req.headers['sec-websocket-protocol'] ?? '').split(',').map((p) => p.trim()).filter(Boolean);
+  const accept = createHash('sha1').update(key + WS_GUID).digest('base64');
+  sock.write(
+    'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n' +
+    `Sec-WebSocket-Accept: ${accept}\r\n` + (wanted.length ? `Sec-WebSocket-Protocol: ${wanted[0]}\r\n` : '') + '\r\n',
+  );
+  const state = { buf: Buffer.alloc(0), parts: [], kind: 1 };
+  wsClients.add(sock);
+  wsSeq++;
+  counters.byRoute['WS /ws'] = (counters.byRoute['WS /ws'] ?? 0) + 1;
+  sock.on('data', (chunk) => wsDrain(sock, state, chunk));
+  sock.on('close', () => wsClients.delete(sock));
+  sock.on('error', () => wsClients.delete(sock));
+  wsText(sock, JSON.stringify({ event: 'welcome', connection: wsSeq, protocol: wanted[0] ?? null }));
+}
+
+/** Everything the lab pushes: to every WebSocket as text, to every SSE client as a `data:` event. */
+function pushToStreams(text) {
+  for (const s of wsClients) wsText(s, text);
+  for (const r of sseClients) r.write(`id: ${++ssePushId}\ndata: ${text.replace(/\n/g, ' ')}\n\n`);
+  return { websockets: wsClients.size, sse: sseClients.size };
+}
+
+let openFetches = 0;
+const streamRoutes = {
+  // Server-sent events: a hello, a named `price` event, then whatever is pushed.
+  'GET /api/streams/sse': async (req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Request-Id': req.devlabId });
+    res.write('retry: 500\n\n');
+    res.write(`id: 1\ndata: ${JSON.stringify({ event: 'sse-hello' })}\n\n`);
+    res.write(`event: price\nid: 2\ndata: ${JSON.stringify({ sym: 'ACME', px: 10 })}\n\n`);
+    sseClients.add(res);
+    req.on('close', () => sseClients.delete(res));
+  },
+  // A streamed fetch body: NDJSON lines 300 ms apart, then the end.
+  'GET /api/streams/ndjson': async (req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store', 'X-Request-Id': req.devlabId });
+    for (let seq = 1; seq <= 3; seq++) {
+      if (res.destroyed) return;
+      res.write(JSON.stringify({ seq, done: seq === 3, token: 'ndjson-secret-token-0123456789' }) + '\n');
+      if (seq < 3) await sleep(300);
+    }
+    res.end();
+  },
+  // An NDJSON body that never ends, a line every 100 ms: for a page that cancels
+  // its reader. `openFetches` in /api/streams/state says how many are still open.
+  'GET /api/streams/open': async (req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store', 'X-Request-Id': req.devlabId });
+    openFetches++;
+    let seq = 0;
+    const timer = setInterval(() => res.write(JSON.stringify({ seq: ++seq }) + '\n'), 100);
+    res.on('close', () => { clearInterval(timer); openFetches--; });
+  },
+  // Pushes `{text}` (any text; JSON is typical) to every WebSocket and SSE client.
+  'POST /api/streams/push': async (req, res) => {
+    const body = await readJsonBody(req);
+    const text = typeof body?.text === 'string' ? body.text : JSON.stringify(body ?? {});
+    sendJson(req, res, 200, { pushed: true, ...pushToStreams(text.slice(0, 10_000)) });
+  },
+  'GET /api/streams/state': async (req, res) => {
+    sendJson(req, res, 200, { websockets: wsClients.size, sse: sseClients.size, connections: wsSeq, openFetches });
+  },
+};
+Object.assign(routes, streamRoutes);
+
 // ---------------------------------------------------------------------------
 // Static files
 // ---------------------------------------------------------------------------
@@ -1008,6 +1165,9 @@ const server = createServer(async (req, res) => {
     } else if (path === '/csp/strict.html') {
       // A page under a strict style-src, for Astral's overlays (#112).
       await serveFile(req, res, 'csp/strict.html', { headers: { 'Content-Security-Policy': "default-src 'self'; style-src 'self'" } });
+    } else if (path === '/upload') {
+      // A file input that shows what the page received (Astral's `upload`, #151).
+      await serveFile(req, res, 'upload.html');
     } else if (path === '/assets/version.js') {
       serveVersionAsset(req, res);
     } else if (/^\/orders\/\d+\/?$/.test(path)) {
@@ -1026,6 +1186,8 @@ const server = createServer(async (req, res) => {
   }
   counters.byStatus[res.statusCode] = (counters.byStatus[res.statusCode] ?? 0) + 1;
 });
+
+server.on('upgrade', wsUpgrade);
 
 server.on('error', (err) => {
   console.error(`[devlab] ${err.message}`);

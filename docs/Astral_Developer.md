@@ -29,6 +29,261 @@ que hace cada agente aparece en el feed de actividad y en el log de auditoría.
 Código: `crates/astral-mcp` (motor) y `apps/desktop/src-tauri/src/devmcp/`
 (lado plataforma).
 
+### El puente se reconecta (#148)
+
+Si la conexión del puente con la app se corta a mitad de sesión (la app se
+cuelga, se desconecta a ese cliente o cierra el socket) y el token no cambió,
+`astral-mcp` **no termina**: el cliente sigue con su servidor MCP vivo.
+
+- Mientras Astral no está, **cada petición del cliente recibe una respuesta de
+  error** JSON-RPC (código `-32000`, "Astral is not reachable right now and
+  astral-mcp is reconnecting. Retry in a few seconds"), nunca silencio. Eso
+  incluye las que estaban en vuelo al caerse la conexión, una línea a medias
+  enviada al socket muerto y una petición de más de 64 KB (el puente no guarda
+  líneas tan largas, pero lee su `id` de nivel superior esté donde esté). Una
+  línea de respuesta a medias se cierra con un salto de línea antes de las
+  líneas de error, para que no se pegue a la siguiente.
+- Reintenta con espera creciente (250 ms hasta 5 s), con **el token con el que
+  empezó**, repite el `initialize` y `notifications/initialized` del cliente en
+  la sesión nueva (la respuesta duplicada se descarta) y avisa con
+  `notifications/tools/list_changed`. Después, la siguiente llamada funciona.
+- **Sigue haciendo falta reiniciar el servidor MCP en el cliente** cuando se
+  revocó el permiso: **Stop** en Ajustes → Desarrollador, o apagar y volver a
+  encender el modo Desarrollador. **Reiniciar Astral ya no lo exige** (#159, más
+  abajo). El puente no relee el token por su cuenta (si lo hiciera desharía el
+  Stop): termina con el motivo ("bad token") en stderr y en `astral-mcp.log`,
+  como antes. Stop invalida el token anterior en memoria aunque no se pueda
+  escribir el archivo nuevo; en ese caso Stop devuelve el error y el puente no
+  vuelve a entrar.
+- Verificado con tests de `crates/astral-mcp` (`bridge_reconnect`, `session`)
+  contra una app falsa sobre un socket Unix real. Windows (tubería con nombre):
+  compila y se prueba en CI; no verificado en Windows.
+
+### El puente nunca falla y abre Astral (#159)
+
+Decisión del dueño: proactivo. Un agente que ya trabaja con Astral no pregunta
+nada; si Astral está cerrado, se abre solo.
+
+- **Arranque sin Astral.** `astral-mcp` no termina. Responde él mismo a
+  `initialize` (mismo `serverInfo`, capacidades e instrucciones que la app, de
+  las mismas constantes), `ping`, `resources/list` y `prompts/list`, y a
+  `tools/list` con **la última lista que vio de Astral** (`tools-cache.json` en
+  el directorio `dev`, la escribe el puente cada vez que obtiene una real) o, si
+  aún no hay caché, con el catálogo compilado en el binario (ajustes por defecto).
+  Así el cliente (Claude Code, Codex, Cursor) no marca el servidor como fallido.
+  Código: `crates/astral-mcp/src/offline.rs`.
+- **Primera petición que necesita la app** (`tools/call`, leer un recurso,
+  `prompts/get`) con Astral cerrado: si el modo Desarrollador estaba activado
+  (existe el archivo `token`; Astral lo borra al apagar el modo y lo deja al
+  cerrar normalmente), el puente **abre Astral sin preguntar** y espera hasta
+  30 s (reintentos de 250 ms a 500 ms), repite el `initialize` del cliente,
+  reenvía la petición y manda `notifications/tools/list_changed`. Un solo intento
+  de apertura por minuto; si falla o no llega a tiempo, esa petición recibe un
+  error claro y el puente sigue vivo. Con el modo Desarrollador apagado **nunca
+  abre nada**: el error dice cómo activarlo (Ajustes → Desarrollador).
+- **Cómo se abre** (`crates/astral-mcp/src/launch.rs`): 1) `ASTRAL_APP_LAUNCH`,
+  si está definida, es el comando (por `sh -c`; para desarrollo y los e2e);
+  2) la app con la que se instaló el puente: macOS `open <Astral.app>` (se deduce
+  de la ruta del propio `astral-mcp`), Windows y Linux el `astral-desktop` junto
+  a `astral-mcp`; 3) macOS `open -b tech.perseusoft.astral` y luego
+  `open -a Astral`; Linux `astral-desktop`, `astral` y `gtk-launch` en el `PATH`;
+  Windows las carpetas de instalación por usuario y por máquina. Los pasos 2 y
+  3 solo se prueban si el puente busca exactamente en la carpeta de la app
+  instalada, `<carpeta de datos>/astral/dev`. Con `--dir` o `ASTRAL_DEV_DIR`
+  apuntando a otra carpeta no se prueban: la app que abren no ve el entorno del
+  puente y no escucharía allí (solo cuenta la carpeta, no el id de proceso del
+  puente). El identificador de macOS lo vigila un test de
+  `shipped_config.rs` contra `tauri.conf.json`. **No verificado en Windows ni en
+  una instalación real de Linux.**
+- **Reiniciar Astral no hace falta reiniciar el agente.** El token ya no se
+  regenera al arrancar: se guarda (0600, igual que antes) y se reutiliza
+  (`transport::load_credentials`); lo descarta un archivo con permisos laxos, mal
+  formado o sin `epoch`. Al lado hay un archivo `epoch` (16 hex aleatorios) que
+  identifica la concesión. **Stop** y **apagar y encender el modo Desarrollador**
+  generan token **y** epoch nuevos (el epoch se escribe antes que el token). El
+  puente guarda el par `(token, epoch)` con el que arrancó; si al reconectar la
+  app le rechaza el token, relee los archivos y **solo reintenta si el epoch
+  existe y no cambió** (el token se recreó sin revocar nada). Si cambió o falta,
+  termina con el motivo, igual que antes: Stop sigue siendo el interruptor de
+  corte. Un puente que arrancó sin token (modo apagado) toma lo que haya cuando
+  lo necesita por primera vez, como uno recién lanzado.
+- **Por qué es seguro persistir el token.** El archivo está igual de expuesto
+  tras cerrar Astral que mientras corría (0600 en un directorio 0700, mismo
+  usuario: la frontera de confianza de siempre). Lo que no puede hacer es
+  sobrevivir a una revocación, y no lo hace porque cada revocación cambia un
+  epoch que ningún puente puede predecir. Una app anterior sin `epoch` hace que
+  el puente falle cerrado (no reintenta con un token nuevo). Sin puerto TCP: socket
+  Unix / tubería con nombre y comprobación de usuario, como antes.
+- **Emparejamiento por agente.** No hay un concepto nuevo de aprobación en esta
+  fase: «agente conocido» es quien tiene el token del modo Desarrollador, y el
+  cliente se registra por el `clientInfo` de su `initialize` (feed y auditoría).
+  `crates/astral-mcp/src/approvals.rs` no es de esto: guarda quién avala que un
+  test sea `readOnly` en un env protegido. El emparejamiento aprobado en Astral por
+  agente y proyecto que pide #159 queda para una fase siguiente.
+- Verificado con `crates/astral-mcp/tests/bridge_launch.rs` (los seis
+  comportamientos contra una app falsa: arranque sin app, apertura bajo demanda,
+  reinicio con el mismo token, Stop, modo apagado, apertura que no llega),
+  `bridge_reconnect.rs`, `session.rs` y los tests de `transport.rs`. No verificado
+  en Windows.
+
+### Servicio en segundo plano `astrald` (#160)
+
+Fase 2 de #159. Con Astral cerrado, un agente emparejado puede listar y ejecutar
+tests guardados y colecciones sin abrir la app: los ejecuta `astrald`, un binario
+Rust pequeño (`crates/astrald`) que el sistema operativo levanta bajo demanda y
+relanza si se cae.
+
+**Qué hace y qué no.** Solo atiende estas herramientas (`daemon::HEADLESS_TOOLS`
+en `crates/astral-mcp/src/daemon/mod.rs`): `test_list`, `test_get`, `test_run`,
+`collections_list`, `collection_run`, `test_runs_list`, `test_run_get` y
+`test_history`. Las ejecuta con el mismo código que la app y `astral-test`
+(`savedexec`, sandbox QuickJS, evidencias, redacción, envs protegidos y
+aprobaciones `readOnly` del almacén de Astral), sobre un Chrome/Chromium sin
+interfaz que encuentra en el sistema (Lightpanda solo si `ASTRAL_LIGHTPANDA`
+está definido). El navegador se lanza al abrir la primera pestaña de una
+ejecución y se cierra al terminar la llamada. Las credenciales `keychain` se leen
+del llavero dentro de `astrald` y nunca vuelven al agente; `env` y `local`
+funcionan igual que en `astral-test`. Los informes van a la misma carpeta
+`test-runs` que la app, así que Astral los ve al abrirse. Nunca ve pestañas ni la
+sesión del usuario. Cualquier otra herramienta sigue el camino de #159 (abrir la
+app). Sin navegador, la respuesta dice que se instale Chrome o se abra Astral.
+Cada resultado lleva `ranBy: "background service"` (bloque de texto y `_meta`).
+
+**Enrutado en el puente** (`daemon::route`, tabla probada en
+`daemon/mod.rs`): si el modo Desarrollador estaba apagado, error como antes. Si
+la app responde en su socket, todo va a la app. Si no, una llamada a una
+herramienta de la lista va a `astrald` cuando su socket acepta la conexión y el
+token; si no (servicio desactivado, no instalado, caído o rendido), el puente abre
+Astral como en #159. La llamada a `astrald` corre en una tarea aparte: el puente
+sigue respondiendo al cliente mientras dura el test. Si `astrald` pide `roots/list`
+(la carpeta del proyecto), el puente se lo reenvía al cliente. Si `astrald` muere
+a mitad de una llamada, esa llamada recibe un error que pide repetirla; la
+siguiente conecta con el proceso que el supervisor relanzó.
+
+**Transporte y autenticación.** Socket Unix `astrald.sock` (0600) en el mismo
+directorio `dev` (0700) que `mcp.sock`; en Windows, tubería con nombre derivada
+del directorio (`\\.\pipe\astral-astrald-…`) con la misma comprobación de
+usuario. Sin puerto TCP. Mismo saludo y mismo token que la app (#159): `astrald`
+relee `token` en cada conexión, así que **Stop** (token y epoch nuevos) y apagar el
+modo Desarrollador (sin token) cortan también el servicio. También cortan una
+ejecución en curso: cada llamada a la página, apertura de pestaña y lectura del
+llavero comprueba antes que el token de la conexión sigue siendo el del disco, y
+mientras hay una conexión abierta se vuelve a comprobar cada 2 s (sin conexiones
+no hay temporizador). Al detectarlo, las llamadas en curso reciben un error que
+lo explica, la sesión se aborta y el navegador se cierra. Comprueba además el uid
+del otro extremo, como la app.
+
+**Navegador sin puerto.** En macOS y Linux `astrald` lanza Chrome con
+`--remote-debugging-pipe`: el protocolo DevTools va por dos tuberías con el
+proceso y no se abre ningún puerto, así que ningún otro proceso local puede
+controlar ese navegador. `astral-test` (la CLI) sigue usando el puerto local.
+En Windows y con Lightpanda (solo con `ASTRAL_LIGHTPANDA`) se mantiene el puerto
+de loopback.
+
+**Cancelación y reconexión.** Mientras una llamada corre en `astrald`, el puente
+retiene cada línea del cliente hasta que termina y se la ofrece primero a esa
+llamada: la respuesta a `roots/list` y un `notifications/cancelled` de la llamada
+llegan al servicio aunque Astral se haya abierto entretanto. Una cancelación se
+reenvía a `astrald`, que detiene la ejecución; la llamada termina sin respuesta
+(como pide MCP) y su conexión se cierra, con lo que se cierra el navegador.
+
+**Coste en reposo.** Runtime tokio de un solo hilo, sin sondeos. Sin conexiones,
+un único temporizador: a los 5 minutos sin trabajo (`IDLE_EXIT`) el proceso sale
+con código 0. Con activación por socket (launchd `Sockets`, systemd `.socket`) el
+proceso no existe hasta que un agente conecta; el sistema mantiene el socket y lo
+arranca de nuevo. En Windows no hay activación por socket: la tarea arranca al
+iniciar sesión, también sale por inactividad (así un `astrald.exe` en marcha no
+bloquea una actualización) y el puente la vuelve a lanzar con `schtasks /Run`
+cuando la necesita (no verificado en Windows).
+
+**Supervisor** (`daemon/supervisor.rs`), instalado solo si el modo Desarrollador
+está activado y el ajuste `backgroundService` (por defecto activado) también;
+apagar cualquiera de los dos lo detiene y borra sus archivos:
+
+- macOS: LaunchAgent `~/Library/LaunchAgents/tech.perseusoft.astrald.plist` con
+  `Sockets` (activación por socket, `SockPathMode` 0600),
+  `KeepAlive {SuccessfulExit: false}` (relanza si sale con error),
+  `ThrottleInterval` 10 y `ProcessType Standard`; se carga con
+  `launchctl bootstrap gui/$UID` y se quita con `launchctl bootout`. No se usa
+  `Background`: launchd frena también al Chrome que lanza el servicio y, en una
+  prueba en macOS, no llegó a abrir su puerto DevTools en 20 s.
+- Linux: unidades de usuario `astrald.socket` y `astrald.service`
+  (`Restart=on-failure`, `RestartSec=2`, `StartLimitBurst=5`,
+  `StartLimitIntervalSec=60`), con `systemctl --user enable --now astrald.socket`.
+- Windows: tarea del Programador de tareas al iniciar sesión con reinicio en fallo
+  (`schtasks /Create /XML`). Solo compilado en CI, **no verificado en Windows**.
+
+**Qué binario nombra la unidad** (`supervisor::plan_binary`). La unidad
+sobrevive a la app, así que el archivo que nombra se ejecuta en cada arranque.
+Se rechaza (y Ajustes → Desarrollador muestra el motivo) si la app corre desde
+una imagen de disco (`/Volumes/…`) o desde App Translocation (sin mover a
+Aplicaciones), o si el propio binario no es un archivo normal del usuario o de
+root, o lo pueden escribir el grupo u otros. Si el binario es fiable pero su
+sitio no (bajo `/tmp`, `/var/tmp` o la carpeta temporal del usuario, dentro del
+montaje de un AppImage, `$APPDIR`, o bajo una carpeta de otro usuario o escribible
+por otros), se copia antes a una carpeta privada 0700
+(`~/Library/Application Support/astral/bin/` en macOS, `~/.local/lib/astral/` en
+Linux) y la unidad apunta a la copia, que se rehace cuando sus bytes cambian (otra
+versión). Las rutas que van a una unidad no pueden llevar comillas, `$`, `%`, `;`,
+acento grave, barra invertida (salvo en Windows) ni caracteres de control. Las
+comprobaciones de propietario y permisos son solo Unix; en Windows no se copia
+nada (no verificado en Windows).
+
+`ASTRALD_SUPERVISOR_DIR` cambia la carpeta de las unidades y
+`ASTRALD_SUPERVISOR_DRY_RUN=1` escribe los archivos sin llamar a
+`launchctl`/`systemctl`/`schtasks`: así lo prueban los tests y los e2e, siempre
+bajo un `HOME` temporal. En una compilación de depuración (`cargo tauri dev`) la
+app no instala nada salvo que se defina `ASTRALD_SUPERVISOR_DIR` o
+`ASTRAL_DEV_BACKGROUND_SERVICE=1`, para no dejar un LaunchAgent que apunte a
+`target/debug`.
+
+**Caídas repetidas.** `astrald` guarda su estado en `astrald-state.json` (pid,
+versión, arranques sin cierre limpio) y su último error en `astrald-last-error`,
+los dos en el directorio `dev`. Un arranque que encuentra el anterior sin cierre
+limpio lo cuenta como caída; con 5 caídas en 5 minutos (`CRASH_LIMIT`,
+`CRASH_WINDOW`) deja de intentarlo: marca `gaveUp`, rechaza al momento las
+conexiones que esperaban en el socket (así el puente abre Astral sin esperar y
+launchd no vuelve a arrancarlo por ellas) y sale con código 0, lo que también
+detiene el `KeepAlive` de launchd (launchd nunca se rinde solo; systemd sí, con
+`StartLimitBurst`). Un `kill -9` no deja navegadores huérfanos: el servicio anota
+en `astrald-browsers` el pid, la hora de arranque del proceso y la carpeta de
+perfil de cada navegador que lanza, y el siguiente arranque, **solo si el anterior
+se cayó** (su estado seguía en `running`), termina los que sigan vivos. Solo se
+mata un pid si coinciden las tres cosas: la hora de arranque (`ps -o lstart`), una
+línea de órdenes de navegador sin interfaz con tubería o puerto DevTools (o
+Lightpanda) y, en Chrome, el `--user-data-dir` anotado; después se borra esa
+carpeta de perfil temporal. Tras una salida limpia la lista solo se descarta. Ajustes → Desarrollador muestra entonces «Background
+service stopped after repeated crashes» con el último error, y el botón
+**Restart** borra la cuenta y reinstala el servicio. Mientras está rendido, el
+puente abre la app como en #159.
+
+**Interfaz.** Ajustes → Desarrollador: interruptor «Keep agents available in the
+background», estado (en marcha / parado hasta que un agente lo necesite / caído,
+con la causa) y botón Restart. Comandos Tauri `devmcp_background_status` y
+`devmcp_background_restart`; el interruptor es el ajuste `backgroundService` y se
+guarda con `devmcp_set_settings`, que instala o desinstala.
+
+**Distribución.** `astrald` viaja dentro del instalador junto a `astral-mcp`
+(`externalBin` en `tauri.sidecar.conf.json`, compilado por
+`scripts/ci/build-sidecar.sh`). Las unidades apuntan al binario de la app
+instalada (o a su copia privada, que la app rehace al arrancar), así que el
+updater lo actualiza con ella; la app reinstala el servicio
+al arrancar y avisa si la versión del servicio en marcha no coincide.
+
+**Verificado** (macOS, 30 nov 2026): `crates/astrald/tests/devlab_e2e.rs` con el
+binario real, el puente real sin la app, Chrome y DevLab (`login-demo` pasa, 3/3
+pasos; `kill -9`, relanzado y la siguiente llamada llega al proceso nuevo); y
+contra el launchd real, con una etiqueta de prueba y el plist en una carpeta
+temporal: activación por socket, relanzado tras `kill -9`, arranque bajo demanda
+tras la salida por inactividad y rendición a la quinta caída. Reposo medido con el
+binario release: 6,9 MB de RSS al arrancar, 11,1 MB tras ejecutar un test (6,7 MB
+de huella física), un hilo y 0 % de CPU. Linux y Windows: solo compilados y con
+tests unitarios; **no verificado en Windows** ni con systemd real.
+
+**Pendiente.** Requests y monitores de DevOps (#160 los cita) no están en esta
+versión. En macOS, la primera lectura de un secreto `keychain` desde `astrald`
+puede mostrar el aviso del llavero (otro binario que el de la app).
+
 ## 2. Grupos de herramientas y permisos
 
 Cada herramienta pertenece a un grupo que se activa en Ajustes → Desarrollador.
@@ -44,6 +299,9 @@ Fuente de verdad: `crates/astral-mcp/src/policy.rs`.
 | `screenshot` | sí | Capturas |
 | `evaluate` | no | Ejecutar JavaScript en la página |
 | `fetch` | no | `page_fetch` / `astral.fetch`: peticiones (también POST y DELETE) con tu sesión al sitio de la pestaña compartida |
+| `upload` | no | `upload` / `astral.upload`: poner archivos del proyecto (o de carpetas que añades) en un `<input type=file>` de la página |
+| `streamSend` | no | `stream_send` / `astral.streams.send`: enviar un mensaje por un WebSocket abierto por la página, como si lo enviara ella. Marcado como arriesgado en Ajustes (la fila la añade la interfaz; ver 3g) |
+| `tabsManage` | no | `close_tab` sobre una pestaña que abriste tú. Las que abre el agente con `open_tab` se cierran sin este grupo. No es un grupo de herramientas: `close_tab` vive en `navigate`, este interruptor sólo amplía a qué pestañas llega |
 | `passwordFields` | no | Escribir en campos de contraseña |
 | `script` | no | `run_script` (modo código, sandbox QuickJS) |
 | `tests` | sí | Test runs y pruebas guardadas; **sólo efectivo con `script` activo** |
@@ -61,6 +319,10 @@ herramientas esenciales.
   compartir (`shared: false`): compartir sigue siendo un gesto del usuario. El
   agente puede pedirlo, no hacerlo. Si una pestaña compartida se cerró,
   `list_tabs` lo dice y recuerda que hay que pedir que se comparta la nueva.
+  El id de una pestaña no cambia mientras la pestaña existe (recargas, navegaciones,
+  volver a iniciar sesión): lo que cambia es el documento (refs, ids de documento).
+  Un popup que abre la pestaña (inicio de sesión, `window.open`) no es una pestaña:
+  no tiene id y el agente recibe un aviso con su origen en el siguiente resultado.
 - **`list_tabs({url})`**: sólo pestañas **compartidas** cuya URL empieza por
   `url`, o cuyo origen coincide cuando `url` es un origen sin ruta
   (`https://app.example`). De las no compartidas no devuelve nada (ni título,
@@ -75,6 +337,67 @@ herramientas esenciales.
 - Verificado en macOS con `devmcp_e2e` (id tras recargar y navegar, filtro por
   URL, aviso) y pruebas de `crates/astral-mcp`. Windows y Linux: no
   verificado (sólo CI).
+
+### Localizadores, escritura y teclas (#143 a #147)
+
+- **Localizador CSS (#144).** Un localizador puede ser `{css}`, solo o junto con
+  `role`, `name`, `text` y `nth`, para elementos sin nombre accesible (un
+  `contenteditable`, un widget propio). Busca en el documento, en shadow roots
+  **abiertos** y en iframes del **mismo origen**. Un selector que no se puede
+  interpretar es un error claro. Vale en `find`, `verify_element`, las acciones
+  y `run_script`.
+- **`type` en el elemento enfocado (#143).** `type({text})` sin `ref` ni
+  `locator` escribe en el elemento que tiene el foco (mirando dentro de shadow
+  roots abiertos e iframes del mismo origen), como ya hacía `press_key`. Si
+  nada editable tiene el foco, falla y dice que se pase un `ref` o `locator`, o
+  que se haga clic antes en el campo.
+- **`find`: qué tapa a un elemento (#145).** Cada coincidencia lleva
+  `obscuredBy` (lo que está encima ahora, p. ej. un popup; `null` si nada lo
+  cubre o está fuera de pantalla) y los elementos tapados siguen listándose.
+  Cuando no hay coincidencias pero hay elementos ocultos bajo una página
+  `aria-hidden` o `inert` (lo que hacen un selector de fechas o un modal),
+  `hiddenByDialog` los lista y el error de una acción por localizador nombra
+  esos elementos y el que los cubre. Sólo se aconseja cerrar el popup (Escape o
+  su botón de cierre) cuando hay de verdad un diálogo o popover abierto
+  (`dialog[open]`, `[aria-modal=true]`, `[role=dialog]`, `:popover-open`); si no,
+  dice que el elemento está oculto por `aria-hidden` o `inert`.
+- **Retroceso y Alt/Cmd+Flecha (#146).** Sin un campo de texto enfocado, esas
+  teclas son «atrás/adelante» del navegador y enviadas de forma nativa sacan la
+  pestaña de la página. Con `input=auto` (por defecto) `press_key` las envía
+  **sólo a la página**, como evento sintético, y lo dice en `inputNote`; con
+  `input=native` las **rechaza** (nombra la tecla y dónde está el foco).
+  `input=synthetic` las envía como evento sintético sin aviso. Si el foco está
+  en algo que Astral no puede mirar por dentro (un iframe de otro origen o un
+  shadow root cerrado), el estado es desconocido: se envía la tecla nativa y se
+  avisa en `inputNote` de que puede volver atrás. Una prueba guardada que pulsa
+  Retroceso sobre un elemento no editable vuelve a funcionar sin
+  `input: "synthetic"`. Cmd+Flecha sigue siendo siempre sintético.
+- **`press_key` informa de las navegaciones (#146).** Cualquier tecla que
+  inicie una navegación se informa (`navigated`, `url`), no sólo Intro y
+  Espacio. Coste: tras toda tecla que no sea Intro, Espacio, Retroceso ni
+  Alt/Cmd+Flecha, Astral espera **120 ms** y hace una consulta a la página para
+  ver si carga o cambió de documento o de URL. No se salta ninguna tecla porque
+  una página puede asociar cualquiera (las flechas de una presentación, un
+  atajo `g`) a una navegación. Un cambio sólo del `#fragmento` no cuenta y no
+  dispara la espera completa.
+- **`read_page`: `readable` y `emptyBecause` (#147).** `read_page` devuelve
+  siempre el texto legible, los encabezados y los enlaces en `readable` (campo
+  del objeto tipado si Prism tipó la página, o junto a `prism`). Si el texto
+  está vacío, `readable.emptyBecause` lista los motivos detectables: la página
+  sigue cargando, aún no hay nada renderizado, custom elements que quizá tienen
+  un shadow root cerrado, iframes (de otro origen o del mismo), texto oculto
+  por CSS.
+- **`network_requests` y `initiator: agent` (#149).** `evaluate` corre en el
+  mundo aislado, cuyo `fetch` y XHR no pasan por la captura del mundo de la
+  página. La biblioteca del agente los registra en ese mundo y aparecen en
+  `network_requests` con `initiator: "agent"`, con las mismas redacciones de
+  cabeceras, URLs y cuerpos que las peticiones de la página. Los cuerpos sólo
+  se guardan donde la pestaña los guarda para agentes. Si se agota el
+  presupuesto de cuerpos, la nota dice si se perdió el cuerpo de la petición o
+  el de la respuesta.
+- Verificado sólo con tests de `crates/astral-mcp` (jsdom sobre `js/agent.js` y
+  un host falso); esta revisión no se ejerció en un WKWebView real. Windows y
+  Linux: no verificado.
 
 ## 3. Cajón de DevTools
 
@@ -99,6 +422,19 @@ Código: `apps/desktop/src/components/dev/DevtoolsDrawer.tsx`.
 | `scale` (1 a 3) | Píxeles de salida por píxel CSS en una región o en el viewport. Sin `scale`, una captura normal sale a la densidad de la pantalla y una región a 1. |
 | `mask: [selectores]` | Pinta cajas opacas sobre esos elementos **antes** de que el motor haga la imagen. |
 | `drawer: true` | Dibuja el panel Network encima del viewport; con `requestId` (id o `seq`) y `detail: 'response'\|'preview'\|'timing'` abre esa petición. |
+| `devtools: true` | Lo que ve el usuario: devuelve **dos imágenes**, la página (con los mismos `mask` y tapado) y el cajón DevTools **real** de esa pestaña, en la vista en que esté (issues, network, console, performance). Ábrelo antes con `devtools_show`. |
+
+`devtools: true` fotografía la ventana de Astral recortada al rectángulo del
+cajón de esa pestaña (nunca otros paneles ni el chat) y se **rechaza** si algo
+no se puede garantizar: faltan los grupos read, network o console; la captura de
+la pestaña no guarda cuerpos para agentes (el cajón los muestra); el cajón tiene
+historial anterior al momento en que la pestaña se compartió con la IA (el
+cajón se pinta del feed del usuario, que guarda más que el log del agente);
+hay un menú o diálogo encima; o el cajón cambió mientras se fotografiaba. No
+se combina con `fullPage`, `selector`, `clip`, `scale` ni `drawer`, y no existe
+dentro de `run_script` ni de un test. Verificado sólo con tests unitarios; falta
+la prueba e2e en la app real (macOS primero; GTK y WebView2 usan la misma ruta,
+sin verificar).
 
 Límites (un valor fuera de rango es un error, no se recorta): `scale` de 1 a 3;
 `clip.w` y `clip.h` de 1 a 16384 px CSS; la imagen final, como mucho 4096 px por
@@ -312,6 +648,465 @@ Límites que no se pueden hacer cumplir:
   (sustituir uno o dos caracteres estropearía todo el texto); el valor tampoco
   aparece allí por sí mismo.
 
+## 3d. Subir archivos a la página (`upload`, #151)
+
+El equivalente de `setInputFiles` de Playwright: el agente pone archivos del disco
+en un `<input type=file>` y la página recibe los eventos `input` y `change`, como si
+una persona los hubiera elegido. **Sólo los adjunta**: enviar el formulario es un
+`click` en el botón de la propia página.
+
+El grupo `upload` está **apagado por defecto** y se activa en Ajustes →
+Desarrollador. Es un grupo aparte (como `fetch`) porque mueve datos de tu equipo a
+una página web; que `interact` esté activo no basta. Sin él, `upload` no aparece y
+`astral.upload` se rechaza con un mensaje que lo explica.
+
+```js
+await astral.upload({ locator: { css: 'input[type=file]' }, paths: ['shot.png', 'docs/report.pdf'] });
+```
+
+Argumentos: `tabId`, `ref` o `locator` (el input; uno oculto se encuentra con
+`{css: 'input[type=file]'}`) y `paths` (de 1 a 10, absolutas o relativas a la raíz
+del proyecto). Devuelve `uploaded: [{name, size, type}]`, `bytes`, `pageHolds` (los
+archivos que la página dice tener), `target` y `navigated`; `acceptNote` avisa si un
+archivo no encaja con el `accept` del input (es un aviso, no un bloqueo).
+
+**El objetivo.** Un `input[type=file]`, por `ref` o `locator`. Si es una `<label>`
+asociada a un input de archivo, o un elemento que contiene **exactamente uno**, se
+sigue hasta él (`foundVia`). Cualquier otra cosa (un botón que abre el selector, un
+contenedor con dos inputs) es un error que dice que apuntes al input y lista los
+que hay. Un input `disabled`, `webkitdirectory` o sin `multiple` con varios archivos
+se rechaza **antes** de leer nada del disco.
+
+**De dónde se puede leer** (decisión del propietario): sólo
+
+1. archivos dentro de la **raíz del proyecto del cliente MCP** (la misma de la que
+   sale `.astral/`: una raíz que anuncia el cliente y que tiene `.astral/` o es un
+   repositorio git), y
+2. archivos dentro de las **carpetas que el usuario añade** en Ajustes →
+   Desarrollador (lista aparte de los proyectos: un proyecto sirve para las
+   pruebas, esto es lo que sale del disco).
+
+Nada más. En el runner `astral-test` la raíz es la carpeta del proyecto.
+
+**Toda raíz pasa las mismas comprobaciones**, venga de donde venga (las raíces del
+cliente MCP, las carpetas de Ajustes, el `upload-folders.json` guardado): nunca la
+carpeta personal ni una carpeta que la contenga, nunca una carpeta que contenga o
+esté dentro de la carpeta de datos de Astral o de `ASTRAL_DEV_DIR`, nunca una que
+esté dentro de un área de datos de aplicaciones del sistema (`~/Library` en macOS,
+`%APPDATA%` y `%LOCALAPPDATA%` en Windows, las carpetas XDG de configuración, datos y
+caché), nunca la raíz del sistema de archivos, y en Windows sólo una unidad local
+(ni UNC ni rutas de dispositivo). Un archivo dentro de una de esas áreas se rechaza
+aunque una raíz lo contenga (por ejemplo, por un enlace). Ajustes aplica la misma
+función al añadir una carpeta (`astral_mcp::upload::check_folder`). No hay excepción
+para `.astral/exports/`: todo lo oculto se rechaza.
+
+Para cada ruta, en este orden (la lógica está en `crates/astral-mcp/src/upload.rs`):
+
+- Una ruta con `..` se rechaza tal como está escrita.
+- **Primero sólo texto, sin tocar el disco.** La ruta tal como está escrita (absoluta,
+  o relativa a la primera raíz) debe empezar por una raíz, en la forma en que se dio
+  o en la canónica; en Windows sólo se acepta el prefijo de una unidad local. Así una
+  ruta UNC no hace que Windows contacte con un servidor SMB remoto (y filtre NTLM) ni
+  `/net/<host>` hace que macOS monte un recurso: nada fuera de una raíz se consulta
+  nunca con `stat`.
+- **Nada oculto**: ningún componente por debajo de la raíz puede empezar por `.`
+  (`.env`, `.git/`, `.astral/secrets.local.json`, `.ssh/`). Se juzga sobre la ruta
+  **tal como está escrita, antes de resolverla** (un `.env` que existe y uno que no
+  reciben la misma respuesta) y otra vez sobre la canónica (un enlace visible a un
+  archivo oculto se rechaza). En Windows cuenta también el atributo «oculto».
+- **Nada que el `.gitignore` cubra**, con las reglas de git, desde la **cima real del
+  repositorio** (la carpeta más cercana con `.git`, sea carpeta o archivo
+  `gitdir:` de un worktree o un submódulo) hasta el archivo: el `.gitignore` de cada
+  carpeta del camino, `info/exclude` del repositorio (del directorio común en un
+  worktree) y el archivo global de exclusiones (`core.excludesFile`, leído de los
+  archivos de configuración de git, nunca ejecutando git; si no, 
+  `$XDG_CONFIG_HOME/git/ignore` o `~/.config/git/ignore`), `!` incluido. Las
+  coincidencias no distinguen mayúsculas en macOS y Windows. **Si un `.gitignore` del
+  camino no se puede leer, supera 1 MB o es un enlace, la subida se rechaza** (falla
+  cerrado). No se juzgan las carpetas que van de la cima del repositorio a la raíz:
+  la raíz la eligió el usuario. Una carpeta añadida por el usuario puede marcarse
+  «permitir ignorados»; una raíz de proyecto no. Lo oculto se rechaza siempre.
+- Se canonicaliza (los enlaces simbólicos se resuelven) y debe quedar dentro de una
+  raíz permitida, también canonicalizada: un enlace que sale de la raíz falla aquí.
+  «No existe» y «está fuera» dan **el mismo mensaje**, así que una ruta fuera no
+  sirve para averiguar qué existe.
+- Se abre recorriendo desde el descriptor de la raíz, componente a componente, con
+  `openat(O_NOFOLLOW)` (Unix; como la exportación de `test_run_export`), así una
+  carpeta cambiada por un enlace después de las comprobaciones se rechaza en vez de
+  seguirse. Sobre el descriptor abierto: debe ser un **archivo regular** (no FIFO,
+  dispositivo ni carpeta), con **un solo enlace duro** (`nlink == 1`; un enlace duro
+  es el mismo contenido bajo un nombre que las comprobaciones no juzgaron, y se
+  rechaza en cualquier raíz) y respetar el tamaño. En Windows no hay `openat`: se
+  rechazan enlaces en el camino, se abre con `FILE_FLAG_OPEN_REPARSE_POINT` (un punto
+  de reanálisis se rechaza, no se sigue) y la ruta del propio descriptor
+  (`GetFinalPathNameByHandleW`) debe ser la canónica ya juzgada. Sin verificar en
+  Windows (se compila y se prueba en CI, ver #34).
+- **Límites:** 25 MB por archivo, 50 MB y 10 archivos por llamada. Se comprueban en
+  el descriptor abierto antes de leer ningún byte; un archivo que crece mientras se
+  lee se corta.
+
+**La página nunca ve una ruta.** Rust lee los bytes y los entrega a la página en
+trozos de 3 MB por `call_isolated` (nombre, tipo MIME por extensión y bytes); la
+biblioteca de la página arma el `FileList` con un `DataTransfer` (no hay
+`setInputFiles` nativo en una página) y dispara `input` y `change`. Lo mismo en los
+cuatro motores (WKWebView, WebKitGTK, WebView2 y el runner CDP), sin código por
+motor. No se usa `DOM.setFileInputFiles` de CDP: necesita rutas reales, y darle una
+ruta al navegador saltaría el recorrido con `openat` y sacaría la ruta del límite de
+Rust. Un motor sin `DataTransfer` (Lightpanda) responde con un error claro.
+
+- **Es una acción.** Se anuncia en la pestaña con una etiqueta `astral.upload` y los
+  nombres y tamaños (nunca rutas), igual que `astral.fetch`, pero **esa marca es una
+  cortesía: la subida no depende de ella** y sigue adelante aunque las marcas estén
+  apagadas. Entra en el informe de la prueba como un paso (`upload`, con los nombres
+  de los archivos).
+- **Qué queda registrado, siempre** (con marcas o sin ellas), justo antes de enviar
+  el primer byte: una línea `upload_files` en el registro de auditoría
+  (`AuditRecord.detail`: `{origin, files: [{name, size}], bytes}`; nombres de archivo
+  y tamaños, **nunca rutas**, y el origen que WebKit informa de la pestaña), la misma
+  información en el evento de actividad (`devmcp:activity`, campo `detail` sólo en
+  `upload_files`) y un evento propio `devmcp:upload` (`UploadNotice`: sesión, cliente,
+  pestaña, origen, archivos, bytes) para que la app lo muestre fuera de la página
+  (por ejemplo en el panel MCP de la pestaña). La llamada `upload` en sí se registra
+  después como cualquier herramienta (`ok` o el error).
+- **Entornos protegidos.** Si el origen de la pestaña está protegido en el
+  `.astral/config.json` de un proyecto conocido, `upload` se rechaza **siempre**
+  (subir un archivo local a una página de producción nunca es una lectura). Falla
+  cerrado: un config ilegible, o una pestaña que no es http(s), también se rechazan.
+  Se consultan **todos los proyectos que la app conoce** (las raíces de todos los
+  clientes conectados, los proyectos añadidos y las carpetas de subida), no sólo los
+  de la sesión que pide. El origen se vuelve a leer justo antes de enviar los bytes.
+- **`astral-test`:** `--allow-upload` (apagado por defecto, como `--allow-fetch`).
+
+Estado de la verificación: las reglas de rutas y la herramienta tienen tests
+unitarios y de integración con una página simulada, y la biblioteca de la página se
+prueba con jsdom. **Aún no se ha ejecutado de extremo a extremo** en una vista web
+real (WKWebView, WebKitGTK, WebView2 ni Chrome por CDP; la página `/upload` de
+DevLab está preparada para ello) y Windows no está verificado (#34).
+
+Límites que no se pueden hacer cumplir:
+
+- Los bytes llegan **a la página**: una página hostil puede leerlos (es el
+  propósito) y el sitio los recibirá si envías el formulario. El agente decide a
+  qué página y qué archivos, dentro de las carpetas permitidas.
+- Una raíz de proyecto que sea muy amplia (un repositorio en `~`) deja subir
+  cualquier archivo no oculto ni ignorado de ella. Por eso las carpetas añadidas
+  rechazan la carpeta personal entera y la carpeta de datos de Astral.
+- Un enlace simbólico **dentro** de una raíz que apunte a una ruta UNC se resuelve en
+  macOS y Linux antes de saber adónde lleva; en Windows se rechaza antes de resolver
+  (sin verificar, #34). El archivo global de exclusiones y los `include` de la
+  configuración de git no se siguen más allá de lo que se describe arriba.
+- Las repeticiones de una prueba guardada desde el panel de Astral (sesión 0) leen
+  **sólo** de la raíz del proyecto al que pertenece la prueba y de las carpetas de
+  Ajustes; nunca de las raíces de otros clientes conectados. (Las demás herramientas
+  de proyecto siguen viendo las raíces de todos los clientes.)
+
+## 3e. Control de pestañas por el agente (#162)
+
+- **`activate_tab {tabId}`** (grupo `navigate`): trae al frente el panel de una pestaña
+  **compartida** (lo restaura si estaba minimizado u oculto). Es un evento
+  `devmcp:activate-tab` que el lienzo atiende (`store/devmcp.ts`, `handleActivateTab`):
+  sólo cambia el orden de los paneles, nunca pide al sistema que traiga la ventana de
+  Astral al frente, así que la app que estás usando conserva el foco. `list_tabs`
+  muestra `active: true` en la pestaña que quedó delante.
+- **`close_tab {tabId, force?}`** (grupo `navigate`): cierra una pestaña. Una que abrió
+  el agente con `open_tab` se cierra sin más; una que abriste tú se rechaza salvo que
+  actives `tabsManage` ("Gestionar pestañas", apagado por defecto y marcado como
+  arriesgado en Ajustes → Desarrollador). Nunca cierra la última pestaña del navegador
+  ni una pestaña con un formulario a medio rellenar (campos con texto escrito y no
+  enviado; sólo se cuenta, nunca se lee el valor, y los campos de contraseña ni se
+  miran) salvo con `force: true`. Sólo pestañas compartidas, y no en pestañas de
+  streaming.
+- **Pestañas del agente sin pausa en segundo plano.** WebKit y WebView2 pausan o
+  frenan las vistas ocultas (`requestAnimationFrame`, temporizadores, animaciones;
+  `document.visibilityState` pasa a `hidden`). Mientras haya un cliente MCP conectado
+  y Developer mode activo, una pestaña **compartida** de navegador se "aparca" fuera de
+  pantalla **sin ocultarla** (`park_webview`, que para el resto de pestañas sí llama a
+  `hide()`), así que se sigue renderizando como visible: `visibilityState` es `visible`
+  y la animación avanza. En macOS además se fija
+  `WKPreferences.inactiveSchedulingPolicy = .none` (macOS 14+; en un sistema anterior
+  el selector no existe y se registra y se ignora); en WebView2,
+  `Emulation.setFocusEmulationEnabled` y `Page.setWebLifecycleState active`; WebKitGTK
+  no tiene API equivalente y no hace nada. Se revierte al dejar de compartir la
+  pestaña, al desconectarse el último cliente, al apagar Developer mode o al cerrarla.
+  **Coste:** la pestaña sigue gastando CPU aunque no se vea.
+- **Compartir automáticamente por origen.** `devmcp-autoshare.json` (junto a los ajustes
+  de Developer mode; comandos `devmcp_get_auto_share` / `devmcp_set_auto_share`, sólo la
+  ventana principal): `{enabled, rules: [{origin, confirmedPublic}]}`. Apagado y vacío
+  por defecto. Una regla es **un origen exacto** (esquema, host y puerto, p. ej.
+  `http://localhost:8013`): sin comodines, sin ruta, y `localhost:8014` o
+  `https://localhost:8013` no entran. Los orígenes locales (`localhost`, `127.0.0.1`,
+  `*.localhost`) se aceptan tal cual; uno público necesita `confirmedPublic: true`, que
+  la interfaz sólo debe poner tras un aviso. Se comprueba al guardar y otra vez al
+  comparar, así que un fichero editado a mano no se salta la confirmación (un fichero
+  no aceptable cuenta como "apagado"). Una pestaña **nueva** de navegador cuyo origen
+  coincide sale compartida, con Developer mode activo, y emite el mismo
+  `devmcp:tab-shared` (con `auto: true`) para que salga el indicador de IA y se pueda
+  dejar de compartir con un clic. No se aplica a pestañas del chat de Astral ni a una
+  pestaña que ya existe y navega a ese origen. Una pestaña que compartió una regla deja
+  de estar compartida en cuanto una navegación confirmada (`Started`, y `Finished` para
+  la dirección tras las redirecciones) la lleva a un origen que ninguna regla lista,
+  o si se apaga el interruptor; una que la persona compartió a mano no se toca.
+  Compartir no da acceso al gestor de contraseñas.
+- Interfaz: el interruptor `tabsManage` está en la lista de grupos de Ajustes. La fila
+  **Compartir pestañas con la IA automáticamente** (Ajustes → Developer, bajo "Carpetas
+  de subida"; `components/settings/AutoShareCard.tsx`) lee y guarda con
+  `devmcpGetAutoShare` / `devmcpSetAutoShare`, siempre el objeto completo, y muestra lo
+  que Rust devolvió (orígenes normalizados). Tiene un interruptor (apagado por defecto),
+  la lista de orígenes con la etiqueta "Este equipo" o "Sitio público", un botón
+  "Quitar" por origen (un clic, sin confirmación) y un campo para añadir. La entrada se
+  valida y normaliza con `lib/autoshare-origin.ts` (gemelo de `parse_origin`): comodines,
+  rutas, parámetros, credenciales y esquemas distintos de http/https se rechazan con un
+  mensaje en línea y no se envía nada a Rust; un duplicado y el tope de 20 también. Un
+  origen local se añade directamente; uno público abre un aviso (la IA verá las páginas de
+  ese sitio en cada pestaña nueva, nunca tus contraseñas) y sólo al aceptar se guarda con
+  `confirmedPublic: true`. Si Rust rechaza el guardado, se muestra su mensaje y la lista
+  no cambia. La fila dice que sólo se aplica con Developer mode activo y a pestañas
+  nuevas del navegador.
+- Verificación: `examples/agent_tools_e2e.rs` (macOS) con la página `/raf.html` de DevLab.
+  Linux y Windows: no verificado (#34); el código CDP de Windows y el de GTK sólo se
+  compilan.
+
+## 3f. Pestañas en ventana propia y una ventana por agente (#165)
+
+Una pestaña de navegador puede vivir en una ventana del sistema en vez de en el lienzo.
+Hay dos tipos y los dos mueven o crean la vista web **sin recargar la página** (la
+vista se mueve con `Webview::reparent` de Tauri 2; el `performance.timeOrigin`, la
+sesión y lo que estuviera a medias se conservan).
+
+- **Desacoplada** (`astral-tabwin-<n>`): el usuario saca un panel del lienzo.
+  `browser_detach {tabId}` devuelve `{windowLabel}`; `browser_attach {tabId}` lo
+  devuelve al lienzo y cierra la ventana. Cerrar la ventana con el botón del sistema
+  equivale a `browser_attach` (la página no se destruye). Al cerrar Astral las ventanas
+  desacopladas se guardan en `tabwin.json` (etiqueta y posición, validado al leer, sin
+  datos de la página) y la siguiente vez el lienzo, al reabrir ese panel con
+  `browser_tab_open` como siempre, lo recibe de vuelta en su ventana.
+- **De un agente** (`astral-agentwin-<agente>[-<proyecto>]-<dueño>[-<n>]`, sólo Developer mode; `<dueño>` es una
+  etiqueta corta de la clave de propiedad del agente, la del puente):
+  con el ajuste `agentWindows` (por defecto **activado**, `AGENT_WINDOWS_DEFAULT` en
+  `crates/astral-mcp/src/policy.rs`; se guarda con los demás ajustes de
+  `devmcp-settings.json`), `open_tab` de un cliente MCP abre la pestaña en la ventana de
+  ese cliente, titulada `<nombre del cliente> · <carpeta del proyecto>` (el
+  `clientInfo.name` del MCP y el nombre de la carpeta raíz del proyecto si se conoce).
+  Si ese cliente ya tiene ventana, la pestaña va a ella (varias pestañas, una visible a
+  la vez; la nueva pasa al frente). Dos clientes con nombre distinto, el mismo en dos
+  proyectos, o dos sesiones del mismo cliente en el mismo proyecto, tienen ventanas
+  distintas y pueden probar a la vez (la segunda con título `… (2)`). La ventana es de
+  quien la creó: el id de la ventana de otro agente no se acepta como `window`. No se recuerdan al
+  reiniciar: la sesión MCP no sobrevive.
+  - `open_tab {url, window?, profile?}`: `window` es `"main"` (el lienzo, como antes),
+    `"new"` (otra ventana del agente) o el id de una ventana **propia** que dio
+    `list_tabs`; un id desconocido, el de otro agente, o el de una ventana desacoplada del usuario, es un
+    error. `profile: "ephemeral"` abre la pestaña con un almacén de cookies propio y
+    privado (el mismo mecanismo de "Abrir esta página en un perfil"), para que dos
+    agentes prueben la misma app con usuarios distintos sin compartir sesión. Sin
+    `window` manda el ajuste y, sin nombre de cliente, el lienzo.
+  - `list_tabs` informa `window` en cada pestaña: `main` o el id de la ventana.
+  - `activate_tab` sobre una pestaña de otra ventana la pone visible en su ventana y
+    trae esa ventana al frente **dentro de Astral**; no roba el foco a otra app (en
+    macOS `orderFront:` sin activar la aplicación, salvo que Astral ya sea la app
+    activa; en Windows sólo `show`, sin `set_focus`). No verificado a mano que el
+    foco de otra app se conserve: sólo está comprobado que la ventana pasa al frente.
+  - Cerrar la última pestaña de una ventana de agente cierra la ventana. Cerrar la
+    ventana a mano cierra sus pestañas. Parar o apagar Developer mode deja las ventanas
+    abiertas y las pestañas dejan de estar compartidas, como hasta ahora.
+- **Una pestaña es de quien la abrió** (#165). Una pestaña abierta con `open_tab` pertenece
+  al agente que la abrió; otro cliente MCP no puede actuar sobre ella (`navigate`, `back`,
+  `forward`, `reload`, `hard_reload`, `click`, `type`, `press_key`, `select`, `scroll`,
+  `upload`, `evaluate`, `page_fetch`, `stream_send`, `activate_tab`, `close_tab`,
+  `devtools_show`, ni un `test_run` que apunte a ella) y recibe un error que nombra al dueño
+  y sugiere `open_tab`. Las herramientas de sólo lectura (`snapshot`, `read_page`, `find`,
+  `screenshot`, `network_requests`, `console_messages`, `streams_list`, `stream_messages`,
+  `page_performance`, `errors`, `wait_for`, `verify_*`, un `batch` de lecturas) también se
+  rechazan, **salvo que la persona haya compartido esa pestaña explícitamente** (el
+  interruptor de compartir de la interfaz, después de que el agente la abriera): entonces
+  otro agente puede leerla, nunca manejarla. La persona, desde la interfaz, siempre puede.
+  Las pestañas que abrió la persona y compartió siguen siendo de uso común, como antes;
+  las de streaming y las del chat de Astral no tienen dueño. `batch`, `run_script`, las
+  pruebas guardadas y los recursos del Error Inbox pasan por la misma comprobación.
+  - **Clave del dueño.** El proceso del puente `astral-mcp` manda en el apretón de manos un
+    id aleatorio (`bridge_id`, 128 bits en hexadecimal) que conserva en cada reconexión.
+    Se eligió ése y no el id de sesión MCP (una reconexión crea una sesión nueva, #148/#159)
+    ni `clientInfo.name` (dos ventanas del mismo cliente comparten nombre y se pisarían).
+    Una conexión sin `bridge_id` (un puente antiguo, un socket directo) cae al id de sesión:
+    es su propio agente mientras dure la conexión. El nombre del cliente sólo se usa para
+    mostrar quién es el dueño.
+  - **Cuándo se libera.** La propiedad dura **hasta que se cierra la pestaña**; no se
+    libera cuando el dueño se desconecta (un corte de conexión no debe abrirla a los
+    demás, y la persona puede cerrarla o compartirla). Un cliente que se reinicia es un
+    puente nuevo y abre otra pestaña con `open_tab`.
+  - `open_tab` devuelve también `window` (`main` o el id de la ventana donde se abrió).
+    `list_tabs` añade `mine: true|false` a cada pestaña y, en la de otro agente, `owner`
+    (su nombre de cliente); de una pestaña ajena sin compartir por la persona no da `url`
+    ni `title` (vacíos).
+  - La propiedad vive en memoria del servidor MCP: si se apaga Developer mode o se pulsa
+    Stop (el servidor se recrea) se olvida, igual que las sesiones.
+- Una pestaña en ventana propia **no está en el lienzo**: `browser_tab_set_bounds`,
+  `browser_tab_hide`, `browser_tabs_hide_all` y `browser_tab_open` (sobre una pestaña
+  existente) no la tocan, así que el lienzo puede seguir llamándolos para un panel que
+  ocultó. Las reglas de compartir no cambian: el agente sólo ve lo compartido, y una
+  pestaña de agente sale compartida como siempre.
+- **Plataformas.** macOS: verificado (`examples/agent_tools_e2e.rs`). Windows: el código
+  se compila y se prueba en CI, **no verificado en una máquina real** (#34). Linux:
+  **desactivado**: WebKitGTK necesita la capa `linux_panels` para colocar una vista hija
+  y sólo existe para la ventana principal; `browser_detach` y `open_tab {window: "new"}`
+  devuelven un error claro y las pestañas de agente se abren en el lienzo.
+
+### Contrato de la barra de la ventana (para la interfaz, `src/tabwin/`)
+
+Cada ventana carga `tabwin.html` (entrada propia de Vite, como `pip.html`); esa vista se
+llama igual que la ventana y es la **barra** (chrome). La página es otra vista hija
+(`astral-tab-<id>`), que Rust coloca debajo de la barra y redimensiona con la ventana.
+La barra mide 48 px (desacoplada) u 84 px (de agente, con la tira de pestañas); si la
+interfaz mide otra altura, la dice con `tabwin_set_chrome_height`. Tauri deja de ver una
+ventana como "webview window" en cuanto tiene una vista hija: en Rust se usa `get_window`.
+
+Comandos de la barra (`capabilities/tabwin.json`; sólo las ventanas `astral-tabwin-*` y
+`astral-agentwin-*`, cada uno comprueba en Rust que la ventana que llama es la que tiene
+esa pestaña):
+
+| Comando | Para qué |
+|---|---|
+| `tabwin_info()` | `WindowState` de la ventana: `windowLabel`, `kind` (`detached` \| `agent`), `title`, `client`, `project`, `chromeHeight`, `activeTabId`, `tabs[{tabId,title,url,active,shared,openedByAgent}]`, `agents[]` (clientes MCP conectados) y `developerMode` |
+| `tabwin_set_chrome_height {height}` | altura de la barra en px CSS (16 a 400) |
+| `tabwin_nav {tabId, action, url?}` | `back`, `forward`, `reload`, `hardReload`, `navigate` (+`url`) |
+| `tabwin_activate_tab {tabId}` | ventana de agente: mostrar esa pestaña |
+| `tabwin_close_tab {tabId}` | ventana de agente: cerrar esa pestaña (la última cierra la ventana) |
+| `tabwin_set_shared {tabId, shared}` | el interruptor "compartida con la IA" |
+| `browser_attach {tabId}` | ventana desacoplada: "Devolver al lienzo" |
+| `browser_tab_set_zoom`, `browser_find`, `browser_find_go`, `browser_find_clear` | zoom y buscar (#156), sólo para la pestaña de la propia ventana |
+
+Evento a la barra: `tabwin:state` (un `WindowState` completo) cada vez que cambia la
+lista de pestañas, la activa, o una pestaña empieza o termina de cargar. La URL de una
+SPA cambia sin carga: la barra relee `tabwin_info` cada segundo o así. El indicador de IA
+sale con `tabs[].shared` y `agents` no vacío; el aviso del agente de una ventana de agente
+es `client`.
+
+Eventos a la ventana principal: `browser:detached {tabId, windowLabel, restored?}` (ocultar
+el panel del lienzo y mostrar "Devolver al lienzo"), `browser:attached {tabId, closed?}`
+(mostrar el panel y llamar a `browser_tab_set_bounds`; `closed` si la pestaña se cerró
+estando fuera) y `tabwin:windows` (la lista `WindowSummary[]`, que también da el comando
+`tabwin_list`). Comandos de la ventana principal: `browser_detach`, `browser_attach` y
+`tabwin_list`. Tras reiniciar, el lienzo reabre sus paneles como siempre y consulta
+`tabwin_list` (o escucha `browser:detached` con `restored: true`) para saber cuáles están
+fuera. Una pestaña de agente no tiene panel: sale en `devmcp:status.sharedTabs` pero no
+hay un panel del lienzo con su id.
+
+Verificación: `examples/agent_tools_e2e.rs` (macOS): desacoplar y acoplar con el mismo
+`performance.timeOrigin`, ventana restaurada de un fichero guardado, dos clientes MCP
+abriendo a la vez cada uno en su ventana con capturas en paralelo, `window` y `profile`.
+Las pruebas unitarias del enrutado y de la persistencia están en `src/tabwin/model.rs`.
+
+## 3g. Conexiones en streaming: WebSocket, SSE y fetch en streaming (#161)
+
+El agente puede ver lo que la página recibe y envía por conexiones que no son una
+petición HTTP normal. Tres herramientas de lectura en el grupo `network` y una de
+escritura en un grupo propio:
+
+| Herramienta | Grupo | Qué hace |
+|---|---|---|
+| `streams_list {tabId}` | `network` | Lista las conexiones: `{id, kind: websocket \| eventsource \| fetch, url, state, protocol, messages, sent, received, bytes, buffered, dropped, next, canSend, closeCode?, error?, reconnects?, source?}` |
+| `stream_messages {tabId, streamId, since?, direction?, limit?}` | `network` | Mensajes de una conexión, de más antiguo a más nuevo, con cursor (`nextSince`). Una línea por mensaje: `n hora dir tipo tamaño datos`. `dir` es `in` (del servidor), `out` (enviado por la página o por el agente) o `meta` (apertura, cierre con código y motivo, error) |
+| `stream_wait {tabId, streamId?, match, direction?, since?, timeoutMs?}` | `network` | Espera un mensaje que cumpla `match`: `{text}`, `{regex}`, `{jsonPath, equals?}` (todo lo dado debe cumplirse). Mira primero lo que ya está en el búfer y luego lo nuevo; sin `streamId` vigila todas las conexiones de la pestaña. Devuelve `{matched, stream, message, waitedMs, nextSince}`; si no llega, `matched: false` (no es un error) |
+| `stream_send {tabId, streamId, data, binary?}` | `streamSend` | Envía `data` por un WebSocket **abierto y abierto por la página**. Con `binary: true`, `data` es base64 de los bytes. Máximo 1 MB |
+
+En un script y en las pruebas guardadas: `astral.streams.list/messages/wait/send`
+(mismos argumentos y mismos grupos) y `astral.expect.stream(match, {streamId?,
+direction?, since?, timeoutMs?})`, que espera como `wait` y **registra una aserción**
+(`kind: "stream"`) en el informe; falla si no llega nada. `astral.help('streams')` lo
+documenta.
+
+**Qué se captura** (`crates/astral-mcp/js/capture.js`, mundo de la página, desde el
+inicio del documento como el resto de la captura):
+
+- `WebSocket` y `EventSource` son *Proxies* de los constructores nativos: el prototipo,
+  `instanceof`, `readyState`, `binaryType`, los `onmessage`/`onopen`…, `addEventListener`,
+  las constantes y las subclases son los nativos; `send` y `close` son Proxies de los
+  métodos nativos. No cambian el comportamiento de la página.
+- `fetch`: un cuerpo `text/event-stream`, NDJSON/JSONL se registra trozo a trozo (cada
+  trozo con su hora) leyendo una **copia** (`clone`, un *tee*): la página lee la suya
+  intacta. Un cuerpo de texto sin `Content-Length` sólo se considera un stream si sus
+  trozos llegan espaciados (150 ms entre el primero y uno posterior); una respuesta
+  chunked normal no ensucia la lista. La entrada de `network_requests` de ese fetch ya
+  no espera al final del cuerpo (lleva `streamId`).
+- Por conexión, un búfer de los **últimos 500 mensajes**; cada texto hasta 64 KB;
+  un binario como su tamaño y los primeros 64 bytes en hexadecimal. 60 conexiones por
+  documento (se descarta la cerrada más antigua) y 16 MB de texto en total entre todos
+  los búferes. **No se drena**: Rust pregunta a la página al llamar a una herramienta,
+  así que una página por la que nadie pregunta sólo paga el búfer. Una pestaña que el
+  agente no puede alcanzar (sin captura completa) no registra nada.
+- Los eventos con nombre de un `EventSource` (`event: price`) sólo se ven cuando la página
+  escucha ese nombre con `addEventListener`.
+
+**Redacción y cuerpos.** La URL y los mensajes pasan por la misma redacción que
+`network_requests` (tokens en la query, campos sensibles de JSON, valores con forma de
+credencial), en la página y otra vez en Rust. El contenido de los mensajes sólo se
+conserva y se devuelve donde la pestaña guarda cuerpos para agentes (grupo `network`
+activo): sin ello se devuelven tamaño y tipo, y `stream_wait` se rechaza porque no tiene
+contra qué comparar. Una coincidencia se evalúa sobre el texto **ya redactado**, así que
+no sirve para adivinar un secreto.
+
+**`stream_send`** (grupo `streamSend`, apagado por defecto):
+
+- Sólo en una **pestaña compartida** (no basta que el alcance la deje ver), nunca en
+  pestañas de streaming (DRM), sólo en un `http(s)` y sólo en un WebSocket que la página
+  abrió y está `OPEN`; nunca abre conexiones nuevas. En `EventSource` y fetch en streaming
+  (de un solo sentido) se rechaza: para enviar a esos servicios ya está `page_fetch`.
+- **Rechazado en entornos protegidos**, con las mismas reglas que `upload`: se consultan
+  todos los proyectos que la app conoce, falla cerrado con un `.astral/config.json`
+  ilegible, y en una prueba guardada también el entorno de la propia prueba.
+- El origen de la pestaña se vuelve a leer justo antes de enviar y la página lo comprueba
+  otra vez en la misma tarea.
+- **Qué queda registrado, siempre**, justo antes de enviar: una línea `stream_send_message`
+  en el registro de auditoría y en `devmcp:activity` (`detail`: origen, socket, URL con
+  credenciales redactadas, tipo, tamaño, inicio redactado) y un evento propio
+  **`devmcp:stream-send`** (`StreamSendNotice`: sesión, cliente, pestaña, origen,
+  `streamId`, `url`, `kind` text|binary, `size`, `preview?` redactado) para que la app lo
+  muestre fuera de la página, como `devmcp:upload`. En la lista de mensajes el envío
+  aparece con `initiator: "agent"` (los de la propia página, `initiator: "page"`); en un
+  informe de prueba, como acción `stream_send` con `initiator agent`, tipo, tamaño y el
+  inicio del mensaje (redactado).
+- **`astral-test`:** `--allow-stream-send` (apagado por defecto, como `--allow-upload`).
+
+**Plataformas.**
+
+| | Qué ve | Estado |
+|---|---|---|
+| macOS (WKWebView) | los sockets y fetch del documento principal, por el gancho de la página | **verificado de extremo a extremo** (`agent_tools_e2e`, sección #161, 35 comprobaciones contra DevLab `/streams.html` en un WKWebView real) |
+| Linux (WebKitGTK) | igual | compila; el gancho de la página es JavaScript estándar, pero **no se ha ejecutado** en WebKitGTK |
+| Windows (WebView2) | igual (gancho de la página; los eventos `Network.webSocket*` del protocolo no se leen en la app) | compila; **sin verificar en Windows** (#34) |
+| `astral-test` con Chrome (CDP) | el gancho de la página **y** los eventos `Network.webSocket*` del protocolo (`Network.enable` más `Target.setAutoAttach` a Workers, que arrancan en pausa hasta que se activa su dominio Network) | los sockets que sólo ve el protocolo (los abiertos desde un Worker) salen con `source: "cdp"` y id `nws<N>`; se leen igual, no se pueden usar con `stream_send`. **Verificado** con Chrome 158 en macOS: colección `streams` de la fixture `devlab-ci` (3 pruebas, incluida `streams-worker`) |
+
+Límites: el gancho de la página **no ve los sockets abiertos dentro de un Worker o un
+iframe, ni los abiertos antes de que Astral empezara a vigilar la pestaña** (recarga la
+pestaña); un fetch en streaming mantiene su copia leyéndose hasta que el servidor
+termina o la página aborta la petición (si la página sólo cancela su lector, la conexión
+sigue abierta por la copia). El cajón de DevTools lee las conexiones con el comando
+`devtools_streams {tabId, streamId?, since?, limit?}` (sólo la ventana principal, sin la
+política de agentes porque es la persona; las mismas formas y la misma redacción que
+`streams_list` y `stream_messages`): sin `streamId` devuelve `{streams}`, con `streamId`
+devuelve `{messages, nextSince, more}` (`since` es el cursor `n`, `limit` 1 a 500, por
+defecto 100). La pestaña «Streams» del cajón, la fila de Ajustes (grupo de envío a
+streams) y el aviso en el panel ya están en la interfaz.
+
+DevLab tiene la página `/streams.html` para probarlo (ver su README).
+
+### Novedades para los agentes y archivos de agente al día (#167)
+
+- Las instrucciones del servidor terminan con un bloque "New in <versión>" y el
+  mismo texto se lee como recurso `astral://whats-new` y prompt `whats-new`
+  (`crates/astral-mcp/whats-new.md`, inglés, hasta 1200 bytes, escrito a mano).
+  Así un agente sin la skill se entera en su primera sesión tras actualizar.
+- Ajuste `autoUpdateAgentFiles` (por defecto activado): al arrancar una versión
+  nueva, Astral renueva la skill, el subagente y las secciones de `AGENTS.md`
+  que instaló y siguen llevando su marca, con copia de seguridad. Con el ajuste
+  apagado, o si falla, el agente recibe en `instructions` una línea que le pide
+  avisar a la persona, y la app muestra un aviso con botón Actualizar. Esa
+  renovación automática no sigue enlaces simbólicos y se salta, con el motivo, un
+  archivo o carpeta que no es del usuario o que el grupo u otros pueden escribir;
+  `astral-mcp setup` sigue escribiendo a través de un enlace de dotfiles.
+- Detalle y reglas: `docs/Astral_Integrations.md`, "Los agentes se enteran de lo
+  nuevo".
+
 ## 4. Test runs (#31)
 
 Dentro de `run_script`, `astral.test` / `astral.step` / `astral.expect`
@@ -492,6 +1287,7 @@ no se cumple, no que no se sepa.
 | Capturas por región, `scale`, `mask` y cajón (#134, #136, #139) | I V D | I D (región dentro del área visible; `scale` amplía) | I D (por CDP) | Sección 3a. V sólo en macOS: `engine_e2e` a mano (tamaños exactos de `clip` a escala 1, 2 y 3, caja sólida sobre la contraseña, el cajón desaparece después). Linux y Windows no verificados. |
 | Test runs e informe (`report.html`, capturas, red y consola) | I V D | I V D | I D | V en macOS y Linux: `collections_e2e` en CI ejecuta pruebas contra DevLab; informes con evidencia, `test_runs_e2e` a mano en Linux (34/34). Windows: sin V. |
 | Vídeo de las pruebas | MP4: I D | MP4: —; PNG animado: I V | MP4: —; PNG animado: I | `video.rs` (AVFoundation) es sólo macOS; el resto recurre al PNG animado (`engine/mod.rs`, `cdp.rs`, `gtk.rs`). El MP4 no tiene cobertura de CI. |
+| Conexiones en streaming (`streams_list`, `stream_messages`, `stream_wait`, `stream_send`, #161) | I V | I | I | Sección 3g (sin distribuir aún: no está en ninguna versión publicada). V sólo en macOS: `agent_tools_e2e` (WKWebView real) y `astral-test` con Chrome 158 por CDP (también los sockets de un Worker). Linux y Windows: el gancho de la página es el mismo JavaScript, sin ejecutar; en Windows tampoco se leen los eventos `Network.webSocket*` en la app. |
 | Pruebas guardadas y colecciones (`.astral/`, ▶ Play, entornos protegidos) | I V D | I V D | I D | `collections_e2e` y `saved_tests_e2e`; `desktop-e2e` bloqueante en macOS y Ubuntu, informativo en Windows. Credenciales del llavero: V sólo a mano en Linux (Secret Service, `engine_e2e`). |
 | Rendimiento de la página (`page_performance`) | I D (sin CLS, tareas largas ni memoria) | I V D (igual que macOS) | I D (completo por CDP) | Detalle en [Astral_Tests.md](Astral_Tests.md#plataformas-34). Linux: `engine_e2e` a mano. Lo no expuesto se marca «no soportado», nunca 0. |
 | Runner `astral-test` (CI y local) | I V D | I V D | I D | Job `e2e-runner` de `ci.yml` (Ubuntu, macOS bloqueantes; Windows informativo) con Chrome. D: `release.yml` (`build-astral-test` + `upload-astral-test`); el `latest.json` publicado (v0.2.3) lista macOS arm64 e Intel, Linux x64 y Windows x64. El binario de Windows es opcional por release (`optional: true`). |

@@ -26,19 +26,24 @@ fn the_bridge_logs_to_a_private_file_and_keeps_stdout_for_mcp_frames() {
     let mut stdout = String::new();
     child.stdout.take().unwrap().read_to_string(&mut stdout).unwrap();
     let status = child.wait().unwrap();
-    assert_eq!(status.code(), Some(1), "Astral is not running, so the bridge exits 1");
+    assert_eq!(status.code(), Some(0), "Astral is not running, but the bridge never fails at startup: the client hanging up ends it cleanly");
 
-    // Stdout: only MCP frames, one per request.
+    // Stdout: only MCP frames, one per request. `initialize` is answered by the
+    // bridge itself; the tool call needs Astral, and Developer mode is off (no
+    // token in the directory), so nothing is opened and the answer says how to enable it.
     let frames: Vec<serde_json::Value> = stdout.lines().map(|l| serde_json::from_str(l).expect("every stdout line is a JSON-RPC frame")).collect();
     assert_eq!(frames.len(), 2, "{stdout}");
-    assert!(frames.iter().all(|f| f["jsonrpc"] == "2.0" && f["error"]["code"] == -32000));
+    assert!(frames.iter().all(|f| f["jsonrpc"] == "2.0"));
+    assert_eq!(frames[0]["result"]["serverInfo"]["name"], "astral", "{stdout}");
+    assert_eq!(frames[1]["error"]["code"], -32000, "{stdout}");
+    assert!(frames[1]["error"]["message"].as_str().unwrap().contains("Developer mode"), "{stdout}");
 
     // The log: there, private, and saying why the bridge ended, with no payloads.
     let log = dir.path().join("astral-mcp.log");
     let text = std::fs::read_to_string(&log).expect("astral-mcp.log exists");
     assert!(text.contains("start: astral-mcp"), "{text}");
-    assert!(text.contains("could not reach Astral"), "{text}");
-    assert!(text.contains("exit:") && text.contains("code 1"), "{text}");
+    assert!(text.contains("not reachable at start"), "{text}");
+    assert!(text.contains("exit: clean"), "{text}");
     assert!(!text.contains("TYPED-SECRET") && !text.contains("tools/call"), "payloads must never be logged: {text}");
     #[cfg(unix)]
     {

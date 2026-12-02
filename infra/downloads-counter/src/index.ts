@@ -1,5 +1,6 @@
 /**
- * Download counter for downloads.perseusoft.tech/astral-releases/* (#124).
+ * Download counter for downloads.astrallab.dev/astral-releases/* (#124), and for
+ * downloads.perseusoft.tech/astral-releases/*, the old host (#154).
  *
  * The request goes to the origin untouched and the origin's response comes back
  * untouched (status, headers, body stream, Range/206, HEAD, ETag/304, CORS).
@@ -16,7 +17,10 @@ import type { Ctx, Env } from "./env";
 import { handleStats, isStatsPath } from "./stats";
 
 const ADMIN_HOST = "astrallab.dev";
-const DOWNLOADS_HOST = "downloads.perseusoft.tech";
+// Both are custom domains of the same R2 bucket, same paths. The legacy one is
+// the updater endpoint baked into apps up to 0.2.11, so it keeps being counted
+// (and answering /_stats) until the owner retires it.
+const DOWNLOADS_HOSTS: ReadonlySet<string> = new Set(["downloads.astrallab.dev", "downloads.perseusoft.tech"]);
 
 export default {
   async fetch(request: Request, env: Env, ctx: Ctx): Promise<Response> {
@@ -37,7 +41,7 @@ export default {
       }
     }
 
-    if (hostname === DOWNLOADS_HOST && isStatsPath(pathname)) {
+    if (DOWNLOADS_HOSTS.has(hostname) && isStatsPath(pathname)) {
       try {
         return await handleStats(request, env.DB, env.STATS_TOKEN);
       } catch {

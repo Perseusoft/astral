@@ -29,6 +29,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      - name: Check out the repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: The download hosts answer (#154)
+        # The landing links to downloads.astrallab.dev. Do not publish those
+        # links before the custom domain of the R2 bucket exists.
+        shell: bash
+        run: bash scripts/ci/check-release-hosts.sh
+
       - name: Require the deploy secrets
         # A missing secret otherwise surfaces as an opaque SSH error from the
         # action. Names only are printed, never values.

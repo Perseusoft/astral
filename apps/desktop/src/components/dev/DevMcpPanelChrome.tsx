@@ -1,4 +1,4 @@
-import { type Component, Show } from 'solid-js';
+import { type Component, For, Show } from 'solid-js';
 
 import { t } from '../../i18n';
 import {
@@ -9,6 +9,10 @@ import {
   isTabShared,
   setTabSharedWithAi,
   showsAgentDot,
+  toolLabel,
+  uploadFilesText,
+  streamSendNoticesFor,
+  uploadNoticesFor,
 } from '../../store/devmcp';
 import { stopAllBrowserTurns } from '../../store/browser-agent';
 
@@ -40,7 +44,7 @@ const AGENT = '#8b5cf6';
  * panel is reachable anyway, and the switch says so by showing as shared and
  * not being pressable.
  */
-export const DevShareToggle: Component<{ tabId: string | null }> = (props) => {
+export const DevShareToggle: Component<{ tabId: string | null; compact?: boolean }> = (props) => {
   const scope = () => devmcpSettings()?.scope ?? 'shared';
   const widened = () => scope() !== 'shared';
   const shared = () => !!props.tabId && (widened() || isTabShared(props.tabId));
@@ -49,6 +53,8 @@ export const DevShareToggle: Component<{ tabId: string | null }> = (props) => {
       <button
         type="button"
         data-devmcp-share={props.tabId!}
+        data-compact={props.compact ? 'true' : undefined}
+        aria-label={t(shared() ? 'devmcp.share.on' : 'devmcp.share.off')}
         aria-pressed={shared()}
         disabled={widened()}
         title={widened() ? t(`devmcp.scope.${scope()}_note`) : t(shared() ? 'devmcp.share.on_tip' : 'devmcp.share.off_tip')}
@@ -61,7 +67,7 @@ export const DevShareToggle: Component<{ tabId: string | null }> = (props) => {
           'align-items': 'center',
           gap: '4px',
           height: '22px',
-          padding: '0 7px',
+          padding: props.compact ? '0 6px' : '0 7px',
           'margin-right': '4px',
           'border-radius': '999px',
           border: `1px solid ${shared() ? `${AGENT}88` : 'var(--border-subtle)'}`,
@@ -79,7 +85,7 @@ export const DevShareToggle: Component<{ tabId: string | null }> = (props) => {
           <rect x="4" y="8" width="16" height="12" rx="3" />
           <path d="M12 8V4M8 14h.01M16 14h.01" />
         </svg>
-        {t(shared() ? 'devmcp.share.on' : 'devmcp.share.off')}
+        <Show when={!props.compact}>{t(shared() ? 'devmcp.share.on' : 'devmcp.share.off')}</Show>
       </button>
     </Show>
   );
@@ -136,7 +142,8 @@ export const DevActivityBanner: Component<{ tabId: string | null }> = (props) =>
             {t('devmcp.banner.controlling', { client: b().client ?? t('devmcp.banner.someone') })}
           </span>
           <span class="mono" style={{ 'font-size': '10px', color: 'var(--text-muted)', 'white-space': 'nowrap', overflow: 'hidden', 'text-overflow': 'ellipsis', flex: '1', 'min-width': '0' }}>
-            {t('devmcp.banner.last_tool', { tool: b().tool })}
+            {t('devmcp.banner.last_tool', { tool: toolLabel(b().tool) })}
+            {b().detail ? ` · ${uploadFilesText(b().detail!.files)} → ${b().detail!.origin}` : ''}
             {b().ok ? '' : ` · ${t('devmcp.banner.failed')}`}
           </span>
           <button
@@ -164,6 +171,55 @@ export const DevActivityBanner: Component<{ tabId: string | null }> = (props) =>
           </button>
         </div>
       )}
+    </Show>
+  );
+};
+
+/**
+ * Under the header: files an agent is putting into this page (#151). Astral's
+ * own chrome, because a page can hide the in-page cue and must not be able to
+ * hide this. Shown whatever the cue setting is, for `UPLOAD_NOTICE_MS`; several
+ * uploads stack, the newest last. Names and sizes only, never a path.
+ */
+export const DevUploadNotice: Component<{ tabId: string | null }> = (props) => {
+  const notices = () => (props.tabId ? uploadNoticesFor(props.tabId) : []);
+  const sends = () => (props.tabId ? streamSendNoticesFor(props.tabId) : []);
+  return (
+    <Show when={notices().length > 0 || sends().length > 0}>
+      <div
+        role="status"
+        aria-live="polite"
+        data-devmcp-upload={props.tabId!}
+        class="astral-chrome astral-chrome-strip"
+        style={{
+          display: 'flex',
+          'flex-direction': 'column',
+          gap: '2px',
+          'padding-block': '4px',
+          'border-bottom': `1px solid ${AGENT}44`,
+          background: `${AGENT}14`,
+          'flex-shrink': '0',
+        }}
+      >
+        <For each={notices()}>
+          {(n) => (
+            <span data-devmcp-upload-row style={{ 'font-size': '11px', 'font-weight': '600', color: AGENT, 'overflow-wrap': 'anywhere' }}>
+              {t('devmcp.upload.notice', {
+                client: n.client ?? t('devmcp.banner.someone'),
+                files: uploadFilesText(n.files),
+                origin: n.origin,
+              })}
+            </span>
+          )}
+        </For>
+        <For each={sends()}>
+          {(n) => (
+            <span data-devmcp-stream-send-row style={{ 'font-size': '11px', 'font-weight': '600', color: AGENT, 'overflow-wrap': 'anywhere' }}>
+              {t('devmcp.streamsend.notice', { client: n.client ?? t('devmcp.banner.someone'), host: n.host, size: n.size })}
+            </span>
+          )}
+        </For>
+      </div>
     </Show>
   );
 };

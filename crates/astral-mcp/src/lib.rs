@@ -8,6 +8,7 @@
 //! | [`inprocess`] | the same tools for Astral's own chat, without the socket: grants, origin scope, OpenAI tool schemas |
 //! | [`transport`] | the Unix socket + token + peer-uid channel to the bridge |
 //! | [`bridge`] | the stdio side, used by the `astral-mcp` binary |
+//! | [`daemon`] | `astrald`, the background service: routing, socket, crash state, supervisor units (#160) |
 //! | [`sandbox`] | `run_script`'s QuickJS sandbox: limits, `astral.*`, console capture |
 //! | [`redact`] | which names and values are credentials |
 //! | [`capture`] | validation/redaction of everything drained from a page |
@@ -42,6 +43,7 @@
 //! | [`ui`] | `devtools_show`: driving Astral's DevTools drawer for the user to watch |
 //! | [`urls`] | which URLs an agent may open |
 //! | [`audit`] | the append-only audit log |
+//! | [`whatsnew`] | what is new for agents (`whats-new.md`): the instructions block, `astral://whats-new`, the `whats-new` prompt |
 
 #![warn(clippy::pedantic)]
 
@@ -52,10 +54,13 @@ pub mod bridge;
 pub mod bridge_log;
 pub mod capture;
 pub mod cdp;
+pub mod daemon;
 pub mod collections;
 pub mod errors;
 pub mod evidence_export;
 pub mod feed;
+#[cfg(unix)]
+pub mod fstrust;
 pub mod gitstate;
 pub mod guide;
 pub mod guide_export;
@@ -67,9 +72,13 @@ pub mod history;
 pub mod hub;
 pub mod inprocess;
 pub mod input;
+pub mod launch;
 pub mod layout;
 pub mod listing;
 pub mod nav;
+pub mod offline;
+pub(crate) mod ownership;
+pub use ownership::TabClaim;
 pub mod pagefetch;
 pub mod perf;
 pub mod policy;
@@ -88,6 +97,7 @@ pub mod shots;
 pub mod site;
 pub mod snapdiff;
 pub mod sourcemaps;
+pub mod streams;
 pub mod tasks;
 pub mod testexec;
 pub mod testrun;
@@ -96,4 +106,6 @@ pub mod tools_export;
 pub mod transport;
 pub mod ui;
 pub mod untrusted;
+pub mod upload;
 pub mod urls;
+pub mod whatsnew;
