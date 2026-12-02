@@ -43,6 +43,13 @@
 //!   `visibilityState` visible, an agent's screenshot of it is the whole page,
 //!   the mask follows a move, and bringing it to front reorders. Prints a rough
 //!   CPU figure for four overlapping animated panels, live vs three parked.
+//!   A real mouse-down/up posted through `-[NSWindow sendEvent:]` on the front
+//!   panel's header over the back page reaches the main webview and not the
+//!   back page, and one on the visible back page reaches it
+//!   (`AGENT_E2E_REAL_CLICKS=1`, opt-in: it raises and focuses the window, and
+//!   its outcome also depends on the window being key and on whether macOS
+//!   met wry's view class before the first mask, so it is not yet a reliable
+//!   gate); `AGENT_E2E_NO_HIT_ROUTE=1` turns hit-test routing off to compare.
 //!   `AGENT_E2E_CAPTURE=1` also captures the window (raises it; needs
 //!   screen-recording permission) and checks what is on screen;
 //!   `AGENT_E2E_ONLY=166` runs only this section.
@@ -752,6 +759,167 @@ fn is_magenta(p: [u8; 3]) -> bool {
     p[0] > 200 && p[1] < 60 && p[2] > 200
 }
 
+/// `AGENT_E2E_NO_HIT_ROUTE=1`: run #166 without routing AppKit's hit test, to
+/// show the real-click check fails without it (debug builds only): the click
+/// on the front header then lands in the back page, the bug the owner saw.
+fn routing_disabled() -> bool {
+    std::env::var("AGENT_E2E_NO_HIT_ROUTE").is_ok_and(|v| v == "1")
+}
+
+/// Post a left mouse-down and mouse-up at `(x, y)` (viewport) to the main
+/// window through `-[NSWindow sendEvent:]`, the path a real click takes. The
+/// two go in separate main-thread turns, like a person's, each with its own
+/// event number.
+#[cfg(target_os = "macos")]
+async fn post_click(app: &tauri::AppHandle, x: f64, y: f64) -> Result<(), String> {
+    use objc2_app_kit::NSEventType;
+    post_mouse(app, x, y, NSEventType::LeftMouseDown, 1.0).await?;
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    post_mouse(app, x, y, NSEventType::LeftMouseUp, 0.0).await
+}
+
+#[cfg(target_os = "macos")]
+async fn post_mouse(app: &tauri::AppHandle, x: f64, y: f64, ty: objc2_app_kit::NSEventType, pressure: f32) -> Result<(), String> {
+    use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSWindow};
+    use objc2_foundation::{NSPoint, NSProcessInfo};
+    use std::sync::atomic::{AtomicIsize, Ordering};
+    static EVENT_NUMBER: AtomicIsize = AtomicIsize::new(1000);
+    let number = EVENT_NUMBER.fetch_add(1, Ordering::SeqCst);
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let a = app.clone();
+    app.run_on_main_thread(move || {
+        let r = (|| -> Result<(), String> {
+            let ptr = tauri::Manager::get_window(&a, "main").ok_or("no main window")?.ns_window().map_err(|e| e.to_string())?;
+            // SAFETY: the live `NSWindow` behind the main window (held by `a`),
+            // used on the main thread, where this closure runs.
+            let win: &NSWindow = unsafe { &*ptr.cast::<NSWindow>() };
+            let content = win.contentView().ok_or("no content view")?;
+            let local = if content.isFlipped() { NSPoint::new(x, y) } else { NSPoint::new(x, content.bounds().size.height - y) };
+            let in_window = content.convertPoint_toView(local, None);
+            let ev = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+                ty, in_window, NSEventModifierFlags::empty(), NSProcessInfo::processInfo().systemUptime(), win.windowNumber(), None, number, 1, pressure,
+            )
+            .ok_or("AppKit refused to build a mouse event")?;
+            win.sendEvent(&ev);
+            Ok(())
+        })();
+        let _ = tx.send(r);
+    })
+    .map_err(|e| e.to_string())?;
+    rx.await.map_err(|e| e.to_string())?
+}
+
+/// Is the main window the key window of the active app?
+#[cfg(target_os = "macos")]
+async fn main_window_is_key(app: &tauri::AppHandle) -> bool {
+    use objc2_app_kit::{NSApplication, NSWindow};
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let a = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let key = tauri::Manager::get_window(&a, "main").and_then(|w| w.ns_window().ok()).is_some_and(|ptr| {
+            // SAFETY: as in `post_mouse`.
+            let win: &NSWindow = unsafe { &*ptr.cast::<NSWindow>() };
+            let active = objc2_foundation::MainThreadMarker::new().is_some_and(|mtm| NSApplication::sharedApplication(mtm).isActive());
+            active && win.isKeyWindow()
+        });
+        let _ = tx.send(key);
+    });
+    rx.await.unwrap_or(false)
+}
+
+#[cfg(not(target_os = "macos"))]
+async fn main_window_is_key(_app: &tauri::AppHandle) -> bool {
+    false
+}
+
+#[cfg(not(target_os = "macos"))]
+async fn post_click(_app: &tauri::AppHandle, _x: f64, _y: f64) -> Result<(), String> {
+    Err("real clicks are posted on macOS only".into())
+}
+
+/// The counts once they reach `want`, or as they are after 3 s.
+async fn counts_when(mcp: &mut Mcp, main_wv: &tauri::Webview, back: &str, front: &str, want: (u32, u32, u32)) -> (u32, u32, u32) {
+    let mut got = click_counts(mcp, main_wv, back, front).await;
+    for _ in 0..15 {
+        if got == want {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        got = click_counts(mcp, main_wv, back, front).await;
+    }
+    got
+}
+
+/// Mouse-downs counted so far in the back page, the front page and the main webview.
+async fn click_counts(mcp: &mut Mcp, main_wv: &tauri::Webview, back: &str, front: &str) -> (u32, u32, u32) {
+    let n = |s: String| s.trim().trim_matches('"').parse::<u32>().unwrap_or(u32::MAX);
+    let back_n = n(mcp.eval(back, "String(window.__e2eDown)").await);
+    let front_n = n(mcp.eval(front, "String(window.__e2eDown)").await);
+    let main_n = main_wv.url().ok().and_then(|u| u.fragment().and_then(|f| f.strip_prefix("e2e-down-")).and_then(|v| v.parse::<u32>().ok())).unwrap_or(0);
+    (back_n, front_n, main_n)
+}
+
+/// #166: a real click on the front panel's header, over the back page, goes
+/// to the main webview (Astral's HTML), not to the page behind; a real click
+/// where only the back page is still reaches it.
+async fn real_clicks(mcp: &mut Mcp, app: &tauri::AppHandle, back: &str, front: &str, on_header: (f64, f64), on_back: (f64, f64)) {
+    use tauri::Manager as _;
+    let counter = "window.__e2eDown = 0; addEventListener('mousedown', () => { window.__e2eDown++; }, true); 'ok'";
+    for tab in [back, front] {
+        mcp.eval(tab, counter).await;
+    }
+    let Some(main_wv) = app.get_webview("main") else {
+        check("#166 the main webview exists to count clicks", false, "");
+        return;
+    };
+    // The main webview is not an MCP tab: its count goes into the URL
+    // fragment. It loads `devUrl`, which may be a running Astral UI whose own
+    // code moves the URL, so it holds a blank page for these clicks and gets
+    // its page back afterwards.
+    // A real click lands in the active app's key window: make it that (as
+    // the capture check does), and let it go again at the end.
+    let main_window = app.get_window("main");
+    if let Some(w) = &main_window {
+        let _ = w.set_always_on_top(true);
+        let _ = w.set_focus();
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    // macOS lets another app keep the focus (activation is cooperative), and
+    // a window that is not key does not take a click like a real one: then
+    // the check cannot say anything, and is reported as not run.
+    if !main_window_is_key(app).await {
+        println!("NOTE #166 real-click checks NOT RUN: Astral's window is not the key window (another app kept the focus); run again without using the computer");
+        if let Some(w) = &main_window {
+            let _ = w.set_always_on_top(false);
+        }
+        return;
+    }
+    let original = main_wv.url().ok();
+    let _ = main_wv.navigate("about:blank".parse().expect("url"));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let _ = main_wv.eval("window.__e2eDown = 0; addEventListener('mousedown', () => { window.__e2eDown++; location.hash = 'e2e-down-' + window.__e2eDown; }, true); location.hash = 'e2e-down-0';");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let armed = main_wv.url().map(|u| u.to_string()).unwrap_or_default();
+    check("#166 the main webview's click counter is armed", armed.ends_with("#e2e-down-0"), &armed);
+    let posted = post_click(app, on_header.0, on_header.1).await;
+    check("#166 a real mouse-down/up can be posted to the main window", posted.is_ok(), &format!("{posted:?}"));
+    let (b, f, m) = counts_when(mcp, &main_wv, back, front, (0, 0, 1)).await;
+    println!("      real click on the front header {on_header:?}: back page {b}, front page {f}, main webview {m}");
+    check("#166 a real click on the front panel's header over the back page reaches the main webview, not the back page", b == 0 && f == 0 && m == 1, &format!("back {b} front {f} main {m}"));
+
+    let posted = post_click(app, on_back.0, on_back.1).await;
+    check("#166 a second real click can be posted", posted.is_ok(), &format!("{posted:?}"));
+    let (b2, f2, m2) = counts_when(mcp, &main_wv, back, front, (b + 1, f, m)).await;
+    println!("      real click on the visible back page {on_back:?}: back page {b2}, front page {f2}, main webview {m2}");
+    check("#166 a real click on the visible part of the back page still reaches it", b2 == b + 1 && f2 == f && m2 == m, &format!("back {b}->{b2} front {f}->{f2} main {m}->{m2}"));
+    if let Some(url) = original {
+        let _ = main_wv.navigate(url);
+    }
+    if let Some(w) = &main_window {
+        let _ = w.set_always_on_top(false);
+    }
+}
+
 /// #166: two overlapping browser panels stay live; native order and masks.
 #[allow(clippy::too_many_lines)] // one scenario, one check per line
 async fn live_layers(mcp: &mut Mcp, app: &tauri::AppHandle, base: &str) {
@@ -810,8 +978,24 @@ async fn live_layers(mcp: &mut Mcp, app: &tauri::AppHandle, base: &str) {
     check("#166 the mask cuts the menu and the front panel's header out of the back page", b.paints == vec![false, false, false, true], &format!("{:?}", b.paints));
     let main_or_none = |h: &Option<String>| h.as_deref().is_none_or(|l| l == "main");
     check("#166 a click in the menu or the header reaches the HTML below, not the back page", main_or_none(&pr.hits[0]) && main_or_none(&pr.hits[1]), &format!("{:?}", pr.hits));
-    check("#166 AppKit is made to hit-test through the masks (content view routed, page class has hitTest:)", pr.hit_test_routed && pr.hit_test_masked, &format!("routed {} masked {}", pr.hit_test_routed, pr.hit_test_masked));
+    if routing_disabled() {
+        println!("NOTE #166 AGENT_E2E_NO_HIT_ROUTE=1: hit-test routing is off on purpose (routed: {}); the real-click check below is expected to FAIL", pr.hit_test_routed);
+    } else {
+        check("#166 AppKit is made to hit-test through the masks (content view routed, page class has hitTest:)", pr.hit_test_routed && pr.hit_test_masked, &format!("routed {} masked {}", pr.hit_test_routed, pr.hit_test_masked));
+    }
     check("#166 a click where both overlap reaches the front page, and the back page where only it is", pr.hits[2].as_deref() == Some(&*format!("astral-tab-{front}")) && pr.hits[3].as_deref() == Some(&*format!("astral-tab-{back}")), &format!("{:?}", pr.hits));
+
+    // Real clicks, through -[NSWindow sendEvent:] like the window server's:
+    // the probe above calls hitTest: itself, which AppKit does not do for a
+    // tree of classes that never overrode it, so it cannot tell the two apart.
+    // Opt-in (`AGENT_E2E_REAL_CLICKS=1`): the result depends on the window
+    // being key and on whether macOS met wry's class before the first mask,
+    // neither of which this run controls, so it is not a default gate.
+    if std::env::var("AGENT_E2E_REAL_CLICKS").is_ok_and(|v| v == "1") {
+        real_clicks(mcp, app, &back, &front, p_header, p_back).await;
+    } else {
+        println!("NOTE #166 real-click checks NOT RUN: set AGENT_E2E_REAL_CLICKS=1 (raises and focuses the window)");
+    }
 
     // The covered page keeps running. While a client is connected a shared tab
     // is kept un-throttled (#162), so the tab is unshared while it is measured:
@@ -1575,6 +1759,9 @@ async fn streams(mcp: &mut Mcp, app: &tauri::AppHandle, base: &str, root: &Path)
 fn main() {
     // No gateway or Sentinel call of an example may leave this machine.
     astral_desktop::gateway_auth::keep_examples_offline();
+    if routing_disabled() {
+        astral_desktop::commands::browser_layers::disable_hit_routing_for_examples();
+    }
     let home = PathBuf::from(std::env::var("HOME").expect("HOME"));
     let settings_dir = dirs::data_dir().expect("a data directory under HOME").join("astral");
     std::fs::create_dir_all(&settings_dir).unwrap();

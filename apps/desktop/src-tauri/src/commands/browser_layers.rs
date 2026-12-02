@@ -265,6 +265,20 @@ static ISSUED: AtomicU64 = AtomicU64::new(0);
 /// The newest sync a main-thread job has applied.
 static APPLIED: AtomicU64 = AtomicU64::new(0);
 
+/// Debug builds only: `disable_hit_routing_for_examples` was called.
+#[cfg(debug_assertions)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+static ROUTING_OFF_FOR_EXAMPLES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Debug builds only, for the e2e examples: do not route AppKit's hit test
+/// through `hitTest:` (macOS), so an example can show that a real click under
+/// a mask reaches the page behind without it. Call before the first layer
+/// sync; a content view already routed stays routed.
+#[cfg(debug_assertions)]
+pub fn disable_hit_routing_for_examples() {
+    ROUTING_OFF_FOR_EXAMPLES.store(true, Ordering::SeqCst);
+}
+
 /// Whether a plan numbered `seq` should still be applied. Run on the main
 /// thread, where jobs run one at a time: an older plan that got there after a
 /// newer one is dropped, so the stacking never goes back to a stale state.
@@ -789,7 +803,8 @@ mod mac {
         name.extend_from_slice(cur.name().to_bytes());
         let name = CString::new(name).ok()?;
         if let Some(existing) = AnyClass::get(&name) {
-            return Some(existing);
+            // Only a class made here for `cur`: same name, direct subclass.
+            return existing.superclass().is_some_and(|sup| std::ptr::eq(sup, cur)).then_some(existing);
         }
         // SAFETY: `cur` is a registered class and `name` a NUL-terminated
         // name no class has (checked above). The pair is either registered
@@ -826,18 +841,67 @@ mod mac {
     /// the masked webview answers nil where its mask hides it.
     fn route_hit_test(content: &NSView) {
         static WARNED: OnceLock<()> = OnceLock::new();
-        let cur = content.class();
-        if is_routed(cur) {
+        static KVO_WARNED: OnceLock<()> = OnceLock::new();
+        #[cfg(debug_assertions)]
+        if super::ROUTING_OFF_FOR_EXAMPLES.load(std::sync::atomic::Ordering::SeqCst) {
             return;
+        }
+        let cur = content.class();
+        match route_decision(cur) {
+            RouteDecision::AlreadyRouted => return,
+            RouteDecision::SkipKvo => {
+                KVO_WARNED.get_or_init(|| tracing::warn!(class = %cur.name().to_string_lossy(), "browser layers: the content view is observed (KVO); hit testing is not routed and clicks are not masked"));
+                return;
+            }
+            RouteDecision::Route => {}
         }
         let Some(routed) = routed_hit_test_imp().and_then(|(imp, types)| routed_class(cur, sel!(hitTest:), imp, &types)) else {
             WARNED.get_or_init(|| tracing::warn!("browser layers: could not route hit testing; clicks are not masked"));
             return;
         };
         // SAFETY: main thread (callers run in `with_webview`); `content` is a
-        // live view; `routed` is a subclass of its current class that adds one
-        // method and no instance variables, so the object's layout is the same.
+        // live view whose class is not a KVO class (checked: KVO keeps its
+        // own bookkeeping of the isa it set, which this must not disturb);
+        // `routed` is a direct subclass of that class (checked in
+        // `routed_class`) that adds one method and no instance variables, so
+        // the object's layout is the same.
         unsafe { objc2::ffi::object_setClass(std::ptr::from_ref::<NSView>(content).cast_mut().cast(), routed) };
+    }
+
+    /// What [`route_hit_test`] does with a view of class `cls`.
+    #[derive(Debug, PartialEq, Eq)]
+    pub(super) enum RouteDecision {
+        /// It is on a routing subclass already (a KVO subclass above it included).
+        AlreadyRouted,
+        /// Its class is a KVO subclass (or derives from one): leave it alone.
+        SkipKvo,
+        /// Move it onto a routing subclass.
+        Route,
+    }
+
+    /// The routed check comes first: KVO may put its subclass above ours
+    /// after we moved the view, and that view is still routed.
+    pub(super) fn route_decision(cls: &'static AnyClass) -> RouteDecision {
+        if is_routed(cls) {
+            RouteDecision::AlreadyRouted
+        } else if is_kvo(cls) {
+            RouteDecision::SkipKvo
+        } else {
+            RouteDecision::Route
+        }
+    }
+
+    /// Is `cls`, or a class it derives from, a KVO subclass?
+    pub(super) fn is_kvo(mut cls: &'static AnyClass) -> bool {
+        loop {
+            if cls.name().to_bytes().starts_with(b"NSKVONotifying_") {
+                return true;
+            }
+            match cls.superclass() {
+                Some(sup) => cls = sup,
+                None => return false,
+            }
+        }
     }
 
     /// [`routed_hit_test`] as an `Imp`, with the encoding of `-[NSView hitTest:]`.
@@ -1013,6 +1077,47 @@ mod tests {
         assert!(mac::is_routed(kvo));
         assert!(std::ptr::eq(mac::route_super(kvo).expect("route super"), base));
         assert!(std::ptr::eq(mac::routed_class(kvo, sel!(hitTest:), imp, &types).expect("kvo"), kvo));
+        // Routed first: a KVO subclass above our class is left as it is.
+        assert_eq!(mac::route_decision(kvo), mac::RouteDecision::AlreadyRouted);
+        assert_eq!(mac::route_decision(routed), mac::RouteDecision::AlreadyRouted);
+        assert_eq!(mac::route_decision(base), mac::RouteDecision::Route);
+    }
+
+    /// A view KVO has moved onto its own subclass is not routed: KVO keeps
+    /// track of the isa it set, and changing it under KVO is not safe.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_kvo_observed_view_class_is_skipped_and_a_foreign_class_with_our_name_is_not_reused() {
+        use objc2::runtime::AnyClass;
+        use objc2::{sel, ClassType as _};
+        use objc2_app_kit::{NSResponder, NSView};
+
+        let base: &'static AnyClass = NSView::class();
+        let fresh = |name: &std::ffi::CStr, sup: &'static AnyClass| -> &'static AnyClass {
+            AnyClass::get(name).unwrap_or_else(|| {
+                // SAFETY: a fresh name, registered at once with no methods.
+                unsafe {
+                    let cls = objc2::ffi::objc_allocateClassPair(sup, name.as_ptr(), 0);
+                    assert!(!cls.is_null());
+                    objc2::ffi::objc_registerClassPair(cls);
+                    &*cls
+                }
+            })
+        };
+        let kvo = fresh(c"NSKVONotifying_AstralKvoTestView", base);
+        assert!(mac::is_kvo(kvo));
+        assert!(!mac::is_kvo(base));
+        assert_eq!(mac::route_decision(kvo), mac::RouteDecision::SkipKvo);
+        // Derived from a KVO class: skipped too.
+        let below = fresh(c"AstralKvoTestViewChild", kvo);
+        assert_eq!(mac::route_decision(below), mac::RouteDecision::SkipKvo);
+
+        // A class that already has the name a routing subclass of `plain`
+        // would get, but is not a subclass of it, is not reused.
+        let plain = fresh(c"AstralRouteNameClashTestView", base);
+        let _impostor = fresh(c"AstralHitRoute_AstralRouteNameClashTestView", NSResponder::class());
+        let (imp, types) = mac::routed_hit_test_imp().expect("hitTest: encoding");
+        assert!(mac::routed_class(plain, sel!(hitTest:), imp, &types).is_none());
     }
 
     #[test]
