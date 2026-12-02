@@ -298,12 +298,13 @@ mod tests {
         fs::write(&elsewhere, &old).unwrap();
         let link = proj.join("AGENTS.md");
         std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
-        // A real file in a folder the group can write.
+        // A real file in a folder anyone can write (group write alone is trusted in a
+        // user-private group, as on most Linux systems, so the test uses world write).
         let shared = home.path().join("shared");
         fs::create_dir_all(&shared).unwrap();
         let agents = shared.join("AGENTS.md");
         fs::write(&agents, &old).unwrap();
-        fs::set_permissions(&shared, fs::Permissions::from_mode(0o775)).unwrap();
+        fs::set_permissions(&shared, fs::Permissions::from_mode(0o777)).unwrap();
         // A skill whose file is a symlink to a managed, outdated one.
         let skill_dir = home.path().join(".claude/skills/astral-testing");
         fs::create_dir_all(&skill_dir).unwrap();

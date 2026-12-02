@@ -462,7 +462,8 @@ mod tests {
         let link = dir.path().join("link");
         std::os::unix::fs::symlink(&real, &link).unwrap();
         // The folder is resolved once, and what is checked is where the write happens.
-        fs::set_permissions(&real, fs::Permissions::from_mode(0o770)).unwrap();
+        // World write, because group write is trusted in a user-private group (Linux).
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o777)).unwrap();
         assert!(matches!(refresh_file(&link.join("AGENTS.md"), "old\n", "new\n", None).unwrap(), Refresh::Skipped(_)));
         fs::set_permissions(&real, fs::Permissions::from_mode(0o700)).unwrap();
         assert!(matches!(refresh_file(&link.join("AGENTS.md"), "old\n", "new\n", None).unwrap(), Refresh::Written(_)));
