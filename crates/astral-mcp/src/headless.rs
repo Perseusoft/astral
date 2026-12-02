@@ -62,6 +62,7 @@ pub fn headless_settings_with(allow_fetch: bool) -> Settings {
             password_fields: true,
             script: true,
             tests: true,
+            services: false,
         },
         compact_tools: false,
         test_runs_keep: *crate::policy::TEST_RUNS_KEEP_RANGE.end(),

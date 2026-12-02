@@ -614,6 +614,11 @@ export interface DevMcpGroups {
    */
   streamSend?: boolean;
   /**
+   * `services_list` (#172): the agent sees the local dev services (listening processes and Docker containers). On by
+   * default; optional for old backends, read it through `?? true`.
+   */
+  services?: boolean;
+  /**
    * Code mode (issue #26): agents may call `run_script`, sandboxed JavaScript
    * that calls Astral's tools and returns only what the script returns. Off by
    * default. Optional only because a backend built before code mode does not

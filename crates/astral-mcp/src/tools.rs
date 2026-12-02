@@ -531,6 +531,7 @@ impl<H: Host> Handler<H> {
                 "batch" => self.batch(id, tab, tabs, settings, args).await,
                 "run_script" => self.run_script(args).await,
                 "test_runs_list" => self.test_runs_list(args).await,
+                "services_list" => self.services_list(args).await,
                 "test_run_get" => self.test_run_get(args, settings).await,
                 "guide_export" => self.guide_export_tool(args).await,
                 "test_run_export" => self.test_run_export_tool(args).await,

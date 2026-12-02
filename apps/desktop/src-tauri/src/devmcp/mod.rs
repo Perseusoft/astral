@@ -1355,6 +1355,13 @@ impl Host for DevMcp {
         fetch_local(url, max_bytes).await
     }
 
+    async fn local_services(&self, req: astral_mcp::services::ServicesRequest) -> Result<astral_mcp::services::ServicesSnapshot, String> {
+        if !developer_mode_on() {
+            return Err("Developer mode is off".to_owned());
+        }
+        Ok(crate::localsvc::scan_request(&req).await)
+    }
+
     fn test_runs_dir(&self) -> Option<PathBuf> {
         test_runs_dir()
     }
@@ -1912,6 +1919,15 @@ pub fn is_tab_shared(tab_id: &str) -> bool {
 #[must_use]
 pub fn opened_by_agent_tab(tab_id: &str) -> bool {
     state().is_ok_and(|st| lock(&st.agent_tabs).contains(tab_id))
+}
+
+/// The project folders of every connected agent, with the agent's name, as the
+/// server last learned them (empty while the server is not running).
+pub async fn client_roots_named() -> Vec<(String, PathBuf)> {
+    match state() {
+        Ok(st) => st.server.lock().await.as_ref().map(|s| s.player().client_roots_named()).unwrap_or_default(),
+        Err(_) => Vec::new(),
+    }
 }
 
 /// Is Developer mode on?

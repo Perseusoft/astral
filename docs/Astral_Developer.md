@@ -305,6 +305,7 @@ Fuente de verdad: `crates/astral-mcp/src/policy.rs`.
 | `passwordFields` | no | Escribir en campos de contraseña |
 | `script` | no | `run_script` (modo código, sandbox QuickJS) |
 | `tests` | sí | Test runs y pruebas guardadas; **sólo efectivo con `script` activo** |
+| `services` | sí | `services_list`: los servicios de desarrollo locales (procesos que escuchan en loopback y contenedores Docker con un puerto publicado). Sólo lectura; no hace falta pestaña. No se puede llamar desde `run_script` (#172, ver 3h) |
 
 El Error Inbox (`errors`, `error_detail`) se ve cuando `console` o `network`
 están activos. Con *compact tools* el agente ve sólo `run_script` y unas pocas
@@ -1106,6 +1107,36 @@ DevLab tiene la página `/streams.html` para probarlo (ver su README).
   `astral-mcp setup` sigue escribiendo a través de un enlace de dotfiles.
 - Detalle y reglas: `docs/Astral_Integrations.md`, "Los agentes se enteran de lo
   nuevo".
+
+## 3h. Servicios locales (#172)
+
+Qué hay corriendo en este equipo mientras desarrollas: el panel «Servicios locales» (barra lateral, bajo Pruebas, sólo con Developer mode) y la herramienta MCP `services_list` leen lo mismo.
+
+**Qué lista.** Los procesos del propio usuario que escuchan en loopback (`127.0.0.0/8`, `::1`) o en todas las interfaces, y los contenedores Docker que publican un puerto, unidos en una fila cuando el puerto coincide. Quedan fuera los que escuchan sólo en una IP de la LAN, el propio proceso de Astral y sus ayudantes (`astral-mcp`, `astrald`). Hasta 256 filas.
+
+**Regla de relevancia.** Por defecto sólo se muestra lo que un desarrollador suele querer (campo `relevant`): cualquier fila con contenedor; un runtime de desarrollo por nombre (`node`, `bun`, `deno`, `python*`, `ruby`, `java`, `php`, `dotnet`, `cargo`, …) o la fontanería de Docker/OrbStack/Lima; y otro proceso (un binario Go o Rust) sólo si su carpeta de trabajo está dentro del home y no en una carpeta del sistema (`Library`, `AppData`). Los demonios y apps de escritorio (por ejemplo ControlCenter en el 5000) quedan ocultos. `includeAll` los muestra, y también los contenedores sin puerto publicado. Pedir un `port` concreto implica `includeAll` para ese puerto.
+
+**Docker, sólo lectura.** Se habla con el socket de Docker (`DOCKER_HOST` sólo si es `unix://`; si no, `~/.docker/run/docker.sock`, `/var/run/docker.sock`, OrbStack, Colima, Rancher Desktop, `$XDG_RUNTIME_DIR/docker.sock`; en Windows la tubería `docker_engine`) con una única petición, `GET /containers/json`. Nunca `inspect`, `logs`, `exec`, ni arrancar o parar nada, ni la CLI de `docker`. De las etiquetas se conserva una lista cerrada (proyecto, servicio y carpeta de Compose). Sin Docker, el estado es `absent`; con el socket roto, `unreachable`. Tampoco se leen los argumentos ni el entorno de ningún proceso (llevan secretos).
+
+**Comprobación HTTP (`probe`).** Opcional: `GET /` a `127.0.0.1:<puerto>` (o `[::1]`) construido en Rust a partir del puerto, nunca de un texto recibido. No sigue redirecciones (una redirección a otro host sólo se informa como `off-loopback`), sin proxy, sin cookies ni credenciales, 1,5 s, 64 KiB como máximo y sólo `text/html` para el `<title>`. Si el servidor no habla HTTP en claro se reintenta por HTTPS aceptando cualquier certificado, sólo para esa petición a loopback. Los puertos de bases de datos y brokers conocidos (22, 3306, 5432, 6379, 11211, 27017, 5672, 9092) no se tocan. El panel comprueba cada servicio nuevo una vez (caché de 30 s) y con «Comprobar». El título es texto de la página: no confiable.
+
+**Panel.** Fila con punto de salud (2xx verde, 3xx azul, 4xx ámbar, 5xx o error rojo, gris sin comprobar), puerto y título, proceso o contenedor, carpeta, proyecto de Compose y estado. «Abrir» abre una pestaña del usuario en `http://localhost:<puerto>/`; esa pestaña no se comparte con la IA salvo que una regla de auto-compartir la alcance. También «Copiar URL» y «Comprobar». Las sugerencias de acceso guardado siguen las reglas de `docs/Astral_Passwords.md` (la pestaña con alcance `browser` no es elegible para rellenar).
+
+**Herramienta `services_list`** (grupo `services`, activado por defecto, sin pestaña). Argumentos: `probe` (por defecto `false`), `port`, `includeStopped`, `includeAll`, `verbose` (añade pid, direcciones y puertos del contenedor). Una línea por servicio, sin pid, la carpeta relativa a `~`, y el bloque entero envuelto como no confiable (nombres de proceso, contenedor, imagen y títulos los controla lo que corre ahí):
+
+```
+:4561 node ~/dev/astral 200 "DevLab — Test store" agent=claude-code
+:5433 docker shop-db-1 postgres:16 compose=shop running 2h -
+2 services · docker: ok · open one with open_tab
+```
+
+Sin servicios: una línea que lo dice. La salida estructurada interna es el snapshot (`ServicesSnapshot`, camelCase), pero el agente sólo recibe las líneas. No está en `run_script` (`astral.call('services_list')` falla), ni en la lista del modo código, ni entre las herramientas del servicio en segundo plano. Para mirar uno, `open_tab` sobre `http://localhost:<puerto>/`.
+
+**Atribución a un agente (`agent=`).** Sólo si es cierta, nunca una suposición: un proceso se atribuye al cliente conectado cuya raíz de proyecto contiene su carpeta de trabajo. Un contenedor sólo si su etiqueta de carpeta de Compose está dentro de esa raíz **y** su etiqueta de proyecto es el nombre que Compose deriva de la carpeta de la raíz (un autor de imagen controla las etiquetas, así que la carpeta sola no prueba nada); nunca por el proceso que posee el puerto. Si dos clientes distintos coinciden, o ninguno, no hay atribución. El panel recibe el mismo campo.
+
+**Health por proyecto.** `.astral/config.json` puede fijar otra ruta que `/` por puerto (ver `docs/Astral_Tests.md`, clave `services`). Sólo se leen las de las raíces de los agentes conectados; una ruta inválida se descarta con un aviso.
+
+Plataformas: macOS (`lsof` con ruta absoluta, sin permisos) y Linux (`/proc/net/tcp`) con pruebas unitarias e integración en Unix; Windows (`GetExtendedTcpTable`, tubería de Docker) se compila y prueba unitariamente en CI: **no verificado en Windows**.
 
 ## 4. Test runs (#31)
 

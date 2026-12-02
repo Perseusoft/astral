@@ -227,6 +227,7 @@ impl Grant {
                 password_fields: false,
                 script: false,
                 tests: false,
+                services: false,
             },
             tabs: BTreeSet::new(),
             origins: BTreeSet::new(),

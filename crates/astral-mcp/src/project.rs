@@ -319,6 +319,14 @@ pub struct TestSettings {
     pub layout_check: bool,
 }
 
+/// `services.<port>` in `.astral/config.json`: what Astral knows about a local
+/// service of this project.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ServiceConfig {
+    /// The path the HTTP check requests instead of `/` (`"/healthz"`).
+    pub health: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ProjectConfig {
     pub project: Option<String>,
@@ -331,6 +339,8 @@ pub struct ProjectConfig {
     pub tests: BTreeMap<String, TestSettings>,
     /// `layout`: ignore selectors and thresholds of every layout check.
     pub layout: crate::layout::LayoutConfig,
+    /// `services.<port>`: per-port settings of the local services list (#172).
+    pub services: BTreeMap<u16, ServiceConfig>,
     /// Things worth telling the user that do not stop the config from loading.
     pub warnings: Vec<String>,
 }
@@ -498,7 +508,7 @@ pub fn parse_config(raw: &str) -> Result<ProjectConfig, String> {
     let Value::Object(top) = v else { return Err("must be a JSON object".into()) };
     let mut cfg = ProjectConfig::default();
     for k in top.keys() {
-        if !matches!(k.as_str(), "project" | "envs" | "defaultEnv" | "credentials" | "collections" | "tests" | "layout" | "$schema") {
+        if !matches!(k.as_str(), "project" | "envs" | "defaultEnv" | "credentials" | "collections" | "tests" | "layout" | "services" | "$schema") {
             cfg.warnings.push(format!("unknown key {k:?} ignored"));
         }
     }
@@ -596,10 +606,46 @@ pub fn parse_config(raw: &str) -> Result<ProjectConfig, String> {
     if let Some(t) = top.get("tests") {
         cfg.tests = parse_test_settings(t, &mut cfg.warnings)?;
     }
+    if let Some(sv) = top.get("services") {
+        cfg.services = parse_services(sv, &mut cfg.warnings);
+    }
     if let Some(l) = top.get("layout") {
         cfg.layout = crate::layout::parse_layout_config(l, &mut cfg.warnings)?;
     }
     Ok(cfg)
+}
+
+/// `services`: `{ "<port>": { "health": "/healthz" } }`. A bad entry is
+/// dropped with a warning: a typo here must not stop saved tests from loading.
+fn parse_services(v: &Value, warnings: &mut Vec<String>) -> BTreeMap<u16, ServiceConfig> {
+    let mut out = BTreeMap::new();
+    let Value::Object(map) = v else {
+        warnings.push("services must be an object of {\"<port>\": {\"health\": \"/path\"}}; ignored".into());
+        return out;
+    };
+    for (key, entry) in map {
+        let Some(port) = key.parse::<u16>().ok().filter(|p| *p > 0 && key.bytes().all(|b| b.is_ascii_digit())) else {
+            warnings.push(format!("services.{key:?}: keys are port numbers (1-65535); ignored"));
+            continue;
+        };
+        let Value::Object(o) = entry else {
+            warnings.push(format!("services.{key} must be an object; ignored"));
+            continue;
+        };
+        for k in o.keys().filter(|k| k.as_str() != "health") {
+            warnings.push(format!("services.{key}: unknown key {k:?} ignored"));
+        }
+        let health = match o.get("health") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(h)) if crate::services::valid_health_path(h) => Some(h.clone()),
+            Some(_) => {
+                warnings.push(format!("services.{key}.health must be a path on the service itself: it starts with a single /, has no scheme, host or spaces and is at most 200 characters; ignored"));
+                None
+            }
+        };
+        out.insert(port, ServiceConfig { health });
+    }
+    out
 }
 
 /// `collections`: `{ "<id>": { "name": "…", "tests": ["<test id>", …] } }`.

@@ -7,3 +7,4 @@ New in 0.2.12
 - The bridge answers before Astral runs and opens it on the first tool call (Developer mode on); it reconnects if the link drops.
 - When the Astral background service is on, tools keep working with the app closed.
 - The user can find in page and zoom; DevTools has a Streams tab.
+- services_list: local dev servers and Docker containers, with an optional HTTP check (group "Local services", on by default).

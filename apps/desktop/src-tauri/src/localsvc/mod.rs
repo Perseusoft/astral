@@ -277,33 +277,50 @@ pub fn probe_target(snap: Option<&ServicesSnapshot>, key: &str) -> Result<(u16, 
     Ok((port, row.addrs.clone()))
 }
 
-/// Probes one service of the last scan, bypassing the probe cache.
+/// Probes one service of the last scan, bypassing the probe cache. `health`
+/// maps a port to the project's configured health path.
 ///
 /// # Errors
 ///
 /// See [`probe_target`].
-pub async fn probe_key(key: &str) -> Result<astral_mcp::services::Probe, String> {
+pub async fn probe_key(key: &str, health: &std::collections::HashMap<u16, String>) -> Result<astral_mcp::services::Probe, String> {
     let target = {
         let g = last_slot().lock().map_err(|_| "scan state unavailable".to_owned())?;
         probe_target(g.as_ref(), key)?
     };
-    Ok(probe::probe_port(target.0, &target.1, None).await)
+    Ok(probe::probe_port(target.0, &target.1, health.get(&target.0).map(String::as_str)).await)
 }
 
 /// Scan for the panel: probes only the rows it returns, and keeps only the
 /// `relevant` ones unless `include_all`.
 pub async fn scan_view(opts: ScanOptions, include_all: bool) -> ServicesSnapshot {
+    scan_view_with(opts, include_all, None, &std::collections::HashMap::new()).await
+}
+
+/// [`scan_view`] that can also keep one `port` (before probing) and probe with
+/// the projects' health paths.
+pub async fn scan_view_with(opts: ScanOptions, include_all: bool, port: Option<u16>, health: &std::collections::HashMap<u16, String>) -> ServicesSnapshot {
     let mut snap = scan(ScanOptions { probe: false, include_all, ..opts }).await;
     if !include_all {
         snap.services.retain(|s| s.relevant);
     }
+    if let Some(p) = port {
+        snap.services.retain(|s| s.port == Some(p));
+    }
     if opts.probe {
-        let timed = tokio::time::timeout(PROBE_BUDGET, probe::probe_services(&mut snap.services, Some(probe::global()), &std::collections::HashMap::new())).await;
+        let timed = tokio::time::timeout(PROBE_BUDGET, probe::probe_services(&mut snap.services, Some(probe::global()), health)).await;
         if timed.is_err() {
             snap.notes.push("probing timed out".to_owned());
         }
     }
     snap
+}
+
+/// What `services_list` asks for, as a view (the MCP host side).
+pub async fn scan_request(req: &astral_mcp::services::ServicesRequest) -> ServicesSnapshot {
+    let health: std::collections::HashMap<u16, String> = req.health.iter().map(|(p, h)| (*p, h.clone())).collect();
+    let opts = ScanOptions { probe: req.probe, include_stopped: req.include_stopped, ..ScanOptions::default() };
+    scan_view_with(opts, req.include_all, req.port, &health).await
 }
 
 #[cfg(test)]

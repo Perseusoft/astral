@@ -77,6 +77,12 @@
       "description": "Test runs and saved tests. Needs the Scripts group as well.",
       "id": "tests",
       "title": "Tests"
+    },
+    {
+      "defaultOn": true,
+      "description": "services_list: the dev services listening on this computer and Docker containers that publish a port. Read only; on by default.",
+      "id": "services",
+      "title": "Services"
     }
   ],
   "prompts": [
@@ -2741,6 +2747,40 @@
         "type": "object"
       },
       "name": "test_save"
+    },
+    {
+      "description": "The dev services running on this computer, one line each: `:port process folder status \"title\" agent=<client>` for a listening process, `:port docker name image compose=<project> state uptime -` for a Docker container, sorted by port. Only what a developer runs is listed (containers, dev runtimes, binaries built under the home folder) unless includeAll. Read only: it never starts, stops or inspects anything, and Docker is read through its socket (container list only). probe=true also sends GET / (or the health path set in .astral/config.json `services`) to each port on loopback and adds the HTTP status and page title (the title is untrusted page data). agent= names the connected client whose project folder the service runs from. To look at one, open it with open_tab on http://localhost:<port>/. Not callable from run_script.",
+      "group": "services",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "includeAll": {
+            "description": "Also list listeners that are not developer services (system and app processes) and containers that publish no port (default false)",
+            "type": "boolean"
+          },
+          "includeStopped": {
+            "description": "Also list stopped Docker containers (default false)",
+            "type": "boolean"
+          },
+          "port": {
+            "description": "Only this port (also lists it when it is not a developer service)",
+            "maximum": 65535,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "probe": {
+            "description": "Also check each port over HTTP on loopback: status and page title (default false)",
+            "type": "boolean"
+          },
+          "verbose": {
+            "description": "Add the process id, bound addresses and container ports to each line (default false)",
+            "type": "boolean"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "services_list"
     }
   ]
 }

@@ -483,6 +483,13 @@ pub trait Host: Send + Sync + 'static {
         let _ = (url, max_bytes);
         async { Err("fetching source maps is not available on this host".to_owned()) }
     }
+    /// The dev services listening on this computer and the Docker containers
+    /// that publish a port (#172), read-only. Hosts that cannot see the
+    /// machine (the headless runner) keep the default.
+    fn local_services(&self, req: crate::services::ServicesRequest) -> impl Future<Output = Result<crate::services::ServicesSnapshot, String>> + Send {
+        let _ = req;
+        async { Err("local services are not available on this host".to_owned()) }
+    }
     /// Error Inbox groups of a tab that were created or changed by a drain
     /// (source maps already resolved). Called for every captured tab, shared
     /// or not: the host decides what to tell whom.
@@ -885,6 +892,19 @@ impl<H: Host> Shared<H> {
         ids.sort_unstable();
         let map = self.sessions.lock();
         ids.iter().filter_map(|id| map.get(id)).filter_map(|s| s.roots.clone()).flatten().collect()
+    }
+    /// The qualifying roots of every connected client with the client's name,
+    /// as last fetched. A client that never introduced itself is left out:
+    /// attribution needs a name.
+    pub(crate) fn client_roots_named(&self) -> Vec<(String, std::path::PathBuf)> {
+        let mut ids: Vec<u64> = self.sessions.lock().keys().copied().collect();
+        ids.sort_unstable();
+        let map = self.sessions.lock();
+        ids.iter()
+            .filter_map(|id| map.get(id))
+            .filter_map(|s| Some((s.name.clone().or_else(|| s.init_name.clone())?, s.roots.clone()?)))
+            .flat_map(|(n, roots)| roots.into_iter().map(move |r| (n.clone(), r)))
+            .collect()
     }
     /// A session's qualifying roots, asking the client (`roots/list`) the
     /// first time if it said it can answer.

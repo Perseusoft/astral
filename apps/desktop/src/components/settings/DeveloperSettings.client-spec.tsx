@@ -164,6 +164,16 @@ describe('while the mode is on', () => {
     expect(q('[data-devmcp-switch="passwordFields"]')!.getAttribute('aria-checked')).toBe('false');
   });
 
+  it('shows the local services switch on by default, not risky, and saves it off', async () => {
+    mount(status());
+    const sw = q('[data-devmcp-switch="services"]')!;
+    expect(sw.getAttribute('aria-checked')).toBe('true');
+    expect(q('[data-devmcp-group="services"]')!.getAttribute('data-risky')).toBeNull();
+    sw.click();
+    await settle();
+    expect(sent().at(-1)!.groups.services).toBe(false);
+  });
+
   it('shows a refusal and puts the switch back', async () => {
     mount(status());
     invoke.mockImplementation((cmd: string) =>

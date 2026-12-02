@@ -92,6 +92,7 @@ const GROUPS: ReadonlyArray<{ key: keyof DevMcpGroups; risky: boolean }> = [
   { key: 'network', risky: false },
   { key: 'console', risky: false },
   { key: 'screenshot', risky: false },
+  { key: 'services', risky: false },
   { key: 'evaluate', risky: true },
   { key: 'fetch', risky: true },
   { key: 'passwordFields', risky: true },
@@ -583,7 +584,7 @@ const DeveloperSettings: Component = () => {
           <SettingsGroup label={t('devmcp.section.permissions')}>
             <For each={GROUPS}>
               {(group) => {
-                const on = () => !!settings()?.groups[group.key];
+                const on = () => settings()?.groups[group.key] ?? group.key === 'services';
                 return (
                   <SettingsRow
                     data-devmcp-group={group.key}

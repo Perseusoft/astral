@@ -123,6 +123,7 @@ proyecto ya no está en esa lista no se ejecuta.
 | `defaultEnv` | string | Debe existir en `envs`; si falta se usa el primero (orden alfabético) |
 | `collections` | `{ "<id>": { "name": string, "tests": string[], "viewports"?: Viewport[], "layoutCheck"?: boolean } }` | Opcional. `tests` son ids de pruebas guardadas, en orden de ejecución; un id que no existe en `.astral/tests/` es un error. `viewports` y `layoutCheck`: ver «Viewports y validador de layout» |
 | `tests` | `{ "<id de prueba>": { "viewports"?: Viewport[], "layoutCheck"?: boolean } }` | Opcional (#39). Ajustes por prueba sin tocar su cabecera; el id debe existir en `.astral/tests/` |
+| `services` | `{ "<puerto>": { "health"?: "/ruta" } }` | Opcional (#172). Ruta que la comprobación HTTP de `services_list` y del panel «Servicios locales» pide en ese puerto en lugar de `/`. Empieza por una sola `/`, sin esquema ni host ni espacios, hasta 200 caracteres; si no, la entrada se descarta con un aviso (no impide cargar la configuración). Se leen las raíces de los agentes conectados y gana la primera que fija el puerto |
 | `layout` | `{ "ignore"?: string[], "thresholds"?: {…} }` | Opcional (#39). Selectores que el validador ignora y umbrales del proyecto |
 | `credentials` | `{ "<nombre>": Credencial }` | Nombres: letras, dígitos, `.`, `_`, `-` |
 

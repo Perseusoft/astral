@@ -1779,6 +1779,8 @@ export default {
   'devmcp.group.console_desc': 'See the page\'s console messages and errors.',
   'devmcp.group.screenshot': 'Screenshots',
   'devmcp.group.screenshot_desc': 'Take a picture of a page.',
+  'devmcp.group.services': 'Local services',
+  'devmcp.group.services_desc': 'Let the AI list the dev servers running on this computer and the Docker containers that publish a port (read only, on your machine only). On by default.',
   'devmcp.group.evaluate': 'Run JavaScript',
   'devmcp.group.evaluate_desc': 'Run any script inside a page. It can do anything you could do on that page.',
   'devmcp.group.fetch': 'Send requests',

@@ -71,6 +71,7 @@ fn group_name(g: ToolGroup) -> &'static str {
         ToolGroup::Errors => "console or network",
         ToolGroup::Script => "script",
         ToolGroup::Tests => "tests",
+        ToolGroup::Services => "services",
     }
 }
 
@@ -112,7 +113,7 @@ pub fn help(topic: Option<&str>, settings: &Settings) -> String {
             "astral.* — every function is async and takes the same argument object as the MCP tool it mirrors (tabId may be left out when run_script got one; a bare string is taken as tabId). Results are parsed objects. A refused or failed call throws an Error.\n",
         );
         for (name, tool) in &fns {
-            if ALIASES.iter().any(|(a, _)| a == name) || SAVED_TOOLS.contains(&tool.as_str()) || tool == "page_fetch" || tool == "upload" || tool == "activate_tab" || tool == "close_tab" || STREAM_TOOLS.contains(&tool.as_str()) || HISTORY_TOOLS.contains(&tool.as_str()) {
+            if ALIASES.iter().any(|(a, _)| a == name) || SAVED_TOOLS.contains(&tool.as_str()) || tool == "page_fetch" || tool == "upload" || tool == "activate_tab" || tool == "close_tab" || tool == "services_list" || STREAM_TOOLS.contains(&tool.as_str()) || HISTORY_TOOLS.contains(&tool.as_str()) {
                 continue;
             }
             if let Some(spec) = policy::spec(tool) {
@@ -489,7 +490,7 @@ impl<H: Host> Handler<H> {
         let settings = host.settings();
         let outcome = if tool == "run_script" {
             Err("run_script cannot call itself".to_owned())
-        } else if tool == "test_run" || tool == "collection_run" || tool == "guide_export" || tool == "task_create" || tool == "task_update" || tool == "task_delete" {
+        } else if tool == "test_run" || tool == "collection_run" || tool == "guide_export" || tool == "task_create" || tool == "task_update" || tool == "task_delete" || tool == "services_list" {
             Err(format!("{tool} cannot run inside a script: call the {tool} tool directly"))
         } else if !settings.groups.script || !settings.enabled {
             Err("run_script was turned off by the user (Astral → Settings → Developer)".to_owned())

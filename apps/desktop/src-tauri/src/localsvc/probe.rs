@@ -22,17 +22,10 @@ const CACHE_TTL: Duration = Duration::from_secs(30);
 /// at a database or a broker.
 const NON_HTTP: [u16; 8] = [22, 3306, 5432, 6379, 11211, 27017, 5672, 9092];
 
-/// A health path: starts with `/`, no `//`, no scheme, nothing a URL parser
-/// could read as a host.
+/// A health path: see [`astral_mcp::services::valid_health_path`].
 #[must_use]
 pub fn valid_health_path(p: &str) -> bool {
-    p.starts_with('/')
-        && !p.starts_with("//")
-        && !p.contains("://")
-        && !p.contains('\\')
-        && !p.contains('@')
-        && !p.chars().any(|c| c.is_control() || c.is_whitespace())
-        && p.len() <= 200
+    astral_mcp::services::valid_health_path(p)
 }
 
 /// Remembers probes for 30 s per (port, owner, health path).

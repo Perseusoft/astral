@@ -1727,6 +1727,8 @@ export default {
   'devmcp.group.console_desc': 'Ver los mensajes y errores de consola de la página.',
   'devmcp.group.screenshot': 'Capturas',
   'devmcp.group.screenshot_desc': 'Hacer una captura de una página.',
+  'devmcp.group.services': 'Servicios locales',
+  'devmcp.group.services_desc': 'Permite a la IA ver los servidores de desarrollo que corren en este equipo y los contenedores Docker que publican un puerto (solo lectura, solo en tu equipo). Activado por defecto.',
   'devmcp.group.evaluate': 'Ejecutar JavaScript',
   'devmcp.group.evaluate_desc': 'Ejecutar cualquier script dentro de una página. Puede hacer todo lo que tú podrías hacer en ella.',
   'devmcp.group.fetch': 'Enviar peticiones',

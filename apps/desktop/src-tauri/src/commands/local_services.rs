@@ -41,7 +41,19 @@ pub async fn local_services_scan(
         include_stopped: a.include_stopped,
         ..ScanOptions::default()
     };
-    Ok(crate::localsvc::scan_view(opts, a.include_all).await)
+    let (health, roots) = project_context().await?;
+    let mut snap = crate::localsvc::scan_view_with(opts, a.include_all, None, &health).await;
+    astral_mcp::services::attribute(&mut snap, &roots);
+    Ok(snap)
+}
+
+/// The connected agents' project folders and the health paths their
+/// `.astral/config.json` sets (read off the async threads).
+async fn project_context() -> Result<(std::collections::HashMap<u16, String>, Vec<(String, std::path::PathBuf)>), String> {
+    let roots = crate::devmcp::client_roots_named().await;
+    let r2 = roots.clone();
+    let health = tokio::task::spawn_blocking(move || astral_mcp::services::health_overrides(&r2)).await.map_err(|e| e.to_string())?;
+    Ok((health.into_iter().collect(), roots))
 }
 
 /// Probes one service of the last scan.
@@ -55,7 +67,8 @@ pub async fn local_services_scan(
 pub async fn local_services_probe(webview: tauri::Webview, key: String) -> Result<Probe, String> {
     crate::devmcp::main_only(&webview)?;
     gate(crate::devmcp::developer_mode_on())?;
-    crate::localsvc::probe_key(&key).await
+    let (health, _) = project_context().await?;
+    crate::localsvc::probe_key(&key, &health).await
 }
 
 #[cfg(test)]

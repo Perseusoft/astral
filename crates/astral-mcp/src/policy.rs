@@ -60,6 +60,10 @@ pub struct Groups {
     /// (see [`Groups::allows`]), so turning scripts on turns test runs on and
     /// the user can still switch them off on their own.
     pub tests: bool,
+    /// `services_list` (#172): the dev services listening on this machine and
+    /// the Docker containers that publish a port. On by default (read only,
+    /// loopback only); a settings file from before it deserializes to `true`.
+    pub services: bool,
 }
 
 impl Default for Groups {
@@ -79,6 +83,7 @@ impl Default for Groups {
             password_fields: false,
             script: false,
             tests: true,
+            services: true,
         }
     }
 }
@@ -222,6 +227,8 @@ pub enum ToolGroup {
     /// Test runs: `test_runs_list`, `test_run_get` and `astral.test` in a
     /// script. Needs both the `tests` and the `script` switches.
     Tests,
+    /// `services_list`: local dev services (#172).
+    Services,
 }
 
 impl Groups {
@@ -241,6 +248,7 @@ impl Groups {
             ToolGroup::Errors => self.console || self.network,
             ToolGroup::Script => self.script,
             ToolGroup::Tests => self.tests && self.script,
+            ToolGroup::Services => self.services,
         }
     }
 }
@@ -1040,6 +1048,27 @@ pub const CATALOG: &[ToolSpec] = &[
         description: "Delete a task session. Only the task's own file is removed: its test runs and saved tests stay. Not callable from run_script. Example: task_delete({id: \"fix-login-redirect-3fa9\"}).",
         args: &[("id", r#"{"type":"string","description":"A task id from task_list"}"#, true)],
     },
+    ToolSpec {
+        name: "services_list",
+        group: ToolGroup::Services,
+        needs_tab: false,
+        description: "The dev services running on this computer, one line each: `:port process folder status \"title\" agent=<client>` for a listening process, `:port docker name image compose=<project> state uptime -` for a Docker container, sorted by port. Only what a developer runs is listed (containers, dev runtimes, binaries built under the home folder) unless includeAll. Read only: it never starts, stops or inspects anything, and Docker is read through its socket (container list only). probe=true also sends GET / (or the health path set in .astral/config.json `services`) to each port on loopback and adds the HTTP status and page title (the title is untrusted page data). agent= names the connected client whose project folder the service runs from. To look at one, open it with open_tab on http://localhost:<port>/. Not callable from run_script.",
+        args: &[
+            (
+                "probe",
+                r#"{"type":"boolean","description":"Also check each port over HTTP on loopback: status and page title (default false)"}"#,
+                false,
+            ),
+            ("port", r#"{"type":"integer","minimum":1,"maximum":65535,"description":"Only this port (also lists it when it is not a developer service)"}"#, false),
+            ("includeStopped", r#"{"type":"boolean","description":"Also list stopped Docker containers (default false)"}"#, false),
+            (
+                "includeAll",
+                r#"{"type":"boolean","description":"Also list listeners that are not developer services (system and app processes) and containers that publish no port (default false)"}"#,
+                false,
+            ),
+            ("verbose", r#"{"type":"boolean","description":"Add the process id, bound addresses and container ports to each line (default false)"}"#, false),
+        ],
+    },
 ];
 
 /// What `tools/list` shows in code mode (`compactTools` with the `script`
@@ -1210,6 +1239,21 @@ mod tests {
         let off: Settings = serde_json::from_str(r#"{"actionCues":{"enabled":false}}"#).unwrap();
         assert_eq!(off.action_cues.config(), None);
         assert_eq!(serde_json::to_value(Settings::default()).unwrap()["actionCues"], serde_json::json!({"enabled": true, "moveMs": 180}));
+    }
+
+    #[test]
+    fn the_services_group_is_on_by_default_and_old_settings_files_get_it_on() {
+        assert!(Groups::default().services && Settings::default().groups.services);
+        let old: Settings = serde_json::from_str(r#"{"enabled":true,"groups":{"read":true,"script":true}}"#).unwrap();
+        assert!(old.groups.services, "a settings file from before the group existed");
+        let off: Settings = serde_json::from_str(r#"{"enabled":true,"groups":{"services":false}}"#).unwrap();
+        assert!(!off.groups.services);
+        let mut s = on(Scope::Shared);
+        assert!(authorize(&s, "services_list", None, None).is_ok(), "no tab needed");
+        s.groups.services = false;
+        assert!(!visible_tools(&s).iter().any(|t| t.name == "services_list"));
+        assert!(matches!(authorize(&s, "services_list", None, None), Err(Denied::GroupOff("services_list"))));
+        assert!(!COMPACT_TOOLS.contains(&"services_list") && !crate::tools::BATCH_TOOLS.contains(&"services_list"));
     }
 
     #[test]
@@ -1413,6 +1457,7 @@ mod tests {
                 }
                 ToolGroup::Script => s.groups.script = false,
                 ToolGroup::Tests => s.groups.tests = false,
+                ToolGroup::Services => s.groups.services = false,
             }
             assert_eq!(authorize(&s, t.name, Some("p1"), tab).map(|t| t.name), Err(Denied::GroupOff(t.name)));
         }
