@@ -144,6 +144,8 @@ pub struct NetworkStats {
 
 #[derive(Debug)]
 pub struct DevHub {
+    /// Which stream messages the agent itself sent (see `streams`).
+    agent_sends: crate::streams::AgentSends,
     inner: Mutex<HashMap<String, TabLog>>,
     /// The one `seq` counter, shared with [`Self::feed`].
     seq: Arc<AtomicU64>,
@@ -190,6 +192,7 @@ impl Default for DevHub {
     fn default() -> Self {
         let seq = Arc::new(AtomicU64::new(0));
         Self {
+            agent_sends: crate::streams::AgentSends::default(),
             inner: Mutex::new(HashMap::new()),
             feed: crate::feed::DevFeed::with_counter(Arc::clone(&seq)),
             seq,
@@ -207,6 +210,12 @@ impl DevHub {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The agent's own stream sends, kept per hub.
+    #[must_use]
+    pub fn agent_sends(&self) -> &crate::streams::AgentSends {
+        &self.agent_sends
     }
 
     fn next_seq(&self) -> u64 {

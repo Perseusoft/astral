@@ -2227,7 +2227,7 @@ pub async fn streams_for_ui(tab_id: &str, stream_id: Option<&str>, since: Option
             astral_mcp::capture::clean_text(&e, 300, false)
         }
     })?;
-    astral_mcp::streams::ui_answer(tab_id, &raw, stream_id, since)
+    astral_mcp::streams::ui_answer(Host::hub(&**st).agent_sends(), tab_id, &raw, stream_id, since)
 }
 
 /// A tab's page-performance records changed after `sinceSeq` (one per
