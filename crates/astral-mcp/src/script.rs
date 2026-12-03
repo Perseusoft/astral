@@ -497,7 +497,7 @@ impl<H: Host> Handler<H> {
         let settings = host.settings();
         let outcome = if tool == "run_script" {
             Err("run_script cannot call itself".to_owned())
-        } else if tool == "test_run" || tool == "collection_run" || tool == "guide_export" || tool == "task_create" || tool == "task_update" || tool == "task_delete" || tool == "services_list" || tool == "request_evidence" {
+        } else if tool == "test_run" || tool == "collection_run" || tool == "guide_export" || tool == "task_create" || tool == "task_update" || tool == "task_delete" || tool == "services_list" || tool == "request_evidence" || tool == "request_save" {
             Err(format!("{tool} cannot run inside a script: call the {tool} tool directly"))
         } else if !settings.groups.script || !settings.enabled {
             Err("run_script was turned off by the user (Astral → Settings → Developer)".to_owned())

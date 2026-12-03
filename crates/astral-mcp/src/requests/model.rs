@@ -263,7 +263,11 @@ impl SavedRequest {
                     }
                 }
             }
-            Body::Text { .. } | Body::None => {}
+            Body::Text { text, .. } => text_secret_literals(text, "body", &mut out),
+            Body::None => {}
+        }
+        if let Some(n) = &self.notes {
+            text_secret_literals(n, "notes", &mut out);
         }
         out
     }
@@ -367,6 +371,39 @@ fn has_variable_after_scheme(v: &str) -> bool {
     match v.trim().split_once(' ') {
         Some((scheme, rest)) => scheme.bytes().all(|b| b.is_ascii_alphabetic()) && is_only_variables(rest),
         None => false,
+    }
+}
+
+/// A text body or the notes: JSON is checked key by key; `a=b&c=d` pairs by
+/// key; anything else for a known credential format and for words that look
+/// generated. Names the place (`at`) only.
+fn text_secret_literals(text: &str, at: &str, out: &mut Vec<String>) {
+    if text.trim().is_empty() {
+        return;
+    }
+    let before = out.len();
+    let known_format = || crate::redact::redact_secret_values(text) != text;
+    if let Ok(v @ (Value::Object(_) | Value::Array(_))) = serde_json::from_str::<Value>(text) {
+        // Structured: the keys say what is a credential; ids and hashes in values are normal.
+        literal_json(&v, at, out);
+        if out.len() == before && known_format() {
+            out.push(format!("{at} (text)"));
+        }
+        return;
+    }
+    for pair in text.split(['&', '\n']) {
+        if let Some((k, v)) = pair.split_once('=') {
+            let k = k.trim();
+            if crate::redact::is_sensitive_body_key(k) && !v.trim().is_empty() && !is_only_variables(v.trim()) {
+                out.push(format!("{at}.{k}"));
+            }
+        }
+    }
+    if out.len() == before {
+        let delim = |c: char| c.is_whitespace() || matches!(c, ',' | '"' | '\'' | '<' | '>' | '(' | ')' | '{' | '}' | '[' | ']' | ';' | '&' | '=' | ':' | '`');
+        if text.split(delim).any(looks_secret_value) || known_format() {
+            out.push(format!("{at} (text)"));
+        }
     }
 }
 
@@ -479,6 +516,25 @@ mod tests {
         let found = r.secret_literals();
         assert_eq!(found, vec!["header authorization", "query api_key", "body.user.password"]);
         assert!(!found.join(" ").contains("fake-literal"));
+    }
+
+    #[test]
+    fn a_text_body_and_the_notes_are_checked_too() {
+        let with = |body: &str, notes: &str| {
+            let raw = serde_json::json!({"version": 1, "name": "T", "method": "POST", "url": "{{baseUrl}}/x", "body": {"type": "text", "text": body}, "notes": notes});
+            SavedRequest::parse(&raw.to_string()).unwrap().secret_literals()
+        };
+        // A raw form, JSON as text, a bare token and a known format.
+        assert_eq!(with("grant_type=password&password=Fake-pass-12345", ""), ["body.password"]);
+        assert_eq!(with(r#"{"client_secret":"Fake-value-12345"}"#, ""), ["body.client_secret"]);
+        assert_eq!(with("Zq7-fake-seed-value-4471", ""), ["body (text)"]);
+        assert_eq!(with("hello", "use token Zq7-fake-seed-value-4471 for this"), ["notes (text)"]);
+        assert_eq!(with("", "Bearer abcdefghijklmnop1234567890"), ["notes (text)"]);
+        // Variables, words and ids are fine.
+        assert!(with("password={{pw}}&user=ann", "Replays the body from the issue; see Perseusoft/astral#173.").is_empty());
+        assert!(with(r#"{"sku":"sku-9f8e7d6c5b4a3f2e1d0c"}"#, "").is_empty());
+        // The place is named, the value never.
+        assert!(!format!("{:?}", with("Zq7-fake-seed-value-4471", "")).contains("Zq7"));
     }
 
     #[test]

@@ -484,7 +484,7 @@ pub async fn requests_run(webview: tauri::Webview, args: RunArgs) -> Result<RunR
 // ── history and evidence ─────────────────────────────────────────────────────
 
 /// The newest runs, newest first, optionally of one saved request (by id).
-/// Runs of every project are in one index: an id shared by two projects lists both.
+/// Only runs made in the projects you added are listed; an id shared by two of them lists both.
 ///
 /// # Errors
 ///
@@ -495,7 +495,8 @@ pub async fn requests_history(webview: tauri::Webview, id: Option<String>, limit
     let host = enter(&webview)?;
     let Some(runs) = host.request_runs_dir() else { return Ok(Vec::new()) };
     let limit = limit.unwrap_or(DEFAULT_HISTORY).clamp(1, history::MAX_LIMIT);
-    tokio::task::spawn_blocking(move || history::query(&runs, id.as_deref(), limit)).await.map_err(join_err)
+    let roots = host.user_projects();
+    tokio::task::spawn_blocking(move || history::query_in(&runs, id.as_deref(), limit, &roots)).await.map_err(join_err)
 }
 
 /// One stored run (scrubbed when it was recorded): the request as sent

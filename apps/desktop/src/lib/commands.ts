@@ -2936,6 +2936,8 @@ export interface RequestRunResult {
 export interface RequestHistoryEntry {
   runId: string;
   requestId?: string;
+  /** Canonical root of the project the run was made in. */
+  project?: string;
   name: string;
   env?: string;
   /** Epoch ms. */
@@ -2952,6 +2954,8 @@ export interface RequestStoredRun {
   version: number;
   runId: string;
   requestId?: string;
+  /** Canonical root of the project the run was made in; an export goes only there. */
+  project?: string;
   name: string;
   ticket?: string;
   at: number;
@@ -3016,12 +3020,12 @@ export const requestsImport = (text: string, baseUrl?: string): Promise<RequestI
  */
 export const requestsRun = (args: RequestRunArgs): Promise<RequestRunResult> => invoke('requests_run', { args });
 
-/** Newest first; runs of every project share one index. */
+/** Newest first; only runs made in the projects you added. */
 export const requestsHistory = (id?: string, limit?: number): Promise<RequestHistoryEntry[]> => invoke('requests_history', { id, limit });
 
 export const requestsRunGet = (runId: string): Promise<RequestStoredRun> => invoke('requests_run_get', { runId });
 
-/** With `includeScreenshot` Rust photographs `panelRect` of the window itself (native capture); rejects when it cannot. */
+/** Only into the project the run was made in (rejects otherwise). With `includeScreenshot` Rust photographs `panelRect` of the window itself (native capture); rejects when it cannot. */
 export const requestsExportEvidence = (
   runId: string,
   project: string,

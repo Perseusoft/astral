@@ -145,7 +145,7 @@ async fn scenario(home: PathBuf) {
     let r = mcp.call("request_run", json!({"from": format!("curl {base}/api/products"), "expect": {"status": 200}})).await;
     let t = text(&r);
     println!("--- request_run GET /api/products ---\n{t}\n---");
-    c.check("1. GET /api/products expect 200 passes", r["isError"] != true && t.starts_with("GET /api/products [local] 200") && t.contains("expects 1/1 PASS"), &t);
+    c.check("1. GET /api/products expect 200 passes", r["isError"] != true && t.starts_with("GET [local] 200") && t.contains("request: GET /api/products") && t.contains("expects 1/1 PASS"), &t);
 
     // 2. A saved POST with a keychain bearer token.
     let saved = mcp

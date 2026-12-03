@@ -291,7 +291,8 @@ fn is_png(b: &[u8]) -> bool {
 ///
 /// # Errors
 ///
-/// The run id is not valid or the run is missing; the screenshot is not a PNG
+/// The run id is not valid or the run is missing; the run was made in another
+/// project than `project_root`; the screenshot is not a PNG
 /// or is too large; a check of [`crate::evidence_export`] fails (the export
 /// root leaves the project through a symlink, the destination or a file in it
 /// is a link); a file cannot be written. Nothing is written when a check fails.
@@ -308,6 +309,9 @@ pub fn export(runs_root: &Path, run_id: &str, project_root: &Path, secrets: &[St
 pub fn export_run(run: &StoredRun, project_root: &Path, secrets: &[String], panel_png: Option<&[u8]>) -> Result<Exported, String> {
     if !testrun::valid_run_id(&run.run_id) {
         return Err("not a request run id".into());
+    }
+    if !history::in_project(run.project.as_deref(), project_root) {
+        return Err("this run was made in another project (or before runs recorded theirs): export it into the project it ran in".into());
     }
     if let Some(p) = panel_png {
         if !is_png(p) || p.len() > MAX_PANEL_BYTES {
@@ -377,7 +381,7 @@ mod tests {
     fn stored(d: &Path, body: &str, secrets: &[String]) -> (PathBuf, String) {
         let root = history::runs_root(d);
         let t = template();
-        let m = RunMeta { request_id: Some("orders/create-order"), template: Some(&t), project_root: None, at: T0 };
+        let m = RunMeta { request_id: Some("orders/create-order"), template: Some(&t), project_root: Some(&project(d)), at: T0 };
         let r = history::record(&root, &m, &outcome(body), secrets, 50).unwrap();
         (root, r.run_id)
     }
@@ -386,6 +390,22 @@ mod tests {
         let p = d.join("proj");
         std::fs::create_dir_all(&p).unwrap();
         p
+    }
+
+    #[test]
+    fn a_run_is_exported_only_into_the_project_it_ran_in() {
+        let d = tempfile::tempdir().unwrap();
+        let (root, id) = stored(d.path(), "{}", &[]);
+        let other = d.path().join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        let err = export(&root, &id, &other, &[], None).unwrap_err();
+        assert!(err.contains("another project"), "{err}");
+        assert!(!other.join(".astral").exists(), "nothing was written into the other project");
+        assert!(export(&root, &id, &project(d.path()), &[], None).is_ok());
+        // A run that recorded no project (an older one) is refused everywhere.
+        let mut run = history::read_run(&root, &id).unwrap();
+        run.project = None;
+        assert!(export_run(&run, &project(d.path()), &[], None).is_err());
     }
 
     #[test]

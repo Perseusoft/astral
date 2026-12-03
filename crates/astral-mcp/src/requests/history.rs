@@ -83,6 +83,10 @@ pub struct StoredRun {
     pub run_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_id: Option<String>,
+    /// The canonical root of the project the run was made in: an evidence
+    /// export goes only there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
     /// The request's name (untrusted text from a file).
     pub name: String,
     /// `Perseusoft/astral#173`, from the saved request.
@@ -113,6 +117,9 @@ pub struct HistoryEntry {
     pub run_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_id: Option<String>,
+    /// The canonical root of the project the run was made in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub env: Option<String>,
@@ -235,6 +242,7 @@ pub fn record(runs_root: &Path, meta: &RunMeta<'_>, outcome: &RunOutcome, secret
         version: 1,
         run_id: String::new(),
         request_id: meta.request_id.map(str::to_owned),
+        project: meta.project_root.map(canonical),
         name,
         ticket: meta.template.and_then(|t| t.ticket.clone()),
         at: meta.at,
@@ -285,6 +293,7 @@ fn entry_of(r: &StoredRun) -> HistoryEntry {
     HistoryEntry {
         run_id: r.run_id.clone(),
         request_id: r.request_id.clone(),
+        project: r.project.clone(),
         name: r.name.clone(),
         env: o.get("env").and_then(Value::as_str).map(str::to_owned),
         at: r.at,
@@ -330,6 +339,34 @@ fn drop_entries(path: &Path, run_ids: &[String]) -> std::io::Result<()> {
         out.push(b'\n');
     }
     testrun::write_private(path, &out)
+}
+
+/// The canonical form of a project root, as a run stores it.
+#[must_use]
+pub fn canonical(root: &Path) -> String {
+    std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf()).display().to_string()
+}
+
+/// Is `root` the project a run was made in? A run that records none (made
+/// before it was kept) belongs to no project.
+#[must_use]
+pub fn in_project(project: Option<&str>, root: &Path) -> bool {
+    project.is_some_and(|p| p == canonical(root))
+}
+
+/// [`query`], keeping only the runs made in one of `roots`.
+#[must_use]
+pub fn query_in(runs_root: &Path, request_id: Option<&str>, limit: usize, roots: &[PathBuf]) -> Vec<HistoryEntry> {
+    let canon: Vec<String> = roots.iter().map(|r| canonical(r)).collect();
+    let mut v: Vec<HistoryEntry> = read_all(&history_path(runs_root))
+        .into_iter()
+        .filter(|e| e.project.as_ref().is_some_and(|p| canon.contains(p)))
+        .filter(|e| request_id.is_none_or(|id| e.request_id.as_deref() == Some(id)))
+        .filter(|e| runs_root.join(&e.run_id).join(RUN_FILE).is_file())
+        .collect();
+    v.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| b.run_id.cmp(&a.run_id)));
+    v.truncate(limit.clamp(1, MAX_LIMIT));
+    v
 }
 
 /// The newest `limit` (1..=[`MAX_LIMIT`]) runs, newest first, of one saved
@@ -454,6 +491,29 @@ mod tests {
 
     fn meta<'a>(t: &'a SavedRequest, id: &'a str, at: i64) -> RunMeta<'a> {
         RunMeta { request_id: Some(id), template: Some(t), project_root: None, at }
+    }
+
+    #[test]
+    fn history_lists_only_runs_of_the_callers_projects() {
+        let d = tempfile::tempdir().unwrap();
+        let root = runs_root(d.path());
+        let (a, b) = (d.path().join("a"), d.path().join("b"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        let t = template();
+        let rec = |p: Option<&Path>, at: i64| {
+            let m = RunMeta { request_id: Some("ping"), template: Some(&t), project_root: p, at };
+            record(&root, &m, &outcome("{}"), &[], DEFAULT_KEEP).unwrap()
+        };
+        let ra = rec(Some(&a), T0);
+        rec(Some(&b), T0 + 1000);
+        rec(None, T0 + 2000);
+        assert_eq!(ra.project.as_deref(), Some(canonical(&a).as_str()));
+        let seen = query_in(&root, Some("ping"), 10, &[a.clone()]);
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].run_id, ra.run_id);
+        assert_eq!(query_in(&root, None, 10, &[a, b]).len(), 2, "a run with no project is in nobody's history");
+        assert!(query_in(&root, None, 10, &[]).is_empty());
     }
 
     #[test]

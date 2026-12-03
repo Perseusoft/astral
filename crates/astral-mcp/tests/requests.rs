@@ -205,7 +205,7 @@ async fn save_list_run_history_and_evidence_never_show_the_secret() {
     let run = c.call("request_run", json!({"id": "orders/create-order"})).await;
     let t = text(&run);
     assert_ne!(run["isError"], true, "{t}");
-    assert!(t.starts_with("POST /api/orders [local] 201"), "{t}");
+    assert!(t.starts_with("POST [local] 201"), "{t}");
     assert!(t.contains("expects 2/2 PASS") && t.contains("echoedAuthorization"), "{t}");
     assert!(!t.contains(SECRET), "the server echoed the token back: {t}");
     // The server did get the real value.
@@ -235,7 +235,7 @@ async fn a_pasted_request_runs_without_being_saved_and_a_repeat_prints_the_stats
     let Rig { mut c, root, _dir, _server, .. } = connect(Groups::default()).await;
     let r = c.call("request_run", json!({"from": format!("curl {BASE}/api/products"), "repeat": 5, "expect": {"status": 201}})).await;
     let t = text(&r);
-    assert!(t.starts_with("GET /api/products [local] 201") && t.contains("expects 1/1 PASS"), "{t}");
+    assert!(t.starts_with("GET [local] 201") && t.contains("expects 1/1 PASS"), "{t}");
     assert!(t.contains("repeat 5: min") && t.contains("p95") && t.contains("first cold"), "{t}");
     assert!(!root.join(".astral/requests").exists(), "nothing was saved");
     // A credential in the pasted text is not sent: it became a variable nobody defined.
@@ -305,7 +305,7 @@ async fn a_write_on_a_protected_env_asks_and_a_script_never_does() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn astral_request_in_a_script_returns_the_result_and_no_secret() {
-    let Rig { host, mut c, _dir, _server, .. } = connect(Groups { script: true, ..Groups::default() }).await;
+    let Rig { host, mut c, root, _dir, _server, .. } = connect(Groups { script: true, ..Groups::default() }).await;
     c.call("request_save", create_order()).await;
     let code = "const r = await astral.request('orders/create-order', {env: 'local'}); return {status: r.status, ok: r.ok, ms: r.ms, expects: r.expects.length, body: r.body, all: JSON.stringify(r), runId: !!r.runId};";
     let r = c.call("run_script", json!({"code": code})).await;
@@ -318,9 +318,16 @@ async fn astral_request_in_a_script_returns_the_result_and_no_secret() {
     let code = "const r = await astral.request({from: 'curl " .to_owned() + BASE + "/api/products'}); const l = await astral.requestList({}); return [r.status, l.requests.length];";
     let t = text(&c.call("run_script", json!({"code": code})).await);
     assert!(t.contains("[201,1]"), "{t}");
-    // Evidence is for a person's call only.
+    // Evidence and saving are for a person's call only.
     let t = text(&c.call("run_script", json!({"code": "return await astral.call('request_evidence', {runId: 'x'});"})).await);
     assert!(t.contains("cannot run inside a script"), "{t}");
+    let before = std::fs::read_dir(root.join(".astral/requests")).map(|d| d.count()).unwrap_or(0);
+    let t = text(&c.call("run_script", json!({"code": "return await astral.call('request_save', {name: 'From a script', request: {method: 'GET', url: '{{baseUrl}}/x'}});"})).await);
+    assert!(t.contains("request_save cannot run inside a script"), "{t}");
+    let t = text(&c.call("run_script", json!({"code": "return await astral.requestSave({name: 'From a script', request: {method: 'GET', url: '{{baseUrl}}/x'}});"})).await);
+    assert!(t.contains("cannot run inside a script"), "{t}");
+    let after = std::fs::read_dir(root.join(".astral/requests")).map(|d| d.count()).unwrap_or(0);
+    assert_eq!(before, after, "a script saved nothing");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

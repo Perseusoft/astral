@@ -524,6 +524,9 @@ pub struct ConfirmNotice {
     pub body_bytes: usize,
     /// The loopback port, for [`ConfirmKind::LoopbackPort`].
     pub port: Option<u16>,
+    /// The folder name of the project the request comes from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
 }
 
 impl ConfirmNotice {
@@ -542,6 +545,9 @@ impl ConfirmNotice {
         if self.kind == ConfirmKind::LoopbackPort {
             let port = self.port.map_or_else(|| "?".to_owned(), |p| p.to_string());
             let mut m = format!("Send {} {}?", self.method, self.target);
+            if let Some(p) = &self.project {
+                let _ = write!(m, "\n\nFrom the project {p:?}.");
+            }
             let _ = write!(
                 m,
                 "\n\nPort {port} on this computer is not the baseUrl of an env or a services port in a project you added to Astral, and no service of such a project listens on it. Local servers (databases, admin consoles, other apps) often trust any caller on this computer."
@@ -553,6 +559,9 @@ impl ConfirmNotice {
             return m;
         }
         let mut m = format!("Send {} {}", self.method, self.target);
+        if let Some(p) = &self.project {
+            let _ = write!(m, " (project {p:?})");
+        }
         if let Some(e) = &self.env {
             let _ = write!(m, " on the protected env {e:?}");
         } else {
@@ -670,6 +679,7 @@ fn base_notice(p: &Planned) -> ConfirmNotice {
         override_header: p.override_header.clone(),
         body_bytes: p.request.body.as_ref().map_or(0, Vec::len),
         port: None,
+        project: None,
     }
 }
 
