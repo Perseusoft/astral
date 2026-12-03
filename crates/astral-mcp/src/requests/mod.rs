@@ -8,6 +8,7 @@
 //! | [`vars`] | `{{variables}}`: precedence, built-ins, secret resolution, substitution, masking |
 //! | [`import`] | curl, JSON, HAR entry or `{method,url,headers,body}` object into a request; secrets become variables |
 //! | [`expect`] | assertions on a response: status, `maxMs`, `contains`, headers, a `jsonPath` subset |
+//! | [`recents`] | the page's recent calls per endpoint (loopback and project env origins only) |
 //! | [`stats`] | min / median / p95 / max over repeated runs |
 //! | [`plan`] | the safety rules of the `direct` transport: allowlist, addresses, headers, caps, writes |
 //! | [`history`] | stored runs (`run.json`), the index, pruning |
@@ -22,6 +23,7 @@ pub mod history;
 pub mod import;
 pub mod model;
 pub mod plan;
+pub mod recents;
 pub mod stats;
 pub mod tools;
 pub mod vars;

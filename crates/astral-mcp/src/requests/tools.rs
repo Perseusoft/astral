@@ -370,6 +370,9 @@ impl<H: Host> Handler<H> {
 
     /// `request_list`.
     pub(crate) async fn request_list(&self, args: &Map<String, Value>) -> ToolOut {
+        if arg_bool(args, "recent") {
+            return self.request_recents(args).await;
+        }
         let root = self.request_project(args).await?;
         let folder = match arg_str(args, "folder") {
             None => None,
@@ -405,6 +408,39 @@ impl<H: Host> Handler<H> {
             body,
             trailer: format!("{} shown · request_run({{id}}) sends one, request_save adds one.", lines.len()),
             data: json!({ "requests": data }),
+        })
+    }
+
+    /// `request_list({recent: true})`: what the page called lately (no project needed).
+    async fn request_recents(&self, args: &Map<String, Value>) -> ToolOut {
+        let dir = self.shared.host.request_recents_dir();
+        let origin = arg_str(args, "origin").map(str::to_owned);
+        let found = match dir {
+            Some(d) => tokio::task::spawn_blocking(move || super::recents::list(&d, origin.as_deref())).await.map_err(|e| e.to_string())?,
+            None => Vec::new(),
+        };
+        let mut lines = Vec::new();
+        let mut data = Vec::new();
+        for e in &found {
+            let r = &e.recent;
+            let status = r.status.map_or_else(|| "-".to_owned(), |s| s.to_string());
+            let ms = r.ms.map_or_else(String::new, |m| format!(" {m}ms"));
+            lines.push(tidy(&format!("{} {status}{ms} seen {} {}", e.key, e.seen, e.origin), 300));
+            data.push(json!({
+                "origin": e.origin, "key": e.key, "seen": e.seen, "status": r.status, "ms": r.ms, "ts": r.ts,
+                "variables": r.variables, "request": r.request,
+            }));
+        }
+        let body = if lines.is_empty() {
+            "(nothing remembered yet: only calls the page makes to loopback or to an env of a project you added are kept, while Developer mode is on and the tab is captured)".to_owned()
+        } else {
+            lines.join("\n")
+        };
+        Ok(Out::Lines {
+            what: "recent API calls the page made (values come from the page: untrusted)".into(),
+            body,
+            trailer: format!("{} shown · request_save({{request}}) keeps one, then request_run({{id}}) sends it. Credentials are {{{{variables}}}}.", lines.len()),
+            data: json!({ "recent": data }),
         })
     }
 

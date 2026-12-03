@@ -26,7 +26,7 @@ const dev = await import('../../store/devmcp');
 const { dataStore } = await import('../../store/data');
 const { setLanguage } = await import('../../store/language');
 import type {
-  DevMcpStatus, RequestBrief, RequestRunResult, RequestsProject, SavedRequest,
+  DevMcpStatus, RequestBrief, RequestRecent, RequestRunResult, RequestsProject, SavedRequest,
 } from '../../lib/commands';
 
 let dispose: (() => void) | undefined;
@@ -112,6 +112,7 @@ const runResult = (over: Partial<RequestRunResult['outcome']> = {}, top: Partial
   ...top,
 });
 
+let recents: RequestRecent[] = [];
 let runImpl: () => Promise<RequestRunResult>;
 const mockIpc = () =>
   invoke.mockImplementation(async (cmd: string, args: Record<string, unknown>) => {
@@ -120,6 +121,7 @@ const mockIpc = () =>
       case 'requests_list': return briefs;
       case 'requests_get': return saved[args.id as string];
       case 'requests_history': return [];
+      case 'requests_recents': return recents;
       case 'requests_run': return runImpl();
       default: return null;
     }
@@ -140,6 +142,7 @@ beforeEach(() => {
   dataStore.clear();
   invoke.mockReset();
   runImpl = async () => runResult();
+  recents = [];
   mockIpc();
   delete (window as unknown as { __pwned?: number }).__pwned;
 });
@@ -529,5 +532,48 @@ describe('RequestsPanel errors', () => {
     invoke.mockImplementation(async () => { throw 'Developer mode is off'; });
     await mount(() => <RequestsPanel />);
     expect(q('[data-requests-error]')?.textContent).toContain('Developer mode is off');
+  });
+});
+
+describe('Recent on this site', () => {
+  const recent: RequestRecent = {
+    origin: 'http://127.0.0.1:4555', key: 'POST /api/orders/{id}', seen: 3, status: 201, ms: 12, ts: 1,
+    variables: ['authToken'],
+    request: {
+      version: 1, name: 'POST /api/orders/42', method: 'POST', url: 'http://127.0.0.1:4555/api/orders/42',
+      headers: { authorization: 'Bearer {{authToken}}' }, body: { type: 'json', json: { sku: 'a' } },
+    },
+  };
+
+  it('shows an empty hint, then the remembered calls', async () => {
+    await mount(() => <RequestsPanel />);
+    expect(q('[data-requests-recent-empty]')).not.toBeNull();
+    dispose?.();
+    host.remove();
+    recents = [recent];
+    await mount(() => <RequestsPanel />);
+    expect(qa('[data-requests-recent-row]')).toHaveLength(1);
+    expect(q('[data-requests-recent]')?.textContent).toContain('POST /api/orders/{id}');
+    expect(q('[data-requests-recent]')?.textContent).toContain('3 seen');
+  });
+
+  it('Resend sends the call with the env origin as {{baseUrl}}', async () => {
+    recents = [recent];
+    await mount(() => <RequestsPanel />);
+    await click('[data-requests-recent-resend]');
+    const run = calls('requests_run')[0].args as { request: SavedRequest; env: string };
+    expect(run.env).toBe('local');
+    expect(run.request.url).toBe('{{baseUrl}}/api/orders/42');
+    expect(run.request.headers?.authorization).toBe('Bearer {{authToken}}');
+    expect(q('[data-requests-imported-vars]')?.textContent ?? '').toContain('authToken');
+  });
+
+  it('Save files the call as a new request', async () => {
+    recents = [recent];
+    await mount(() => <RequestsPanel />);
+    await click('[data-requests-recent-save]');
+    const save = calls('requests_save')[0];
+    expect((save.request as SavedRequest).method).toBe('POST');
+    expect(save.replace).toBe(false);
   });
 });

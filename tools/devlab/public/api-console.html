@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>API console | DevLab</title>
+<link rel="stylesheet" href="/styles.css">
+<style>
+  .console label { display: block; margin-top: .75rem; font-weight: 600; }
+  .console textarea, .console input { width: 100%; max-width: 40rem; font: 13px/1.4 ui-monospace, monospace; }
+  .console pre { background: #f3f4f8; padding: .75rem; border-radius: 6px; overflow: auto; max-width: 40rem; }
+  @media (prefers-color-scheme: dark) { .console pre { background: #20222b; } }
+</style>
+</head>
+<body>
+<header><nav><a href="/" data-testid="nav-home">Store</a> <a href="/api-console.html" aria-current="page" data-testid="nav-api-console">API console</a></nav></header>
+<main class="console">
+  <h1>API console</h1>
+  <p class="hint">A small form that calls this server's own API with <code>fetch</code>, like a Swagger page would. Use it to see Astral remember the calls per endpoint.</p>
+
+  <form id="order-form" data-testid="order-form">
+    <label for="order-body">POST /api/orders (JSON body)</label>
+    <textarea id="order-body" data-testid="order-body" rows="5" spellcheck="false">{"items":[{"productId":1,"qty":2}]}</textarea>
+    <label for="order-token">Bearer token (optional)</label>
+    <input id="order-token" data-testid="order-token" type="password" autocomplete="off" placeholder="leave empty to send none">
+    <p>
+      <button type="submit" class="btn" data-testid="order-send">Send POST /api/orders</button>
+      <button type="button" class="btn" id="get-order" data-testid="order-get">GET the last order</button>
+      <button type="button" class="btn" id="get-products" data-testid="products-get">GET /api/products</button>
+    </p>
+  </form>
+
+  <h2>Response</h2>
+  <p data-testid="api-status" id="api-status">no request yet</p>
+  <pre data-testid="api-body" id="api-body" aria-label="Response body"></pre>
+</main>
+<script>
+(function () {
+  var statusEl = document.getElementById('api-status');
+  var bodyEl = document.getElementById('api-body');
+  var lastOrderId = null;
+
+  function show(res, text) {
+    statusEl.textContent = res.status + ' ' + (res.statusText || '');
+    bodyEl.textContent = text;
+  }
+
+  async function call(method, path, body, token) {
+    var headers = { accept: 'application/json' };
+    if (body !== undefined) headers['content-type'] = 'application/json';
+    if (token) headers.authorization = 'Bearer ' + token;
+    statusEl.textContent = 'sending…';
+    try {
+      var res = await fetch(path, { method: method, headers: headers, body: body });
+      var text = await res.text();
+      show(res, text);
+      return { res: res, text: text };
+    } catch (err) {
+      statusEl.textContent = 'network error';
+      bodyEl.textContent = String(err && err.message ? err.message : err);
+      return null;
+    }
+  }
+
+  document.getElementById('order-form').addEventListener('submit', async function (e) {
+    e.preventDefault();
+    var out = await call('POST', '/api/orders', document.getElementById('order-body').value, document.getElementById('order-token').value);
+    if (out && out.res.status === 201) {
+      try { lastOrderId = JSON.parse(out.text).id; } catch (_) { /* keep the previous id */ }
+    }
+  });
+  document.getElementById('get-order').addEventListener('click', function () {
+    call('GET', '/api/orders/' + (lastOrderId == null ? 1 : lastOrderId));
+  });
+  document.getElementById('get-products').addEventListener('click', function () {
+    call('GET', '/api/products');
+  });
+})();
+</script>
+</body>
+</html>

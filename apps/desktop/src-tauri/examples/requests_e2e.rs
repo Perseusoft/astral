@@ -16,6 +16,13 @@
 //! * a loopback port no project declares is refused the same way;
 //! * `run_script` with `astral.request` returns the status and no token, and
 //!   refuses a protected write without asking;
+//! * the DevLab API console (`/api-console.html`) is opened in a tab and its
+//!   form submitted (a `POST /api/orders` with a bearer token typed in, then a
+//!   `GET /api/orders/<id>`): `request_list({recent: true})` shows
+//!   `POST /api/orders` and `GET /api/orders/{id}` with the token turned into a
+//!   `{{authToken}}` variable, and the token is in no file under
+//!   `request-recents` (the tab is opened and the form clicked by this
+//!   example, not by an MCP client);
 //! * the `requests` group switched off: `request_*` leave `tools/list` and a
 //!   call by name is refused.
 //!
@@ -41,7 +48,9 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
+use astral_desktop::{commands::browser, devmcp};
 use serde_json::{json, Value};
+use tauri::Manager;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 /// A fake value that DevLab's `POST /api/orders` accepts as a bearer token.
@@ -112,7 +121,7 @@ fn run_id_of(t: &str) -> String {
 }
 
 #[allow(clippy::too_many_lines)] // one scenario, one check per line
-async fn scenario(home: PathBuf) {
+async fn scenario(app: tauri::AppHandle, home: PathBuf) {
     let base = std::env::var("REQUESTS_E2E_URL").unwrap_or_else(|_| "http://127.0.0.1:4565".into());
     let bridge = std::env::var("REQUESTS_E2E_BRIDGE").expect("REQUESTS_E2E_BRIDGE");
     let port: u16 = base.rsplit(':').next().and_then(|p| p.trim_end_matches('/').parse().ok()).expect("REQUESTS_E2E_URL with a port");
@@ -224,6 +233,42 @@ async fn scenario(home: PathBuf) {
     let r = mcp.call("run_script", json!({"code": "return await astral.call('request_evidence', {runId: 'x'});"})).await;
     c.check("7. request_evidence is not callable from a script", text(&r).contains("cannot run inside a script"), &text(&r));
 
+    // 9. Recent calls per endpoint, from the page's own fetches (DevLab's API console).
+    const TAB: &str = "panel-requests";
+    browser::browser_tab_open(app.clone(), TAB.into(), Some(format!("{base}/api-console.html")), 0.0, 40.0, 900.0, 700.0, None).await.expect("open the API console");
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    devmcp::watch(TAB, true).expect("watch the tab");
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let wv = app.get_webview(&format!("astral-tab-{TAB}")).expect("the tab's webview");
+    wv.eval(format!("document.getElementById('order-token').value = '{TOKEN}'; document.querySelector('[data-testid=order-send]').click();")).expect("submit the form");
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    wv.eval("document.querySelector('[data-testid=order-get]').click();").expect("get the order");
+    let mut recent = String::new();
+    for _ in 0..20 {
+        recent = text(&mcp.call("request_list", json!({"recent": true})).await);
+        if recent.contains("POST /api/orders") && recent.contains("GET /api/orders/{id}") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    println!("--- request_list recent ---\n{recent}\n---");
+    c.check("9. request_list({recent: true}) shows POST /api/orders from the console form", recent.contains("POST /api/orders 201") && recent.contains(&base), &recent);
+    c.check("9. a numeric id in the path is an {id} template", recent.contains("GET /api/orders/{id} 200"), &recent);
+    let by_origin = text(&mcp.call("request_list", json!({"recent": true, "origin": base})).await);
+    c.check("9. …and narrowing by origin keeps them", by_origin.contains("POST /api/orders"), &by_origin);
+    let elsewhere = text(&mcp.call("request_list", json!({"recent": true, "origin": "https://example.org"})).await);
+    c.check("9. …and another origin lists nothing", elsewhere.contains("nothing remembered"), &elsewhere);
+    let dir = data.join("request-recents");
+    let files: Vec<String> = std::fs::read_dir(&dir).map(|d| d.flatten().filter_map(|e| std::fs::read_to_string(e.path()).ok()).collect()).unwrap_or_default();
+    let joined = files.join("\n");
+    c.check("9. the file holds the call with the credential as {{authToken}} and never the token", joined.contains("POST /api/orders") && joined.contains("{{authToken}}") && !joined.contains(TOKEN), &joined);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let modes: Vec<u32> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.metadata().unwrap().permissions().mode() & 0o777).collect();
+        c.check("9. the recents file is 0600", !modes.is_empty() && modes.iter().all(|m| *m == 0o600), &format!("{modes:?}"));
+    }
+
     // 8. The group off.
     let mut settings = astral_mcp::policy::Settings { enabled: true, ..Default::default() };
     settings.groups.requests = false;
@@ -256,9 +301,10 @@ fn main() {
     tauri::Builder::default()
         .setup(move |app| {
             astral_desktop::devmcp::init(app.handle());
+            let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(Duration::from_secs(1)).await;
-                scenario(home).await;
+                scenario(handle, home).await;
             });
             tauri::async_runtime::spawn(async {
                 tokio::time::sleep(Duration::from_secs(120)).await;

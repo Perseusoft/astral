@@ -28,6 +28,7 @@ use astral_mcp::requests::exec::{self, Caller, RunInput};
 use astral_mcp::requests::history::{self, HistoryEntry, StoredRun};
 use astral_mcp::requests::import::{self, ImportOptions};
 use astral_mcp::requests::model::{Expect, SavedRequest, Transport};
+use astral_mcp::requests::recents::{self, RecentEntry};
 use astral_mcp::requests::{evidence, tools};
 use astral_mcp::server::{now_ms, Host};
 use serde::{Deserialize, Serialize};
@@ -353,6 +354,90 @@ pub async fn requests_import(webview: tauri::Webview, text: String, base_url: Op
         missing: imported.missing.into_iter().map(str::to_owned).collect(),
         notes: imported.notes.iter().map(|n| tidy(n, 200)).collect(),
     })
+}
+
+/// A request as the DevTools Network feed holds it (already redacted).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetArgs {
+    pub method: String,
+    pub url: String,
+    #[serde(default)]
+    pub request_headers: Vec<(String, String)>,
+    pub request_body_preview: Option<String>,
+}
+
+/// A network request as a draft, and the project and env it matched.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetImported {
+    #[serde(flatten)]
+    pub imported: ImportedRequest,
+    /// The project whose env has this request's origin (the URL became `{{baseUrl}}/…`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub env: Option<String>,
+}
+
+/// "Save as request" from DevTools -> Network: turn a captured request into a
+/// draft. Credential headers become `{{variables}}` (`authorization` becomes
+/// `Bearer {{authToken}}`); a URL on the origin of an env of a project you
+/// added becomes `{{baseUrl}}/…`. Nothing is saved or sent.
+///
+/// # Errors
+///
+/// Not the main window, Developer mode off, a request that does not validate.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned values
+pub async fn requests_from_net(webview: tauri::Webview, args: NetArgs) -> Result<NetImported, String> {
+    let host = enter(&webview)?;
+    let roots = host.user_projects();
+    tokio::task::spawn_blocking(move || -> Result<NetImported, String> {
+        let origin = url::Url::parse(&args.url).ok().map(|u| project::origin_of(&u));
+        let matched = origin.and_then(|o| {
+            roots.iter().find_map(|root| {
+                let cfg = project::load_config(root).ok().flatten()?;
+                let env = cfg.envs.values().find(|e| e.origin() == o)?;
+                Some((root.display().to_string(), env.name.clone(), env.base_url.as_str().to_owned()))
+            })
+        });
+        let body = recents::keepable_body(args.request_body_preview.as_deref(), &args.request_headers);
+        let imported = import::from_net(&args.method, &args.url, &args.request_headers, body, &ImportOptions { base_url: matched.as_ref().map(|m| m.2.as_str()) })?;
+        let mut notes: Vec<String> = imported.notes.iter().map(|n| tidy(n, 200)).collect();
+        if args.request_body_preview.as_deref().is_some_and(|b| !b.is_empty()) && body.is_none() {
+            notes.push("the body was not kept (cut by the capture, too large or not text): paste it in the Body tab".into());
+        }
+        Ok(NetImported {
+            imported: ImportedRequest {
+                request: imported.request,
+                variables: imported.variables.into_iter().map(|v| NewVariable { name: v.name, hint: tidy(&v.hint, 200) }).collect(),
+                missing: imported.missing.into_iter().map(str::to_owned).collect(),
+                notes,
+            },
+            project: matched.as_ref().map(|m| m.0.clone()),
+            env: matched.map(|m| m.1),
+        })
+    })
+    .await
+    .map_err(join_err)?
+}
+
+// ── recents ──────────────────────────────────────────────────────────────────
+
+/// The page's recent API calls Astral remembered (last 5 per `METHOD /path/{id}`;
+/// only loopback and the origins of your projects' envs), newest first.
+/// `origin` (`http://127.0.0.1:4565`) narrows it to one.
+///
+/// # Errors
+///
+/// Not the main window, Developer mode off.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned values
+pub async fn requests_recents(webview: tauri::Webview, origin: Option<String>) -> Result<Vec<RecentEntry>, String> {
+    let host = enter(&webview)?;
+    let Some(dir) = host.request_recents_dir() else { return Ok(Vec::new()) };
+    tokio::task::spawn_blocking(move || recents::list(&dir, origin.as_deref())).await.map_err(join_err)
 }
 
 // ── run ──────────────────────────────────────────────────────────────────────

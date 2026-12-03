@@ -8,7 +8,7 @@
  * values are write-only here: typed into a password field, sent once, cleared.
  */
 
-import { type Component, For, Show, createMemo, createSignal, onMount } from 'solid-js';
+import { type Component, For, Show, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
 
 import { t } from '../../i18n';
 import type { RequestPanelRect, RequestVarInfo } from '../../lib/commands';
@@ -17,7 +17,9 @@ import {
   currentEnvInfo,
   currentProject,
   loadRequestsProjects,
+  loadRequestsRecents,
   newRequest,
+  openRecent,
   openRequest,
   openRun,
   importRequestText,
@@ -32,9 +34,11 @@ import {
   requestsLoading,
   requestsProjectRoot,
   requestsProjectsList,
+  requestsRecentList,
   requestsResult,
   requestsVarError,
   selectRequestsProject,
+  saveDraft,
   sendRequest,
   setRequestsDemo,
   setRequestsEnv,
@@ -97,7 +101,13 @@ export const RequestsPanel: Component = () => {
   const [pasting, setPasting] = createSignal(false);
   const [pasted, setPasted] = createSignal('');
 
-  onMount(() => void loadRequestsProjects());
+  onMount(() => {
+    void loadRequestsProjects();
+    void loadRequestsRecents();
+    // The page keeps calling while the panel is open.
+    const timer = setInterval(() => void loadRequestsRecents(), 4000);
+    onCleanup(() => clearInterval(timer));
+  });
 
   const folders = createMemo(() => groupByFolder(requestsBriefs(), needle()));
   const project = currentProject;
@@ -264,6 +274,24 @@ export const RequestsPanel: Component = () => {
                           </button>
                         )}
                       </For>
+                    </div>
+                  )}
+                </For>
+              </div>
+
+              <div data-requests-recent style={{ 'border-top': '1px solid var(--border)', padding: 'var(--space-2)', 'max-height': '34%', 'overflow-y': 'auto', display: 'flex', 'flex-direction': 'column', gap: '4px' }}>
+                <div style={sectionLabelStyle}>{t('requests.recent')}</div>
+                <Show when={requestsRecentList().length === 0}>
+                  <div data-requests-recent-empty style={{ color: 'var(--text-muted)', 'font-size': 'var(--font-caption)' }}>{t('requests.recent_empty')}</div>
+                </Show>
+                <For each={requestsRecentList()}>
+                  {(r) => (
+                    <div data-requests-recent-row={`${r.key} ${r.ts}`} title={r.origin} style={{ display: 'flex', gap: '4px', 'align-items': 'center', 'font-size': 'var(--font-small)' }}>
+                      <span class="mono" style={{ flex: '1', 'min-width': '0', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>{r.key}</span>
+                      <span class="mono" style={{ color: STATUS_COLOR[statusFamily(r.status)], 'font-weight': '700' }}>{r.status ?? '–'}</span>
+                      <Show when={r.seen > 1}><span style={chipStyle}>{t('requests.recent_seen', { n: String(r.seen) })}</span></Show>
+                      <button type="button" data-requests-recent-save onClick={() => { openRecent(r); void saveDraft({ asNew: true }); }} style={buttonStyle}>{t('requests.recent_save')}</button>
+                      <button type="button" data-requests-recent-resend onClick={() => { openRecent(r); void sendRequest(); }} style={buttonStyle}>{t('requests.recent_resend')}</button>
                     </div>
                   )}
                 </For>

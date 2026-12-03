@@ -1779,7 +1779,7 @@ fn the_local_services_commands_are_main_window_only_and_gated_by_developer_mode(
 /// label first and the Developer-mode gate second, both in Rust.
 #[test]
 fn the_requests_commands_are_main_window_only_and_gated_by_developer_mode() {
-    let names = ["projects", "list", "get", "save", "delete", "import", "run", "history", "run_get", "export_evidence", "var_set_secret"];
+    let names = ["projects", "list", "get", "save", "delete", "import", "from_net", "recents", "run", "history", "run_get", "export_evidence", "var_set_secret"];
     let default = granted_by("capabilities/default.json");
     for n in names {
         let cmd = format!("requests-{}", n.replace('_', "-"));

@@ -89,6 +89,25 @@ pub fn from_json(v: Value, opts: &ImportOptions<'_>) -> Result<Imported, String>
     Ok(out)
 }
 
+/// Import one request the page made, as the `DevTools` Network feed holds it
+/// (method, URL, `[name, value]` request headers whose credentials are already
+/// `[redacted]`, and the body preview). Credentials become `{{variables}}`
+/// like any other import; a URL under `opts.base_url` becomes `{{baseUrl}}/…`.
+///
+/// # Errors
+///
+/// A request that fails validation (an unsupported method, an oversized part).
+pub fn from_net(method: &str, url: &str, headers: &[(String, String)], body: Option<&str>, opts: &ImportOptions<'_>) -> Result<Imported, String> {
+    let raw = Raw {
+        method: Some(method.to_ascii_uppercase()),
+        url: Some(url.to_owned()),
+        headers: headers.to_vec(),
+        body: body.map_or(RawBody::None, |b| RawBody::Text(b.to_owned())),
+        ..Raw::default()
+    };
+    finish(raw, opts)
+}
+
 // ── intermediate form ───────────────────────────────────────────────────────
 
 #[derive(Default)]
@@ -762,6 +781,31 @@ fn secretize_json(v: Value, vars: &mut Vars) -> Value {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_network_request_keeps_no_credential_and_uses_the_env_base_url() {
+        let headers = vec![
+            ("authorization".to_owned(), "[redacted]".to_owned()),
+            ("cookie".to_owned(), "[redacted]".to_owned()),
+            ("content-type".to_owned(), "application/json".to_owned()),
+            ("x-request-id".to_owned(), "req-1".to_owned()),
+        ];
+        let opts = ImportOptions { base_url: Some("http://127.0.0.1:4565") };
+        let i = from_net("post", "http://127.0.0.1:4565/api/orders/42?dryRun=true", &headers, Some(r#"{"sku":"A-1"}"#), &opts).unwrap();
+        let r = &i.request;
+        assert_eq!((r.method.as_str(), r.url.as_str()), ("POST", "{{baseUrl}}/api/orders/42"));
+        assert_eq!(r.headers["authorization"], "{{authToken}}");
+        assert!(!r.headers.contains_key("cookie"), "cookies are never sent by a saved request");
+        assert_eq!(r.headers["x-request-id"], "req-1");
+        assert_eq!(r.query["dryRun"], "true");
+        assert!(matches!(&r.body, Body::Json { json } if json["sku"] == "A-1"));
+        assert!(i.variables.iter().any(|v| v.name == "authToken"));
+        // A scheme in the header is kept, the credential is not.
+        let h2 = vec![("authorization".to_owned(), "Bearer pw".to_owned())];
+        let r2 = from_net("GET", "http://127.0.0.1:4565/x", &h2, None, &ImportOptions::default()).unwrap().request;
+        assert_eq!(r2.headers["authorization"], "Bearer {{authToken}}");
+        assert_eq!(r2.url, "http://127.0.0.1:4565/x");
+    }
+
     use super::*;
     use serde_json::json;
 

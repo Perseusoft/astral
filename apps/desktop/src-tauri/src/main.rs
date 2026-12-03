@@ -486,6 +486,8 @@ fn main() {
             commands::requests::requests_save,
             commands::requests::requests_delete,
             commands::requests::requests_import,
+            commands::requests::requests_from_net,
+            commands::requests::requests_recents,
             commands::requests::requests_run,
             commands::requests::requests_history,
             commands::requests::requests_run_get,

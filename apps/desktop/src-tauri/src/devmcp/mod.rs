@@ -1346,6 +1346,7 @@ impl Host for DevMcp {
     }
 
     fn on_feed(&self, tab_id: &str, activity: astral_mcp::feed::Activity) {
+        remember_recents(&activity.requests);
         if self.is_watched(tab_id) {
             self.emit(EVENT_DEVTOOLS_ACTIVITY, ActivityEvent { tab_id: tab_id.to_owned(), activity });
         }
@@ -2274,6 +2275,29 @@ pub fn devtools_activity_clear(webview: tauri::Webview, tab_id: String, what: St
 }
 
 // ── Test runs (main window only) ─────────────────────────────────────────────
+
+/// Remember the page's finished API calls per endpoint (#173): loopback and the
+/// origins of the envs of projects the user added, nothing else. Developer mode
+/// only; the files are written off the capture path.
+fn remember_recents(requests: &[astral_mcp::feed::NetRequest]) {
+    if requests.iter().all(|r| r.pending) || !developer_mode_on() {
+        return;
+    }
+    let Some(dir) = dirs::data_dir().map(|d| astral_mcp::requests::recents::dir_in(&d.join("astral"))) else { return };
+    let batch: Vec<astral_mcp::feed::NetRequest> = requests.iter().filter(|r| !r.pending).cloned().collect();
+    tauri::async_runtime::spawn_blocking(move || {
+        let origins = || {
+            saved_tests::user_projects()
+                .iter()
+                .filter_map(|root| astral_mcp::project::load_config(root).ok().flatten())
+                .flat_map(|cfg| astral_mcp::project::env_origins(&cfg))
+                .collect::<Vec<String>>()
+        };
+        if let Err(e) = astral_mcp::requests::recents::observe(&dir, &batch, origins) {
+            tracing::debug!(error = %e, "devmcp: recent requests not kept");
+        }
+    });
+}
 
 /// `<data_dir>/astral/test-runs`: where `astral.test` writes its reports.
 #[must_use]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-requests-recents"
+description = "Enables the requests_recents command without any pre-configured scope."
+commands.allow = ["requests_recents"]
+
+[[permission]]
+identifier = "deny-requests-recents"
+description = "Denies the requests_recents command without any pre-configured scope."
+commands.deny = ["requests_recents"]

@@ -3040,3 +3040,43 @@ export const requestsExportEvidence = (
  */
 export const requestsVarSetSecret = (project: string, name: string, value: string, env?: string): Promise<void> =>
   invoke('requests_var_set_secret', { project, env, name, value });
+
+/** A request as the Network feed holds it, for "Save as request" (already redacted). */
+export interface RequestFromNetArgs {
+  method: string;
+  url: string;
+  requestHeaders: Array<[string, string]>;
+  requestBodyPreview?: string;
+}
+
+/** The draft, plus the project and env whose origin the URL matched (the URL is then `{{baseUrl}}/…`). */
+export interface RequestNetImported extends RequestImported {
+  project?: string;
+  env?: string;
+}
+
+/**
+ * DevTools → Network → "Save as request" (#173): a captured request as a draft. Credential headers
+ * become `{{variables}}` (`authorization` becomes `Bearer {{authToken}}`). Nothing is saved or sent.
+ */
+export const requestsFromNet = (args: RequestFromNetArgs): Promise<RequestNetImported> => invoke('requests_from_net', { args });
+
+/** One call the page made that Astral remembered: the last 5 per `METHOD /path/{id}`. */
+export interface RequestRecent {
+  origin: string;
+  /** `POST /api/orders/{id}` */
+  key: string;
+  /** How many calls of this endpoint are kept. */
+  seen: number;
+  /** The call as a request: absolute URL, credentials as `{{variables}}`. */
+  request: SavedRequest;
+  /** Variables the request needs for its credentials. */
+  variables: string[];
+  status?: number;
+  ms?: number;
+  /** Epoch ms. */
+  ts: number;
+}
+
+/** Recent calls of loopback and your projects' env origins, newest first; `origin` narrows it. */
+export const requestsRecents = (origin?: string): Promise<RequestRecent[]> => invoke('requests_recents', { origin });

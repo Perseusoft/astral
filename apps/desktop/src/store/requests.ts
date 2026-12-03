@@ -12,12 +12,14 @@
 import { createSignal } from 'solid-js';
 import {
   requestsDelete,
+  requestsFromNet,
   requestsExportEvidence,
   requestsGet,
   requestsHistory,
   requestsImport,
   requestsList,
   requestsProjects,
+  requestsRecents,
   requestsRun,
   requestsRunGet,
   requestsSave,
@@ -25,8 +27,10 @@ import {
   type RequestBrief,
   type RequestEvidenceExport,
   type RequestHistoryEntry,
+  type RequestFromNetArgs,
   type RequestImported,
   type RequestPanelRect,
+  type RequestRecent,
   type RequestRunArgs,
   type RequestRunResult,
   type RequestsProject,
@@ -71,6 +75,7 @@ const [evidenceError, setEvidenceError] = createSignal<string | null>(null);
 const [exporting, setExporting] = createSignal(false);
 const [varError, setVarError] = createSignal<string | null>(null);
 const [demo, setDemo] = createSignal(false);
+const [recents, setRecents] = createSignal<RequestRecent[]>([]);
 
 export const requestsProjectsList = projects;
 export const requestsProjectRoot = projectRoot;
@@ -96,6 +101,7 @@ export const requestsEvidenceError = evidenceError;
 export const requestsExporting = exporting;
 export const requestsVarError = varError;
 export const requestsDemo = demo;
+export const requestsRecentList = recents;
 export const setRequestsDemo = setDemo;
 export const setRequestsEnv = setEnv;
 export const setRequestsRunVar = (name: string, value: string) => setRunVars({ ...runVars(), [name]: value });
@@ -236,19 +242,64 @@ export async function importRequestText(text: string): Promise<boolean> {
   setImportError(null);
   if (text.trim() === '') return false;
   try {
-    const res = await requestsImport(text, currentEnvInfo()?.baseUrl);
-    setDraft(draftFromSaved(res.request));
-    setDirty(true);
-    setHistory([]);
-    setResult(null);
-    setRunError(null);
-    setEvidence(null);
-    setImported(res);
+    showImported(await requestsImport(text, currentEnvInfo()?.baseUrl));
     return true;
   } catch (e) {
     setImportError(message(e));
     return false;
   }
+}
+
+/** Show a draft that came from outside the editor (a pasted text, a Network row, a recent call). */
+function showImported(res: RequestImported): void {
+  setDraft(draftFromSaved(res.request));
+  setDirty(true);
+  setHistory([]);
+  setResult(null);
+  setRunError(null);
+  setEvidence(null);
+  setImported(res);
+}
+
+/**
+ * DevTools → Network → "Save as request": open the Requests panel with the captured request as a
+ * new draft (credentials are `{{variables}}`, the URL is `{{baseUrl}}/…` when it matches an env of
+ * a project you added). Developer mode only.
+ */
+export async function saveNetRequest(net: RequestFromNetArgs): Promise<void> {
+  if (!devmcpEnabled()) return;
+  const res = await requestsFromNet(net);
+  openRequestsPanel();
+  if (projects().length === 0) await loadRequestsProjects();
+  if (res.project && res.project !== projectRoot() && projects().some((p) => p.root === res.project)) await selectRequestsProject(res.project);
+  if (res.env && currentProject()?.envs.some((e) => e.name === res.env)) setEnv(res.env);
+  showImported(res);
+}
+
+/** The page's recent calls Astral remembered (loopback and your projects' env origins). */
+export async function loadRequestsRecents(): Promise<void> {
+  if (!devmcpEnabled()) return;
+  try {
+    const list = await requestsRecents();
+    setRecents(Array.isArray(list) ? list : []);
+  } catch {
+    setRecents([]);
+  }
+}
+
+/**
+ * Open a recent call as a new draft. Its absolute URL becomes `{{baseUrl}}/…` when it is on the
+ * selected env's origin, so it can be sent on another env.
+ */
+export function openRecent(r: RequestRecent): void {
+  const base = currentEnvInfo()?.baseUrl?.replace(/\/+$/, '');
+  const url = base && (r.request.url === base || r.request.url.startsWith(`${base}/`) || r.request.url.startsWith(`${base}?`)) ? `{{baseUrl}}${r.request.url.slice(base.length)}` : r.request.url;
+  showImported({
+    request: { ...r.request, url },
+    variables: r.variables.map((name) => ({ name, hint: t('requests.recent_var_hint', { name }) })),
+    missing: [],
+    notes: [],
+  });
 }
 
 /** Save the draft. `id` replaces that file; none saves a new one (a folder may be given). */
@@ -412,4 +463,5 @@ export function resetRequestsForTests(): void {
   setExporting(false);
   setVarError(null);
   setDemo(false);
+  setRecents([]);
 }

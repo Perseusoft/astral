@@ -117,6 +117,8 @@
     "allow-requests-save",
     "allow-requests-delete",
     "allow-requests-import",
+    "allow-requests-from-net",
+    "allow-requests-recents",
     "allow-requests-run",
     "allow-requests-history",
     "allow-requests-run-get",

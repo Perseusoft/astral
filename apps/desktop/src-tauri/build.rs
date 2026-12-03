@@ -188,6 +188,8 @@ fn main() {
                 "requests_save",
                 "requests_delete",
                 "requests_import",
+                "requests_from_net",
+                "requests_recents",
                 "requests_run",
                 "requests_history",
                 "requests_run_get",

@@ -191,6 +191,16 @@ nada: lista lo que la página recibió (`received-file`: nombre, tamaño, tipo y
 SHA-256 de los bytes) y cuenta los eventos `input` y `change` (`events`). La usa
 la herramienta `upload` de Astral en los e2e.
 
+## Consola de API (#173)
+
+`/api-console.html` es un formulario mínimo que llama a la propia API con
+`fetch`, como haría una página de Swagger: `POST /api/orders` con un cuerpo JSON
+(`order-form`, `order-body`, `order-send`; el token Bearer es opcional,
+`order-token`), `GET` del último pedido (`order-get`) y `GET /api/products`
+(`products-get`). Muestra el estado y el cuerpo (`api-status`, `api-body`). Sirve
+para ver cómo Astral recuerda las llamadas recientes por endpoint
+(`request_list({recent:true})`) en `requests_e2e`.
+
 ## Página de conexiones en streaming (#161)
 
 `/streams.html` abre al cargar un WebSocket (`/ws`), un EventSource

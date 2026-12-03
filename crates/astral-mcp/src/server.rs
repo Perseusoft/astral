@@ -565,6 +565,11 @@ pub trait Host: Send + Sync + 'static {
     fn request_runs_dir(&self) -> Option<std::path::PathBuf> {
         self.test_runs_dir().and_then(|r| r.parent().map(crate::requests::history::runs_root))
     }
+    /// Where the page's recent API calls are kept (`<data_dir>/astral/request-recents`, #173).
+    /// Hosts without a data folder return `None`: `request_list({recent})` is empty.
+    fn request_recents_dir(&self) -> Option<std::path::PathBuf> {
+        self.test_runs_dir().and_then(|r| r.parent().map(crate::requests::recents::dir_in))
+    }
     /// Encode a test run's frames (PNG files, in order, each with its time
     /// in ms from the first) into an H.264 `.mp4` at `out`. Hosts without a
     /// native encoder keep the default (an error); the run still has its

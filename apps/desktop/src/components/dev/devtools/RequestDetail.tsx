@@ -6,6 +6,8 @@
 import { type Component, Match, Show, Switch, createEffect, createMemo, createSignal } from 'solid-js';
 
 import { t } from '../../../i18n';
+import { devmcpEnabled } from '../../../store/devmcp';
+import { saveNetRequest } from '../../../store/requests';
 import type { NavMark, NetRequest } from '../../../lib/commands';
 import {
   actionText,
@@ -38,6 +40,7 @@ export const RequestDetail: Component<{
   onAsk: (r: NetRequest) => void;
 }> = (props) => {
   const [tab, setTab] = createSignal<DetailTab>('headers');
+  const [saveError, setSaveError] = createSignal<string | null>(null);
   // Once per ask: live updates re-render the row but must not undo the user's pick.
   let appliedSeq = -1;
   createEffect(() => {
@@ -91,6 +94,27 @@ export const RequestDetail: Component<{
           </svg>
           {t('devtools.curl')}
         </button>
+        <Show when={devmcpEnabled()}>
+          <button
+            type="button"
+            data-devtools-save-request
+            style={SMALL_BTN}
+            onClick={() => {
+              setSaveError(null);
+              saveNetRequest({
+                method: r().method,
+                url: r().url,
+                requestHeaders: r().requestHeaders,
+                requestBodyPreview: r().requestBodyPreview,
+              }).catch((e: unknown) => setSaveError(t('devtools.save_request_failed', { error: e instanceof Error ? e.message : String(e) })));
+            }}
+          >
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6" />
+            </svg>
+            {t('devtools.save_request')}
+          </button>
+        </Show>
         <button type="button" data-devtools-ask-request style={ASK_BTN} onClick={() => props.onAsk(r())}>
           <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z" />
@@ -98,6 +122,9 @@ export const RequestDetail: Component<{
           {t('devtools.ask')}
         </button>
       </div>
+      <Show when={saveError()}>
+        <div role="alert" data-devtools-save-request-error style={{ ...MUTED_NOTE, color: 'var(--red)', padding: '2px 8px' }}>{saveError()}</div>
+      </Show>
       <div style={{ padding: '2px 4px 0', 'border-bottom': '1px solid var(--border-subtle)', 'flex-shrink': '0' }}>
         <TabStrip<DetailTab>
           idBase={idBase()}

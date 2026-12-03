@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-requests-from-net"
+description = "Enables the requests_from_net command without any pre-configured scope."
+commands.allow = ["requests_from_net"]
+
+[[permission]]
+identifier = "deny-requests-from-net"
+description = "Denies the requests_from_net command without any pre-configured scope."
+commands.deny = ["requests_from_net"]
