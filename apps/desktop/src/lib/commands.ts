@@ -2733,3 +2733,306 @@ export const localServicesScan = (options: LocalServicesScanOptions = {}): Promi
 /** `key` must be in the last scan; rejects otherwise, and when Developer mode is off. */
 export const localServicesProbe = (key: string): Promise<LocalServiceProbe> =>
   invoke('local_services_probe', { key });
+
+// ── Saved API requests (#173) ───────────────────────────────────────────────
+// Main window only, and only while Developer mode is on (each rejects otherwise).
+// They run the same code as the `request_*` MCP tools. No command returns a secret:
+// a variable is listed by name and whether it is set, never by value.
+
+export type RequestTransport = 'auto' | 'direct' | 'tab';
+
+/** `201`, `'2xx'`, or a list of either. */
+export type RequestStatusSpec = number | string | Array<number | string>;
+
+export interface RequestJsonPathCheck {
+  path: string;
+  exists?: boolean;
+  equals?: unknown;
+  notEquals?: unknown;
+}
+
+export interface RequestExpect {
+  status?: RequestStatusSpec;
+  /** Compared with the median when a run is repeated. */
+  maxMs?: number;
+  contains?: string;
+  jsonPath?: RequestJsonPathCheck[];
+  headers?: Record<string, { contains?: string; equals?: string }>;
+}
+
+export type RequestBody =
+  | { type: 'none' }
+  | { type: 'json'; json: unknown }
+  | { type: 'text'; text: string; contentType?: string }
+  | { type: 'form'; form: Record<string, string> };
+
+/** The saved file, `{{variables}}` unresolved. Unknown keys are refused by Rust. */
+export interface SavedRequest {
+  version: number;
+  name: string;
+  ticket?: string;
+  /** GET | HEAD | POST | PUT | PATCH | DELETE | OPTIONS */
+  method: string;
+  url: string;
+  query?: Record<string, string>;
+  headers?: Record<string, string>;
+  body?: RequestBody;
+  transport?: RequestTransport;
+  expect?: RequestExpect;
+  notes?: string;
+}
+
+/** A variable of the config. Never its value. */
+export interface RequestVarInfo {
+  name: string;
+  source: 'plain' | 'keychain' | 'env' | 'local';
+  /** Keychain id, environment variable or local key of a secret. */
+  reference?: string;
+  /** Secrets only: a value is available right now. */
+  set?: boolean;
+  /** Keychain secrets that are set: the origins they may be sent to. */
+  origins?: string[];
+}
+
+export interface RequestEnvInfo {
+  name: string;
+  baseUrl: string;
+  origin: string;
+  /** By its own flag, or by sharing the origin of a protected env. */
+  protected: boolean;
+}
+
+export interface RequestsProject {
+  root: string;
+  name: string;
+  /** The config could not be read. */
+  error?: string;
+  envs: RequestEnvInfo[];
+  defaultEnv?: string;
+  vars: RequestVarInfo[];
+  /** Variables per env name. */
+  envVars: Record<string, RequestVarInfo[]>;
+}
+
+export interface RequestBrief {
+  /** `name` or `folder/name`. */
+  id: string;
+  name: string;
+  method: string;
+  url: string;
+  ticket?: string;
+  transport: RequestTransport;
+  /** `orders/create-order POST {{baseUrl}}/api/orders expect=201,<800ms` */
+  summary: string;
+  /** The file is not a valid request: why (the other fields are empty). */
+  error?: string;
+}
+
+export interface RequestSaved {
+  id: string;
+  /** Relative to the project: `.astral/requests/orders/create-order.json`. */
+  path: string;
+  summary: string;
+}
+
+export interface RequestNewVariable {
+  name: string;
+  hint: string;
+}
+
+export interface RequestImported {
+  request: SavedRequest;
+  /** Credentials became these variables: define them before sending. */
+  variables: RequestNewVariable[];
+  /** What the text did not say (`method`, `url`). */
+  missing: string[];
+  notes: string[];
+}
+
+/** Either `id` (a saved request) or `request` (an unsaved draft), never both. */
+export interface RequestRunArgs {
+  project: string;
+  id?: string;
+  request?: Partial<SavedRequest> & Pick<SavedRequest, 'method' | 'url'>;
+  env?: string;
+  /** This run's variables (highest precedence), plain text. */
+  vars?: Record<string, string>;
+  /** 1..50 */
+  repeat?: number;
+  /** Replaces the request's `expect` for this run. */
+  expect?: RequestExpect;
+  repeatWrites?: boolean;
+  /** `tab` is refused here. */
+  transport?: 'auto' | 'direct';
+  /** Loopback only. */
+  insecureTls?: boolean;
+}
+
+// The run outcome keeps Rust's snake_case field names.
+export interface RequestShownTimings {
+  dns_ms: number | null;
+  ttfb_ms: number | null;
+  download_ms: number | null;
+  total_ms: number;
+}
+
+export interface RequestShownResponse {
+  status: number;
+  headers: Array<[string, string]>;
+  /** Redacted text, null for a body that is not text. Untrusted: render it as text. */
+  body: string | null;
+  binary: boolean;
+  truncated: boolean;
+  size: number;
+  redirected: boolean;
+  location: string | null;
+  remote_ip: string | null;
+}
+
+export interface RequestSampleOutcome {
+  ms: number;
+  status: number | null;
+  ok: boolean;
+  error: string | null;
+  timings: RequestShownTimings;
+}
+
+export interface RequestExpectResult {
+  check: string;
+  pass: boolean;
+  detail: string;
+}
+
+export interface RequestRunOutcome {
+  request: { method: string; url: string; path: string; headers: Array<[string, string]>; body: string | null };
+  env: string | null;
+  transport: 'direct' | 'tab';
+  /** `local`, the env's name, or `tab`. */
+  target: string;
+  /** Names of the secret variables used, never values. */
+  secret_vars: string[];
+  samples: RequestSampleOutcome[];
+  response: RequestShownResponse | null;
+  timings: RequestShownTimings | null;
+  stats: { stats: { n: number; min: number; median: number; p95: number; max: number }; failed: number; cold_extra_ms: number | null } | null;
+  expects: RequestExpectResult[];
+  error: string | null;
+  /** A person confirmed a protected write for this run. */
+  confirmed: boolean;
+  notes: string[];
+}
+
+export interface RequestRunResult {
+  /** Absent when the run could not be recorded (see `note`). */
+  runId?: string;
+  headline: string;
+  repeatLine?: string;
+  /** It answered and every assertion held. */
+  passed: boolean;
+  outcome: RequestRunOutcome;
+  note?: string;
+}
+
+export interface RequestHistoryEntry {
+  runId: string;
+  requestId?: string;
+  name: string;
+  env?: string;
+  /** Epoch ms. */
+  at: number;
+  status?: number;
+  /** Median ms. */
+  ms?: number;
+  passed: boolean;
+  repeats: number;
+  gitHead?: string;
+}
+
+export interface RequestStoredRun {
+  version: number;
+  runId: string;
+  requestId?: string;
+  name: string;
+  ticket?: string;
+  at: number;
+  astralVersion: string;
+  git?: { head?: string; dirty: boolean; changed?: number };
+  passed: boolean;
+  headline: string;
+  repeatLine?: string;
+  /** curl with the `{{variables}}` unresolved, never a secret. */
+  curl?: string;
+  outcome: RequestRunOutcome;
+}
+
+/** The panel's rectangle in the main window, CSS px (`getBoundingClientRect()`). */
+export interface RequestPanelRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface RequestEvidenceExport {
+  runId: string;
+  /** `<project>/.astral/exports/requests/<runId>` */
+  dir: string;
+  markdownPath: string;
+  jsonPath: string;
+  panelPath?: string;
+  files: string[];
+  bytes: number;
+  /** For the clipboard (cut at 64 KB). */
+  markdown: string;
+  summary: string;
+}
+
+/** The projects added in Astral: envs (with `protected`) and variable names. */
+export const requestsProjects = (): Promise<RequestsProject[]> => invoke('requests_projects');
+
+export const requestsList = (project: string): Promise<RequestBrief[]> => invoke('requests_list', { project });
+
+export const requestsGet = (project: string, id: string): Promise<SavedRequest> => invoke('requests_get', { project, id });
+
+/**
+ * Rejects on a literal that looks like a credential (use `{{name}}`), on an existing id without
+ * `replace: true`, and past 500 requests. `id` or `folder` picks the file; neither = slug of the name.
+ */
+export const requestsSave = (
+  project: string,
+  request: Partial<SavedRequest> & Pick<SavedRequest, 'name' | 'method' | 'url'>,
+  opts: { id?: string; folder?: string; replace?: boolean } = {},
+): Promise<RequestSaved> => invoke('requests_save', { project, request, id: opts.id, folder: opts.folder, replace: opts.replace });
+
+/** Ask the user first: Rust does not. */
+export const requestsDelete = (project: string, id: string): Promise<void> => invoke('requests_delete', { project, id });
+
+/** curl, HAR entry, `{method,url,headers,body}` or bare JSON. Nothing is saved or sent. */
+export const requestsImport = (text: string, baseUrl?: string): Promise<RequestImported> => invoke('requests_import', { text, baseUrl });
+
+/**
+ * A write on a protected env, or a first request to an undeclared loopback port, opens a native
+ * confirmation drawn by Rust; declined or timed out rejects.
+ */
+export const requestsRun = (args: RequestRunArgs): Promise<RequestRunResult> => invoke('requests_run', { args });
+
+/** Newest first; runs of every project share one index. */
+export const requestsHistory = (id?: string, limit?: number): Promise<RequestHistoryEntry[]> => invoke('requests_history', { id, limit });
+
+export const requestsRunGet = (runId: string): Promise<RequestStoredRun> => invoke('requests_run_get', { runId });
+
+/** With `includeScreenshot` Rust photographs `panelRect` of the window itself (native capture); rejects when it cannot. */
+export const requestsExportEvidence = (
+  runId: string,
+  project: string,
+  opts: { includeScreenshot?: boolean; panelRect?: RequestPanelRect } = {},
+): Promise<RequestEvidenceExport> =>
+  invoke('requests_export_evidence', { runId, project, includeScreenshot: opts.includeScreenshot ?? false, panelRect: opts.panelRect });
+
+/**
+ * Stores a secret variable in the OS keychain, bound to the env's origin (every env's when `env`
+ * is omitted), and writes only a reference into `.astral/config.json`. Write-only: the value is
+ * sent once and never read back; list with `requestsProjects` (`set`).
+ */
+export const requestsVarSetSecret = (project: string, name: string, value: string, env?: string): Promise<void> =>
+  invoke('requests_var_set_secret', { project, env, name, value });

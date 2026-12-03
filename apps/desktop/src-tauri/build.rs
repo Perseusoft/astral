@@ -181,6 +181,18 @@ fn main() {
                 // Local services (#172), main window only, Developer mode only.
                 "local_services_scan",
                 "local_services_probe",
+                // Saved API requests (#173), main window only, Developer mode only.
+                "requests_projects",
+                "requests_list",
+                "requests_get",
+                "requests_save",
+                "requests_delete",
+                "requests_import",
+                "requests_run",
+                "requests_history",
+                "requests_run_get",
+                "requests_export_evidence",
+                "requests_var_set_secret",
                 "devmcp_status",
                 "devmcp_background_status",
                 "devmcp_background_restart",

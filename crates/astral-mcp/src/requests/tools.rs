@@ -70,7 +70,11 @@ fn plain_dir(root: &Path, folder: Option<&str>) -> Result<PathBuf, String> {
 }
 
 /// Read one saved request.
-fn read_saved(root: &Path, id: &str) -> Result<SavedRequest, String> {
+///
+/// # Errors
+///
+/// A missing, linked, oversized or invalid file.
+pub fn read_saved(root: &Path, id: &str) -> Result<SavedRequest, String> {
     let path = model::path_for(root, id)?;
     plain_dir(root, model::split_id(id).0)?;
     let m = std::fs::symlink_metadata(&path).map_err(|_| format!("no saved request {id:?} in this project (request_list shows them)"))?;
@@ -85,7 +89,11 @@ fn read_saved(root: &Path, id: &str) -> Result<SavedRequest, String> {
 }
 
 /// The ids of the request files of a project (one folder level), sorted, at most [`MAX_REQUESTS`].
-fn saved_ids(root: &Path, folder: Option<&str>) -> Result<Vec<String>, String> {
+///
+/// # Errors
+///
+/// A symlink or a non-folder on the way.
+pub fn saved_ids(root: &Path, folder: Option<&str>) -> Result<Vec<String>, String> {
     let base = plain_dir(root, None)?;
     let Ok(rd) = std::fs::read_dir(&base) else { return Ok(Vec::new()) };
     let json_stem = |name: &str| name.strip_suffix(".json").filter(|s| model::valid_segment(s)).map(str::to_owned);
@@ -117,7 +125,11 @@ fn saved_ids(root: &Path, folder: Option<&str>) -> Result<Vec<String>, String> {
 }
 
 /// Write a request file under `.astral/requests`.
-fn write_saved(root: &Path, id: &str, req: &SavedRequest, replace: bool) -> Result<String, String> {
+///
+/// # Errors
+///
+/// A link on the way, an existing file without `replace`, the 500-request cap, I/O.
+pub fn write_saved(root: &Path, id: &str, req: &SavedRequest, replace: bool) -> Result<String, String> {
     let path = model::path_for(root, id)?;
     let dir = plain_dir(root, model::split_id(id).0)?;
     match std::fs::symlink_metadata(&path) {
@@ -142,10 +154,111 @@ fn write_saved(root: &Path, id: &str, req: &SavedRequest, replace: bool) -> Resu
     Ok(format!("{REQUESTS_REL}/{id}.json"))
 }
 
+/// Delete one saved request file (never through a link). An emptied folder stays.
+///
+/// # Errors
+///
+/// A bad id, a link on the way, a missing or non-plain file, I/O.
+pub fn delete_saved(root: &Path, id: &str) -> Result<(), String> {
+    let path = model::path_for(root, id)?;
+    plain_dir(root, model::split_id(id).0)?;
+    match std::fs::symlink_metadata(&path) {
+        Ok(m) if m.is_file() => std::fs::remove_file(&path).map_err(|e| format!("could not delete {id}: {e}")),
+        Ok(_) => Err(format!("{id} is not a plain file: Astral does not delete it")),
+        Err(_) => Err(format!("no saved request {id:?} in this project")),
+    }
+}
+
+/// Refuse a request that holds a literal that looks like a credential.
+///
+/// # Errors
+///
+/// The places the literals are, and how to use a variable instead.
+pub fn refuse_secret_literals(req: &SavedRequest) -> Result<(), String> {
+    let places = req.secret_literals();
+    if places.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "refused: the request holds a literal that looks like a credential in {}. Use a variable: write {{{{apiToken}}}} (any name) there, and define it in .astral/config.json `vars` as a reference ({{\"keychain\": \"<id>\"}} | {{\"env\": \"ASTRAL_TEST_<NAME>\"}} | {{\"local\": \"<key>\"}}), never as text",
+        places.join(", ")
+    ))
+}
+
+/// Normalise, check for credential literals, choose the id and write the file:
+/// the common tail of `request_save` and the panel's save. Returns `(id, path)`.
+///
+/// # Errors
+///
+/// An invalid request, a credential literal, a bad id, or any [`write_saved`] error.
+pub fn finish_save(root: &Path, id: Option<&str>, folder: Option<&str>, req: &mut SavedRequest, replace: bool) -> Result<(String, String), String> {
+    req.normalize()?;
+    refuse_secret_literals(req)?;
+    let id = match (id, folder) {
+        (Some(_), Some(_)) => return Err("give id (folder/name) or folder, not both".into()),
+        (Some(id), None) => id.to_owned(),
+        (None, Some(f)) if model::valid_segment(f) => format!("{f}/{}", model::slug(&req.name)),
+        (None, Some(_)) => return Err("folder is one folder name of a-z, 0-9, -".into()),
+        (None, None) => model::slug(&req.name),
+    };
+    if !model::valid_id(&id) {
+        return Err(format!("{id:?} is not a request id: use name or folder/name, each 1-64 of a-z, 0-9, - (e.g. orders/create-order)"));
+    }
+    let path = write_saved(root, &id, req, replace)?;
+    Ok((id, path))
+}
+
+/// `repeat` must be 1 to [`MAX_REPEAT`].
+///
+/// # Errors
+///
+/// Out of range.
+pub fn check_repeat(n: u64) -> Result<u32, String> {
+    u32::try_from(n).ok().filter(|n| (1..=MAX_REPEAT).contains(n)).ok_or_else(|| format!("repeat must be 1 to {MAX_REPEAT}"))
+}
+
+/// The `baseUrl` of the env a pasted request is imported against, if the project has one.
+///
+/// # Errors
+///
+/// An invalid config or an unknown env.
+pub fn base_url_for(root: &Path, env: Option<&str>) -> Result<Option<String>, String> {
+    let cfg: ProjectConfig = project::load_config(root)?.unwrap_or_default();
+    Ok(cfg.env(env)?.map(|e| e.base_url.as_str().to_owned()))
+}
+
+/// Keep a run: `run.json` and the index. `(run id, a note when it was not recorded)`.
+///
+/// # Errors
+///
+/// The blocking task failed to join; a failed write is the note, not an error.
+pub async fn record_run<H: Host>(host: &H, outcome: &RunOutcome, req: &SavedRequest, id: Option<&str>, root: Option<&Path>, at: i64) -> Result<(Option<String>, Option<String>), String> {
+    match host.request_runs_dir() {
+        Some(runs) => {
+            let keep = host.settings().request_runs_keep();
+            let (o2, t2, id2, root2) = (outcome.clone(), req.clone(), id.map(str::to_owned), root.map(Path::to_path_buf));
+            let stored = tokio::task::spawn_blocking(move || {
+                history::record(&runs, &RunMeta { request_id: id2.as_deref(), template: Some(&t2), project_root: root2.as_deref(), at }, &o2, &[], keep)
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+            Ok(match stored {
+                Ok(s) => (Some(s.run_id), None),
+                Err(e) => (None, Some(format!("note: the run was not recorded ({})", tidy(&e, 200)))),
+            })
+        }
+        None => Ok((None, Some("note: this host keeps no run history".to_owned()))),
+    }
+}
+
 // ── arguments ────────────────────────────────────────────────────────────────
 
 /// `vars`: names and plain-text values.
-fn parse_vars(args: &Map<String, Value>) -> Result<BTreeMap<String, String>, String> {
+///
+/// # Errors
+///
+/// More than 50 vars, a bad name, a value that is not text or is too long.
+pub fn parse_vars(args: &Map<String, Value>) -> Result<BTreeMap<String, String>, String> {
     let m = match args.get("vars") {
         None | Some(Value::Null) => return Ok(BTreeMap::new()),
         Some(Value::Object(m)) => m,
@@ -310,7 +423,7 @@ impl<H: Host> Handler<H> {
         let env = arg_str(args, "env").map(str::to_owned);
         let repeat = match args.get("repeat") {
             None | Some(Value::Null) => None,
-            Some(v) => Some(v.as_u64().and_then(|n| u32::try_from(n).ok()).filter(|n| (1..=MAX_REPEAT).contains(n)).ok_or_else(|| format!("repeat must be 1 to {MAX_REPEAT}"))?),
+            Some(v) => Some(check_repeat(v.as_u64().unwrap_or(0))?),
         };
         let expect = match args.get("expect") {
             None | Some(Value::Null) => None,
@@ -399,24 +512,7 @@ impl<H: Host> Handler<H> {
         })?;
 
         // The run is kept: request_history, request_evidence.
-        let mut note = None;
-        let mut run_id = None;
-        match host.request_runs_dir() {
-            Some(runs) => {
-                let keep = host.settings().request_runs_keep();
-                let (o2, t2, id2, root2) = (outcome.clone(), req.clone(), id.clone(), root.clone());
-                let stored = tokio::task::spawn_blocking(move || {
-                    history::record(&runs, &RunMeta { request_id: id2.as_deref(), template: Some(&t2), project_root: root2.as_deref(), at }, &o2, &[], keep)
-                })
-                .await
-                .map_err(|e| e.to_string())?;
-                match stored {
-                    Ok(s) => run_id = Some(s.run_id),
-                    Err(e) => note = Some(format!("note: the run was not recorded ({})", tidy(&e, 200))),
-                }
-            }
-            None => note = Some("note: this host keeps no run history".to_owned()),
-        }
+        let (run_id, note) = record_run(host, &outcome, &req, id.as_deref(), root.as_deref(), at).await?;
 
         let mut text = outcome.render(body_chars);
         if let Some(r) = &run_id {
@@ -430,16 +526,11 @@ impl<H: Host> Handler<H> {
         Ok(Out::Rendered { text, data })
     }
 
-    /// The `baseUrl` of the env a pasted request is imported against, if the project has one.
+    /// [`base_url_for`] off the async threads.
     async fn base_url_of(&self, root: Option<&Path>, env: Option<&str>) -> Result<Option<String>, String> {
         let Some(root) = root.map(Path::to_path_buf) else { return Ok(None) };
         let env = env.map(str::to_owned);
-        tokio::task::spawn_blocking(move || -> Result<Option<String>, String> {
-            let cfg: ProjectConfig = project::load_config(&root)?.unwrap_or_default();
-            Ok(cfg.env(env.as_deref())?.map(|e| e.base_url.as_str().to_owned()))
-        })
-        .await
-        .map_err(|e| e.to_string())?
+        tokio::task::spawn_blocking(move || base_url_for(&root, env.as_deref())).await.map_err(|e| e.to_string())?
     }
 
     /// `request_save`.
@@ -476,27 +567,15 @@ impl<H: Host> Handler<H> {
         if let Some(t) = arg_str(args, "ticket").map(|t| tidy(t, 200)).filter(|t| !t.trim().is_empty()) {
             req.ticket = Some(t);
         }
-        req.normalize()?;
-        let places = req.secret_literals();
-        if !places.is_empty() {
-            return Err(format!(
-                "refused: the request holds a literal that looks like a credential in {}. Use a variable: write {{{{apiToken}}}} (any name) there, and define it in .astral/config.json `vars` as a reference ({{\"keychain\": \"<id>\"}} | {{\"env\": \"ASTRAL_TEST_<NAME>\"}} | {{\"local\": \"<key>\"}}), never as text",
-                places.join(", ")
-            ));
-        }
-        let id = match (arg_str(args, "id"), arg_str(args, "folder")) {
-            (Some(_), Some(_)) => return Err("give id (folder/name) or folder, not both".into()),
-            (Some(id), None) => id.to_owned(),
-            (None, Some(f)) if model::valid_segment(f) => format!("{f}/{}", model::slug(&name)),
-            (None, Some(_)) => return Err("folder is one folder name of a-z, 0-9, -".into()),
-            (None, None) => model::slug(&name),
-        };
-        if !model::valid_id(&id) {
-            return Err(format!("{id:?} is not a request id: use name or folder/name, each 1-64 of a-z, 0-9, - (e.g. orders/create-order)"));
-        }
+        let (id_arg, folder_arg) = (arg_str(args, "id").map(str::to_owned), arg_str(args, "folder").map(str::to_owned));
         let replace = arg_bool(args, "replace");
-        let (r2, i2, q2) = (root.clone(), id.clone(), req.clone());
-        let path = tokio::task::spawn_blocking(move || write_saved(&r2, &i2, &q2, replace)).await.map_err(|e| e.to_string())??;
+        let (r2, q2) = (root.clone(), req.clone());
+        let (id, path) = tokio::task::spawn_blocking(move || {
+            let mut q = q2;
+            finish_save(&r2, id_arg.as_deref(), folder_arg.as_deref(), &mut q, replace)
+        })
+        .await
+        .map_err(|e| e.to_string())??;
         let mut out = json!({
             "saved": id,
             "path": path,

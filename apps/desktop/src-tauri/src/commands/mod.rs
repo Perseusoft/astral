@@ -21,6 +21,7 @@ pub mod plugins;
 pub mod prism;
 pub mod reader;
 pub mod reports;
+pub mod requests;
 pub mod resources;
 pub mod search_suggest;
 pub mod secret;

@@ -890,6 +890,42 @@ pub fn save_envs(root: &Path, envs: &[EnvEdit], default_env: &DefaultEnvEdit<'_>
     Ok(cfg)
 }
 
+/// Point a request variable at a secret reference in `.astral/config.json`:
+/// `vars.<name>` (project level) or `envs.<env>.vars.<name>`. Every other key
+/// is kept; the result is validated as a whole before it is written
+/// atomically. Only a reference is written, never a value.
+///
+/// # Errors
+///
+/// An invalid variable name, an unknown env, a config that is not a JSON
+/// object, a symlinked `.astral` or config, a result that does not validate, I/O.
+pub fn set_var_ref(root: &Path, env: Option<&str>, name: &str, r: &SecretRef) -> Result<ProjectConfig, String> {
+    if !valid_name(name) || name.starts_with('$') {
+        return Err(format!("{:?} is not a variable name (1-64 of letters, digits, . _ -)", name.chars().take(64).collect::<String>()));
+    }
+    let dir = astral_dir(root)?.ok_or("this project has no .astral/config.json")?;
+    let path = dir.join(CONFIG_FILE);
+    let raw = read_small(&path)?.ok_or("this project has no .astral/config.json")?;
+    let Ok(Value::Object(mut top)) = serde_json::from_str::<Value>(&raw) else {
+        return Err(format!(".astral/{CONFIG_FILE} is not a JSON object: fix it by hand before editing variables in Astral"));
+    };
+    let reference = serde_json::to_value(r).map_err(|e| e.to_string())?;
+    let vars = match env {
+        None => top.entry("vars").or_insert_with(|| Value::Object(Map::new())),
+        Some(e) => match top.get_mut("envs").and_then(|v| v.get_mut(e)) {
+            Some(Value::Object(o)) => o.entry("vars").or_insert_with(|| Value::Object(Map::new())),
+            _ => return Err(format!("no env {e:?} in .astral/{CONFIG_FILE}")),
+        },
+    };
+    let Value::Object(vars) = vars else { return Err(format!("`vars` in .astral/{CONFIG_FILE} is not an object: fix it by hand")) };
+    vars.insert(name.to_owned(), reference);
+    let mut text = serde_json::to_string_pretty(&Value::Object(top)).map_err(|e| e.to_string())?;
+    text.push('\n');
+    let cfg = parse_config(&text)?;
+    write_atomic(&path, text.as_bytes()).map_err(|e| format!("could not write .astral/{CONFIG_FILE}: {e}"))?;
+    Ok(cfg)
+}
+
 /// Write via a temp file in the same folder and rename over `path`, keeping
 /// `path`'s permissions when it exists (a repo file, not a private one).
 fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -1440,6 +1476,28 @@ mod tests {
         assert_eq!(c.env_vars["local"]["apiToken"], VarValue::Secret(SecretRef::Env("ASTRAL_TEST_API_TOKEN".into())));
         assert!(!c.env_vars.contains_key("bare"));
         assert!(c.warnings.is_empty(), "{:?}", c.warnings);
+    }
+
+    #[test]
+    fn a_var_reference_is_written_keeping_every_other_key() {
+        let d = tempfile::tempdir().unwrap();
+        assert!(set_var_ref(d.path(), None, "tok", &SecretRef::Keychain("k".into())).unwrap_err().contains("no .astral/config.json"));
+        std::fs::create_dir_all(d.path().join(".astral")).unwrap();
+        std::fs::write(
+            d.path().join(".astral/config.json"),
+            r#"{"project":"p","custom":{"a":1},"envs":{"dev":{"baseUrl":"http://127.0.0.1:1","extra":true}}}"#,
+        )
+        .unwrap();
+        set_var_ref(d.path(), None, "tok", &SecretRef::Keychain("var:tok".into())).unwrap();
+        let c = set_var_ref(d.path(), Some("dev"), "tenant.key", &SecretRef::Local("k2".into())).unwrap();
+        assert_eq!(c.vars["tok"], VarValue::Secret(SecretRef::Keychain("var:tok".into())));
+        assert_eq!(c.env_vars["dev"]["tenant.key"], VarValue::Secret(SecretRef::Local("k2".into())));
+        let raw: Value = serde_json::from_str(&std::fs::read_to_string(d.path().join(".astral/config.json")).unwrap()).unwrap();
+        assert_eq!(raw["custom"]["a"], 1);
+        assert_eq!(raw["envs"]["dev"]["extra"], true);
+        assert!(set_var_ref(d.path(), Some("nope"), "x", &SecretRef::Local("k".into())).unwrap_err().contains("no env"));
+        assert!(set_var_ref(d.path(), None, "$uuid", &SecretRef::Local("k".into())).is_err());
+        assert!(set_var_ref(d.path(), None, "bad name", &SecretRef::Local("k".into())).is_err());
     }
 
     #[test]

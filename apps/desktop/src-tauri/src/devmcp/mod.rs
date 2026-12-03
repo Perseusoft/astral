@@ -1956,6 +1956,34 @@ pub async fn client_roots_named() -> Vec<(String, PathBuf)> {
     }
 }
 
+/// The running Developer mode host, for the IPC commands that run the same
+/// code as the MCP tools (saved requests).
+///
+/// # Errors
+///
+/// Developer mode has not been initialised yet.
+pub(crate) fn host() -> Result<Arc<DevMcp>, String> {
+    state().cloned()
+}
+
+/// A picture of a rectangle of Astral's own window (CSS px, window
+/// coordinates): the Requests panel for an evidence export. Native capture,
+/// the same mechanism as the DevTools drawer picture; nothing comes from the
+/// webview but the rectangle, which is bounded here.
+///
+/// # Errors
+///
+/// A rectangle that is not finite, empty or larger than 8192 CSS px a side,
+/// the window missing, or the engine unable to capture.
+pub(crate) async fn snapshot_main_rect(app: &AppHandle, x: f64, y: f64, w: f64, h: f64) -> Result<Vec<u8>, String> {
+    let sane = [x, y, w, h].iter().all(|v| v.is_finite()) && x >= 0.0 && y >= 0.0 && w >= 1.0 && h >= 1.0 && w <= 8192.0 && h <= 8192.0;
+    if !sane {
+        return Err("the panel rectangle is not a usable size".into());
+    }
+    let main = app.get_webview(MAIN_WINDOW).ok_or("Astral's window is not available")?;
+    engine::snapshot_region(&main, astral_mcp::shots::Region { x, y, w, h }, 1.0).await
+}
+
 /// Is Developer mode on?
 #[must_use]
 pub fn developer_mode_on() -> bool {

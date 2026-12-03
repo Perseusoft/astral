@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-requests-export-evidence"
+description = "Enables the requests_export_evidence command without any pre-configured scope."
+commands.allow = ["requests_export_evidence"]
+
+[[permission]]
+identifier = "deny-requests-export-evidence"
+description = "Denies the requests_export_evidence command without any pre-configured scope."
+commands.deny = ["requests_export_evidence"]
