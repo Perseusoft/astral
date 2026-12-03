@@ -1,0 +1,355 @@
+/**
+ * The Requests panel (#173): saved API requests of the projects added in Astral. List, edit,
+ * import (curl / JSON / HAR), send with repeat, assertions, history and evidence export.
+ *
+ * A developer feature: the sidebar row and the floating panel exist only while Developer mode is
+ * on. Rust owns files, variables, sending and history; native confirmations (a write on a
+ * protected env, an undeclared local port) are drawn by Rust, so this panel only awaits. Secret
+ * values are write-only here: typed into a password field, sent once, cleared.
+ */
+
+import { type Component, For, Show, createMemo, createSignal, onMount } from 'solid-js';
+
+import { t } from '../../i18n';
+import type { RequestPanelRect, RequestVarInfo } from '../../lib/commands';
+import { diffRuns, formatMs, groupByFolder, statusFamily, STATUS_COLOR } from '../../lib/requests';
+import {
+  currentEnvInfo,
+  currentProject,
+  loadRequestsProjects,
+  newRequest,
+  openRequest,
+  openRun,
+  importRequestText,
+  requestsBriefs,
+  requestsDemo,
+  requestsDraft,
+  requestsEnv,
+  requestsError,
+  requestsHistoryList,
+  requestsImportError,
+  requestsImported,
+  requestsLoading,
+  requestsProjectRoot,
+  requestsProjectsList,
+  requestsResult,
+  requestsVarError,
+  selectRequestsProject,
+  sendRequest,
+  setRequestsDemo,
+  setRequestsEnv,
+  setSecretVar,
+} from '../../store/requests';
+import RequestEditor from './RequestEditor';
+import RequestResponse from './RequestResponse';
+import { buttonStyle, chipStyle, inputStyle, monoInputStyle, sectionLabelStyle } from './requests-ui';
+
+/** One variable row: set / unset, and "Set secret…" for a keychain, env or local one. */
+const VarRow: Component<{ info: RequestVarInfo; env?: string }> = (props) => {
+  const [editing, setEditing] = createSignal(false);
+  const [value, setValue] = createSignal('');
+  const secret = () => props.info.source !== 'plain';
+  const submit = async () => {
+    const v = value();
+    // Cleared first: the value is never kept past the call, whatever the outcome.
+    setValue('');
+    if (v === '') return;
+    if (await setSecretVar(props.info.name, v, props.env)) setEditing(false);
+  };
+  return (
+    <div data-requests-var-row={props.info.name} style={{ display: 'flex', 'flex-direction': 'column', gap: '4px' }}>
+      <div style={{ display: 'flex', gap: '6px', 'align-items': 'center' }}>
+        <span class="mono" style={{ flex: '1', 'min-width': '0', overflow: 'hidden', 'text-overflow': 'ellipsis', 'font-size': 'var(--font-small)' }}>{props.info.name}</span>
+        <span style={chipStyle}>{props.info.source}</span>
+        <Show when={secret()}>
+          <span data-requests-var-state={props.info.set ? 'set' : 'unset'} style={{ ...chipStyle, color: props.info.set ? 'var(--green)' : 'var(--amber)' }}>{props.info.set ? t('requests.var_set') : t('requests.var_unset')}</span>
+          <button type="button" data-requests-var-edit onClick={() => setEditing(!editing())} style={buttonStyle}>{t('requests.set_secret')}</button>
+        </Show>
+      </div>
+      <Show when={editing()}>
+        <form
+          style={{ display: 'flex', gap: '4px' }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submit();
+          }}
+        >
+          <input
+            data-requests-secret-input
+            type="password"
+            autocomplete="off"
+            aria-label={t('requests.secret_value', { name: props.info.name })}
+            placeholder={t('requests.secret_placeholder')}
+            value={value()}
+            onInput={(e) => setValue(e.currentTarget.value)}
+            style={{ ...monoInputStyle, flex: '1' }}
+          />
+          <button type="submit" data-requests-secret-store style={buttonStyle}>{t('requests.secret_store')}</button>
+        </form>
+      </Show>
+    </div>
+  );
+};
+
+export const RequestsPanel: Component = () => {
+  let root!: HTMLDivElement;
+  const [needle, setNeedle] = createSignal('');
+  const [pasting, setPasting] = createSignal(false);
+  const [pasted, setPasted] = createSignal('');
+
+  onMount(() => void loadRequestsProjects());
+
+  const folders = createMemo(() => groupByFolder(requestsBriefs(), needle()));
+  const project = currentProject;
+  const envVars = () => project()?.envVars[requestsEnv() ?? ''] ?? [];
+
+  /** The panel's rectangle in window coordinates, for the screenshot. */
+  const rect = (): RequestPanelRect => {
+    const r = root.getBoundingClientRect();
+    return { x: r.x, y: r.y, width: r.width, height: r.height };
+  };
+
+  const demoVars = () =>
+    requestsDemo() ? { '--font-ui': '17px', '--font-small': '16px', '--font-caption': '14px', '--font-body': '19px' } : {};
+
+  return (
+    <div
+      ref={root}
+      data-requests-panel
+      data-demo={requestsDemo() ? 'true' : 'false'}
+      onKeyDown={(e) => {
+        if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+          e.preventDefault();
+          void sendRequest();
+        }
+      }}
+      style={{ flex: '1', 'min-height': '0', display: 'flex', 'flex-direction': 'column', background: 'var(--surface-1)', color: 'var(--text-primary)', ...demoVars() }}
+    >
+      <div style={{ display: 'flex', gap: 'var(--space-2)', 'align-items': 'center', padding: 'var(--space-2) var(--space-3)', 'border-bottom': '1px solid var(--border)', 'flex-wrap': 'wrap' }}>
+        <Show when={requestsProjectsList().length > 0}>
+          <select
+            data-requests-project
+            aria-label={t('requests.project')}
+            value={requestsProjectRoot() ?? ''}
+            onChange={(e) => void selectRequestsProject(e.currentTarget.value)}
+            style={inputStyle}
+          >
+            <For each={requestsProjectsList()}>{(p) => <option value={p.root} selected={p.root === requestsProjectRoot()}>{p.name}</option>}</For>
+          </select>
+          <Show when={(project()?.envs.length ?? 0) > 0}>
+            <select
+              data-requests-env
+              aria-label={t('requests.env')}
+              value={requestsEnv() ?? ''}
+              onChange={(e) => setRequestsEnv(e.currentTarget.value)}
+              style={inputStyle}
+            >
+              <For each={project()?.envs ?? []}>{(en) => <option value={en.name} selected={en.name === requestsEnv()}>{en.name}</option>}</For>
+            </select>
+            <Show when={currentEnvInfo()?.protected}>
+              <span data-requests-protected title={t('requests.protected_hint')} style={{ ...chipStyle, color: 'var(--amber)', 'border-color': 'var(--amber)', 'font-weight': '600' }}>{t('requests.protected')}</span>
+            </Show>
+          </Show>
+        </Show>
+        <span style={{ flex: '1' }} />
+        <label title={t('requests.demo_hint')} style={{ display: 'flex', gap: '4px', 'align-items': 'center', 'font-size': 'var(--font-small)', color: 'var(--text-secondary)', cursor: 'pointer' }}>
+          <input type="checkbox" data-requests-demo checked={requestsDemo()} onChange={(e) => setRequestsDemo(e.currentTarget.checked)} />
+          {t('requests.demo')}
+        </label>
+      </div>
+
+      <Show when={requestsError()}>
+        <div role="alert" data-requests-error style={{ color: 'var(--red)', 'font-size': 'var(--font-small)', padding: 'var(--space-2) var(--space-3)', 'white-space': 'pre-wrap' }}>
+          {t('requests.error', { error: requestsError() ?? '' })}
+        </div>
+      </Show>
+
+      <Show
+        when={requestsProjectsList().length > 0}
+        fallback={
+          <Show when={!requestsError()}>
+            <div data-requests-no-projects style={{ padding: 'var(--space-4) var(--space-3)', 'text-align': 'center' }}>
+              <div style={{ 'font-size': 'var(--font-ui)', 'font-weight': '500' }}>{t('requests.no_projects')}</div>
+              <div style={{ 'font-size': 'var(--font-small)', color: 'var(--text-muted)', 'margin-top': 'var(--space-1)' }}>{t('requests.no_projects_hint')}</div>
+            </div>
+          </Show>
+        }
+      >
+        <div style={{ flex: '1', 'min-height': '0', display: 'flex' }}>
+          <Show when={!requestsDemo()}>
+            <div data-requests-left style={{ width: '230px', 'flex-shrink': '0', 'border-right': '1px solid var(--border)', display: 'flex', 'flex-direction': 'column', 'min-height': '0' }}>
+              <div style={{ padding: 'var(--space-2)', display: 'flex', 'flex-direction': 'column', gap: '6px' }}>
+                <input
+                  type="search"
+                  data-requests-filter
+                  aria-label={t('requests.filter')}
+                  placeholder={t('requests.filter_placeholder')}
+                  value={needle()}
+                  onInput={(e) => setNeedle(e.currentTarget.value)}
+                  style={inputStyle}
+                />
+                <div style={{ display: 'flex', gap: '4px' }}>
+                  <button type="button" data-requests-new onClick={() => newRequest()} style={{ ...buttonStyle, flex: '1' }}>{t('requests.new')}</button>
+                  <button type="button" data-requests-paste-toggle aria-expanded={pasting()} onClick={() => setPasting(!pasting())} style={{ ...buttonStyle, flex: '1' }}>{t('requests.paste')}</button>
+                </div>
+                <Show when={pasting()}>
+                  <div data-requests-paste style={{ display: 'flex', 'flex-direction': 'column', gap: '4px' }}>
+                    <textarea
+                      data-requests-paste-text
+                      aria-label={t('requests.paste_label')}
+                      placeholder={t('requests.paste_placeholder')}
+                      rows={5}
+                      spellcheck={false}
+                      value={pasted()}
+                      onInput={(e) => setPasted(e.currentTarget.value)}
+                      style={{ ...monoInputStyle, resize: 'vertical', width: '100%' }}
+                    />
+                    <button
+                      type="button"
+                      data-requests-import
+                      disabled={pasted().trim() === ''}
+                      onClick={async () => {
+                        if (await importRequestText(pasted())) {
+                          setPasted('');
+                          setPasting(false);
+                        }
+                      }}
+                      style={buttonStyle}
+                    >
+                      {t('requests.import')}
+                    </button>
+                    <Show when={requestsImportError()}>
+                      <div data-requests-import-error role="alert" style={{ color: 'var(--red)', 'font-size': 'var(--font-caption)', 'white-space': 'pre-wrap' }}>{requestsImportError()}</div>
+                    </Show>
+                  </div>
+                </Show>
+              </div>
+
+              <div role="tree" data-requests-tree style={{ flex: '1', 'min-height': '0', 'overflow-y': 'auto', padding: '0 var(--space-2)' }}>
+                <Show when={requestsLoading() && requestsBriefs().length === 0}>
+                  <div style={{ color: 'var(--text-muted)', 'font-size': 'var(--font-small)', padding: 'var(--space-2)' }}>{t('requests.loading')}</div>
+                </Show>
+                <Show when={!requestsLoading() && requestsBriefs().length === 0}>
+                  <div data-requests-empty style={{ color: 'var(--text-muted)', 'font-size': 'var(--font-small)', padding: 'var(--space-2)' }}>{t('requests.empty')}</div>
+                </Show>
+                <Show when={requestsBriefs().length > 0 && folders().length === 0}>
+                  <div data-requests-no-match style={{ color: 'var(--text-muted)', 'font-size': 'var(--font-small)', padding: 'var(--space-2)' }}>{t('requests.no_match')}</div>
+                </Show>
+                <For each={folders()}>
+                  {(g) => (
+                    <div role="group" data-requests-folder={g.folder}>
+                      <Show when={g.folder !== ''}>
+                        <div style={{ ...sectionLabelStyle, padding: '6px 4px 2px' }}>{g.folder}</div>
+                      </Show>
+                      <For each={g.items}>
+                        {(r) => (
+                          <button
+                            type="button"
+                            role="treeitem"
+                            data-requests-item={r.id}
+                            aria-selected={requestsDraft().id === r.id}
+                            title={r.error ? r.error : r.summary}
+                            disabled={!!r.error}
+                            onClick={() => void openRequest(r.id)}
+                            style={{
+                              display: 'flex', gap: '6px', 'align-items': 'center', width: '100%', 'text-align': 'left', padding: '4px 6px',
+                              background: requestsDraft().id === r.id ? 'var(--accent-bg)' : 'none', border: 'none', 'border-radius': 'var(--radius-md)',
+                              cursor: r.error ? 'default' : 'pointer', color: r.error ? 'var(--red)' : 'var(--text-primary)', 'font-family': 'inherit', 'font-size': 'var(--font-small)',
+                            }}
+                          >
+                            <Show when={!r.error}>
+                              <span class="mono" style={{ 'font-size': 'var(--font-caption)', 'font-weight': '700', color: 'var(--text-secondary)', 'min-width': '40px' }}>{r.method}</span>
+                            </Show>
+                            <span style={{ flex: '1', 'min-width': '0', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>{r.name || r.id}</span>
+                          </button>
+                        )}
+                      </For>
+                    </div>
+                  )}
+                </For>
+              </div>
+
+              <div data-requests-vars style={{ 'border-top': '1px solid var(--border)', padding: 'var(--space-2)', 'max-height': '34%', 'overflow-y': 'auto', display: 'flex', 'flex-direction': 'column', gap: '6px' }}>
+                <div style={sectionLabelStyle}>{t('requests.variables')}</div>
+                <Show when={(project()?.vars.length ?? 0) + envVars().length === 0}>
+                  <div style={{ color: 'var(--text-muted)', 'font-size': 'var(--font-caption)' }}>{t('requests.variables_empty')}</div>
+                </Show>
+                <For each={project()?.vars ?? []}>{(v) => <VarRow info={v} />}</For>
+                <For each={envVars()}>{(v) => <VarRow info={v} env={requestsEnv()} />}</For>
+                <Show when={requestsVarError()}>
+                  <div data-requests-var-error role="alert" style={{ color: 'var(--red)', 'font-size': 'var(--font-caption)', 'white-space': 'pre-wrap' }}>{requestsVarError()}</div>
+                </Show>
+              </div>
+            </div>
+          </Show>
+
+          <div data-requests-main style={{ flex: '1', 'min-width': '0', 'overflow-y': 'auto', padding: 'var(--space-3)', display: 'flex', 'flex-direction': 'column', gap: 'var(--space-3)' }}>
+            <Show when={requestsImported()}>
+              {(imp) => (
+                <div data-requests-imported role="status" style={{ border: '1px solid var(--accent)', 'border-radius': 'var(--radius-md)', padding: 'var(--space-2)', 'font-size': 'var(--font-small)', display: 'flex', 'flex-direction': 'column', gap: '4px' }}>
+                  <div style={{ 'font-weight': '600' }}>{t('requests.imported')}</div>
+                  <Show when={imp().variables.length > 0}>
+                    <div data-requests-imported-vars>
+                      <div style={{ color: 'var(--text-secondary)' }}>{t('requests.imported_vars')}</div>
+                      <For each={imp().variables}>
+                        {(v) => (
+                          <div><span class="mono" style={{ 'font-weight': '600' }}>{v.name}</span> <span style={{ color: 'var(--text-muted)' }}>{v.hint}</span></div>
+                        )}
+                      </For>
+                    </div>
+                  </Show>
+                  <Show when={imp().missing.length > 0}>
+                    <div data-requests-imported-missing style={{ color: 'var(--amber)' }}>{t('requests.imported_missing', { fields: imp().missing.join(', ') })}</div>
+                  </Show>
+                  <For each={imp().notes}>{(n) => <div style={{ color: 'var(--text-muted)' }}>{n}</div>}</For>
+                </div>
+              )}
+            </Show>
+
+            <RequestEditor />
+            <RequestResponse getRect={rect} />
+
+            <Show when={!requestsDemo() && requestsHistoryList().length > 0}>
+              <div data-requests-history style={{ display: 'flex', 'flex-direction': 'column', gap: '2px', 'border-top': '1px solid var(--border-subtle)', 'padding-top': 'var(--space-2)' }}>
+                <div style={sectionLabelStyle}>{t('requests.history')}</div>
+                <For each={requestsHistoryList()}>
+                  {(h, i) => {
+                    const diff = () => diffRuns(h, requestsHistoryList()[i() + 1]);
+                    return (
+                      <button
+                        type="button"
+                        data-requests-history-row={h.runId}
+                        aria-current={requestsResult()?.runId === h.runId}
+                        onClick={() => void openRun(h.runId)}
+                        style={{ display: 'flex', gap: '8px', 'align-items': 'center', background: requestsResult()?.runId === h.runId ? 'var(--accent-bg)' : 'none', border: 'none', 'border-radius': 'var(--radius-md)', padding: '3px 6px', cursor: 'pointer', color: 'var(--text-primary)', 'font-family': 'inherit', 'font-size': 'var(--font-small)', 'text-align': 'left' }}
+                      >
+                        <span class="mono" style={{ 'min-width': '34px', 'font-weight': '700', color: STATUS_COLOR[statusFamily(h.status)] }}>{h.status ?? '–'}</span>
+                        <span class="mono" style={{ 'min-width': '64px' }}>{formatMs(h.ms)}</span>
+                        <span data-requests-history-verdict={h.passed ? 'pass' : 'fail'} style={{ color: h.passed ? 'var(--green)' : 'var(--red)', 'font-weight': '600', 'min-width': '36px' }}>{h.passed ? t('requests.pass') : t('requests.fail')}</span>
+                        <Show when={h.repeats > 1}><span style={chipStyle}>×{h.repeats}</span></Show>
+                        <span data-requests-history-diff style={{ flex: '1', color: 'var(--text-muted)', 'font-size': 'var(--font-caption)' }}>
+                          <Show when={diff()}>
+                            {(d) => (
+                              <>
+                                <Show when={d().status}>{d().status} </Show>
+                                <Show when={d().deltaMs !== null && d().deltaMs !== 0}>{d().deltaMs! > 0 ? '+' : ''}{d().deltaMs} ms </Show>
+                                <Show when={d().verdictChanged}>{t('requests.verdict_changed')}</Show>
+                              </>
+                            )}
+                          </Show>
+                        </span>
+                        <span style={{ color: 'var(--text-muted)', 'font-size': 'var(--font-caption)' }}>{new Date(h.at).toLocaleString()}</span>
+                      </button>
+                    );
+                  }}
+                </For>
+              </div>
+            </Show>
+          </div>
+        </div>
+      </Show>
+    </div>
+  );
+};
+
+export default RequestsPanel;

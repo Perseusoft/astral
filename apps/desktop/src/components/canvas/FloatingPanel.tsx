@@ -78,6 +78,7 @@ const SNAP_UNLINK_DISTANCE = 8;
 
 const TestsPanelBody = lazy(() => import('../tests/TestsPanelBody'));
 const LocalServicesPanel = lazy(() => import('../dev/LocalServicesPanel'));
+const RequestsPanel = lazy(() => import('../dev/RequestsPanel'));
 import { DevActivityBanner, DevAgentDot, DevShareToggle, DevUploadNotice } from '../dev/DevMcpPanelChrome';
 import { devmcpEnabled } from '../../store/devmcp';
 import { errorCounts } from '../../store/devtools-errors';
@@ -644,7 +645,7 @@ const FloatingPanel: Component<Props> = (props) => {
   const hasSourceBadge = () =>
     props.panel.kind !== 'streaming' &&
     props.panel.kind !== 'plugin' &&
-    props.panel.kind !== 'tests' && props.panel.kind !== 'services' &&
+    props.panel.kind !== 'tests' && props.panel.kind !== 'services' && props.panel.kind !== 'requests' &&
     inferDataSource(props.panel.serviceId) !== 'unknown';
   const headerItems = createMemo<HeaderItem[]>(() => {
     const items: HeaderItem[] = [];
@@ -663,10 +664,10 @@ const FloatingPanel: Component<Props> = (props) => {
     if (menu().count > 0 && !props.panel.minimized) buttons += 1;
     if (reloadable()) buttons += 1;
     if (inspectable()) buttons += 1;
-    if (props.panel.kind !== 'streaming' && props.panel.kind !== 'plugin' && props.panel.kind !== 'tests' && props.panel.kind !== 'services') buttons += 1; // search
+    if (props.panel.kind !== 'streaming' && props.panel.kind !== 'plugin' && props.panel.kind !== 'tests' && props.panel.kind !== 'services' && props.panel.kind !== 'requests') buttons += 1; // search
     if (!props.panel.minimized && !maximized()) buttons += 1; // arrange
     if (props.panel.kind !== 'streaming') buttons += 1; // maximize
-    const count = props.panel.kind !== 'streaming' && props.panel.kind !== 'plugin' && props.panel.kind !== 'tests' && props.panel.kind !== 'services' ? 30 : 0;
+    const count = props.panel.kind !== 'streaming' && props.panel.kind !== 'plugin' && props.panel.kind !== 'tests' && props.panel.kind !== 'services' && props.panel.kind !== 'requests' ? 30 : 0;
     return 20 + 16 + count + buttons * 24;
   });
   const menuAlways = () => isBrowser() && !props.panel.minimized;
@@ -963,7 +964,7 @@ const FloatingPanel: Component<Props> = (props) => {
               service sent. A mounted streaming surface has none — it is a
               native webview, not a UADP answer — so a `0` and a provenance
               chip would both be sentences about nothing. */}
-          <Show when={props.panel.kind !== 'streaming' && props.panel.kind !== 'plugin' && props.panel.kind !== 'tests' && props.panel.kind !== 'services'}>
+          <Show when={props.panel.kind !== 'streaming' && props.panel.kind !== 'plugin' && props.panel.kind !== 'tests' && props.panel.kind !== 'services' && props.panel.kind !== 'requests'}>
             <span class="mono" style={{ "font-size": '10px', color: 'var(--text-ghost)', "flex-shrink": '0' }}>
               {searchQuery() ? `${filteredItems().length}/${props.panel.items.length}` : props.panel.items.length}
             </span>
@@ -1081,7 +1082,7 @@ const FloatingPanel: Component<Props> = (props) => {
           </Show>
           {/* Nothing to filter on a native webview. The service has its own
               search, inside itself. */}
-          <Show when={props.panel.kind !== 'streaming' && props.panel.kind !== 'plugin' && props.panel.kind !== 'tests' && props.panel.kind !== 'services'}>
+          <Show when={props.panel.kind !== 'streaming' && props.panel.kind !== 'plugin' && props.panel.kind !== 'tests' && props.panel.kind !== 'services' && props.panel.kind !== 'requests'}>
             <HdrBtn
               aria-label={t(searchOpen() ? 'panel.search_close' : 'panel.search')}
               title={t(searchOpen() ? 'panel.search_close' : 'panel.search_tip')}
@@ -1355,9 +1356,16 @@ const FloatingPanel: Component<Props> = (props) => {
         </Suspense>
       </Show>
 
+      {/* The Requests panel (#173). */}
+      <Show when={props.panel.kind === 'requests' && !props.panel.minimized}>
+        <Suspense fallback={<div aria-busy="true" style={{ flex: '1', 'min-height': '0' }} />}>
+          <RequestsPanel />
+        </Suspense>
+      </Show>
+
       {/* Body — auto-renders based on content type */}
       {/* Music and video panels use display:none instead of unmount to keep playback alive when minimized */}
-      <Show when={props.panel.kind !== 'synthesis' && props.panel.kind !== 'note-editor' && props.panel.kind !== 'webview' && props.panel.kind !== 'browser' && props.panel.kind !== 'streaming' && props.panel.kind !== 'plugin' && props.panel.kind !== 'tests' && props.panel.kind !== 'services' && (!props.panel.minimized || contentType() === 'music' || contentType() === 'video')}>
+      <Show when={props.panel.kind !== 'synthesis' && props.panel.kind !== 'note-editor' && props.panel.kind !== 'webview' && props.panel.kind !== 'browser' && props.panel.kind !== 'streaming' && props.panel.kind !== 'plugin' && props.panel.kind !== 'tests' && props.panel.kind !== 'services' && props.panel.kind !== 'requests' && (!props.panel.minimized || contentType() === 'music' || contentType() === 'video')}>
         <div style={{ display: props.panel.minimized ? 'none' : 'flex', "flex-direction": 'column', flex: '1', overflow: 'hidden' }}>
         {/* Demo Mode: a discreet strip above the component pointing at the
             protocol data behind it. Hidden outside Demo Mode — the header icon
