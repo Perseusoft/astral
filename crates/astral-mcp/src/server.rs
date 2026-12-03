@@ -490,6 +490,27 @@ pub trait Host: Send + Sync + 'static {
         let _ = req;
         async { Err("local services are not available on this host".to_owned()) }
     }
+    /// Send a saved request directly from Rust (#173): `req` is already
+    /// checked by [`crate::requests::plan`] (allowlist, headers, caps). The
+    /// host resolves the name ONCE, refuses what [`crate::requests::plan::check_addrs`]
+    /// refuses, pins the addresses, sends no cookie, follows no redirect,
+    /// verifies TLS (unless `insecure_tls`), and returns one result per repeat
+    /// (the first on a fresh connection). Hosts without HTTP keep the default.
+    ///
+    /// # Errors
+    ///
+    /// The whole call was refused (a name that resolves somewhere it may not).
+    fn http_request(&self, req: crate::requests::plan::HttpRequest) -> impl Future<Output = Result<Vec<crate::requests::plan::HttpSample>, String>> + Send {
+        let _ = req;
+        async { Err("direct HTTP requests are not available on this host".to_owned()) }
+    }
+    /// Ask a person to confirm a write on a protected env (#173). `true` only
+    /// when they said yes; no answer in 60 s, Cancel or no way to ask is
+    /// `false`. Hosts without a UI keep the default, so such writes are refused.
+    fn confirm_request(&self, notice: crate::requests::plan::ConfirmNotice) -> impl Future<Output = bool> + Send {
+        let _ = notice;
+        async { false }
+    }
     /// Error Inbox groups of a tab that were created or changed by a drain
     /// (source maps already resolved). Called for every captured tab, shared
     /// or not: the host decides what to tell whom.

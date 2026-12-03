@@ -1,6 +1,6 @@
 //! Saved API requests (#173): `.astral/requests/<folder>/<id>.json`.
 //!
-//! This module is the pure core: no network, no MCP tools, no UI.
+//! The core is pure (no network, no UI); [`exec`] runs it through the `Host`.
 //!
 //! | module | what |
 //! |---|---|
@@ -9,10 +9,14 @@
 //! | [`import`] | curl, JSON, HAR entry or `{method,url,headers,body}` object into a request; secrets become variables |
 //! | [`expect`] | assertions on a response: status, `maxMs`, `contains`, headers, a `jsonPath` subset |
 //! | [`stats`] | min / median / p95 / max over repeated runs |
+//! | [`plan`] | the safety rules of the `direct` transport: allowlist, addresses, headers, caps, writes |
+//! | [`exec`] | run a request: variables, secrets, protected-env confirmation, `direct` or `tab`, repeats, assertions |
 
+pub mod exec;
 pub mod expect;
 pub mod import;
 pub mod model;
+pub mod plan;
 pub mod stats;
 pub mod vars;
 

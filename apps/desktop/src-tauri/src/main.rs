@@ -7,6 +7,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod agent_runtime;
+mod apireq;
 mod bookmarks;
 mod history;
 mod changelog;

@@ -190,7 +190,7 @@ pub struct ResponseView<'a> {
 }
 
 /// One checked assertion. `detail` never shows a value that looks secret.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ExpectResult {
     pub check: String,
     pub pass: bool,

@@ -1362,6 +1362,17 @@ impl Host for DevMcp {
         Ok(crate::localsvc::scan_request(&req).await)
     }
 
+    async fn http_request(&self, req: astral_mcp::requests::plan::HttpRequest) -> Result<Vec<astral_mcp::requests::plan::HttpSample>, String> {
+        if !developer_mode_on() {
+            return Err("Developer mode is off".to_owned());
+        }
+        crate::apireq::send(req).await
+    }
+
+    async fn confirm_request(&self, notice: astral_mcp::requests::plan::ConfirmNotice) -> bool {
+        crate::apireq::confirm(&self.app, &notice).await
+    }
+
     fn test_runs_dir(&self) -> Option<PathBuf> {
         test_runs_dir()
     }

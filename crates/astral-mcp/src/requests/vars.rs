@@ -13,7 +13,7 @@ use std::fmt::Write as _;
 
 use serde_json::Value;
 
-use super::model::{Body, SavedRequest, Transport};
+use super::model::{Body, Expect, SavedRequest, Transport};
 use crate::project::{EnvConfig, ProjectConfig, SecretRef, VarValue};
 
 /// What a secret is shown as in anything a person or an agent reads.
@@ -83,6 +83,28 @@ pub fn request_names(req: &SavedRequest) -> BTreeSet<String> {
         Body::Text { text, .. } => take(text),
         Body::Form { form } => form.values().for_each(|v| take(v)),
         Body::Json { json } => json_strings(json, &mut take),
+    }
+    names.extend(expect_names(&req.expect));
+    names
+}
+
+/// Every variable name the values of an `expect` use.
+#[must_use]
+pub fn expect_names(e: &Expect) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    let mut take = |s: &str| names.extend(placeholders(s));
+    if let Some(c) = &e.contains {
+        take(c);
+    }
+    for c in &e.json_path {
+        for v in c.equals.iter().chain(c.not_equals.iter()) {
+            json_strings(v, &mut take);
+        }
+    }
+    for c in e.headers.values() {
+        for v in c.contains.iter().chain(c.equals.iter()) {
+            take(v);
+        }
     }
     names
 }
@@ -271,6 +293,30 @@ impl Resolved {
     #[must_use]
     pub fn secret_names(&self) -> Vec<&str> {
         self.secrets.iter().map(String::as_str).collect()
+    }
+
+    /// `e` with its values' variables replaced (real values: an assertion is
+    /// compared with them, and never shows them).
+    #[must_use]
+    pub fn expect(&self, e: &Expect) -> Expect {
+        let f = |s: &str| self.substitute(s);
+        let mut out = e.clone();
+        out.contains = out.contains.map(|c| f(&c));
+        for c in &mut out.json_path {
+            c.equals = c.equals.as_ref().map(|v| map_json(v, &f));
+            c.not_equals = c.not_equals.as_ref().map(|v| map_json(v, &f));
+        }
+        for c in out.headers.values_mut() {
+            c.contains = c.contains.take().map(|v| f(&v));
+            c.equals = c.equals.take().map(|v| f(&v));
+        }
+        out
+    }
+
+    /// The names of the secret variables `e` uses (an assertion may not).
+    #[must_use]
+    pub fn secrets_in_expect(&self, e: &Expect) -> Vec<String> {
+        expect_names(e).into_iter().filter(|n| self.secrets.contains(n)).collect()
     }
 
     /// The request with real values.

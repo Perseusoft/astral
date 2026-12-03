@@ -7,7 +7,7 @@ pub struct Sample {
     pub ok: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
 pub struct Stats {
     pub n: usize,
     pub min: f64,
@@ -36,7 +36,7 @@ impl Stats {
 
 /// A repeated run: the stats over all repeats, the failures, and the
 /// approximate connect+TLS cost.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
 pub struct RunStats {
     pub stats: Stats,
     pub failed: usize,
