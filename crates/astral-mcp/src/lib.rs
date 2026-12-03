@@ -39,6 +39,7 @@
 //! | [`script`] | `run_script`: the bridge from the sandbox to permission-checked, audited tool calls; `astral.help` |
 //! | [`scripts`] | the isolated-world agent script and the page-world capture script |
 //! | [`untrusted`] | marking page text as untrusted for the agent |
+//! | [`requests`] | saved API requests (#173): model, `{{variables}}`, importer, assertions, repeat stats |
 //! | [`services`] | local services (#172): the types of a scan of listening ports and Docker containers |
 //! | [`setup`] | `astral-mcp setup`: registering the server with MCP clients (Claude Code, Codex, VS Code, …) |
 //! | [`ui`] | `devtools_show`: driving Astral's DevTools drawer for the user to watch |
@@ -86,6 +87,7 @@ pub mod policy;
 pub mod project;
 pub mod prompts;
 pub mod redact;
+pub mod requests;
 pub mod report_html;
 pub mod saved;
 pub mod savedexec;

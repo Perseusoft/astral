@@ -194,6 +194,13 @@ pub enum FieldValue {
     Secret(SecretRef),
 }
 
+/// A `vars` value (#173): plain text, or a secret reference.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VarValue {
+    Plain(String),
+    Secret(SecretRef),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Credential {
     pub name: String,
@@ -333,6 +340,10 @@ pub struct ProjectConfig {
     pub envs: BTreeMap<String, EnvConfig>,
     pub default_env: Option<String>,
     pub credentials: BTreeMap<String, Credential>,
+    /// `vars`: project-level variables of saved requests (#173).
+    pub vars: BTreeMap<String, VarValue>,
+    /// `envs.<name>.vars`: per-env variables, by env name (only envs that declare some).
+    pub env_vars: BTreeMap<String, BTreeMap<String, VarValue>>,
     /// `collections`, by id.
     pub collections: BTreeMap<String, Collection>,
     /// `tests.<id>`: viewports and layout check per saved test.
@@ -508,7 +519,7 @@ pub fn parse_config(raw: &str) -> Result<ProjectConfig, String> {
     let Value::Object(top) = v else { return Err("must be a JSON object".into()) };
     let mut cfg = ProjectConfig::default();
     for k in top.keys() {
-        if !matches!(k.as_str(), "project" | "envs" | "defaultEnv" | "credentials" | "collections" | "tests" | "layout" | "services" | "$schema") {
+        if !matches!(k.as_str(), "project" | "envs" | "defaultEnv" | "credentials" | "vars" | "collections" | "tests" | "layout" | "services" | "$schema") {
             cfg.warnings.push(format!("unknown key {k:?} ignored"));
         }
     }
@@ -536,8 +547,14 @@ pub fn parse_config(raw: &str) -> Result<ProjectConfig, String> {
                 Some(_) => return Err(format!("envs.{name}.protected must be true or false")),
             };
             if let Value::Object(o) = e {
-                for k in o.keys().filter(|k| !matches!(k.as_str(), "baseUrl" | "protected")) {
+                for k in o.keys().filter(|k| !matches!(k.as_str(), "baseUrl" | "protected" | "vars")) {
                     cfg.warnings.push(format!("envs.{name}: unknown key {k:?} ignored"));
+                }
+            }
+            if let Some(vars) = e.get("vars") {
+                let parsed = parse_vars(vars, &format!("envs.{name}.vars"))?;
+                if !parsed.is_empty() {
+                    cfg.env_vars.insert(name.clone(), parsed);
                 }
             }
             cfg.envs.insert(name.clone(), EnvConfig { name: name.clone(), base_url: url, protected });
@@ -600,6 +617,9 @@ pub fn parse_config(raw: &str) -> Result<ProjectConfig, String> {
             cfg.credentials.insert(name.clone(), cred);
         }
     }
+    if let Some(vars) = top.get("vars") {
+        cfg.vars = parse_vars(vars, "vars")?;
+    }
     if let Some(cols) = top.get("collections") {
         cfg.collections = parse_collections(cols, &mut cfg.warnings)?;
     }
@@ -613,6 +633,31 @@ pub fn parse_config(raw: &str) -> Result<ProjectConfig, String> {
         cfg.layout = crate::layout::parse_layout_config(l, &mut cfg.warnings)?;
     }
     Ok(cfg)
+}
+
+/// `vars` / `envs.<n>.vars`: `{ "<name>": "text" | {"keychain"|"env"|"local": …} }`.
+/// Same rule as credential fields: a secret-looking name with a plain-text
+/// value is an error (the message never carries the value).
+fn parse_vars(v: &Value, at: &str) -> Result<BTreeMap<String, VarValue>, String> {
+    let Value::Object(map) = v else { return Err(format!("{at} must be an object of {{\"<name>\": \"text\" | {{\"keychain\": …}}}}")) };
+    let mut out = BTreeMap::new();
+    for (name, val) in map {
+        let at_v = format!("{at}.{name}");
+        if !valid_name(name) || name.starts_with('$') {
+            return Err(format!("{at_v}: variable names are 1-64 letters, digits, . _ -"));
+        }
+        let parsed = match val {
+            Value::String(_) if is_secret_name(name) || crate::redact::is_sensitive_body_key(name) => {
+                return Err(format!("{at_v} looks like a secret and is plain text: {PLAIN_TEXT_HELP}"));
+            }
+            Value::String(s) => VarValue::Plain(s.clone()),
+            Value::Number(n) => VarValue::Plain(n.to_string()),
+            Value::Bool(b) => VarValue::Plain(b.to_string()),
+            other => VarValue::Secret(SecretRef::parse(other, &at_v)?),
+        };
+        out.insert(name.clone(), parsed);
+    }
+    Ok(out)
 }
 
 /// `services`: `{ "<port>": { "health": "/healthz" } }`. A bad entry is
@@ -1378,6 +1423,47 @@ pub fn info_text(p: &ProjectInfo) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vars_parse_plain_and_secret_refs() {
+        let c = parse_config(
+            r#"{
+              "vars": { "sku": "A-1", "qty": 2, "apiToken": { "keychain": "api.token" } },
+              "envs": { "local": { "baseUrl": "http://127.0.0.1:1", "vars": { "tenant": "acme", "apiToken": { "env": "ASTRAL_TEST_API_TOKEN" } } },
+                        "bare": { "baseUrl": "http://127.0.0.1:2" } }
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(c.vars["sku"], VarValue::Plain("A-1".into()));
+        assert_eq!(c.vars["qty"], VarValue::Plain("2".into()));
+        assert_eq!(c.vars["apiToken"], VarValue::Secret(SecretRef::Keychain("api.token".into())));
+        assert_eq!(c.env_vars["local"]["apiToken"], VarValue::Secret(SecretRef::Env("ASTRAL_TEST_API_TOKEN".into())));
+        assert!(!c.env_vars.contains_key("bare"));
+        assert!(c.warnings.is_empty(), "{:?}", c.warnings);
+    }
+
+    #[test]
+    fn config_without_vars_parses_unchanged() {
+        let c = parse_config(GOOD).unwrap();
+        assert!(c.vars.is_empty() && c.env_vars.is_empty());
+        assert!(c.warnings.is_empty(), "{:?}", c.warnings);
+        assert_eq!(c.envs.len(), 2);
+    }
+
+    #[test]
+    fn plain_text_secret_looking_var_is_an_error_without_the_value() {
+        for raw in [
+            r#"{"vars": {"apiToken": "fake-value-1"}}"#,
+            r#"{"vars": {"password": "fake-value-2"}}"#,
+            r#"{"envs": {"a": {"baseUrl": "http://127.0.0.1:1", "vars": {"clientSecret": "fake-value-3"}}}}"#,
+        ] {
+            let e = parse_config(raw).unwrap_err();
+            assert!(e.contains("plain text") && !e.contains("fake-value"), "{e}");
+        }
+        assert!(parse_config(r#"{"vars": {"$uuid": "x"}}"#).is_err());
+        assert!(parse_config(r#"{"vars": {"a": {"env": "HOME"}}}"#).unwrap_err().contains("ASTRAL_TEST_"));
+        assert!(parse_config(r#"{"vars": ["a"]}"#).is_err());
+    }
 
     const GOOD: &str = r#"{
       "project": "devlab",
