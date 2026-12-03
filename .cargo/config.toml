@@ -2,3 +2,11 @@
 # See `cargo xtask help` and RELEASE.md.
 [alias]
 xtask = "run --quiet --package xtask --"
+
+# macOS: sign the desktop app's debug binary before running it (scripts/run-signed.sh),
+# so the keychain remembers "Always Allow" across rebuilds. Other binaries run as is.
+[target.aarch64-apple-darwin]
+runner = "scripts/run-signed.sh"
+
+[target.x86_64-apple-darwin]
+runner = "scripts/run-signed.sh"

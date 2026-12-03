@@ -4,32 +4,79 @@ Reference for when the project is ready to pay for code-signing certificates.
 
 ---
 
-## Apple Developer Program (macOS)
+## Apple Developer ID y notarización (macOS)
 
-- Cost: $99/year at https://developer.apple.com/programs
-- Individual enrollment: instant with an Apple ID.
-- Organization enrollment: requires a DUNS number (free, 5–7 business days via https://dnb.com).
+`release.yml` firma la app de macOS y sus sidecars (`astral-mcp`, `astrald`) con el
+certificado Developer ID Application y la notariza con una clave de App Store Connect
+(API key, no Apple ID). Solo lo hace si el secreto `APPLE_CERTIFICATE` existe: sin él
+(un fork, un ensayo, antes de añadir los secretos) la build sigue siendo ad-hoc
+(`signingIdentity: "-"`) y pasa, con un `::warning::`. Si `APPLE_CERTIFICATE` existe y
+falta alguno de los otros cinco, el job falla: son los seis o ninguno.
 
-**Generate certificates**
+El porqué: el llavero de macOS decide a qué app dar acceso por su requisito designado, y
+una firma ad-hoc cambia en cada build, así que pregunta otra vez cada vez. Con Developer
+ID el requisito es estable entre versiones. Tras la primera versión firmada el usuario
+aprueba el acceso al llavero una vez más y no vuelve a verlo.
 
-In Xcode → Settings → Accounts → Manage Certificates, create:
-- **Developer ID Application** — signs `.app` inside `.dmg`.
-- **Developer ID Installer** — signs `.dmg` / `.pkg` (optional but recommended).
+**Secretos de GitHub (los añade el dueño; nunca un agente)**
 
-**Notarization credential**
+| Secreto | Valor |
+|---------|-------|
+| `APPLE_CERTIFICATE` | `.p12` del Developer ID Application, en base64 |
+| `APPLE_CERTIFICATE_PASSWORD` | contraseña con la que se exportó el `.p12` |
+| `APPLE_SIGNING_IDENTITY` | `Developer ID Application: Jose España (6CF5F295UK)` |
+| `APPLE_API_ISSUER` | Issuer ID de App Store Connect (Users and Access, Integrations) |
+| `APPLE_API_KEY` | Key ID de la clave API (el `XXXXXXXXXX` de `AuthKey_XXXXXXXXXX.p8`) |
+| `APPLE_API_KEY_P8` | contenido del archivo `.p8` |
 
-Create an app-specific password at https://appleid.apple.com → Security.
+**Exportar y subir**
 
-**Export and encode the cert**
+1. En Acceso a Llaveros, exporta el certificado Developer ID Application (con su clave
+   privada) como `.p12`, con una contraseña.
+2. `base64 -i Certificates.p12 | gh secret set APPLE_CERTIFICATE --repo Perseusoft/astral`
+3. `gh secret set APPLE_CERTIFICATE_PASSWORD --repo Perseusoft/astral` (pega el valor
+   cuando lo pida) y lo mismo con `APPLE_SIGNING_IDENTITY`, `APPLE_API_ISSUER` y
+   `APPLE_API_KEY`.
+4. `gh secret set APPLE_API_KEY_P8 --repo Perseusoft/astral < ~/.appstoreconnect/AuthKey_XXXXXXXXXX.p8`
+5. Borra el `.p12` exportado. La interfaz web de GitHub (Settings, Secrets) sirve igual.
+
+El workflow crea un llavero temporal para el certificado, escribe el `.p8` en
+`~/.appstoreconnect/` del runner con permisos 600 y borra ambos al terminar el job
+(también si falla). Ningún valor se imprime.
+
+**Hardened runtime.** Tauri lo activa con una identidad real. No hace falta ningún
+entitlement más que `com.apple.security.device.audio-input`, que ya está en
+`apps/desktop/src-tauri/entitlements.plist`: WKWebView no necesita `allow-jit`, el
+sandbox de `run_script` es un intérprete (QuickJS) y Astral no usa el App Sandbox, así
+que tampoco hace falta el entitlement de red. No verificado con una build notarizada
+real.
+
+**Verificar una app construida**
 
 ```
-base64 -i Certificates.p12 -o cert.b64
+APP=target/aarch64-apple-darwin/release/bundle/macos/Astral.app
+codesign -dv --verbose=4 "$APP" 2>&1 | grep -E "Authority|TeamIdentifier|Runtime"
+codesign -dv --verbose=4 "$APP/Contents/MacOS/astral-mcp" 2>&1 | grep -E "Authority|TeamIdentifier"
+codesign -dv --verbose=4 "$APP/Contents/MacOS/astrald" 2>&1 | grep -E "Authority|TeamIdentifier"
+spctl -a -vvv -t exec "$APP"
+xcrun stapler validate "$APP"
 ```
 
-**GitHub Secrets to add**
+Debe salir `Authority=Developer ID Application`, `TeamIdentifier=6CF5F295UK`, `accepted`
+y `The validate action worked!`. El workflow hace estas mismas comprobaciones.
 
-| Secret | Value |
-|--------|-------|
+**Builds de desarrollo.** `.cargo/config.toml` registra `scripts/run-signed.sh` como
+runner de macOS: antes de ejecutar `astral-desktop` (`cargo run`, `cargo tauri dev`) lo
+firma con la primera identidad `Apple Development:` del llavero (o la de
+`ASTRAL_DEV_SIGNING_IDENTITY`, nombre o SHA-1), con el identificador
+`tech.perseusoft.astral`. Así el llavero conserva el "Permitir siempre" entre
+compilaciones. El identificador es el de la app instalada a propósito: el llavero
+distingue las dos por el certificado, así que la build de desarrollo y la instalada
+tienen aprobaciones separadas. Tests, ejemplos (siguen con secretos en memoria),
+`astral-mcp`, `astrald` y `xtask` se ejecutan sin tocar. Sin identidad, el binario corre
+tal cual. `ASTRAL_RUN_SIGNED_ONLY=1` firma y sale sin ejecutar, para comprobar la firma.
+
+--------|-------|
 | `APPLE_CERTIFICATE` | base64-encoded `.p12` |
 | `APPLE_CERTIFICATE_PASSWORD` | `.p12` export password |
 | `APPLE_SIGNING_IDENTITY` | Full cert name, e.g. `Developer ID Application: Acme Inc (TEAMID)` |
