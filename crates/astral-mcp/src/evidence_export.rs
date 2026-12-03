@@ -71,30 +71,66 @@ pub fn export_evidence(id: &str, run_dir: &Path, base: &Path, allowed: &Path) ->
 
 /// [`export_evidence`] with a hook that runs after every check and before the
 /// destination is opened (the window a swapped folder would use); tests use it.
-#[allow(clippy::too_many_lines)] // checks, the two platform paths, the copy
 fn export_with(id: &str, run_dir: &Path, base: &Path, allowed: &Path, before_open: impl FnOnce()) -> Result<Exported, String> {
     if !valid_run_id(id) {
         return Err("not a test run id".into());
     }
+    let names = evidence_names(run_dir)?;
+    let sources = names.into_iter().map(|n| (n.clone(), Source::Path(run_dir.join(n)))).collect();
+    let (dest, files, bytes) = place(id, sources, base, allowed, before_open)?;
+    Ok(Exported { dir: dest.display().to_string(), report_html: dest.join("report.html").display().to_string(), files, bytes })
+}
+
+/// Where the content of one exported file comes from.
+enum Source {
+    /// A regular file of a run folder (symlinks refused).
+    Path(PathBuf),
+    /// Content built in memory.
+    Bytes(Vec<u8>),
+}
+
+/// Write files built in memory (`(name, content)`, plain names) into
+/// `<base>/<id>/` with every check of [`export_evidence`]: `id` is a run id,
+/// `base` resolves inside `allowed`, no folder or file on the way is followed
+/// as a symlink. Returns the folder, the file names and the bytes written.
+///
+/// # Errors
+///
+/// The same messages as [`export_evidence`]; a name that is not a plain file
+/// name is refused before anything is written.
+pub fn export_files(id: &str, files: Vec<(String, Vec<u8>)>, base: &Path, allowed: &Path) -> Result<(PathBuf, Vec<String>, u64), String> {
+    export_files_with(id, files, base, allowed, || {})
+}
+
+fn export_files_with(id: &str, files: Vec<(String, Vec<u8>)>, base: &Path, allowed: &Path, before_open: impl FnOnce()) -> Result<(PathBuf, Vec<String>, u64), String> {
+    if !valid_run_id(id) {
+        return Err("not a run id".into());
+    }
+    if files.is_empty() || files.len() > MAX_FILES || files.iter().any(|(n, d)| !safe_name(n) || d.len() as u64 > MAX_FILE_BYTES) {
+        return Err("the export has a file name or size that is not allowed".into());
+    }
+    place(id, files.into_iter().map(|(n, d)| (n, Source::Bytes(d))).collect(), base, allowed, before_open)
+}
+
+#[allow(clippy::too_many_lines)] // checks, the two platform paths, the copy
+fn place(id: &str, sources: Vec<(String, Source)>, base: &Path, allowed: &Path, before_open: impl FnOnce()) -> Result<(PathBuf, Vec<String>, u64), String> {
     let allowed_c = std::fs::canonicalize(allowed).map_err(|e| format!("could not resolve {}: {e}", allowed.display()))?;
     // `base` may not exist yet: resolve the part that does and keep the rest.
     let base_c = crate::guide_export::canonical_with_tail(base)?;
     if !base_c.starts_with(&allowed_c) {
         return Err(format!("the exports folder {} resolves outside {} (a symlink?): refusing to write there", base.display(), allowed.display()));
     }
-    let names = evidence_names(run_dir)?;
     // Check every source before creating anything.
-    let mut sources: Vec<(String, PathBuf, u64)> = Vec::new();
-    for n in &names {
-        let p = run_dir.join(n);
-        let m = std::fs::symlink_metadata(&p).map_err(|e| format!("could not read {n}: {e}"))?;
-        if !m.file_type().is_file() {
-            return Err(format!("{n} is not a regular file"));
+    for (n, src) in &sources {
+        if let Source::Path(p) = src {
+            let m = std::fs::symlink_metadata(p).map_err(|e| format!("could not read {n}: {e}"))?;
+            if !m.file_type().is_file() {
+                return Err(format!("{n} is not a regular file"));
+            }
+            if m.len() > MAX_FILE_BYTES {
+                return Err(format!("{n} is larger than {} MB", MAX_FILE_BYTES / 1024 / 1024));
+            }
         }
-        if m.len() > MAX_FILE_BYTES {
-            return Err(format!("{n} is larger than {} MB", MAX_FILE_BYTES / 1024 / 1024));
-        }
-        sources.push((n.clone(), p, m.len()));
     }
     let dest = base_c.join(id);
     // On Unix nothing below the allowed root is opened by path: the walk goes
@@ -137,8 +173,11 @@ fn export_with(id: &str, run_dir: &Path, base: &Path, allowed: &Path, before_ope
         }
     }
     let mut bytes = 0;
-    for (name, src, _) in &sources {
-        let data = std::fs::read(src).map_err(|e| format!("could not read {name}: {e}"))?;
+    for (name, src) in &sources {
+        let data = match src {
+            Source::Path(p) => std::fs::read(p).map_err(|e| format!("could not read {name}: {e}"))?,
+            Source::Bytes(b) => b.clone(),
+        };
         #[cfg(unix)]
         dir.replace_file(name, &data).map_err(|e| format!("could not write {name}: {e}"))?;
         #[cfg(not(unix))]
@@ -157,12 +196,7 @@ fn export_with(id: &str, run_dir: &Path, base: &Path, allowed: &Path, before_ope
         }
         bytes += data.len() as u64;
     }
-    Ok(Exported {
-        dir: dest.display().to_string(),
-        report_html: dest.join("report.html").display().to_string(),
-        files: sources.into_iter().map(|s| s.0).collect(),
-        bytes,
-    })
+    Ok((dest, sources.into_iter().map(|s| s.0).collect(), bytes))
 }
 
 /// Files made relative to an open directory handle (Unix).

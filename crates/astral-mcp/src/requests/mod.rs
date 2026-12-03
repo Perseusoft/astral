@@ -10,10 +10,14 @@
 //! | [`expect`] | assertions on a response: status, `maxMs`, `contains`, headers, a `jsonPath` subset |
 //! | [`stats`] | min / median / p95 / max over repeated runs |
 //! | [`plan`] | the safety rules of the `direct` transport: allowlist, addresses, headers, caps, writes |
+//! | [`history`] | stored runs (`run.json`), the index, pruning |
+//! | [`evidence`] | the markdown + JSON export of a stored run, ready for a ticket |
 //! | [`exec`] | run a request: variables, secrets, protected-env confirmation, `direct` or `tab`, repeats, assertions |
 
 pub mod exec;
+pub mod evidence;
 pub mod expect;
+pub mod history;
 pub mod import;
 pub mod model;
 pub mod plan;
