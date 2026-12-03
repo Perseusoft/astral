@@ -511,6 +511,18 @@ pub trait Host: Send + Sync + 'static {
         let _ = notice;
         async { false }
     }
+    /// Whether a saved request may go to loopback `port` without asking
+    /// (#173): a Local services (#172) listener on that port that is
+    /// `relevant` AND runs from a project the user added
+    /// ([`Host::user_projects`]): its process's working folder, or its
+    /// Compose folder and project label ([`crate::services::project_owns_port`]),
+    /// is under one. Ports of envs and `services` in those projects' configs
+    /// are trusted by the executor itself. The default trusts nothing, so a
+    /// host without a services scan asks (or refuses, in a script).
+    fn loopback_port_trusted(&self, port: u16) -> impl Future<Output = bool> + Send {
+        let _ = port;
+        async { false }
+    }
     /// Error Inbox groups of a tab that were created or changed by a drain
     /// (source maps already resolved). Called for every captured tab, shared
     /// or not: the host decides what to tell whom.

@@ -206,6 +206,28 @@ fn compose_name(folder: &str) -> String {
     folder.to_lowercase().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').collect()
 }
 
+/// Does `svc` run from `root`? A process by its working folder; a container
+/// by its Compose folder label AND its Compose project label matching the
+/// name Compose derives from the root's folder (see [`attribute`]).
+fn runs_from(svc: &LocalService, root: &Path) -> bool {
+    if let Some(c) = &svc.container {
+        return match (c.compose_dir.as_deref(), c.compose_project.as_deref()) {
+            (Some(dir), Some(project)) => under(dir, root) && root.file_name().is_some_and(|f| compose_name(&f.to_string_lossy()) == project),
+            _ => false,
+        };
+    }
+    svc.process.as_ref().and_then(|p| p.cwd.as_deref()).is_some_and(|d| under(d, root))
+}
+
+/// Is loopback `port` served by a `relevant` service that runs from one of
+/// `roots` (by the same rule as [`attribute`])? The desktop's
+/// `Host::loopback_port_trusted` asks this with the projects the user added,
+/// so a saved request to the user's own dev server needs no confirmation.
+#[must_use]
+pub fn project_owns_port(snap: &ServicesSnapshot, port: u16, roots: &[PathBuf]) -> bool {
+    snap.services.iter().any(|s| s.port == Some(port) && s.relevant && roots.iter().any(|r| runs_from(s, r)))
+}
+
 /// Names the connected client whose project a service runs from.
 ///
 /// A listening process counts when its working folder is inside one of the
@@ -218,19 +240,7 @@ fn compose_name(folder: &str) -> String {
 /// attribution is never a guess.
 pub fn attribute(snap: &mut ServicesSnapshot, roots: &[(String, PathBuf)]) {
     for svc in &mut snap.services {
-        let mut names: Vec<&str> = if let Some(c) = &svc.container {
-            match (c.compose_dir.as_deref(), c.compose_project.as_deref()) {
-                (Some(dir), Some(project)) => roots
-                    .iter()
-                    .filter(|(_, r)| under(dir, r) && r.file_name().is_some_and(|f| compose_name(&f.to_string_lossy()) == project))
-                    .map(|(n, _)| n.as_str())
-                    .collect(),
-                _ => Vec::new(),
-            }
-        } else {
-            let cwd = svc.process.as_ref().and_then(|p| p.cwd.as_deref());
-            roots.iter().filter(|(_, r)| cwd.is_some_and(|d| under(d, r))).map(|(n, _)| n.as_str()).collect()
-        };
+        let mut names: Vec<&str> = roots.iter().filter(|(_, r)| runs_from(svc, r)).map(|(n, _)| n.as_str()).collect();
         names.sort_unstable();
         names.dedup();
         svc.agent = match names.as_slice() {
@@ -510,6 +520,33 @@ mod tests {
         let mut s = snap(vec![c]);
         attribute(&mut s, &roots);
         assert_eq!(s.services[0].agent, None, "its process cwd is under the root but the row is a container");
+    }
+
+    #[test]
+    fn a_port_is_owned_only_by_a_relevant_service_running_from_a_root() {
+        let roots = vec![PathBuf::from("/work/shop")];
+        let mut dev = node("/work/shop/api");
+        dev.port = Some(5173);
+        dev.relevant = true;
+        let mut quiet = node("/work/shop/api");
+        quiet.port = Some(5174);
+        let mut outside = node("/elsewhere");
+        outside.port = Some(6379);
+        outside.relevant = true;
+        let mut db = compose("/work/shop/deploy", "shop");
+        db.port = Some(5432);
+        db.relevant = true;
+        let mut fake_label = compose("/work/shop/deploy", "evil");
+        fake_label.port = Some(5433);
+        fake_label.relevant = true;
+        let s = snap(vec![dev, quiet, outside, db, fake_label]);
+        assert!(project_owns_port(&s, 5173, &roots));
+        assert!(project_owns_port(&s, 5432, &roots), "a compose service of the project");
+        assert!(!project_owns_port(&s, 5174, &roots), "not relevant");
+        assert!(!project_owns_port(&s, 6379, &roots), "outside every root");
+        assert!(!project_owns_port(&s, 5433, &roots), "the compose label does not match the folder");
+        assert!(!project_owns_port(&s, 9999, &roots), "nothing listens");
+        assert!(!project_owns_port(&s, 5173, &[]), "no roots, no trust");
     }
 
     #[test]

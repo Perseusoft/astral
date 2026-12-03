@@ -1373,6 +1373,21 @@ impl Host for DevMcp {
         crate::apireq::confirm(&self.app, &notice).await
     }
 
+    /// A relevant Local services listener on `port` that runs from a project
+    /// the user added (never an MCP client's declared roots, which could
+    /// name any folder). Uses the shared, two-second scan cache.
+    async fn loopback_port_trusted(&self, port: u16) -> bool {
+        if !developer_mode_on() {
+            return false;
+        }
+        let roots = saved_tests::user_projects();
+        if roots.is_empty() {
+            return false;
+        }
+        let snap = crate::localsvc::scan(astral_mcp::services::ScanOptions::default()).await;
+        astral_mcp::services::project_owns_port(&snap, port, &roots)
+    }
+
     fn test_runs_dir(&self) -> Option<PathBuf> {
         test_runs_dir()
     }

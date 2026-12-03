@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 use url::Url;
 
-use super::model::{header_is_credential, Body, Expect, SavedRequest, Transport};
+use super::model::{header_is_credential, is_webhook_url, looks_secret_value, Body, Expect, SavedRequest, Transport};
 use super::vars::{placeholders, strip_placeholders};
 
 /// A variable the request now refers to and the user must define.
@@ -527,7 +527,13 @@ fn finish(mut raw: Raw, opts: &ImportOptions<'_>) -> Result<Imported, String> {
     let mut url_text = raw.url.clone().unwrap_or_default();
     let mut userinfo = false;
     let mut kept_query: Option<String> = None;
-    if let Ok(mut u) = Url::parse(&url_text) {
+    let webhook = Url::parse(&url_text).is_ok_and(|u| is_webhook_url(&u));
+    if webhook {
+        // The whole address is the credential, query included.
+        vars.add("webhookUrl", "define webhookUrl: the pasted webhook URL (the address itself is the credential; pass it in the run's vars, never commit it)");
+        notes.push("the URL is a webhook URL, which is itself a credential: it became {{webhookUrl}}".into());
+        url_text = "{{webhookUrl}}".into();
+    } else if let Ok(mut u) = Url::parse(&url_text) {
         if matches!(u.scheme(), "http" | "https") {
             if !u.username().is_empty() || u.password().is_some() {
                 userinfo = true;
@@ -555,16 +561,17 @@ fn finish(mut raw: Raw, opts: &ImportOptions<'_>) -> Result<Imported, String> {
         // Not an absolute URL (templated): keep it, but never leave a credential in it.
         kept_query = Some(q.to_owned());
     }
+    url_text = secretize_path(&url_text, &mut vars, &mut notes);
     for (k, v) in raw.query.drain(..) {
         query.insert(k, v);
     }
     for (k, v) in &mut query {
-        if (crate::redact::is_sensitive_query_param(k) && !v.is_empty() && !already_variable(v)) || is_redacted_marker(v) {
+        if (!v.is_empty() && !already_variable(v) && (crate::redact::is_sensitive_query_param(k) || looks_secret_value(v))) || is_redacted_marker(v) {
             *v = vars.for_key(k);
         }
     }
     if let Some(q) = &kept_query {
-        if url::form_urlencoded::parse(q.as_bytes()).any(|(k, v)| crate::redact::is_sensitive_query_param(&k) && !already_variable(&v)) {
+        if url::form_urlencoded::parse(q.as_bytes()).any(|(k, v)| !already_variable(&v) && (crate::redact::is_sensitive_query_param(&k) || looks_secret_value(&v))) {
             notes.push("the URL's query holds a credential: split it into query parameters so it can become a variable".into());
             url_text.truncate(url_text.find('?').unwrap_or(url_text.len()));
         } else {
@@ -586,6 +593,15 @@ fn finish(mut raw: Raw, opts: &ImportOptions<'_>) -> Result<Imported, String> {
     let mut headers: BTreeMap<String, String> = BTreeMap::new();
     for (k, v) in raw.headers {
         let k = k.to_ascii_lowercase();
+        // What `plan` refuses would make a request that can never be sent.
+        if super::plan::is_forbidden_header(&k) {
+            notes.push(match k.as_str() {
+                "cookie" | "cookie2" => "the cookie was dropped: saved requests never send cookies (use an Authorization header with a variable)".to_owned(),
+                n if n.starts_with("proxy-") => format!("header {n} was dropped: saved requests never go through a proxy"),
+                n => format!("header {n} was dropped: the transport sets it"),
+            });
+            continue;
+        }
         if v.is_empty() && !header_is_credential(&k) {
             headers.insert(k, v);
             continue;
@@ -676,6 +692,44 @@ fn finish(mut raw: Raw, opts: &ImportOptions<'_>) -> Result<Imported, String> {
     let mut request = SavedRequest { version: 1, name, ticket: None, method, url: url_text, query, headers, body, transport: Transport::Auto, expect: Expect::default(), notes: None };
     request.normalize()?;
     Ok(Imported { request, variables: vars.0, missing, notes })
+}
+
+/// Replace URL path segments that look like a generated credential
+/// (`/hooks/T0123/B0456/abcDEF123…`) with `{{pathSecret}}`, `{{pathSecret2}}`, ….
+/// Works on the text, so a `{{variable}}` is never percent-encoded.
+fn secretize_path(url: &str, vars: &mut Vars, notes: &mut Vec<String>) -> String {
+    let (before, tail) = match url.find(['?', '#']) {
+        Some(i) => url.split_at(i),
+        None => (url, ""),
+    };
+    let (prefix, path) = match before.find("://") {
+        Some(i) => {
+            let rest = &before[i + 3..];
+            let cut = i + 3 + rest.find('/').unwrap_or(rest.len());
+            before.split_at(cut)
+        }
+        None => ("", before),
+    };
+    let mut changed = 0usize;
+    let segs: Vec<String> = path
+        .split('/')
+        .map(|seg| {
+            let decoded = url::form_urlencoded::parse(format!("x={}", seg.replace('+', "%2B")).as_bytes()).next().map_or_else(|| seg.to_owned(), |(_, v)| v.into_owned());
+            if looks_secret_value(&decoded) {
+                changed += 1;
+                let name = if changed == 1 { "pathSecret".to_owned() } else { format!("pathSecret{changed}") };
+                vars.add(&name, &format!("define {name} in Variables (a URL path segment that looked like a credential)"));
+                format!("{{{{{name}}}}}")
+            } else {
+                seg.to_owned()
+            }
+        })
+        .collect();
+    if changed == 0 {
+        return url.to_owned();
+    }
+    notes.push(format!("{changed} URL path segment(s) looked like a credential and became variables"));
+    format!("{prefix}{}{tail}", segs.join("/"))
 }
 
 /// The path part of a URL for the request's name.
@@ -822,14 +876,55 @@ mod tests {
     }
 
     #[test]
-    fn curl_cookie_and_api_key_headers_become_variables() {
+    fn curl_cookie_is_dropped_and_api_key_headers_become_variables() {
         let i = imp("curl -b 'sid=fake-session-1' -H 'X-API-Key: fake-key-2' 'http://127.0.0.1:1/x?access_token=fake-tok-3&page=1'");
-        assert_eq!(i.request.headers["cookie"], "{{cookie}}");
+        assert!(!i.request.headers.contains_key("cookie"), "plan refuses cookies, so the importer must not keep one");
+        assert!(i.notes.iter().any(|n| n.contains("cookie was dropped")), "{:?}", i.notes);
         assert_eq!(i.request.headers["x-api-key"], "{{apiKey}}");
         assert_eq!(i.request.query["access_token"], "{{accessToken}}");
         assert_eq!(i.request.query["page"], "1");
-        assert_eq!(var_names(&i), vec!["accessToken", "cookie", "apiKey"]);
+        assert_eq!(var_names(&i), vec!["accessToken", "apiKey"]);
         assert!(!format!("{i:?}").contains("fake-"));
+    }
+
+    #[test]
+    fn imported_headers_are_ones_plan_accepts() {
+        let i = imp("curl http://127.0.0.1:1/x -H 'Proxy-Authorization: Basic fake-proxy-1' -H 'Cookie: a=fake-2' -H 'Host: evil.test' -H 'Connection: close' -H 'X-Ok: 1'");
+        assert_eq!(i.request.headers.keys().map(String::as_str).collect::<Vec<_>>(), vec!["x-ok"]);
+        assert!(i.notes.iter().any(|n| n.contains("proxy-authorization was dropped")), "{:?}", i.notes);
+        assert!(i.variables.is_empty(), "nothing dropped becomes a variable: {:?}", i.variables);
+        assert!(!format!("{i:?}").contains("fake-"));
+        // And the result plans.
+        let ctx = super::super::vars::VarContext::new(&crate::project::ProjectConfig::default(), None, &BTreeMap::new(), &super::super::vars::Builtins::generate());
+        let resolved = ctx.resolve_request(&i.request, &mut |_, _| Err("none".into())).unwrap().request(&i.request);
+        let t = super::super::plan::Targets::default();
+        let o = super::super::plan::PlanOpts { repeat: 1, repeat_writes: false, insecure_tls: false };
+        assert!(super::super::plan::plan(&resolved, &t, o, vec![]).is_ok());
+    }
+
+    #[test]
+    fn webhook_urls_and_secret_looking_url_parts_become_variables() {
+        for (src, host) in [
+            ("curl -X POST https://hooks.slack.com/services/T0FAKE/B0FAKE/fakeHook01 -d '{\"text\":\"hi\"}'", "hooks.slack.com"),
+            ("curl -X POST https://discord.com/api/webhooks/1/fake-x --json '{\"content\":\"x\"}'", "discord.com"),
+        ] {
+            let i = imp(src);
+            assert_eq!(i.request.url, "{{webhookUrl}}", "{src}");
+            assert!(var_names(&i).contains(&"webhookUrl"));
+            let saved = serde_json::to_string(&i.request).unwrap();
+            assert!(!saved.contains("fake") && !saved.contains(host), "{saved}");
+        }
+        // A generated-looking path segment and query value.
+        let i = imp("curl 'http://127.0.0.1:1/api/share/fakeA1b2C3d4E5f6G7h8/items/42?sig2=fakeZ9y8X7w6V5u4T3s2&page=2'");
+        assert_eq!(i.request.url, "http://127.0.0.1:1/api/share/{{pathSecret}}/items/42");
+        assert_eq!(i.request.query["sig2"], "{{sig2}}");
+        assert_eq!(i.request.query["page"], "2");
+        assert!(i.request.secret_literals().is_empty(), "{:?}", i.request.secret_literals());
+        assert!(!format!("{i:?}").contains("fakeA1b2") && !format!("{i:?}").contains("fakeZ9y8"));
+        // Ids stay: a UUID and an ObjectId are not credentials.
+        let ids = imp("curl http://127.0.0.1:1/orders/3f2b9c1e-8d7a-4b6c-9e5f-0a1b2c3d4e5f/lines/507f1f77bcf86cd799439011");
+        assert_eq!(ids.request.url, "http://127.0.0.1:1/orders/3f2b9c1e-8d7a-4b6c-9e5f-0a1b2c3d4e5f/lines/507f1f77bcf86cd799439011");
+        assert!(ids.variables.is_empty());
     }
 
     #[test]
@@ -914,7 +1009,7 @@ mod tests {
             let i = imp(src);
             assert_eq!(i.request.headers["authorization"], "Bearer {{authToken}}");
             assert_eq!(i.request.headers["x-auth-token"], "{{authToken}}");
-            assert_eq!(i.request.headers["cookie"], "{{cookie}}");
+            assert!(!i.request.headers.contains_key("cookie"));
             assert!(i.request.secret_literals().is_empty());
             assert!(!serde_json::to_string(&i.request).unwrap().contains("fake-"));
         }

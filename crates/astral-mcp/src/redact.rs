@@ -199,6 +199,39 @@ where
     }
 }
 
+/// Most literals one source keeps through [`add_literal_secrets`]; the oldest
+/// are dropped past it.
+pub const MAX_ADDED_LITERALS: usize = 512;
+
+/// Add literal secret values to `source`, keeping what it registered before
+/// (process lifetime: nothing removes them but [`set_literal_secrets`] with
+/// the same source). Saved requests (#173) register every secret they resolve
+/// here, so a value written to a server in one run and read back in a later
+/// run that never used it is still scrubbed. Values shorter than
+/// [`MIN_LITERAL_CHARS`] are ignored; at most [`MAX_ADDED_LITERALS`] are kept.
+pub fn add_literal_secrets<I, S>(source: &str, values: I)
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let new: Vec<String> = values.into_iter().map(|v| v.as_ref().trim().to_owned()).filter(|v| v.chars().count() >= MIN_LITERAL_CHARS).collect();
+    if new.is_empty() {
+        return;
+    }
+    let mut map = LITERALS.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let list = map.entry(source.to_owned()).or_default();
+    for v in new {
+        if !list.contains(&v) {
+            list.push(v);
+        }
+    }
+    // Longest first, so a value that contains another is masked whole; past
+    // the cap the shortest go (a session with 512 distinct secrets is not a
+    // case this has to serve well, only safely bounded).
+    list.sort_by_key(|v| std::cmp::Reverse(v.len()));
+    list.truncate(MAX_ADDED_LITERALS);
+}
+
 /// Mask the registered literal secrets in `s` (see [`set_literal_secrets`]).
 #[must_use]
 pub fn scrub_literals(s: &str) -> String {
@@ -296,6 +329,21 @@ fn redact_json_at(v: &mut Value, depth: usize) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn added_literals_accumulate_per_source_and_ignore_short_values() {
+        let src = "redact-add-test";
+        add_literal_secrets(src, ["fake-added-literal-one"]);
+        add_literal_secrets(src, ["fake-added-literal-two", "short", "fake-added-literal-one"]);
+        let out = scrub_literals("a fake-added-literal-one b fake-added-literal-two c short");
+        assert_eq!(out, format!("a {REDACTED} b {REDACTED} c short"));
+        assert_eq!(LITERALS.read().unwrap()[src].len(), 2, "no duplicates");
+        // A value that contains another is masked whole.
+        add_literal_secrets(src, ["fake-added-literal-one-longer"]);
+        assert_eq!(scrub_literals("fake-added-literal-one-longer"), REDACTED);
+        set_literal_secrets(src, Vec::<String>::new());
+        assert!(scrub_literals("fake-added-literal-two").contains("fake-added"));
+    }
 
     #[test]
     fn error_codes_survive_and_credentials_do_not() {

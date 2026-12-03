@@ -237,18 +237,20 @@ impl SavedRequest {
 
     /// Where this request holds a literal that looks like a credential
     /// (a sensitive header, query parameter or JSON/form body key whose value
-    /// is not a `{{variable}}`). Names the places only, never the values:
-    /// `request_save` refuses these and suggests a variable.
+    /// is not a `{{variable}}`; a URL path segment or query value that looks
+    /// generated ([`crate::redact::looks_secret`]); a webhook URL, whose
+    /// address is itself the credential). Names the places only, never the
+    /// values: `request_save` refuses these and suggests a variable.
     #[must_use]
     pub fn secret_literals(&self) -> Vec<String> {
-        let mut out = Vec::new();
+        let mut out = url_secret_literals(&self.url);
         for (k, v) in &self.headers {
             if header_is_credential(k) && !v.trim().is_empty() && !is_only_variables(v) && !has_variable_after_scheme(v) {
                 out.push(format!("header {k}"));
             }
         }
         for (k, v) in &self.query {
-            if crate::redact::is_sensitive_query_param(k) && !is_only_variables(v) {
+            if !is_only_variables(v) && (crate::redact::is_sensitive_query_param(k) || looks_secret_value(v)) {
                 out.push(format!("query {k}"));
             }
         }
@@ -277,6 +279,73 @@ impl SavedRequest {
         }
         s
     }
+}
+
+/// A literal that looks generated, as [`crate::redact::looks_secret`], but
+/// not an id format that is everywhere in REST paths: a UUID or a 24-hex
+/// MongoDB `ObjectId`. `{{variables}}` in it are ignored.
+#[must_use]
+pub fn looks_secret_value(v: &str) -> bool {
+    let v = v.trim();
+    if v.is_empty() || v.contains("{{") {
+        return false;
+    }
+    let hex = |s: &str| s.bytes().all(|b| b.is_ascii_hexdigit());
+    let uuid = v.len() == 36 && v.split('-').map(str::len).eq([8, 4, 4, 4, 12]) && hex(&v.replace('-', ""));
+    let object_id = v.len() == 24 && hex(v);
+    !uuid && !object_id && crate::redact::looks_secret(v)
+}
+
+/// Is this a webhook URL (Slack, Discord, Microsoft Teams, Zapier), where
+/// the address itself is the credential?
+#[must_use]
+pub fn is_webhook_url(u: &url::Url) -> bool {
+    let Some(host) = u.host_str().map(|h| h.trim_end_matches('.').to_ascii_lowercase()) else { return false };
+    let path = u.path().to_ascii_lowercase();
+    match host.as_str() {
+        "hooks.slack.com" | "hooks.zapier.com" => true,
+        "discord.com" | "discordapp.com" | "ptb.discord.com" | "canary.discord.com" => path.starts_with("/api/webhooks/") || (path.starts_with("/api/v") && path.contains("/webhooks/")),
+        "outlook.office.com" | "outlook.office365.com" => path.starts_with("/webhook"),
+        h => h.ends_with(".webhook.office.com"),
+    }
+}
+
+/// The literal credentials in a URL's own text: a webhook URL, a path
+/// segment or a query value that looks generated, a sensitive query key.
+fn url_secret_literals(url: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    if is_only_variables(url) {
+        return out;
+    }
+    if url::Url::parse(url).is_ok_and(|u| is_webhook_url(&u)) {
+        out.push("url (a webhook URL: the address itself is the credential)".to_owned());
+        return out;
+    }
+    let no_fragment = url.split('#').next().unwrap_or(url);
+    let (path_part, query) = match no_fragment.split_once('?') {
+        Some((p, q)) => (p, Some(q)),
+        None => (no_fragment, None),
+    };
+    // Past `scheme://host` when there is one; a templated URL starts at its text.
+    let path = path_part.split_once("://").map_or(path_part, |(_, rest)| rest.find('/').map_or("", |i| &rest[i..]));
+    for (i, seg) in path.split('/').filter(|s| !s.is_empty()).enumerate() {
+        let decoded = percent_encoding_decode(seg);
+        if looks_secret_value(&decoded) {
+            out.push(format!("url path segment {}", i + 1));
+        }
+    }
+    if let Some(q) = query {
+        for (k, v) in url::form_urlencoded::parse(q.as_bytes()) {
+            if !v.is_empty() && !is_only_variables(&v) && (crate::redact::is_sensitive_query_param(&k) || looks_secret_value(&v)) {
+                out.push(format!("url query {k}"));
+            }
+        }
+    }
+    out
+}
+
+fn percent_encoding_decode(s: &str) -> String {
+    url::form_urlencoded::parse(format!("x={}", s.replace('+', "%2B")).as_bytes()).next().map_or_else(|| s.to_owned(), |(_, v)| v.into_owned())
 }
 
 fn is_token_byte(b: u8) -> bool {
@@ -410,6 +479,25 @@ mod tests {
         let found = r.secret_literals();
         assert_eq!(found, vec!["header authorization", "query api_key", "body.user.password"]);
         assert!(!found.join(" ").contains("fake-literal"));
+    }
+
+    #[test]
+    fn secret_literals_look_at_the_url_text_and_webhooks() {
+        let parse = |url: &str| SavedRequest::parse(&format!(r#"{{"version":1,"name":"n","method":"POST","url":"{url}"}}"#)).unwrap();
+        assert_eq!(parse("https://api.example.test/share/fakeA1b2C3d4E5f6G7h8/x").secret_literals(), vec!["url path segment 2"]);
+        assert_eq!(parse("{{baseUrl}}/files/fakeA1b2C3d4E5f6G7h8").secret_literals(), vec!["url path segment 3"]);
+        assert_eq!(parse("{{baseUrl}}/x?api_key=plain&page=2&s=fakeZ9y8X7w6V5u4T3s2").secret_literals(), vec!["url query api_key", "url query s"]);
+        for hook in ["https://hooks.slack.com/services/T0FAKE/B0FAKE/fakeHook01", "https://discord.com/api/webhooks/1/fake-x", "https://acme.webhook.office.com/webhookb2/x", "https://hooks.zapier.com/hooks/catch/1/x/"] {
+            let found = parse(hook).secret_literals();
+            assert!(found.len() == 1 && found[0].starts_with("url (a webhook URL"), "{hook}: {found:?}");
+        }
+        // Ordinary ids and variables are not credentials.
+        for fine in ["{{baseUrl}}/orders/3f2b9c1e-8d7a-4b6c-9e5f-0a1b2c3d4e5f", "{{baseUrl}}/o/507f1f77bcf86cd799439011", "{{baseUrl}}/v1/report-2024-01-01.pdf", "{{webhookUrl}}", "{{baseUrl}}/x?t={{token}}", "https://discord.com/channels/1/2"] {
+            assert!(parse(fine).secret_literals().is_empty(), "{fine}: {:?}", parse(fine).secret_literals());
+        }
+        // A secret-looking value in the query map, whatever its key.
+        let q = SavedRequest::parse(r#"{"version":1,"name":"n","method":"GET","url":"u","query":{"s":"fakeZ9y8X7w6V5u4T3s2","page":"2"}}"#).unwrap();
+        assert_eq!(q.secret_literals(), vec!["query s"]);
     }
 
     #[test]

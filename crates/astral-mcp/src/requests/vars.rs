@@ -109,6 +109,70 @@ pub fn expect_names(e: &Expect) -> BTreeSet<String> {
     names
 }
 
+/// Where a request uses a secret variable somewhere a secret may not go.
+///
+/// A secret may be in a header value, or in a string under a credential-named
+/// JSON or form key ([`crate::redact::is_sensitive_body_key`]: `password`,
+/// `token`, `apiKey`, `client_secret`, …; an array takes its parent's key).
+/// Anywhere else (the URL, the query, a text body, an ordinary field) a
+/// server can store it as data and hand it back on a later read, where no
+/// rule would recognise it; an assertion would echo it. Returns the places
+/// (`url`, `query q`, `body.note`, `text body`, `expect`), never values.
+#[must_use]
+pub fn secret_misplacements(req: &SavedRequest, is_secret: &dyn Fn(&str) -> bool) -> Vec<String> {
+    let has = |s: &str| placeholders(s).iter().any(|n| is_secret(n));
+    let mut out = Vec::new();
+    if has(&req.url) {
+        out.push("url".to_owned());
+    }
+    for (k, v) in &req.query {
+        if has(v) {
+            out.push(format!("query {k}"));
+        }
+    }
+    match &req.body {
+        Body::None => {}
+        Body::Text { text, .. } => {
+            if has(text) {
+                out.push("text body".to_owned());
+            }
+        }
+        Body::Form { form } => {
+            for (k, v) in form {
+                if has(v) && !crate::redact::is_sensitive_body_key(k) {
+                    out.push(format!("body.{k}"));
+                }
+            }
+        }
+        Body::Json { json } => json_misplaced(json, None, "body", &has, &mut out),
+    }
+    if expect_names(&req.expect).iter().any(|n| is_secret(n)) {
+        out.push("expect".to_owned());
+    }
+    out
+}
+
+fn json_misplaced(v: &Value, key: Option<&str>, at: &str, has: &dyn Fn(&str) -> bool, out: &mut Vec<String>) {
+    match v {
+        Value::String(s) => {
+            if has(s) && !key.is_some_and(crate::redact::is_sensitive_body_key) {
+                out.push(at.to_owned());
+            }
+        }
+        Value::Array(a) => {
+            for (i, x) in a.iter().enumerate() {
+                json_misplaced(x, key, &format!("{at}[{i}]"), has, out);
+            }
+        }
+        Value::Object(m) => {
+            for (k, x) in m {
+                json_misplaced(x, Some(k), &format!("{at}.{k}"), has, out);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn json_strings(v: &Value, f: &mut dyn FnMut(&str)) {
     match v {
         Value::String(s) => f(s),
@@ -514,6 +578,24 @@ mod tests {
         let ctx = VarContext::new(&c, c.envs.get("local"), &BTreeMap::new(), &b());
         let e = ctx.resolve_request(&req, &mut |_, _| panic!("must be refused before fetching")).unwrap_err();
         assert!(e.contains("apiToken") && e.contains("direct"), "{e}");
+    }
+
+    #[test]
+    fn secret_misplacements_name_places_outside_headers_and_credential_fields() {
+        let req = SavedRequest::parse(
+            r#"{"version":1,"name":"n","method":"POST","url":"{{baseUrl}}/{{apiToken}}","query":{"q":"{{apiToken}}","sku":"{{sku}}"},
+                "headers":{"authorization":"Bearer {{apiToken}}","x-note":"{{apiToken}}"},
+                "body":{"type":"json","json":{"password":"{{apiToken}}","note":"{{apiToken}}","tokens":["{{apiToken}}"],"list":[{"x":"{{apiToken}}"}]}},
+                "expect":{"contains":"{{apiToken}}"}}"#,
+        )
+        .unwrap();
+        let secret = |n: &str| n == "apiToken";
+        assert_eq!(secret_misplacements(&req, &secret), vec!["url", "query q", "body.list[0].x", "body.note", "expect"]);
+        assert!(secret_misplacements(&req, &|_| false).is_empty());
+        let form = SavedRequest::parse(r#"{"version":1,"name":"n","method":"POST","url":"u","body":{"type":"form","form":{"client_secret":"{{apiToken}}","comment":"{{apiToken}}"}}}"#).unwrap();
+        assert_eq!(secret_misplacements(&form, &secret), vec!["body.comment"]);
+        let text = SavedRequest::parse(r#"{"version":1,"name":"n","method":"POST","url":"u","body":{"type":"text","text":"password={{apiToken}}"}}"#).unwrap();
+        assert_eq!(secret_misplacements(&text, &secret), vec!["text body"]);
     }
 
     #[test]
