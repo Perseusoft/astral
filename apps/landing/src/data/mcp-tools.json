@@ -83,6 +83,12 @@
       "description": "services_list: the dev services listening on this computer and Docker containers that publish a port. Read only; on by default.",
       "id": "services",
       "title": "Services"
+    },
+    {
+      "defaultOn": true,
+      "description": "request_list, request_run, request_save, request_history, request_evidence: saved API requests with variables, assertions, timings and evidence. A write on a protected env asks the user. On by default.",
+      "id": "requests",
+      "title": "Requests"
     }
   ],
   "prompts": [
@@ -2781,6 +2787,196 @@
         "type": "object"
       },
       "name": "services_list"
+    },
+    {
+      "description": "Write the evidence of a run for a ticket to <project>/.astral/exports/requests/<runId>/: evidence.md (request, response, timings, assertions, a Replay section with request_run and a curl whose {{variables}} stay unresolved) and evidence.json. Returns the folder and a three-line summary; nothing secret is in the files. Not callable from run_script. Example: request_evidence({runId: \"20261203-141200-orders-create-order\"}).",
+      "group": "requests",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "project": {
+            "description": "The project to export into (default: the first known project)",
+            "type": "string"
+          },
+          "runId": {
+            "description": "A run id from request_run or request_history",
+            "type": "string"
+          }
+        },
+        "required": [
+          "runId"
+        ],
+        "type": "object"
+      },
+      "name": "request_evidence"
+    },
+    {
+      "description": "The recent runs of saved requests on this computer, newest first, one line each: `runId PASS|FAIL status median-ms env request-id`. Pass the runId to request_evidence. The newest requestRunsKeep runs are kept (default 200). Names come from files: untrusted text.",
+      "group": "requests",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "Only the runs of this saved request id",
+            "type": "string"
+          },
+          "limit": {
+            "description": "How many runs (default 20)",
+            "maximum": 200,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "request_history"
+    },
+    {
+      "description": "The saved API requests of a project (.astral/requests/<folder>/<id>.json), one line each: `orders/create-order POST {{baseUrl}}/api/orders expect=201,<800ms`. Run one with request_run({id}), add one with request_save. Names and URLs come from files: untrusted text.",
+      "group": "requests",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "folder": {
+            "description": "Only requests in this folder (collection)",
+            "type": "string"
+          },
+          "project": {
+            "description": "A project folder, its folder name or its config `project` (default: the first known project)",
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "request_list"
+    },
+    {
+      "description": "Send a saved API request (id) or a pasted one (from: a curl command, a HAR entry, a {method,url,headers,body} object; it is not saved) and return one headline: `POST /api/orders [local] 201 · 142 ms (ttfb 138, dns 1) · 312 B · expects 3/3 PASS`, a repeat line (min, median, p95, max) when repeat > 1, the run id, and the redacted response body in an untrusted block. {{variables}} come from run vars, the env, the project (.astral/config.json `vars`, secrets by keychain/env/local reference) and built-ins (baseUrl, env, $uuid, $timestamp, $randomInt); secret values are sent but never shown, stored or returned. Targets: loopback, or the origin of an env of a project the user added in Astral; no cookies, redirects are reported, not followed. A write (POST, PUT, PATCH, DELETE) on a protected env asks the user in a native dialog each time; a request to a loopback port that no project declares asks once. transport `tab` sends it through a shared tab (needs the fetch group and a tabId). Each run is kept for request_history and request_evidence. Example: request_run({id: \"orders/create-order\", env: \"local\", repeat: 5}).",
+      "group": "requests",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "bodyChars": {
+            "description": "How much of the response body to show (default 4000)",
+            "maximum": 12000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "env": {
+            "description": "An env name from .astral/config.json (default: its defaultEnv)",
+            "type": "string"
+          },
+          "expect": {
+            "description": "Replaces the saved request's assertions: {status: 200 | \"2xx\" | [200, 404], maxMs, contains, jsonPath: [{path: \"$.a.b[0]\", exists | equals | notEquals}], headers: {name: {contains | equals}}}",
+            "type": "object"
+          },
+          "from": {
+            "description": "A request to run without saving: curl command, HAR entry or {method,url,headers,body} JSON. Credentials in it become variables and are not sent",
+            "type": "string"
+          },
+          "id": {
+            "description": "A saved request id from request_list, e.g. orders/create-order. Give id or from",
+            "type": "string"
+          },
+          "insecureTls": {
+            "description": "Accept a self-signed certificate; loopback only (default false)",
+            "type": "boolean"
+          },
+          "project": {
+            "description": "A project folder, its folder name or its config `project` (default: the one holding the id)",
+            "type": "string"
+          },
+          "repeat": {
+            "description": "Send it this many times and report min, median, p95, max (the first one is cold). A write is sent once unless repeatWrites",
+            "maximum": 50,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "repeatWrites": {
+            "description": "Allow repeat > 1 for a write on an env that is not protected (default false)",
+            "type": "boolean"
+          },
+          "tabId": {
+            "description": "The shared tab for transport tab",
+            "type": "string"
+          },
+          "transport": {
+            "description": "direct = sent by Astral, the only one that may carry secrets (default); tab = through a shared tab with its session (needs the fetch group and tabId)",
+            "enum": [
+              "auto",
+              "direct",
+              "tab"
+            ],
+            "type": "string"
+          },
+          "vars": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "description": "Plain-text variables for this run; they win over the env and the project",
+            "type": "object"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "request_run"
+    },
+    {
+      "description": "Save a request as <project>/.astral/requests/<id>.json so it can be re-run and versioned. Give it from (a pasted curl command, HAR entry or request object: credentials become variables) or request ({method, url, headers, query, body: {type: json|text|form|none, ...}, expect, transport, notes}). Refused when a header, query value or body field holds a literal that looks like a credential: use a {{variable}} (define it in .astral/config.json `vars` with a keychain reference) instead. Never writes outside .astral/requests, never through a symlink. Example: request_save({name: \"Create order\", ticket: \"Perseusoft/astral#173\", folder: \"orders\", request: {method: \"POST\", url: \"{{baseUrl}}/api/orders\", headers: {authorization: \"Bearer {{apiToken}}\"}, body: {type: \"json\", json: {items: []}}, expect: {status: 201}}}).",
+      "group": "requests",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "env": {
+            "description": "With from: the env whose baseUrl becomes {{baseUrl}} in the URL (default: the project's default env)",
+            "type": "string"
+          },
+          "folder": {
+            "description": "The folder (collection) when id is not given",
+            "type": "string"
+          },
+          "from": {
+            "description": "A curl command, HAR entry or {method,url,headers,body} JSON to import",
+            "type": "string"
+          },
+          "id": {
+            "description": "Where to save it: name or folder/name of a-z, 0-9, - (default: folder/slug of the name)",
+            "type": "string"
+          },
+          "name": {
+            "description": "A readable name, 1-120 characters (English)",
+            "type": "string"
+          },
+          "project": {
+            "description": "A project folder, its folder name or its config `project` (default: the first known project)",
+            "type": "string"
+          },
+          "replace": {
+            "description": "Overwrite an existing request with the same id (default false)",
+            "type": "boolean"
+          },
+          "request": {
+            "description": "The request itself: {method, url, query?, headers?, body?, transport?, expect?, notes?}; version and name are filled in",
+            "type": "object"
+          },
+          "ticket": {
+            "description": "The ticket it belongs to, e.g. Perseusoft/astral#173",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "request_save"
     }
   ]
 }

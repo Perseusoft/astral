@@ -619,6 +619,12 @@ export interface DevMcpGroups {
    */
   services?: boolean;
   /**
+   * `request_*` and `astral.request` (#173): the agent sends the project's saved API requests (variables, assertions,
+   * timings, evidence). On by default; a write on a protected environment asks the user each time. Optional for old
+   * backends, read it through `?? true`.
+   */
+  requests?: boolean;
+  /**
    * Code mode (issue #26): agents may call `run_script`, sandboxed JavaScript
    * that calls Astral's tools and returns only what the script returns. Off by
    * default. Optional only because a backend built before code mode does not
@@ -655,6 +661,8 @@ export interface DevMcpSettings {
   compactTools?: boolean;
   /** Test-run folders kept (oldest deleted first). Rust default 50, range 1–1000. */
   testRunsKeep?: number;
+  /** Saved-request runs kept (#173, oldest deleted first). Rust default 200, range 10–2000. Passed through untouched. */
+  requestRunsKeep?: number;
   /**
    * Action cues (#112): the agent's pointer, click ripple and typing ring in
    * shared tabs. Visual only. Optional because an older settings file or

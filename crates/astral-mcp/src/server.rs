@@ -559,6 +559,12 @@ pub trait Host: Send + Sync + 'static {
     fn tasks_dir(&self) -> Option<std::path::PathBuf> {
         self.test_runs_dir().map(|r| crate::tasks::tasks_dir(&r))
     }
+    /// Where saved-request runs are kept (`<data_dir>/astral/request-runs` in
+    /// the app, next to the test runs, #173). Hosts without a data folder
+    /// return `None`: nothing is recorded and `request_history` is empty.
+    fn request_runs_dir(&self) -> Option<std::path::PathBuf> {
+        self.test_runs_dir().and_then(|r| r.parent().map(crate::requests::history::runs_root))
+    }
     /// Encode a test run's frames (PNG files, in order, each with its time
     /// in ms from the first) into an H.264 `.mp4` at `out`. Hosts without a
     /// native encoder keep the default (an error); the run still has its
@@ -1600,6 +1606,10 @@ pub(crate) enum Out {
     PageError { what: String, value: Value, audit: String },
     /// JSON with no page content in it.
     Plain(Value),
+    /// Text already laid out by the tool, with its own untrusted block where
+    /// one is needed (`request_run`, #173), and the same result as `data` for
+    /// scripts and batches. Not wrapped again.
+    Rendered { text: String, data: Value },
     /// A failure that is ours (no page content) and carries structured
     /// `detail` for the audit log (`guide_export` after a partial write).
     Failed { message: String, detail: Value },
@@ -1649,6 +1659,7 @@ impl Out {
                 vec![text_block(s)]
             }
             Out::Plain(v) => vec![text_block(json_compact(&v))],
+            Out::Rendered { text, .. } => vec![text_block(text)],
             Out::Failed { message, .. } => vec![text_block(message)],
             Out::Image(png) => vec![ContentBlock::image(base64::engine::general_purpose::STANDARD.encode(png), "image/png")],
             Out::Images { value, pngs } => std::iter::once(text_block(json_compact(&value)))
@@ -1664,7 +1675,7 @@ impl Out {
     /// As one `batch` step result.
     pub(crate) fn into_step(self) -> Value {
         match self {
-            Out::Page(_, v) | Out::Plain(v) | Out::Lines { data: v, .. } | Out::PageError { value: v, .. } | Out::PageImage { value: v, .. } | Out::Images { value: v, .. } => v,
+            Out::Page(_, v) | Out::Plain(v) | Out::Lines { data: v, .. } | Out::Rendered { data: v, .. } | Out::PageError { value: v, .. } | Out::PageImage { value: v, .. } | Out::Images { value: v, .. } => v,
             Out::PageText { body, trailer, .. } => {
                 let mut m = Map::new();
                 m.insert("text".into(), Value::String(body));

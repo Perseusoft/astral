@@ -1,0 +1,623 @@
+//! The MCP tools of saved API requests (#173, D4): `request_list`,
+//! `request_run`, `request_save`, `request_history`, `request_evidence`, and
+//! `astral.request` in a script (the same `request_run`, with
+//! [`Caller::Script`]).
+//!
+//! The engine is [`super::exec`]; this module resolves the project and the
+//! saved file, applies the tab rules of the `tab` transport, records the run
+//! and lays the answer out:
+//!
+//! * a person's tool call is [`Caller::Interactive`] (a write on a protected
+//!   env, or a first request to an undeclared loopback port, opens a native
+//!   confirmation); a script or saved test is [`Caller::Script`] (refused);
+//! * every string a server or a file wrote sits inside one
+//!   [`crate::untrusted::wrap`] block, never in a line of ours;
+//! * what a script receives is [`RunOutcome::for_script`], scrubbed once more
+//!   with every secret this process resolved;
+//! * request files are read and written only under
+//!   `<project>/.astral/requests/`, never through a symlink.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+
+use serde_json::{json, Map, Value};
+
+use super::exec::{self, Caller, RunInput, RunOutcome};
+use super::history::{self, RunMeta};
+use super::import::{self, ImportOptions};
+use super::model::{self, SavedRequest, Transport, REQUESTS_REL};
+use super::{evidence, MAX_FILE_BYTES, MAX_REPEAT, MAX_REQUESTS};
+use crate::capture::clean_text;
+use crate::policy;
+use crate::project::{self, ProjectConfig};
+use crate::savedexec::ProjectCtx;
+use crate::server::{arg_bool, arg_str, arg_u64, now_ms, require, Handler, Host, Out, ToolOut};
+use crate::testrun;
+
+/// The response body shown when `bodyChars` is not given.
+pub const DEFAULT_BODY_CHARS: usize = 4000;
+/// The most `bodyChars` may ask for: the whole answer stays under the cap on a tool result.
+pub const MAX_BODY_CHARS: usize = 12_000;
+/// Run variables per call, and the longest value.
+const MAX_RUN_VARS: usize = 50;
+const MAX_VAR_CHARS: usize = 8192;
+/// Runs shown by `request_history` when `limit` is not given.
+const DEFAULT_HISTORY: usize = 20;
+
+// ── the request files ────────────────────────────────────────────────────────
+
+/// `<root>/.astral/requests[/folder]`, with no symlink on the way. A part that
+/// does not exist yet is fine. Messages carry relative paths only.
+fn plain_dir(root: &Path, folder: Option<&str>) -> Result<PathBuf, String> {
+    let mut p = root.to_path_buf();
+    let mut shown = String::new();
+    for part in [".astral", "requests"].into_iter().chain(folder) {
+        p.push(part);
+        if !shown.is_empty() {
+            shown.push('/');
+        }
+        shown.push_str(part);
+        match std::fs::symlink_metadata(&p) {
+            Ok(m) if m.file_type().is_symlink() => return Err(format!("{shown} is a symlink: Astral does not read or write requests through links")),
+            Ok(m) if !m.is_dir() => return Err(format!("{shown} is not a folder")),
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("could not look at {shown}: {e}")),
+        }
+    }
+    Ok(p)
+}
+
+/// Read one saved request.
+fn read_saved(root: &Path, id: &str) -> Result<SavedRequest, String> {
+    let path = model::path_for(root, id)?;
+    plain_dir(root, model::split_id(id).0)?;
+    let m = std::fs::symlink_metadata(&path).map_err(|_| format!("no saved request {id:?} in this project (request_list shows them)"))?;
+    if !m.is_file() {
+        return Err(format!("{id} is not a plain file (a symlink or a folder): Astral does not read it"));
+    }
+    if usize::try_from(m.len()).map_or(true, |n| n > MAX_FILE_BYTES) {
+        return Err(format!("{id} is larger than {} KB", MAX_FILE_BYTES / 1024));
+    }
+    let raw = std::fs::read_to_string(&path).map_err(|e| format!("could not read {id}: {e}"))?;
+    SavedRequest::parse(&raw).map_err(|e| format!("{id}: {e}"))
+}
+
+/// The ids of the request files of a project (one folder level), sorted, at most [`MAX_REQUESTS`].
+fn saved_ids(root: &Path, folder: Option<&str>) -> Result<Vec<String>, String> {
+    let base = plain_dir(root, None)?;
+    let Ok(rd) = std::fs::read_dir(&base) else { return Ok(Vec::new()) };
+    let json_stem = |name: &str| name.strip_suffix(".json").filter(|s| model::valid_segment(s)).map(str::to_owned);
+    let mut ids = Vec::new();
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        // `file_type` does not follow a symlink: a link is neither a file nor a folder here.
+        let Ok(ft) = e.file_type() else { continue };
+        if ft.is_dir() && model::valid_segment(&name) {
+            if folder.is_some_and(|f| f != name) {
+                continue;
+            }
+            for e2 in std::fs::read_dir(e.path()).into_iter().flatten().flatten() {
+                if e2.file_type().is_ok_and(|t| t.is_file()) {
+                    if let Some(stem) = json_stem(&e2.file_name().to_string_lossy()) {
+                        ids.push(format!("{name}/{stem}"));
+                    }
+                }
+            }
+        } else if ft.is_file() && folder.is_none() {
+            if let Some(stem) = json_stem(&name) {
+                ids.push(stem);
+            }
+        }
+    }
+    ids.sort();
+    ids.truncate(MAX_REQUESTS);
+    Ok(ids)
+}
+
+/// Write a request file under `.astral/requests`.
+fn write_saved(root: &Path, id: &str, req: &SavedRequest, replace: bool) -> Result<String, String> {
+    let path = model::path_for(root, id)?;
+    let dir = plain_dir(root, model::split_id(id).0)?;
+    match std::fs::symlink_metadata(&path) {
+        Ok(m) if !m.is_file() => return Err(format!("{id} exists and is not a plain file: Astral does not write there")),
+        Ok(_) if !replace => return Err(format!("a saved request {id} already exists: pass replace: true to overwrite it, or choose another id")),
+        Ok(_) => {}
+        Err(_) => {
+            if saved_ids(root, None)?.len() >= MAX_REQUESTS {
+                return Err(format!("a project keeps at most {MAX_REQUESTS} saved requests"));
+            }
+        }
+    }
+    let mut text = serde_json::to_string_pretty(req).map_err(|e| format!("could not save the request: {e}"))?;
+    text.push('\n');
+    if text.len() > MAX_FILE_BYTES {
+        return Err(format!("a request file is at most {} KB", MAX_FILE_BYTES / 1024));
+    }
+    std::fs::create_dir_all(&dir).map_err(|e| format!("could not create {REQUESTS_REL}: {e}"))?;
+    // The folders now exist: look again, so a link planted in between is not followed.
+    plain_dir(root, model::split_id(id).0)?;
+    testrun::write_private(&path, text.as_bytes()).map_err(|e| format!("could not save {id}: {e}"))?;
+    Ok(format!("{REQUESTS_REL}/{id}.json"))
+}
+
+// ── arguments ────────────────────────────────────────────────────────────────
+
+/// `vars`: names and plain-text values.
+fn parse_vars(args: &Map<String, Value>) -> Result<BTreeMap<String, String>, String> {
+    let m = match args.get("vars") {
+        None | Some(Value::Null) => return Ok(BTreeMap::new()),
+        Some(Value::Object(m)) => m,
+        Some(_) => return Err("vars must be an object of name: value".into()),
+    };
+    if m.len() > MAX_RUN_VARS {
+        return Err(format!("at most {MAX_RUN_VARS} vars"));
+    }
+    let mut out = BTreeMap::new();
+    for (k, v) in m {
+        if !project::valid_name(k) {
+            return Err(format!("{k:?} is not a variable name (1-64 of letters, digits, . _ -)"));
+        }
+        let text = match v {
+            Value::String(s) => s.clone(),
+            Value::Number(n) => n.to_string(),
+            Value::Bool(b) => b.to_string(),
+            _ => return Err(format!("var {k} must be text, a number or true/false")),
+        };
+        if text.chars().count() > MAX_VAR_CHARS {
+            return Err(format!("var {k} is longer than {MAX_VAR_CHARS} characters"));
+        }
+        out.insert(k.clone(), text);
+    }
+    Ok(out)
+}
+
+fn parse_transport(args: &Map<String, Value>) -> Result<Option<Transport>, String> {
+    match arg_str(args, "transport") {
+        None => Ok(None),
+        Some("auto") => Ok(Some(Transport::Auto)),
+        Some("direct") => Ok(Some(Transport::Direct)),
+        Some("tab") => Ok(Some(Transport::Tab)),
+        Some(_) => Err("transport must be auto, direct or tab".into()),
+    }
+}
+
+/// A one-line, bounded, printable form of text a file or an agent wrote.
+fn tidy(s: &str, max: usize) -> String {
+    clean_text(s, max, false)
+}
+
+/// The defaults a saved test's project gives `astral.request`: its folder and
+/// its env, unless the call names its own. Only an env the config declares.
+pub(crate) fn script_defaults(project: Option<&ProjectCtx>, args: Value) -> Value {
+    let Some(p) = project else { return args };
+    let Value::Object(mut m) = args else { return args };
+    if let Some(root) = p.root.as_ref().filter(|_| !m.contains_key("project")) {
+        m.insert("project".into(), json!(root.display().to_string()));
+    }
+    if let Some(e) = p.env.as_ref().filter(|e| !m.contains_key("env") && p.config.envs.contains_key(&e.name)) {
+        m.insert("env".into(), json!(e.name));
+    }
+    Value::Object(m)
+}
+
+// ── what a script gets ───────────────────────────────────────────────────────
+
+/// `{status, ok, ms, size, headers, body, expects, runId, headline, …}`: the
+/// scrubbed outcome ([`RunOutcome::for_script`]) with the fields a test reads
+/// at the top. Everything is taken from the scrubbed copy.
+fn script_data(outcome: &RunOutcome, run_id: Option<&str>) -> Value {
+    let mut v = outcome.for_script();
+    let top = {
+        let resp = v.get("response").filter(|r| r.is_object());
+        let headers: Map<String, Value> = resp
+            .and_then(|r| r.get("headers"))
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(|p| Some((p.get(0)?.as_str()?.to_owned(), p.get(1)?.clone()))).collect())
+            .unwrap_or_default();
+        let failed = v.pointer("/stats/failed").and_then(Value::as_u64).unwrap_or(0);
+        let mut m = Map::new();
+        m.insert("status".into(), resp.and_then(|r| r.get("status")).cloned().unwrap_or(Value::Null));
+        m.insert("ok".into(), json!(outcome.passed() && failed == 0));
+        m.insert("ms".into(), v.pointer("/stats/stats/median").cloned().unwrap_or(Value::Null));
+        m.insert("size".into(), resp.and_then(|r| r.get("size")).cloned().unwrap_or(Value::Null));
+        m.insert("headers".into(), Value::Object(headers));
+        m.insert("body".into(), resp.and_then(|r| r.get("body")).cloned().unwrap_or(Value::Null));
+        m.insert("expects".into(), v.get("expects").cloned().unwrap_or_else(|| json!([])));
+        // Our own words and numbers, scrubbed like everything else.
+        m.insert("headline".into(), json!(crate::redact::scrub_literals(&outcome.headline())));
+        if let Some(l) = outcome.repeat_line() {
+            m.insert("repeat".into(), json!(crate::redact::scrub_literals(&l)));
+        }
+        if let Some(r) = run_id {
+            m.insert("runId".into(), json!(r));
+        }
+        m
+    };
+    if let Some(o) = v.as_object_mut() {
+        o.extend(top);
+    }
+    v
+}
+
+// ── the tools ────────────────────────────────────────────────────────────────
+
+impl<H: Host> Handler<H> {
+    /// The project a request tool works in: the named one, else the first known.
+    async fn request_project(&self, args: &Map<String, Value>) -> Result<PathBuf, String> {
+        self.pick_project(arg_str(args, "project")).await?.map(|(p, _)| p).ok_or_else(|| {
+            "no project: the client advertised no roots with .astral/ or a git repo and the user added none in Astral → Settings → Developer → Projects".to_owned()
+        })
+    }
+
+    /// `request_list`.
+    pub(crate) async fn request_list(&self, args: &Map<String, Value>) -> ToolOut {
+        let root = self.request_project(args).await?;
+        let folder = match arg_str(args, "folder") {
+            None => None,
+            Some(f) if model::valid_segment(f) => Some(f.to_owned()),
+            Some(_) => return Err("folder is one folder name of a-z, 0-9, -".into()),
+        };
+        let (r2, f2) = (root.clone(), folder.clone());
+        let listed = tokio::task::spawn_blocking(move || {
+            saved_ids(&r2, f2.as_deref()).map(|ids| ids.into_iter().map(|id| (read_saved(&r2, &id), id)).collect::<Vec<_>>())
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+        let mut lines = Vec::new();
+        let mut data = Vec::new();
+        for (r, id) in &listed {
+            match r {
+                Ok(req) => {
+                    lines.push(tidy(&req.summary(id), 300));
+                    data.push(json!({
+                        "id": id, "name": tidy(&req.name, 120), "method": req.method, "url": tidy(&req.url, 300),
+                        "ticket": req.ticket, "transport": req.transport, "expect": req.expect,
+                    }));
+                }
+                Err(e) => {
+                    lines.push(format!("{id} (not valid: {})", tidy(e, 160)));
+                    data.push(json!({ "id": id, "error": tidy(e, 200) }));
+                }
+            }
+        }
+        let body = if lines.is_empty() { "(no saved requests: request_save adds one, or run one without saving with request_run({from}))".to_owned() } else { lines.join("\n") };
+        Ok(Out::Lines {
+            what: "the saved requests of the project (names and URLs are written by agents and people)".into(),
+            body,
+            trailer: format!("{} shown · request_run({{id}}) sends one, request_save adds one.", lines.len()),
+            data: json!({ "requests": data }),
+        })
+    }
+
+    /// `request_run` for a person's tool call.
+    pub(crate) async fn request_run_tool(&self, args: &Map<String, Value>) -> ToolOut {
+        self.request_run(args, Caller::Interactive).await
+    }
+
+    /// `request_run` / `astral.request`.
+    #[allow(clippy::too_many_lines)] // arguments, the request, the tab rules, the run, the record, the answer
+    pub(crate) async fn request_run(&self, args: &Map<String, Value>, caller: Caller) -> ToolOut {
+        let host = &*self.shared.host;
+        let id = arg_str(args, "id").map(str::to_owned);
+        let from = arg_str(args, "from").map(str::to_owned);
+        if id.is_some() == from.is_some() {
+            return Err("give exactly one of id (a saved request, see request_list) or from (a curl command, HAR entry or request object to run without saving)".into());
+        }
+        let vars = parse_vars(args)?;
+        let transport = parse_transport(args)?;
+        let env = arg_str(args, "env").map(str::to_owned);
+        let repeat = match args.get("repeat") {
+            None | Some(Value::Null) => None,
+            Some(v) => Some(v.as_u64().and_then(|n| u32::try_from(n).ok()).filter(|n| (1..=MAX_REPEAT).contains(n)).ok_or_else(|| format!("repeat must be 1 to {MAX_REPEAT}"))?),
+        };
+        let expect = match args.get("expect") {
+            None | Some(Value::Null) => None,
+            Some(v) => Some(serde_json::from_value::<model::Expect>(v.clone()).map_err(|e| format!("expect is not valid: {e}"))?),
+        };
+        let body_chars = usize::try_from(arg_u64(args, "bodyChars").unwrap_or(DEFAULT_BODY_CHARS as u64)).unwrap_or(MAX_BODY_CHARS).min(MAX_BODY_CHARS);
+
+        // The people's projects widen the allowlist; the client's roots only protect.
+        if self.session != 0 {
+            let _ = self.shared.session_roots(self.session).await;
+        }
+        let trusted = host.user_projects();
+        let protect = self.shared.all_client_roots();
+
+        // The request, and the project its secrets and env come from.
+        let (req, root, imported_vars) = if let Some(id) = &id {
+            let projects = self.projects().await;
+            let hint = match arg_str(args, "project") {
+                Some(_) => self.pick_project(arg_str(args, "project")).await?.map(|(p, _)| p),
+                None => None,
+            };
+            let (id2, hint2) = (id.clone(), hint.clone());
+            let found = tokio::task::spawn_blocking(move || -> Result<(SavedRequest, PathBuf), String> {
+                let roots: Vec<PathBuf> = match hint2 {
+                    Some(h) => vec![h],
+                    None => projects.into_iter().map(|(p, _)| p).collect(),
+                };
+                let mut first_err = None;
+                for r in &roots {
+                    match read_saved(r, &id2) {
+                        Ok(req) => return Ok((req, r.clone())),
+                        Err(e) => {
+                            first_err.get_or_insert(e);
+                        }
+                    }
+                }
+                Err(first_err.unwrap_or_else(|| "no project: the client advertised no roots with .astral/ or a git repo and the user added none in Astral".into()))
+            })
+            .await
+            .map_err(|e| e.to_string())??;
+            (found.0, Some(found.1), Vec::new())
+        } else {
+            let picked = self.pick_project(arg_str(args, "project")).await?.map(|(p, _)| p);
+            let base = self.base_url_of(picked.as_deref(), env.as_deref()).await?;
+            let text = from.unwrap_or_default();
+            let imported = tokio::task::spawn_blocking(move || import::import(&text, &ImportOptions { base_url: base.as_deref() })).await.map_err(|e| e.to_string())??;
+            if !imported.missing.is_empty() {
+                return Err(format!("the pasted text does not say the {}: paste a curl command or a {{method, url, headers, body}} object", imported.missing.join(" or ")));
+            }
+            (imported.request, picked, imported.variables.into_iter().map(|v| v.name).collect::<Vec<_>>())
+        };
+
+        // `tab`: the same rules as page_fetch (the fetch group, scope, the share, another agent's tab).
+        let effective = transport.unwrap_or(req.transport);
+        let tab_id = arg_str(args, "tabId").map(str::to_owned);
+        if effective == Transport::Tab {
+            let tab = tab_id.as_deref().ok_or("transport tab needs a tabId: a tab shared with agents on the site the request goes to")?;
+            let tabs = host.list_tabs().await;
+            let facts = tabs.iter().find(|t| t.id == tab).map(|t| policy::TabFacts { kind: t.kind, shared: t.shared });
+            policy::authorize(&host.settings(), "page_fetch", Some(tab), facts).map_err(|e| format!("transport tab: {e}"))?;
+            self.shared.guard_tab(self.session, "page_fetch", tab)?;
+        }
+
+        let input = RunInput {
+            request: &req,
+            root: root.as_deref(),
+            trusted_roots: &trusted,
+            protect_roots: &protect,
+            env: env.as_deref(),
+            vars,
+            expect,
+            repeat,
+            repeat_writes: arg_bool(args, "repeatWrites"),
+            transport,
+            tab_id: tab_id.as_deref(),
+            insecure_tls: arg_bool(args, "insecureTls"),
+            caller,
+        };
+        let at = now_ms();
+        let outcome = exec::run(host, input).await.map_err(|e| {
+            if imported_vars.is_empty() {
+                e
+            } else {
+                format!("{e} (the pasted request held credentials; they became the variables {} and were not sent: define them in the project's .astral/config.json `vars`)", imported_vars.join(", "))
+            }
+        })?;
+
+        // The run is kept: request_history, request_evidence.
+        let mut note = None;
+        let mut run_id = None;
+        match host.request_runs_dir() {
+            Some(runs) => {
+                let keep = host.settings().request_runs_keep();
+                let (o2, t2, id2, root2) = (outcome.clone(), req.clone(), id.clone(), root.clone());
+                let stored = tokio::task::spawn_blocking(move || {
+                    history::record(&runs, &RunMeta { request_id: id2.as_deref(), template: Some(&t2), project_root: root2.as_deref(), at }, &o2, &[], keep)
+                })
+                .await
+                .map_err(|e| e.to_string())?;
+                match stored {
+                    Ok(s) => run_id = Some(s.run_id),
+                    Err(e) => note = Some(format!("note: the run was not recorded ({})", tidy(&e, 200))),
+                }
+            }
+            None => note = Some("note: this host keeps no run history".to_owned()),
+        }
+
+        let mut text = outcome.render(body_chars);
+        if let Some(r) = &run_id {
+            let _ = write!(text, "\nrun {r} · request_evidence({{runId: \"{r}\"}}) writes the markdown for a ticket");
+        }
+        if let Some(n) = note {
+            text.push('\n');
+            text.push_str(&n);
+        }
+        let data = script_data(&outcome, run_id.as_deref());
+        Ok(Out::Rendered { text, data })
+    }
+
+    /// The `baseUrl` of the env a pasted request is imported against, if the project has one.
+    async fn base_url_of(&self, root: Option<&Path>, env: Option<&str>) -> Result<Option<String>, String> {
+        let Some(root) = root.map(Path::to_path_buf) else { return Ok(None) };
+        let env = env.map(str::to_owned);
+        tokio::task::spawn_blocking(move || -> Result<Option<String>, String> {
+            let cfg: ProjectConfig = project::load_config(&root)?.unwrap_or_default();
+            Ok(cfg.env(env.as_deref())?.map(|e| e.base_url.as_str().to_owned()))
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+
+    /// `request_save`.
+    #[allow(clippy::too_many_lines)] // arguments, the request, the checks, the write
+    pub(crate) async fn request_save(&self, args: &Map<String, Value>) -> ToolOut {
+        let name = tidy(require(args, "name")?, 120);
+        if name.trim().is_empty() {
+            return Err("name must not be empty".into());
+        }
+        let root = self.request_project(args).await?;
+        let from = arg_str(args, "from").map(str::to_owned);
+        let object = args.get("request").filter(|v| !v.is_null()).cloned();
+        if from.is_some() == object.is_some() {
+            return Err("give exactly one of from (a curl command, HAR entry or request object to import) or request (the request itself)".into());
+        }
+        let mut notes: Vec<String> = Vec::new();
+        let mut variables: Vec<Value> = Vec::new();
+        let mut req = if let Some(text) = from {
+            let base = self.base_url_of(Some(&root), arg_str(args, "env")).await?;
+            let imported = tokio::task::spawn_blocking(move || import::import(&text, &ImportOptions { base_url: base.as_deref() })).await.map_err(|e| e.to_string())??;
+            if !imported.missing.is_empty() {
+                return Err(format!("the pasted text does not say the {}: pass request with a method and a url instead", imported.missing.join(" or ")));
+            }
+            notes = imported.notes;
+            variables = imported.variables.iter().map(|v| json!({ "name": v.name, "hint": tidy(&v.hint, 200) })).collect();
+            imported.request
+        } else {
+            let Some(Value::Object(mut o)) = object else { return Err("request must be an object: {method, url, headers, body, expect, …}".into()) };
+            o.entry("version").or_insert_with(|| json!(1));
+            o.insert("name".into(), json!(name));
+            serde_json::from_value::<SavedRequest>(Value::Object(o)).map_err(|e| format!("request is not valid: {e}"))?
+        };
+        req.name.clone_from(&name);
+        if let Some(t) = arg_str(args, "ticket").map(|t| tidy(t, 200)).filter(|t| !t.trim().is_empty()) {
+            req.ticket = Some(t);
+        }
+        req.normalize()?;
+        let places = req.secret_literals();
+        if !places.is_empty() {
+            return Err(format!(
+                "refused: the request holds a literal that looks like a credential in {}. Use a variable: write {{{{apiToken}}}} (any name) there, and define it in .astral/config.json `vars` as a reference ({{\"keychain\": \"<id>\"}} | {{\"env\": \"ASTRAL_TEST_<NAME>\"}} | {{\"local\": \"<key>\"}}), never as text",
+                places.join(", ")
+            ));
+        }
+        let id = match (arg_str(args, "id"), arg_str(args, "folder")) {
+            (Some(_), Some(_)) => return Err("give id (folder/name) or folder, not both".into()),
+            (Some(id), None) => id.to_owned(),
+            (None, Some(f)) if model::valid_segment(f) => format!("{f}/{}", model::slug(&name)),
+            (None, Some(_)) => return Err("folder is one folder name of a-z, 0-9, -".into()),
+            (None, None) => model::slug(&name),
+        };
+        if !model::valid_id(&id) {
+            return Err(format!("{id:?} is not a request id: use name or folder/name, each 1-64 of a-z, 0-9, - (e.g. orders/create-order)"));
+        }
+        let replace = arg_bool(args, "replace");
+        let (r2, i2, q2) = (root.clone(), id.clone(), req.clone());
+        let path = tokio::task::spawn_blocking(move || write_saved(&r2, &i2, &q2, replace)).await.map_err(|e| e.to_string())??;
+        let mut out = json!({
+            "saved": id,
+            "path": path,
+            "summary": tidy(&req.summary(&id), 300),
+            "next": format!("request_run({{id: \"{id}\"}}) sends it"),
+        });
+        if !variables.is_empty() {
+            out["variablesToDefine"] = Value::Array(variables);
+        }
+        if !notes.is_empty() {
+            out["notes"] = json!(notes.iter().map(|n| tidy(n, 200)).collect::<Vec<_>>());
+        }
+        Ok(Out::Plain(out))
+    }
+
+    /// `request_history`.
+    pub(crate) async fn request_history(&self, args: &Map<String, Value>) -> ToolOut {
+        let runs = self.shared.host.request_runs_dir();
+        let id = arg_str(args, "id").map(str::to_owned);
+        let limit = usize::try_from(arg_u64(args, "limit").unwrap_or(DEFAULT_HISTORY as u64)).unwrap_or(DEFAULT_HISTORY).clamp(1, history::MAX_LIMIT);
+        let entries = match runs {
+            Some(r) => tokio::task::spawn_blocking(move || history::query(&r, id.as_deref(), limit)).await.map_err(|e| e.to_string())?,
+            None => Vec::new(),
+        };
+        let body = if entries.is_empty() { "(no runs yet: request_run records them)".to_owned() } else { entries.iter().map(|e| tidy(&history::line(e), 300)).collect::<Vec<_>>().join("\n") };
+        Ok(Out::Lines {
+            what: "the recent runs of saved requests (names come from files)".into(),
+            body,
+            trailer: format!("{} shown · request_evidence({{runId}}) writes one for a ticket.", entries.len()),
+            data: json!({ "runs": entries }),
+        })
+    }
+
+    /// `request_evidence`.
+    pub(crate) async fn request_evidence(&self, args: &Map<String, Value>) -> ToolOut {
+        let run_id = require(args, "runId")?.to_owned();
+        let root = self.request_project(args).await?;
+        let runs = self.shared.host.request_runs_dir().ok_or("this host keeps no request runs")?;
+        let exported = tokio::task::spawn_blocking(move || evidence::export(&runs, &run_id, &root, &[], None)).await.map_err(|e| e.to_string())??;
+        Ok(Out::Lines {
+            what: "the evidence summary of a request run (the request and response text come from files and servers)".into(),
+            body: exported.summary.clone(),
+            trailer: format!("{} files, {} bytes written to {}", exported.files.len(), exported.bytes, exported.dir),
+            data: json!({
+                "runId": exported.run_id, "dir": exported.dir, "markdownPath": exported.markdown_path,
+                "jsonPath": exported.json_path, "files": exported.files, "bytes": exported.bytes,
+            }),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn req() -> SavedRequest {
+        SavedRequest::parse(r#"{"version":1,"name":"Create order","method":"POST","url":"{{baseUrl}}/api/orders"}"#).unwrap()
+    }
+
+    #[test]
+    fn a_saved_request_round_trips_and_a_replace_is_explicit() {
+        let d = tempfile::tempdir().unwrap();
+        let p = write_saved(d.path(), "orders/create-order", &req(), false).unwrap();
+        assert_eq!(p, ".astral/requests/orders/create-order.json");
+        assert_eq!(read_saved(d.path(), "orders/create-order").unwrap().name, "Create order");
+        assert!(write_saved(d.path(), "orders/create-order", &req(), false).unwrap_err().contains("replace: true"));
+        write_saved(d.path(), "orders/create-order", &req(), true).unwrap();
+        write_saved(d.path(), "ping", &req(), false).unwrap();
+        assert_eq!(saved_ids(d.path(), None).unwrap(), ["orders/create-order", "ping"]);
+        assert_eq!(saved_ids(d.path(), Some("orders")).unwrap(), ["orders/create-order"]);
+        assert!(read_saved(d.path(), "../x").is_err() && read_saved(d.path(), "nope").unwrap_err().contains("no saved request"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_is_never_read_or_written_through() {
+        let d = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join(".astral")).unwrap();
+        // The requests folder is a link out of the project.
+        std::os::unix::fs::symlink(outside.path(), d.path().join(".astral/requests")).unwrap();
+        assert!(write_saved(d.path(), "ping", &req(), false).unwrap_err().contains("symlink"));
+        assert!(saved_ids(d.path(), None).unwrap_err().contains("symlink"));
+        assert!(std::fs::read_dir(outside.path()).unwrap().next().is_none(), "nothing was written outside");
+        std::fs::remove_file(d.path().join(".astral/requests")).unwrap();
+        // A folder that is a link, and a file that is a link.
+        std::fs::create_dir_all(d.path().join(".astral/requests")).unwrap();
+        std::os::unix::fs::symlink(outside.path(), d.path().join(".astral/requests/orders")).unwrap();
+        assert!(write_saved(d.path(), "orders/a", &req(), false).unwrap_err().contains("symlink"));
+        std::fs::write(outside.path().join("real.json"), serde_json::to_string(&req()).unwrap()).unwrap();
+        std::os::unix::fs::symlink(outside.path().join("real.json"), d.path().join(".astral/requests/linked.json")).unwrap();
+        assert!(read_saved(d.path(), "linked").unwrap_err().contains("not a plain file"));
+        assert!(write_saved(d.path(), "linked", &req(), true).unwrap_err().contains("not a plain file"));
+        assert!(!saved_ids(d.path(), None).unwrap().contains(&"linked".to_owned()), "a link is not listed");
+    }
+
+    #[test]
+    fn vars_are_plain_text_with_valid_names() {
+        let a = |v: Value| match v {
+            Value::Object(m) => m,
+            _ => unreachable!(),
+        };
+        let ok = parse_vars(&a(json!({"vars": {"sku": "A-1", "qty": 2, "dry": true}}))).unwrap();
+        assert_eq!(ok["qty"], "2");
+        assert_eq!(ok["dry"], "true");
+        assert!(parse_vars(&a(json!({"vars": {"bad name": "x"}}))).is_err());
+        assert!(parse_vars(&a(json!({"vars": {"a": {"keychain": "x"}}}))).is_err());
+        assert!(parse_vars(&a(json!({"vars": ["a"]}))).is_err());
+        assert!(parse_vars(&a(json!({}))).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_script_gets_its_projects_folder_and_env_unless_it_names_its_own() {
+        let cfg = project::parse_config(r#"{"envs":{"local":{"baseUrl":"http://127.0.0.1:1"}}}"#).unwrap();
+        let env = cfg.env(Some("local")).unwrap().cloned();
+        let ctx = ProjectCtx { root: Some(PathBuf::from("/p")), config: cfg, env };
+        let v = script_defaults(Some(&ctx), json!({"id": "a"}));
+        assert_eq!(v["project"], "/p");
+        assert_eq!(v["env"], "local");
+        let v = script_defaults(Some(&ctx), json!({"id": "a", "env": "prod", "project": "x"}));
+        assert_eq!((v["project"].as_str(), v["env"].as_str()), (Some("x"), Some("prod")));
+        assert_eq!(script_defaults(None, json!({"id": "a"})), json!({"id": "a"}));
+    }
+}

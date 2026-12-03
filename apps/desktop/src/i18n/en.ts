@@ -1780,6 +1780,8 @@ export default {
   'devmcp.group.screenshot': 'Screenshots',
   'devmcp.group.screenshot_desc': 'Take a picture of a page.',
   'devmcp.group.services': 'Local services',
+  'devmcp.group.requests': 'Saved API requests',
+  'devmcp.group.requests_desc': "Let the AI send the project's saved API requests (with variables, assertions and timings) and keep evidence of each run. Secrets stay in your keychain and are never shown. A write on a protected environment asks you each time. On by default.",
   'devmcp.group.services_desc': 'Let the AI list the dev servers running on this computer and the Docker containers that publish a port (read only, on your machine only). On by default.',
   'devmcp.group.evaluate': 'Run JavaScript',
   'devmcp.group.evaluate_desc': 'Run any script inside a page. It can do anything you could do on that page.',

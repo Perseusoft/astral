@@ -190,7 +190,7 @@ scripts/ci/desktop-e2e.sh collections_e2e                 # macOS
 xvfb-run -a scripts/ci/desktop-e2e.sh collections_e2e     # Linux
 
 # localsvc_e2e (#172): needs DevLab on 4561 and 4562 (LOCALSVC_E2E_PORTS=4561,4562 LOCALSVC_E2E_BRIDGE=$PWD/target/debug/astral-mcp); header has the command
-# The other examples (engine_e2e, devmcp_e2e, test_runs_e2e, devtools_feed_e2e)
+# The other examples (engine_e2e, devmcp_e2e, test_runs_e2e, devtools_feed_e2e, requests_e2e)
 # read their own variables; the exact command is in each file's header. Build
 # first, then run the binary under the temporary HOME:
 node tools/devlab/server.mjs --port 4555 &
@@ -198,6 +198,8 @@ cargo build -p astral-mcp && cargo build -p astral-desktop --example engine_e2e
 HOME=$(mktemp -d) ASTRAL_DEV_DIR=$(mktemp -d /tmp/ae2e.XXXXXX)/dev \
   ENGINE_E2E_URL=http://127.0.0.1:4555 ENGINE_E2E_BRIDGE=$PWD/target/debug/astral-mcp \
   target/debug/examples/engine_e2e
+# requests_e2e (saved API requests, #173; DevLab on 4565, ports 4566 and 4567 stay unused; MCP bridge as above)
+HOME=$(mktemp -d) ASTRAL_DEV_DIR=$(mktemp -d /tmp/ae2e.XXXXXX)/dev REQUESTS_E2E_URL=http://127.0.0.1:4565 REQUESTS_E2E_BRIDGE=$PWD/target/debug/astral-mcp target/debug/examples/requests_e2e
 ```
 
 `Demo1234!` is DevLab's seeded demo password (`tools/devlab/server.mjs`), a public fixture value, not a secret.

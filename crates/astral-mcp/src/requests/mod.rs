@@ -12,6 +12,7 @@
 //! | [`plan`] | the safety rules of the `direct` transport: allowlist, addresses, headers, caps, writes |
 //! | [`history`] | stored runs (`run.json`), the index, pruning |
 //! | [`evidence`] | the markdown + JSON export of a stored run, ready for a ticket |
+//! | [`tools`] | the MCP tools and `astral.request` |
 //! | [`exec`] | run a request: variables, secrets, protected-env confirmation, `direct` or `tab`, repeats, assertions |
 
 pub mod exec;
@@ -22,6 +23,7 @@ pub mod import;
 pub mod model;
 pub mod plan;
 pub mod stats;
+pub mod tools;
 pub mod vars;
 
 /// At most this many saved requests per project.

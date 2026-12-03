@@ -165,6 +165,13 @@ const PRELUDE: &str = r#"(function (g, fns) {
     const a = url !== null && typeof url === 'object' && !Array.isArray(url) ? url : Object.assign({}, init !== null && typeof init === 'object' ? init : {}, { url: url });
     return invoke('page_fetch', a);
   };
+  // astral.request('orders/create-order', {env, vars, repeat, expect}) or astral.request({from: 'curl …'}) (#173).
+  astral.request = async function (idOrArgs, opts) {
+    const plain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+    const base = typeof idOrArgs === 'string' ? { id: idOrArgs } : plain(idOrArgs) ? Object.assign({}, idOrArgs) : null;
+    if (base === null) throw new TypeError('astral.request: pass a saved request id or {id | from, env, vars, repeat, expect}');
+    return invoke('request_run', Object.assign(base, plain(opts) ? opts : {}));
+  };
   astral.help = function (topic) { return help(topic === undefined || topic === null ? '' : String(topic)); };
   astral.sleep = async function (ms) { sleep(Number(ms) || 0); };
 
