@@ -14,3 +14,12 @@ e4807dca7f90c8f899678bf1d31317b56877eeb2:crates/astral-mcp/src/redact.rs:gcp-api
 720bc4fa29661146b81252fd77b2af9e98d187a6:crates/astral-mcp/src/errors.rs:jwt:918
 a13b355caf1c20bac3a36a127b42244606bbc147:crates/astral-mcp/src/streams.rs:generic-api-key:1056
 fde9dab785645ffaa8a0d40ef644c268ac9cad44:apps/desktop/src-tauri/examples/agent_tools_e2e.rs:generic-api-key:1118
+
+# 0.2.13 fixtures (#172, #173), owner-approved 4 Dec 2026: a fake token in a test of
+# requests/expect.rs, a DevLab label marker in localsvc_e2e, and fake curl credentials
+# ("demo:fake-password-9", a fake bearer against 127.0.0.1) in tests of requests/import.rs.
+cae626a6f56c0bae67313f594f06c7c72822b8e0:crates/astral-mcp/src/requests/expect.rs:generic-api-key:455
+5d9f983a69c0654ade72ff06e72dfb36e98d08e7:apps/desktop/src-tauri/examples/localsvc_e2e.rs:generic-api-key:50
+cae626a6f56c0bae67313f594f06c7c72822b8e0:crates/astral-mcp/src/requests/import.rs:curl-auth-user:784
+cae626a6f56c0bae67313f594f06c7c72822b8e0:crates/astral-mcp/src/requests/import.rs:curl-auth-user:788
+cae626a6f56c0bae67313f594f06c7c72822b8e0:crates/astral-mcp/src/requests/import.rs:curl-auth-header:736
