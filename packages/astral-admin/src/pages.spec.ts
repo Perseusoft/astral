@@ -41,10 +41,10 @@ describe("pages", () => {
     expect(w.text()).toContain("2 up / 1 down");
   });
 
-  it("shows the session message when Access has expired", async () => {
+  it("shows the refused-request message when the local server answers 403", async () => {
     stubFetch({ "/api/": () => new Response("", { status: 403 }) });
     const w = mount(ServicesPage, { global: { plugins } });
     await flushPromises();
-    expect(w.text()).toContain("Your Cloudflare Access session expired, reload the page");
+    expect(w.text()).toContain("The local admin server refused the request, reload the page");
   });
 });

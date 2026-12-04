@@ -10,11 +10,9 @@
  *
  * The one thing the Worker answers itself is `/astral-releases/_stats`.
  */
-import { handleAdmin } from "./admin";
 import { classify } from "./classify";
 import { record } from "./count";
 import type { Ctx, Env } from "./env";
-import { ADMIN_HOST } from "./hosts";
 import { handleStats, isStatsPath } from "./stats";
 
 // Both are custom domains of the same R2 bucket, same paths. The legacy one is
@@ -25,17 +23,6 @@ const DOWNLOADS_HOSTS: ReadonlySet<string> = new Set(["downloads.astrallab.dev",
 export default {
   async fetch(request: Request, env: Env, ctx: Ctx): Promise<Response> {
     const { pathname, hostname } = new URL(request.url);
-    // admin.astrallab.dev: every path is answered here and never proxied or passed
-    // through (no passThroughOnException on this host). Host-bound, so an /api
-    // path on the downloads host or on the apex is just an (absent) object/page.
-    if (hostname === ADMIN_HOST) {
-      try {
-        return await handleAdmin(request, env);
-      } catch {
-        return new Response("Error", { status: 500, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff", "x-robots-tag": "noindex" } });
-      }
-    }
-
     // Downloads hosts only. If this script throws for any reason, Cloudflare sends
     // the request on to the origin (R2) as if there were no Worker. That also
     // covers a throwing `fetch(request)` below, so there is no extra catch around

@@ -4,8 +4,7 @@
 //
 // narrow  first deploy: only the v0.2.10 folder (and the stats path) go through the Worker, on both download hosts.
 // wide    final: everything under /astral-releases/*.
-// Both keep the admin.astrallab.dev custom domain (the Access-protected dashboard);
-// nothing on astrallab.dev itself matches.
+// Nothing on astrallab.dev itself matches.
 //
 // Anything else is refused, so the workflow input can never inject a pattern.
 import { readFileSync, writeFileSync } from "node:fs";
@@ -15,17 +14,16 @@ const HOSTS = [
   { host: "downloads.astrallab.dev", zone: "astrallab.dev" },
   { host: "downloads.perseusoft.tech", zone: "perseusoft.tech" },
 ];
-const ADMIN = { pattern: "admin.astrallab.dev", custom: true };
 const routes = (path) => HOSTS.map(({ host, zone }) => ({ pattern: `${host}${path}`, zone }));
 const STAGES = {
-  narrow: [...routes("/astral-releases/v0.2.10/*"), ...routes("/astral-releases/_stats"), ADMIN],
-  wide: [...routes("/astral-releases/*"), ADMIN],
+  narrow: [...routes("/astral-releases/v0.2.10/*"), ...routes("/astral-releases/_stats")],
+  wide: [...routes("/astral-releases/*")],
 };
 
 export function routesBlock(stage) {
   const patterns = Object.hasOwn(STAGES, stage) ? STAGES[stage] : null;
   if (!patterns) throw new Error(`route stage must be one of: ${Object.keys(STAGES).join(", ")}`);
-  return `routes = [\n${patterns.map((r) => r.custom ? `  { pattern = "${r.pattern}", custom_domain = true },` : `  { pattern = "${r.pattern}", zone_name = "${r.zone}" },`).join("\n")}\n]`;
+  return `routes = [\n${patterns.map((r) => `  { pattern = "${r.pattern}", zone_name = "${r.zone}" },`).join("\n")}\n]`;
 }
 
 export function applyRoute(toml, stage) {

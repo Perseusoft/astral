@@ -28,7 +28,7 @@ describe("api client", () => {
     expect(JSON.parse(init.body as string)).toEqual({ install_id: "inst_12345678", reason: "test" });
   });
 
-  it.each([401, 403])("maps %i to the expired session message", async (status) => {
+  it.each([401, 403])("maps %i to the refused-request message", async (status) => {
     reply(status);
     await expect(api.health()).rejects.toMatchObject({ message: MSG_SESSION, kind: "session" });
   });
@@ -41,7 +41,7 @@ describe("api client", () => {
   it("maps a 502 gateway_rejected_token to the token mismatch message", async () => {
     reply(502, { error: "gateway_rejected_token", message: "the gateway rejected the admin token" });
     await expect(api.installsSummary()).rejects.toMatchObject({
-      message: "The Worker's GATEWAY_ADMIN_TOKEN does not match the gateway's",
+      message: "The stored gateway admin token does not match the gateway's GATEWAY_ADMIN_TOKEN",
       kind: "gateway-token",
     });
     expect(MSG_GATEWAY_TOKEN).toContain("GATEWAY_ADMIN_TOKEN");
@@ -62,5 +62,12 @@ describe("api client", () => {
   it("turns a network failure into an error", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("offline"); }));
     await expect(api.health()).rejects.toMatchObject({ status: 0, kind: "other" });
+  });
+});
+
+describe("not configured section", () => {
+  it("maps a 503 not_configured to a clear message with the hint", async () => {
+    reply(503, { error: "not_configured", hint: "store the stats token" });
+    await expect(api.stats()).rejects.toMatchObject({ kind: "not-configured", status: 503, message: "Not configured: store the stats token" });
   });
 });

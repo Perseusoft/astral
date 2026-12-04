@@ -332,3 +332,11 @@ describe("both download hosts (#154)", () => {
     expect(res).toBe(origin);
   });
 });
+
+describe("hosts other than the downloads hosts (#176)", () => {
+  it("passes an /api path on any other host to the origin: the Worker serves no API", async () => {
+    const { res, origin } = await call("https://other.example.test/api/stats", {}, new Response("origin", { status: 200 }));
+    expect(await res.text()).toBe("origin");
+    expect(origin).toHaveBeenCalledOnce();
+  });
+});

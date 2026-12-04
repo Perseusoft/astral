@@ -6,11 +6,12 @@ import { routesBlock } from "../set-route.mjs";
 describe("wrangler routes (#154)", () => {
   const toml = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8");
 
-  it("wrangler.toml routes both download hosts and the admin panel", () => {
-    for (const p of ["downloads.astrallab.dev/astral-releases/*", "downloads.perseusoft.tech/astral-releases/*", "admin.astrallab.dev"]) {
+  it("wrangler.toml routes both download hosts and nothing else", () => {
+    for (const p of ["downloads.astrallab.dev/astral-releases/*", "downloads.perseusoft.tech/astral-releases/*"]) {
       expect(toml).toContain(`pattern = "${p}"`);
     }
-    expect(toml).toContain('{ pattern = "admin.astrallab.dev", custom_domain = true }');
+    expect(toml).not.toContain("custom_domain");
+    expect(toml).not.toContain("[assets]");
     expect(toml).not.toMatch(/pattern = "astrallab\.dev\//);
     expect(toml).toMatch(/\[observability\]\s+enabled = true/);
   });
@@ -20,7 +21,7 @@ describe("wrangler routes (#154)", () => {
       const block: string = routesBlock(stage);
       expect(block).toContain("downloads.astrallab.dev/astral-releases/");
       expect(block).toContain("downloads.perseusoft.tech/astral-releases/");
-      expect(block).toContain('{ pattern = "admin.astrallab.dev", custom_domain = true }');
+      expect(block).not.toContain("custom_domain");
       expect(block).not.toMatch(/pattern = "astrallab\.dev\//);
     }
   });

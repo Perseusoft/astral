@@ -1,7 +1,7 @@
 /**
- * Typed client for the admin API served by the downloads-counter Worker.
- * Same origin, cookies only: the browser never holds a token. The Worker adds
- * the gateway operator token on the /gw/* routes.
+ * Typed client for the admin API served by the local server (server.mjs).
+ * Same origin: the browser never holds a token. The server adds the gateway
+ * operator token on the /gw/* routes and the stats token on /stats.
  */
 
 export type StatKind = "download" | "update" | "check" | "manifest";
@@ -77,7 +77,7 @@ export interface HealthCheck {
 }
 export interface Health { ts: Ts; checks: HealthCheck[] }
 
-export type ApiErrorKind = "session" | "no-admin-token" | "gateway-token" | "other";
+export type ApiErrorKind = "session" | "not-configured" | "no-admin-token" | "gateway-token" | "other";
 
 export class ApiError extends Error {
   constructor(
@@ -90,8 +90,8 @@ export class ApiError extends Error {
   }
 }
 
-export const MSG_SESSION = "Your Cloudflare Access session expired, reload the page";
-export const MSG_GATEWAY_TOKEN = "The Worker's GATEWAY_ADMIN_TOKEN does not match the gateway's";
+export const MSG_SESSION = "The local admin server refused the request, reload the page";
+export const MSG_GATEWAY_TOKEN = "The stored gateway admin token does not match the gateway's GATEWAY_ADMIN_TOKEN";
 export const MSG_NO_ADMIN_TOKEN = "This gateway does not have GATEWAY_ADMIN_TOKEN configured";
 
 const BASE = "/api";
@@ -100,12 +100,17 @@ async function errorFor(path: string, res: Response): Promise<ApiError> {
   if (res.status === 401 || res.status === 403) return new ApiError(MSG_SESSION, "session", res.status);
   let detail = "";
   let code = "";
+  let hint = "";
   try {
-    const body = (await res.json()) as { error?: unknown; message?: unknown };
+    const body = (await res.json()) as { error?: unknown; message?: unknown; hint?: unknown };
     if (typeof body.error === "string") code = body.error;
+    if (typeof body.hint === "string") hint = body.hint;
     detail = typeof body.message === "string" ? body.message : code;
   } catch {
     // not JSON: fall back to the status text
+  }
+  if (res.status === 503 && code === "not_configured") {
+    return new ApiError(`Not configured: ${hint || "the local admin server has no token for this section"}`, "not-configured", 503);
   }
   if (res.status === 404 && path.startsWith("/gw/") && code !== "unknown_install") {
     return new ApiError(MSG_NO_ADMIN_TOKEN, "no-admin-token", 404);

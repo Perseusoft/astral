@@ -3,5 +3,5 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   plugins: [vue()],
-  test: { environment: "jsdom", include: ["src/**/*.spec.ts"] },
+  test: { environment: "jsdom", include: ["src/**/*.spec.ts", "server.spec.mjs"] },
 });

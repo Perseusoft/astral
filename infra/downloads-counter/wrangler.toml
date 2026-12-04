@@ -14,30 +14,7 @@ workers_dev = false
 routes = [
   { pattern = "downloads.astrallab.dev/astral-releases/*", zone_name = "astrallab.dev" },
   { pattern = "downloads.perseusoft.tech/astral-releases/*", zone_name = "perseusoft.tech" },
-  # The Access-protected dashboard on a host of its own (never the landing's origin).
-  # A Workers custom domain: Cloudflare creates the DNS record and certificate.
-  { pattern = "admin.astrallab.dev", custom_domain = true },
 ]
-
-# Cloudflare Access for the panel on admin.astrallab.dev (README.md). None of these is a secret. Empty
-# means the admin pages answer 404 (fail closed). Fill them in and commit.
-[vars]
-ACCESS_TEAM_DOMAIN = ""   # <team>.cloudflareaccess.com
-ACCESS_AUD = ""           # the Access application's AUD tag
-ADMIN_EMAILS = ""         # REQUIRED, comma-separated allowlist; empty = admin host answers 404
-# Admin panel API (README.md). Not secrets.
-GATEWAY_URL = "https://astral-gateway.perseusoft.tech"  # https only
-SENTINEL_HEALTH_URL = ""  # https URL of Sentinel's /health; empty skips that check
-
-# The built admin panel (pnpm --filter @astral/admin build). run_worker_first: every
-# request, assets included, goes through the Worker so the Access check comes first;
-# the Worker serves the files itself (src/assets.ts). No redirects or fallbacks here.
-[assets]
-directory = "../../packages/astral-admin/dist"
-binding = "ASSETS"
-run_worker_first = true
-html_handling = "none"
-not_found_handling = "none"
 
 [[d1_databases]]
 binding = "DB"
@@ -47,8 +24,7 @@ database_name = "astral-downloads-counter"
 database_id = "REPLACE_WITH_D1_DATABASE_ID"
 migrations_dir = "migrations"
 
-# STATS_TOKEN and GATEWAY_ADMIN_TOKEN are Worker secrets (`wrangler secret put ...`), not vars.
+# STATS_TOKEN is a Worker secret (`wrangler secret put STATS_TOKEN`), not a var.
 
-# Keep the Worker logs, which carry the admin audit lines (who, action, install id, status).
 [observability]
 enabled = true
