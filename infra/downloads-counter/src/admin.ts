@@ -1,9 +1,10 @@
 /**
- * /admin/* on astrallab.dev (#124, #176): the Vue admin panel and its API,
- * behind Cloudflare Access. The route is `astrallab.dev/admin/*`, so a bare
- * `/admin` is served by the site, not by us. Everything (static files included,
- * `run_worker_first`) verifies the Access JWT here first. Unconfigured (no team
- * domain or AUD): 404.
+ * admin.astrallab.dev (#124, #176): the Vue admin panel and its API, behind
+ * Cloudflare Access, on a host of its own so nothing running on the landing can
+ * drive it with the Access cookie. The panel lives under /admin/ on that host.
+ * Everything (static files included, `run_worker_first`) verifies the Access JWT
+ * here first. Unconfigured (no team domain, AUD or ADMIN_EMAILS): 404 on every
+ * path. After auth: `/` redirects to /admin/, any other non-admin path is 404.
  *
  *   /admin/api/stats      downloads counters (D1)
  *   /admin/api/health     fixed service checks
@@ -34,6 +35,7 @@ export function isAdminPath(pathname: string): boolean {
 const FORBIDDEN_HEADERS = {
   "cache-control": "no-store",
   "content-type": "text/plain; charset=utf-8",
+  "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
   "x-content-type-options": "nosniff",
   "x-robots-tag": "noindex",
 };
@@ -46,6 +48,11 @@ export async function handleAdmin(request: Request, env: Env): Promise<Response>
   if (!verified.ok) return new Response("Forbidden", { status: 403, headers: FORBIDDEN_HEADERS });
 
   const raw = new URL(request.url).pathname;
+
+  if (!isAdminPath(raw)) {
+    if (raw === "/") return new Response(null, { status: 302, headers: { ...FORBIDDEN_HEADERS, location: "/admin/" } });
+    return new Response("Not found", { status: 404, headers: FORBIDDEN_HEADERS });
+  }
 
   // The API: every spelling of /admin/api, never the SPA fallback.
   if (raw.toLowerCase().startsWith("/admin/api")) {

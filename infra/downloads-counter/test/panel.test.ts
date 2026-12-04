@@ -7,7 +7,7 @@ const TEAM = "astral-team.cloudflareaccess.com";
 const AUD = "a".repeat(64);
 const KID = "test-kid-1";
 const TOKEN = "t".repeat(40);
-const ORIGIN = "https://astrallab.dev";
+const ORIGIN = "https://admin.astrallab.dev";
 const UUID = "123e4567-e89b-42d3-a456-426614174000";
 
 const b64u = (b: ArrayBuffer | string): string => {
@@ -49,6 +49,7 @@ const env = (over: Partial<Env> = {}): Env => ({
   DB: { prepare: () => ({ bind() { return this; }, run: async () => ({}), all: async () => ({ results: [] }) }) } as unknown as Env["DB"],
   ACCESS_TEAM_DOMAIN: TEAM,
   ACCESS_AUD: AUD,
+  ADMIN_EMAILS: "owner@example.com",
   GATEWAY_ADMIN_TOKEN: TOKEN,
   ASSETS: { fetch: assetsFetch },
   ...over,
@@ -81,6 +82,21 @@ afterEach(() => {
 const gwCalls = () => upstream.mock.calls.filter(([u]) => !String(u).includes("/cdn-cgi/"));
 
 describe("static panel", () => {
+  it("never reads a different asset host from //evil paths", async () => {
+    for (const path of ["/admin//evil.com/x.js", "/admin///x.js", "/admin/assets//x.js"]) {
+      expect((await call(path)).status, path).toBe(404);
+    }
+    expect(assetsFetch).not.toHaveBeenCalled();
+  });
+
+  it("sends a restrictive CSP on JSON and error responses", async () => {
+    const csp = "default-src 'none'; frame-ancestors 'none'";
+    expect((await call("/admin/api/gw/admin/installs")).headers.get("content-security-policy")).toBe(csp);
+    expect((await call("/admin/api/gw/nope")).headers.get("content-security-policy")).toBe(csp);
+    expect((await call("/admin/api/health")).headers.get("content-security-policy")).toBe(csp);
+    expect((await call("/admin/", {}, env(), false)).headers.get("content-security-policy")).toBe(csp);
+  });
+
   it("serves no asset and no API without a valid Access token", async () => {
     for (const path of ["/admin/", "/admin/assets/app-abc.js", "/admin/api/health", "/admin/api/gw/admin/installs", "/admin/errors"]) {
       expect((await call(path, {}, env(), false)).status).toBe(403);
@@ -274,31 +290,49 @@ describe("gateway proxy: POST", () => {
 
   it("needs X-Astral-Admin: 1 and the exact Origin", async () => {
     for (const headers of [{}, { "x-astral-admin": "1" }, { origin: ORIGIN }, { "x-astral-admin": "1", origin: "https://evil.example" }, { "x-astral-admin": "0", origin: ORIGIN }, { "x-astral-admin": "1", origin: "https://astrallab.dev.evil.example" }]) {
-      expect((await post("install/revoke", { install_id: "install-123" }, headers)).status, JSON.stringify(headers)).toBe(403);
+      expect((await post("install/revoke", { install_id: UUID }, headers)).status, JSON.stringify(headers)).toBe(403);
     }
     expect(gwCalls()).toHaveLength(0);
   });
 
+  it("logs CSRF refusals and 400/413 on POST with the user and action, never a token", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    await post("install/revoke", { install_id: UUID }, {});
+    await post("install/revoke", "{not json");
+    await post("install/revoke", { install_id: "x".repeat(5000) });
+    const lines = log.mock.calls.map((c) => JSON.parse(String(c[0])));
+    expect(lines.map((l) => [l.status, l.refused])).toEqual([[403, "csrf_check_failed"], [400, "invalid_body"], [413, "body_too_large"]]);
+    for (const l of lines) expect(l).toMatchObject({ audit: "admin-gw", user: "owner@example.com", action: "revoke" });
+    expect(JSON.stringify(lines)).not.toContain(TOKEN);
+  });
+
+  it("accepts only the UUID install ids the gateway mints", async () => {
+    for (const id of ["install-123", "ABCDEFGH", "123E4567-E89B-42D3-A456-426614174000", `${UUID}0`]) {
+      expect((await post("install/revoke", { install_id: id })).status, id).toBe(400);
+    }
+    expect((await post("install/revoke", { install_id: UUID })).status).toBe(200);
+  });
+
   it("re-serializes validated fields, adds the token and logs who did it, without a token", async () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
-    const res = await post("install/revoke", { install_id: "install-123", reason: "abuse", extra: "dropped" });
+    const res = await post("install/revoke", { install_id: UUID, reason: "abuse", extra: "dropped" });
     expect(res.status).toBe(200);
     const [url, init] = gwCalls()[0];
     expect(String(url)).toBe("https://astral-gateway.perseusoft.tech/v1/install/revoke");
     expect(init.method).toBe("POST");
-    expect(init.body).toBe(JSON.stringify({ install_id: "install-123", reason: "abuse" }));
+    expect(init.body).toBe(JSON.stringify({ install_id: UUID, reason: "abuse" }));
     const h = new Headers(init.headers);
     expect(h.get("x-astral-admin-token")).toBe(TOKEN);
     expect(h.get("cf-access-jwt-assertion")).toBeNull();
     const line = String(log.mock.calls[0][0]);
-    expect(JSON.parse(line)).toMatchObject({ audit: "admin-gw", user: "owner@example.com", action: "revoke", install_id: "install-123", status: 200 });
+    expect(JSON.parse(line)).toMatchObject({ audit: "admin-gw", user: "owner@example.com", action: "revoke", install_id: UUID, status: 200 });
     expect(line).not.toContain(TOKEN);
     expect(line).not.toContain(jwt);
   });
 
   it("restores with only the install id", async () => {
-    await post("install/restore", { install_id: "install-123", reason: "dropped" });
-    expect(gwCalls()[0][1].body).toBe(JSON.stringify({ install_id: "install-123" }));
+    await post("install/restore", { install_id: UUID, reason: "dropped" });
+    expect(gwCalls()[0][1].body).toBe(JSON.stringify({ install_id: UUID }));
   });
 
   it("validates the body", async () => {
@@ -310,18 +344,18 @@ describe("gateway proxy: POST", () => {
       { install_id: "short" },
       { install_id: "has space 123" },
       { install_id: "../../etc/passwd" },
-      { install_id: "install-123", reason: "x".repeat(201) },
-      { install_id: "install-123", reason: "line\nbreak" },
-      { install_id: "install-123", reason: 5 },
+      { install_id: UUID, reason: "x".repeat(201) },
+      { install_id: UUID, reason: "line\nbreak" },
+      { install_id: UUID, reason: 5 },
     ];
     for (const b of bad) expect((await post("install/revoke", b)).status, JSON.stringify(b)).toBe(400);
-    expect((await post("install/revoke", { install_id: "install-123", reason: "y".repeat(5000) })).status).toBe(413);
+    expect((await post("install/revoke", { install_id: UUID, reason: "y".repeat(5000) })).status).toBe(413);
     expect(gwCalls()).toHaveLength(0);
   });
 
   it("is not allowed on other paths", async () => {
-    expect((await post("admin/installs", { install_id: "install-123" })).status).toBe(405);
-    expect((await post("install/enroll", { install_id: "install-123" })).status).toBe(404);
+    expect((await post("admin/installs", { install_id: UUID })).status).toBe(405);
+    expect((await post("install/enroll", { install_id: UUID })).status).toBe(404);
   });
 });
 

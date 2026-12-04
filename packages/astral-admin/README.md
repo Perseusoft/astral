@@ -44,7 +44,7 @@ pnpm --filter @astral/admin build        # dist/, base /admin/
 
 ## Dónde se despliega
 
-El Worker de `infra/downloads-counter` sirve `dist/` en `https://astrallab.dev/admin/` detrás de
+El Worker de `infra/downloads-counter` sirve `dist/` en `https://admin.astrallab.dev/admin/` detrás de
 Cloudflare Access (entrega 4). Todas las llamadas son relativas al mismo origen y solo usan cookies:
 
 | Ruta | Origen |

@@ -77,7 +77,7 @@ export interface HealthCheck {
 }
 export interface Health { ts: Ts; checks: HealthCheck[] }
 
-export type ApiErrorKind = "session" | "no-admin-token" | "other";
+export type ApiErrorKind = "session" | "no-admin-token" | "gateway-token" | "other";
 
 export class ApiError extends Error {
   constructor(
@@ -91,6 +91,7 @@ export class ApiError extends Error {
 }
 
 export const MSG_SESSION = "Your Cloudflare Access session expired, reload the page";
+export const MSG_GATEWAY_TOKEN = "The Worker's GATEWAY_ADMIN_TOKEN does not match the gateway's";
 export const MSG_NO_ADMIN_TOKEN = "This gateway does not have GATEWAY_ADMIN_TOKEN configured";
 
 const BASE = "/admin/api";
@@ -109,6 +110,7 @@ async function errorFor(path: string, res: Response): Promise<ApiError> {
   if (res.status === 404 && path.startsWith("/gw/") && code !== "unknown_install") {
     return new ApiError(MSG_NO_ADMIN_TOKEN, "no-admin-token", 404);
   }
+  if (code === "gateway_rejected_token") return new ApiError(MSG_GATEWAY_TOKEN, "gateway-token", res.status);
   if (code === "unknown_install") return new ApiError("Unknown install", "other", res.status);
   return new ApiError(`${detail || res.statusText || "Request failed"} (HTTP ${res.status})`, "other", res.status);
 }

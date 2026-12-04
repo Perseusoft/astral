@@ -4,14 +4,15 @@
  * Nothing the browser sent (cookies, the Access JWT, any header) is forwarded.
  */
 import type { Env } from "./env";
+import { ADMIN_ORIGIN } from "./hosts";
 
 export const DEFAULT_GATEWAY_URL = "https://astral-gateway.perseusoft.tech";
-export const ADMIN_ORIGIN = "https://astrallab.dev";
 const TIMEOUT_MS = 10_000;
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 const MAX_BODY_BYTES = 4 * 1024;
 
 const JSON_HEADERS = {
+  "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
   "cache-control": "no-store",
   "content-type": "application/json",
   "x-content-type-options": "nosniff",
@@ -19,7 +20,8 @@ const JSON_HEADERS = {
 };
 const reply = (status: number, body: unknown): Response => new Response(JSON.stringify(body), { status, headers: JSON_HEADERS });
 
-const INSTALL_ID = /^[A-Za-z0-9_-]{8,64}$/;
+// The gateway mints install ids with crypto.randomUUID() (routes/install.ts), so that is the only valid shape.
+const INSTALL_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /** Param name -> validator for the values forwarded to the gateway. */
 const PARAMS = {
@@ -137,10 +139,14 @@ export async function handleGateway(request: Request, env: Env, rest: string, em
   } else {
     // CSRF: a cross-site form cannot set this header, and Origin must be ours.
     if (request.headers.get("x-astral-admin") !== "1" || request.headers.get("origin") !== ADMIN_ORIGIN) {
+      logRefusal(route, email, 403, "csrf_check_failed");
       return reply(403, { error: "forbidden" });
     }
     const parsed = await postBody(request);
-    if (parsed instanceof Response) return parsed;
+    if (parsed instanceof Response) {
+      logRefusal(route, email, parsed.status, parsed.status === 413 ? "body_too_large" : "invalid_body");
+      return parsed;
+    }
     body = JSON.stringify(route.action === "restore" ? { install_id: parsed.install_id } : parsed);
     headers["content-type"] = "application/json";
   }
@@ -180,6 +186,11 @@ export async function handleGateway(request: Request, env: Env, rest: string, em
     return audit(route, email, body, 502, reply(502, { error: "bad_gateway", message: "the gateway did not answer with JSON" }));
   }
   return audit(route, email, body, res.status, new Response(text, { status: res.status, headers: JSON_HEADERS }));
+}
+
+/** Audit line for a POST refused before it reached the gateway: who, what, why. Never a token or the body. */
+function logRefusal(route: Route, email: string | null, status: number, reason: string): void {
+  console.log(JSON.stringify({ audit: "admin-gw", user: email ?? "unknown", action: route.action, status, refused: reason }));
 }
 
 /** Audit trail for state changes: who, what, which install, outcome. Never a token. */

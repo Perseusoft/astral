@@ -2,8 +2,8 @@
  * /admin/api/health: server-side checks of a FIXED list of URLs (nothing here
  * comes from the request). Each: 5 s timeout, no redirects followed, ok = 2xx.
  *
- * The landing (https://astrallab.dev/) is not under /admin/*, so it does not
- * match this Worker's route and cannot re-enter it. The releases manifest is on
+ * The landing (https://astrallab.dev/) is a different host from the panel and has
+ * no Worker route, so it cannot re-enter this Worker. The releases manifest is on
  * a routed host, so it is read with a small Range request: that is a 206 the
  * counter never counts (only the first chunk of a >= 1 MiB range is), instead of
  * adding a "manifest" hit on every refresh of the panel.
@@ -98,6 +98,7 @@ export async function healthResponse(env: Env): Promise<Response> {
     headers: {
       "cache-control": "no-store",
       "content-type": "application/json",
+      "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
       "x-content-type-options": "nosniff",
       "x-robots-tag": "noindex",
     },

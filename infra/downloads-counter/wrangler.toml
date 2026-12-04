@@ -14,8 +14,9 @@ workers_dev = false
 routes = [
   { pattern = "downloads.astrallab.dev/astral-releases/*", zone_name = "astrallab.dev" },
   { pattern = "downloads.perseusoft.tech/astral-releases/*", zone_name = "perseusoft.tech" },
-  # The Access-protected dashboard. Matches only /admin/*; the rest of the site is untouched.
-  { pattern = "astrallab.dev/admin/*", zone_name = "astrallab.dev" },
+  # The Access-protected dashboard on a host of its own (never the landing's origin).
+  # A Workers custom domain: Cloudflare creates the DNS record and certificate.
+  { pattern = "admin.astrallab.dev", custom_domain = true },
 ]
 
 # Cloudflare Access for /admin (README.md). None of these is a secret. Empty
@@ -23,7 +24,7 @@ routes = [
 [vars]
 ACCESS_TEAM_DOMAIN = ""   # <team>.cloudflareaccess.com
 ACCESS_AUD = ""           # the Access application's AUD tag
-ADMIN_EMAILS = ""         # optional, comma-separated allowlist
+ADMIN_EMAILS = ""         # REQUIRED, comma-separated allowlist; empty = admin host answers 404
 # Admin panel API (README.md). Not secrets.
 GATEWAY_URL = "https://astral-gateway.perseusoft.tech"  # https only
 SENTINEL_HEALTH_URL = ""  # https URL of Sentinel's /health; empty skips that check
@@ -47,3 +48,7 @@ database_id = "REPLACE_WITH_D1_DATABASE_ID"
 migrations_dir = "migrations"
 
 # STATS_TOKEN and GATEWAY_ADMIN_TOKEN are Worker secrets (`wrangler secret put ...`), not vars.
+
+# Keep the Worker logs, which carry the admin audit lines (who, action, install id, status).
+[observability]
+enabled = true

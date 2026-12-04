@@ -52,7 +52,8 @@ function finish(res: Response, html: boolean, path: string): Response {
 }
 
 async function getAsset(env: Env, origin: string, path: string, method: string): Promise<Response> {
-  return env.ASSETS!.fetch(new Request(new URL(path, origin).toString(), { method }));
+  // Plain concatenation: `new URL("//evil.com/x", origin)` would change the host.
+  return env.ASSETS!.fetch(new Request(origin + path, { method }));
 }
 
 export async function serveAsset(request: Request, env: Env): Promise<Response> {
@@ -60,7 +61,7 @@ export async function serveAsset(request: Request, env: Env): Promise<Response> 
   const url = new URL(request.url);
   const raw = url.pathname;
   // Case-sensitive prefix; encoded separators and backslashes are never a real asset.
-  if (!(raw === "/admin" || raw.startsWith("/admin/")) || /%2f|%5c|%00|\\/i.test(raw)) {
+  if (!(raw === "/admin" || raw.startsWith("/admin/")) || /%2f|%5c|%00|\\/i.test(raw) || raw.includes("//")) {
     return new Response("Not found", { status: 404, headers: { ...BASE_HEADERS, "cache-control": "no-store" } });
   }
   const method = request.method === "HEAD" ? "HEAD" : "GET";

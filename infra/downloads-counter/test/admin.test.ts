@@ -5,8 +5,8 @@ import type { D1Like, D1Statement, Env } from "../src/env";
 
 const TEAM = "astral-team.cloudflareaccess.com";
 const AUD = "a".repeat(64);
-const URL_DASH = "https://astrallab.dev/admin/";
-const URL_API = "https://astrallab.dev/admin/api/stats";
+const URL_DASH = "https://admin.astrallab.dev/admin/";
+const URL_API = "https://admin.astrallab.dev/admin/api/stats";
 const KID = "test-kid-1";
 
 const b64u = (b: ArrayBuffer | Uint8Array | string): string => {
@@ -64,7 +64,7 @@ function fakeDb(): D1Like {
 }
 
 const ASSETS = { fetch: async () => new Response("<!doctype html><title>x</title>", { headers: { "content-type": "text/html" } }) };
-const CONFIGURED: Partial<Env> = { ACCESS_TEAM_DOMAIN: TEAM, ACCESS_AUD: AUD, ASSETS };
+const CONFIGURED: Partial<Env> = { ACCESS_TEAM_DOMAIN: TEAM, ACCESS_AUD: AUD, ADMIN_EMAILS: "owner@example.com", ASSETS };
 
 async function call(url: string, jwt: string | null, env: Partial<Env> = CONFIGURED, init: RequestInit = {}) {
   const headers = new Headers(init.headers);
@@ -155,6 +155,21 @@ describe("admin access control", () => {
     expect((await call(URL_DASH, await sign(claims({ email: undefined })), env)).status).toBe(403);
   });
 
+  it("fails closed when ADMIN_EMAILS is empty or blank: 404 and no certs fetch", async () => {
+    const jwt = await sign(claims());
+    for (const emails of [undefined, "", " , ,"]) {
+      const env = { ...CONFIGURED, ADMIN_EMAILS: emails };
+      expect((await call(URL_DASH, jwt, env)).status).toBe(404);
+      expect((await call(URL_API, jwt, env)).status).toBe(404);
+    }
+    expect(certsFetch).not.toHaveBeenCalled();
+  });
+
+  it("refuses a valid Access identity without an email claim (service token)", async () => {
+    const res = await call(URL_API, await sign(claims({ email: undefined, common_name: "svc.access" })));
+    expect(res.status).toBe(403);
+  });
+
   it("answers 404 on both paths when the configuration is unset or invalid", async () => {
     const jwt = await sign(claims());
     for (const env of [{}, { ACCESS_AUD: AUD }, { ACCESS_TEAM_DOMAIN: TEAM }, { ACCESS_TEAM_DOMAIN: "evil.example.com", ACCESS_AUD: AUD }]) {
@@ -165,9 +180,9 @@ describe("admin access control", () => {
   });
 
   it("covers encoded and upper-case spellings of /admin, and unknown admin paths are 404 after auth", async () => {
-    expect((await call("https://astrallab.dev/%41dmin/downloads", null)).status).toBe(403);
-    expect((await call("https://astrallab.dev/ADMIN/x", null)).status).toBe(403);
-    expect((await call("https://astrallab.dev/admin/api/other", await sign(claims()))).status).toBe(404);
+    expect((await call("https://admin.astrallab.dev/%41dmin/downloads", null)).status).toBe(403);
+    expect((await call("https://admin.astrallab.dev/ADMIN/x", null)).status).toBe(403);
+    expect((await call("https://admin.astrallab.dev/admin/api/other", await sign(claims()))).status).toBe(404);
   });
 
   it("answers 405 to non-GET after auth", async () => {
@@ -176,6 +191,48 @@ describe("admin access control", () => {
 });
 
 describe("hosts", () => {
+  it("does not serve the panel or the API on the apex (astrallab.dev): it is passed through", async () => {
+    const origin = new Response("site", { status: 404 });
+    const fetchMock = vi.fn(async () => origin);
+    vi.stubGlobal("fetch", fetchMock);
+    const jwt = await sign(claims());
+    for (const path of ["/admin/", "/admin/api/stats", "/admin/api/gw/admin/installs"]) {
+      expect(await call(`https://astrallab.dev${path}`, jwt)).toBe(origin);
+    }
+    expect(certsFetch).not.toHaveBeenCalled();
+  });
+
+  it("admin host: root redirects to /admin/ only after Access, other paths are 404, nothing is passed through", async () => {
+    const passThrough = vi.fn();
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    certsFetch.mockImplementation(async () => new Response(JSON.stringify({ keys: [{ ...goodJwk, kid: KID }] })));
+    fetchMock.mockImplementation((u: string | Request) => certsFetch(u));
+    const run = (path: string, jwt: string | null) =>
+      worker.fetch(
+        new Request(`https://admin.astrallab.dev${path}`, { headers: jwt ? { "cf-access-jwt-assertion": jwt } : {} }),
+        { DB: fakeDb(), ...CONFIGURED } as Env,
+        { waitUntil() {}, passThroughOnException: passThrough },
+      );
+    expect((await run("/", null)).status).toBe(403);
+    expect((await run("/other", null)).status).toBe(403);
+    const jwt = await sign(claims());
+    const root = await run("/", jwt);
+    expect(root.status).toBe(302);
+    expect(root.headers.get("location")).toBe("/admin/");
+    expect((await run("/other", jwt)).status).toBe(404);
+    expect((await run("/astral-releases/_stats", jwt)).status).toBe(404);
+    expect(passThrough).not.toHaveBeenCalled();
+    expect(fetchMock.mock.calls.every(([u]) => String(u).includes("/cdn-cgi/access/certs"))).toBe(true);
+  });
+
+  it("registers passThroughOnException only on the downloads hosts", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("o")));
+    const passThrough = vi.fn();
+    await worker.fetch(new Request("https://downloads.astrallab.dev/astral-releases/latest.json"), { DB: fakeDb() } as Env, { waitUntil() {}, passThroughOnException: passThrough });
+    expect(passThrough).toHaveBeenCalledTimes(1);
+  });
+
   it("does not serve /admin on the downloads host: the origin answers, no data", async () => {
     const origin = new Response("origin says no", { status: 404 });
     const fetchMock = vi.fn(async () => origin);

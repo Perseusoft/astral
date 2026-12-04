@@ -35,8 +35,41 @@ permissions:
   contents: read
 
 jobs:
+  # The SPA build runs dependency install scripts and the bundler, so it runs
+  # here: no environment, no secrets, read-only token. Only the finished dist/
+  # crosses to the deploy job, as an artifact.
+  build-admin:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      # The pnpm version is package.json's `packageManager` (action-setup reads it).
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+
+      - name: Build the admin panel
+        run: |
+          pnpm install --frozen-lockfile --filter "@astral/admin..."
+          pnpm --filter @astral/admin build
+          test -f packages/astral-admin/dist/index.html
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: admin-dist
+          path: packages/astral-admin/dist
+          if-no-files-found: error
+          retention-days: 1
+
   deploy:
     if: github.ref == 'refs/heads/main'
+    needs: build-admin
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: downloads-counter
@@ -44,6 +77,7 @@ jobs:
       run:
         working-directory: infra/downloads-counter
     steps:
+      # A fresh checkout: nothing from the build job's workspace is reused.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
@@ -53,17 +87,16 @@ jobs:
         with:
           node-version: 22
 
-      # The admin panel (Vue SPA) is built here and uploaded with the Worker as
-      # static assets (wrangler.toml [assets]); without dist/ the deploy fails.
-      # The pnpm version is package.json's `packageManager` (action-setup reads it).
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      # The built admin panel is uploaded with the Worker as static assets
+      # (wrangler.toml [assets]); without dist/ the deploy fails.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: admin-dist
+          path: packages/astral-admin/dist
 
-      - name: Build the admin panel
+      - name: Check the admin panel build
         working-directory: .
-        run: |
-          pnpm install --frozen-lockfile --filter "@astral/admin..."
-          pnpm --filter @astral/admin build
-          test -f packages/astral-admin/dist/index.html
+        run: test -f packages/astral-admin/dist/index.html
 
       # Exact version from package.json + package-lock.json, not a bare npx.
       - name: Install wrangler

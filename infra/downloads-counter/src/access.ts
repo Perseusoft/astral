@@ -8,7 +8,7 @@
  * gets nothing. `Cf-Access-Authenticated-User-Email` is never read: a plain
  * header proves nothing.
  *
- * Fail closed: no team domain or no AUD configured means "admin disabled".
+ * Fail closed: no team domain, no AUD or no ADMIN_EMAILS configured means "admin disabled".
  */
 
 export interface AccessConfig {
@@ -16,7 +16,7 @@ export interface AccessConfig {
   teamDomain: string;
   /** The Access application's AUD tag. */
   aud: string;
-  /** Lower-case allowlist; empty means every user the Access policy lets in. */
+  /** Lower-case allowlist, never empty: an identity without a matching `email` claim is refused. */
   emails: string[];
 }
 
@@ -39,6 +39,8 @@ export function accessConfig(env: AccessEnv): AccessConfig | null {
     .split(",")
     .map((e) => e.trim().toLowerCase())
     .filter(Boolean);
+  // Empty allowlist would admit any Access identity (service tokens carry no email): disabled instead.
+  if (emails.length === 0) return null;
   return { teamDomain, aud, emails };
 }
 
@@ -141,7 +143,7 @@ export async function verifyAccessJwt(
     if (!aud.includes(config.aud)) return { ok: false };
 
     const email = typeof claims.email === "string" ? claims.email.toLowerCase() : null;
-    if (config.emails.length > 0 && (email === null || !config.emails.includes(email))) {
+    if (email === null || !config.emails.includes(email)) {
       return { ok: false };
     }
     return { ok: true, email };

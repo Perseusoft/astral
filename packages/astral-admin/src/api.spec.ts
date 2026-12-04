@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, MSG_NO_ADMIN_TOKEN, MSG_SESSION, api } from "./api";
+import { ApiError, MSG_GATEWAY_TOKEN, MSG_NO_ADMIN_TOKEN, MSG_SESSION, api } from "./api";
 
 function reply(status: number, body: unknown = {}) {
   const fetchMock = vi.fn(async () => new Response(JSON.stringify(body), { status }));
@@ -36,6 +36,15 @@ describe("api client", () => {
   it("maps 404 on /gw/* to the missing admin token message", async () => {
     reply(404, { error: "not found" });
     await expect(api.installsSummary()).rejects.toMatchObject({ message: MSG_NO_ADMIN_TOKEN, kind: "no-admin-token" });
+  });
+
+  it("maps a 502 gateway_rejected_token to the token mismatch message", async () => {
+    reply(502, { error: "gateway_rejected_token", message: "the gateway rejected the admin token" });
+    await expect(api.installsSummary()).rejects.toMatchObject({
+      message: "The Worker's GATEWAY_ADMIN_TOKEN does not match the gateway's",
+      kind: "gateway-token",
+    });
+    expect(MSG_GATEWAY_TOKEN).toContain("GATEWAY_ADMIN_TOKEN");
   });
 
   it("keeps a 404 outside /gw/ as a plain error", async () => {
