@@ -19,7 +19,7 @@ routes = [
   { pattern = "admin.astrallab.dev", custom_domain = true },
 ]
 
-# Cloudflare Access for /admin (README.md). None of these is a secret. Empty
+# Cloudflare Access for the panel on admin.astrallab.dev (README.md). None of these is a secret. Empty
 # means the admin pages answer 404 (fail closed). Fill them in and commit.
 [vars]
 ACCESS_TEAM_DOMAIN = ""   # <team>.cloudflareaccess.com

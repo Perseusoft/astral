@@ -1,5 +1,5 @@
 /**
- * Cloudflare Access JWT verification for the /admin pages (#124).
+ * Cloudflare Access JWT verification for the admin panel host (#124).
  *
  * Access puts the signed token of the logged-in user in the
  * `Cf-Access-Jwt-Assertion` header. We verify that token ourselves (RS256,

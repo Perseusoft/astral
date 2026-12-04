@@ -3,7 +3,7 @@
 Contador interno, solo para el equipo (#124): cuántos instaladores se descargan
 por sistema operativo y cuántas actualizaciones descarga el updater de la app.
 Es un Worker delante del bucket R2 `astral-storage` (`infra/r2/README.md`), en la
-rutas `downloads.astrallab.dev/astral-releases/*` y `downloads.perseusoft.tech/astral-releases/*` (host nuevo y host antiguo, #154; primero una ruta estrecha, ver Despliegue). **Está listo pero no desplegado.** El mismo Worker sirve además un panel interno en `admin.astrallab.dev/admin/` (sección "Panel de administración").
+rutas `downloads.astrallab.dev/astral-releases/*` y `downloads.perseusoft.tech/astral-releases/*` (host nuevo y host antiguo, #154; primero una ruta estrecha, ver Despliegue). **Está listo pero no desplegado.** El mismo Worker sirve además un panel interno en `admin.astrallab.dev` (sección "Panel de administración").
 
 ## Qué cuenta y qué no
 
@@ -82,7 +82,7 @@ ASTRAL_STATS_TOKEN=<STATS_TOKEN> scripts/stats/downloads.sh --from 2026-11-01
 
 El script no imprime el token (lo pasa a curl por stdin) y muestra tres tablas con `jq`.
 
-## Panel de administración (Vue, `admin.astrallab.dev/admin/`)
+## Panel de administración (Vue, `admin.astrallab.dev`)
 
 Una SPA de Vue + PrimeVue (`packages/astral-admin`, #176) servida por este Worker como
 *static assets* (`[assets]` en `wrangler.toml`, directorio `../../packages/astral-admin/dist`).
@@ -94,16 +94,16 @@ El panel tiene **su propio host**, `admin.astrallab.dev` (dominio personalizado 
 origen detrás), y no comparte origen con la landing (`astrallab.dev`): así ningún script de la
 landing puede usar la cookie de Access contra la API. `/admin/*` en `astrallab.dev` ya no lo
 atiende el Worker (ni siquiera tiene ruta): nunca sirve el panel ni la API. En el host del panel,
-tras Access, `/` redirige (302) a `/admin/` y cualquier otra ruta fuera de `/admin` da `404`; esas
-peticiones nunca pasan al origen (`passThroughOnException` solo se registra en los hosts de
-descargas). Rutas bajo `admin.astrallab.dev/admin/`:
+tras Access, `/api/*` es la API (una ruta `/api/...` desconocida da `404` JSON y nunca cae en la
+SPA) y todo lo demás es la SPA en la raíz; esas peticiones nunca pasan al origen
+(`passThroughOnException` solo se registra en los hosts de descargas). Rutas de `admin.astrallab.dev`:
 
 | Ruta | Qué hace |
 |---|---|
-| `GET /admin/api/stats?from&to` | Contadores de descargas (mismo formato que `/_stats`). |
-| `GET /admin/api/health` | Comprobaciones de una lista fija: gateway `/health`, Sentinel (si `SENTINEL_HEALTH_URL`), landing, `latest.json` de releases (con su versión) y de `astral-test`. 5 s de timeout, sin seguir redirecciones, `ok` = 2xx. El `latest.json` de releases se lee con un `Range` pequeño (206) para que el contador no lo cuente como `manifest`; la landing (`https://astrallab.dev/`) es otro host sin ruta del Worker, así que no reentra. |
-| `/admin/api/gw/<ruta>` | Proxy al gateway con lista cerrada (abajo). |
-| el resto | La SPA: `/admin/assets/*` son los ficheros, cualquier otra ruta sin extensión devuelve `index.html`. |
+| `GET /api/stats?from&to` | Contadores de descargas (mismo formato que `/_stats`). |
+| `GET /api/health` | Comprobaciones de una lista fija: gateway `/health`, Sentinel (si `SENTINEL_HEALTH_URL`), landing, `latest.json` de releases (con su versión) y de `astral-test`. 5 s de timeout, sin seguir redirecciones, `ok` = 2xx. El `latest.json` de releases se lee con un `Range` pequeño (206) para que el contador no lo cuente como `manifest`; la landing (`https://astrallab.dev/`) es otro host sin ruta del Worker, así que no reentra. |
+| `/api/gw/<ruta>` | Proxy al gateway con lista cerrada (abajo). |
+| el resto | La SPA: `/assets/*` son los ficheros, cualquier otra ruta sin extensión (incluida `/`) devuelve `index.html`. |
 
 **Proxy del gateway.** Solo estas rutas, hacia `${GATEWAY_URL}/v1/<ruta>` (https, por defecto
 `https://astral-gateway.perseusoft.tech`); cualquier otra da `404`: `GET admin/reports/groups`
@@ -125,7 +125,7 @@ rechazos por CSRF y los `400`/`413` (correo, acción y motivo). Los logs se cons
 `form-action 'none'`; `style-src` admite `'unsafe-inline'` porque PrimeVue en modo estilizado
 inyecta `<style>` en ejecución, los scripts no), `nosniff`, `Referrer-Policy: no-referrer`,
 `noindex` y `no-store` (también la API). Las respuestas JSON y de error llevan además
-`Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`. Sin los ficheros de la SPA, `/admin/` responde
+`Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`. Sin los ficheros de la SPA, `/` responde
 `503 admin panel not built`.
 
 **Acceso: solo nosotros, con Cloudflare Access.** Con `run_worker_first = true` toda petición,
@@ -158,7 +158,7 @@ con npm (`package-lock.json`); no está migrada a pnpm.
 - [ ] Generar `GATEWAY_ADMIN_TOKEN` (`node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`) y ponerlo **con el mismo valor** en el Worker (`npx wrangler secret put GATEWAY_ADMIN_TOKEN` en `infra/downloads-counter/`) y en el `.env` del gateway (`GATEWAY_ADMIN_TOKEN`); reiniciar el gateway. Guardarlo en el gestor de contraseñas.
 - [ ] Si hay URL de salud de Sentinel, ponerla en `SENTINEL_HEALTH_URL`; vacía, esa comprobación se omite.
 - [ ] El gateway con las rutas `/v1/admin/*` desplegado antes que el Worker (`RELEASE.md`).
-- [ ] Lanzar "Deploy downloads counter" desde `main` y comprobar: sin sesión, `https://admin.astrallab.dev/admin/` redirige al login de Access; con sesión se ve el panel; `https://astrallab.dev/admin/` no es el panel.
+- [ ] Lanzar "Deploy downloads counter" desde `main` y comprobar: sin sesión, `https://admin.astrallab.dev/` redirige al login de Access; con sesión se ve el panel; `https://astrallab.dev/admin/` no es el panel.
 
 Crear la aplicación de Access (plan gratuito de Zero Trust, hasta 50 usuarios):
 
@@ -227,7 +227,7 @@ se comprueba, y solo entonces se amplía.
      pasa por el Worker en esta etapa; sirve de control, y se repite tras ampliar).
    - Descarga completa: `curl -s -o /tmp/a.tar.gz -D - $U` termina con `200`, el mismo
      `content-length`/`etag` de antes, y el tamaño del archivo coincide.
-   - Panel (cuando `ACCESS_TEAM_DOMAIN` y `ACCESS_AUD` estén puestos): `curl -sI https://admin.astrallab.dev/admin/`
+   - Panel (cuando `ACCESS_TEAM_DOMAIN` y `ACCESS_AUD` estén puestos): `curl -sI https://admin.astrallab.dev/`
      sin sesión redirige (302) a la página de login de Access; en el navegador, tras entrar con el
      código por correo, se ve el panel; una petición directa al Worker sin el JWT (p. ej. con
      `curl -H 'Cf-Access-Authenticated-User-Email: x@y.z'`, que no vale) da `403`, o `404` si las

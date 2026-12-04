@@ -13,7 +13,7 @@ describe("api client", () => {
     const f = reply(200, { groups: [], truncated: false });
     await api.reportGroups("2026-11-01", "crash", 50);
     const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe("/admin/api/gw/admin/reports/groups?since=2026-11-01&kind=crash&limit=50");
+    expect(url).toBe("/api/gw/admin/reports/groups?since=2026-11-01&kind=crash&limit=50");
     expect(init.credentials).toBe("same-origin");
     expect(init.headers).toBeUndefined();
   });
@@ -22,7 +22,7 @@ describe("api client", () => {
     const f = reply(200, { install_id: "inst_12345678", revoked: true });
     await api.revokeInstall("inst_12345678", "test");
     const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe("/admin/api/gw/install/revoke");
+    expect(url).toBe("/api/gw/install/revoke");
     expect(init.method).toBe("POST");
     expect(init.headers).toEqual({ "content-type": "application/json", "X-Astral-Admin": "1" });
     expect(JSON.parse(init.body as string)).toEqual({ install_id: "inst_12345678", reason: "test" });

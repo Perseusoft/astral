@@ -20,7 +20,7 @@ const ok = (b: unknown) => () => new Response(JSON.stringify(b), { status: 200 }
 
 describe("pages", () => {
   it("renders the services table from the health fixture", async () => {
-    stubFetch({ "/admin/api/health": ok(fixtureHealth) });
+    stubFetch({ "/api/health": ok(fixtureHealth) });
     const w = mount(ServicesPage, { global: { plugins } });
     await flushPromises();
     expect(w.text()).toContain("Gateway");
@@ -30,10 +30,10 @@ describe("pages", () => {
 
   it("shows the overview KPIs", async () => {
     stubFetch({
-      "/admin/api/stats": ok(fixtureStats(undefined, undefined, new Date())),
-      "/admin/api/gw/admin/reports/groups": ok(fixtureGroups),
-      "/admin/api/gw/admin/installs/summary": ok(fixtureSummary),
-      "/admin/api/health": ok(fixtureHealth),
+      "/api/stats": ok(fixtureStats(undefined, undefined, new Date())),
+      "/api/gw/admin/reports/groups": ok(fixtureGroups),
+      "/api/gw/admin/installs/summary": ok(fixtureSummary),
+      "/api/health": ok(fixtureHealth),
     });
     const w = mount(OverviewPage, { global: { plugins } });
     await flushPromises();
@@ -42,7 +42,7 @@ describe("pages", () => {
   });
 
   it("shows the session message when Access has expired", async () => {
-    stubFetch({ "/admin/api/": () => new Response("", { status: 403 }) });
+    stubFetch({ "/api/": () => new Response("", { status: 403 }) });
     const w = mount(ServicesPage, { global: { plugins } });
     await flushPromises();
     expect(w.text()).toContain("Your Cloudflare Access session expired, reload the page");

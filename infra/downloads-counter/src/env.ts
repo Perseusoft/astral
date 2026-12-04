@@ -17,7 +17,7 @@ export interface AssetsLike {
 
 export interface Env {
   DB: D1Like;
-  /** Static assets of the admin panel. Missing (SPA not built): /admin answers 503. */
+  /** Static assets of the admin panel. Missing (SPA not built): the panel answers 503. */
   ASSETS?: AssetsLike;
   /** Worker secret, same value as the gateway's GATEWAY_ADMIN_TOKEN (>= 32 chars). Unset: the /gw proxy answers 503. */
   GATEWAY_ADMIN_TOKEN?: string;
@@ -27,7 +27,7 @@ export interface Env {
   SENTINEL_HEALTH_URL?: string;
   /** Worker secret. Unset: the stats endpoint answers 404. */
   STATS_TOKEN?: string;
-  /** Cloudflare Access (admin pages). Unset: /admin answers 404. */
+  /** Cloudflare Access (admin pages). Unset: the panel host answers 404. */
   ACCESS_TEAM_DOMAIN?: string;
   ACCESS_AUD?: string;
   /** Comma-separated allowlist of emails, optional. */

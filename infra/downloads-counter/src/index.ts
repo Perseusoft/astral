@@ -26,7 +26,7 @@ export default {
   async fetch(request: Request, env: Env, ctx: Ctx): Promise<Response> {
     const { pathname, hostname } = new URL(request.url);
     // admin.astrallab.dev: every path is answered here and never proxied or passed
-    // through (no passThroughOnException on this host). Host-bound, so a /admin
+    // through (no passThroughOnException on this host). Host-bound, so an /api
     // path on the downloads host or on the apex is just an (absent) object/page.
     if (hostname === ADMIN_HOST) {
       try {

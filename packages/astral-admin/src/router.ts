@@ -1,6 +1,6 @@
 import { createRouter, createWebHistory } from "vue-router";
 
-export function makeRouter(history = createWebHistory("/admin/")) {
+export function makeRouter(history = createWebHistory("/")) {
   return createRouter({
     history,
     routes: [

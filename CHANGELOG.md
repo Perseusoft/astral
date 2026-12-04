@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Internal admin panel (Vue + PrimeVue) for downloads, error reports, installs and service health (#176). It is served at admin.astrallab.dev/admin/ by the downloads Worker behind Cloudflare Access, which also proxies the gateway's operator routes with a server-side token.
+- Internal admin panel (Vue + PrimeVue) for downloads, error reports, installs and service health (#176). It is served at admin.astrallab.dev by the downloads Worker behind Cloudflare Access, which also proxies the gateway's operator routes with a server-side token.
 - Gateway: operator-only admin endpoints for grouped error reports and active installs per version and OS (#176).
 - Error reports from installs open GitHub issues automatically, one per fingerprint (#176).
 - DevLab serves an OpenAPI spec with Swagger UI at /docs and Scalar at /scalar (#175).

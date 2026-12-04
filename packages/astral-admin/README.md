@@ -24,10 +24,10 @@ El panel no persiste nada en el navegador: sin tokens, sin `localStorage`.
 ## Local, con datos de ejemplo
 
 ```bash
-pnpm --filter @astral/admin dev      # http://localhost:5173/admin/
+pnpm --filter @astral/admin dev      # http://localhost:5173/
 ```
 
-`dev` arranca Vite en modo `mock`: un middleware (`mock-plugin.ts`) responde a `/admin/api/*` con los
+`dev` arranca Vite en modo `mock`: un middleware (`mock-plugin.ts`) responde a `/api/*` con los
 datos de `src/fixtures.ts`. Solo existe en el servidor de desarrollo; el build de producción no lo
 incluye (se comprueba buscando una cadena de las fixtures en `dist/`). También se activa con
 `VITE_ADMIN_MOCK=1 pnpm exec vite`.
@@ -37,22 +37,22 @@ incluye (se comprueba buscando una cadena de las fixtures en `dist/`). También 
 ```bash
 pnpm --filter @astral/admin type-check   # vue-tsc
 pnpm --filter @astral/admin test         # vitest + jsdom (config propia; el vitest raíz lo excluye)
-pnpm --filter @astral/admin build        # dist/, base /admin/
+pnpm --filter @astral/admin build        # dist/, base /
 ```
 
 `pnpm test` y `pnpm type-check` de la raíz también lo ejecutan.
 
 ## Dónde se despliega
 
-El Worker de `infra/downloads-counter` sirve `dist/` en `https://admin.astrallab.dev/admin/` detrás de
+El Worker de `infra/downloads-counter` sirve `dist/` en `https://admin.astrallab.dev/` detrás de
 Cloudflare Access (entrega 4). Todas las llamadas son relativas al mismo origen y solo usan cookies:
 
 | Ruta | Origen |
 |---|---|
-| `GET /admin/api/stats?from&to` | contadores D1 del Worker |
-| `GET /admin/api/health` | comprobaciones del Worker |
-| `GET /admin/api/gw/admin/...` | proxy al gateway (el Worker añade `GATEWAY_ADMIN_TOKEN`) |
-| `POST /admin/api/gw/install/revoke` y `/restore` | proxy; llevan la cabecera `X-Astral-Admin: 1` |
+| `GET /api/stats?from&to` | contadores D1 del Worker |
+| `GET /api/health` | comprobaciones del Worker |
+| `GET /api/gw/admin/...` | proxy al gateway (el Worker añade `GATEWAY_ADMIN_TOKEN`) |
+| `POST /api/gw/install/revoke` y `/restore` | proxy; llevan la cabecera `X-Astral-Admin: 1` |
 
 Errores: 401 o 403 significa que caducó la sesión de Access; 404 en `/gw/*` significa que el gateway no
 tiene `GATEWAY_ADMIN_TOKEN`.

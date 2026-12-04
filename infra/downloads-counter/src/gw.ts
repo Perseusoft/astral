@@ -1,5 +1,5 @@
 /**
- * /admin/api/gw/<rest>: a strict allowlisted proxy to the gateway's operator
+ * /api/gw/<rest>: a strict allowlisted proxy to the gateway's operator
  * routes. The browser never holds the operator token; this Worker adds it.
  * Nothing the browser sent (cookies, the Access JWT, any header) is forwarded.
  */

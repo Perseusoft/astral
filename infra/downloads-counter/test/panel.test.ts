@@ -83,7 +83,7 @@ const gwCalls = () => upstream.mock.calls.filter(([u]) => !String(u).includes("/
 
 describe("static panel", () => {
   it("never reads a different asset host from //evil paths", async () => {
-    for (const path of ["/admin//evil.com/x.js", "/admin///x.js", "/admin/assets//x.js"]) {
+    for (const path of ["//evil.com/x.js", "///x.js", "/assets//x.js"]) {
       expect((await call(path)).status, path).toBe(404);
     }
     expect(assetsFetch).not.toHaveBeenCalled();
@@ -91,14 +91,14 @@ describe("static panel", () => {
 
   it("sends a restrictive CSP on JSON and error responses", async () => {
     const csp = "default-src 'none'; frame-ancestors 'none'";
-    expect((await call("/admin/api/gw/admin/installs")).headers.get("content-security-policy")).toBe(csp);
-    expect((await call("/admin/api/gw/nope")).headers.get("content-security-policy")).toBe(csp);
-    expect((await call("/admin/api/health")).headers.get("content-security-policy")).toBe(csp);
-    expect((await call("/admin/", {}, env(), false)).headers.get("content-security-policy")).toBe(csp);
+    expect((await call("/api/gw/admin/installs")).headers.get("content-security-policy")).toBe(csp);
+    expect((await call("/api/gw/nope")).headers.get("content-security-policy")).toBe(csp);
+    expect((await call("/api/health")).headers.get("content-security-policy")).toBe(csp);
+    expect((await call("/", {}, env(), false)).headers.get("content-security-policy")).toBe(csp);
   });
 
   it("serves no asset and no API without a valid Access token", async () => {
-    for (const path of ["/admin/", "/admin/assets/app-abc.js", "/admin/api/health", "/admin/api/gw/admin/installs", "/admin/errors"]) {
+    for (const path of ["/", "/assets/app-abc.js", "/api/health", "/api/gw/admin/installs", "/errors"]) {
       expect((await call(path, {}, env(), false)).status).toBe(403);
     }
     expect(assetsFetch).not.toHaveBeenCalled();
@@ -107,14 +107,14 @@ describe("static panel", () => {
 
   it("answers 404 for everything when Access is not configured", async () => {
     const e = env({ ACCESS_AUD: "" });
-    for (const path of ["/admin/", "/admin/assets/app-abc.js", "/admin/api/gw/admin/installs"]) {
+    for (const path of ["/", "/assets/app-abc.js", "/api/gw/admin/installs"]) {
       expect((await call(path, {}, e)).status).toBe(404);
     }
     expect(assetsFetch).not.toHaveBeenCalled();
   });
 
-  it("maps /admin/assets/x to the asset /assets/x with immutable private caching", async () => {
-    const res = await call("/admin/assets/app-abc.js");
+  it("serves /assets/x from the asset /assets/x with immutable private caching", async () => {
+    const res = await call("/assets/app-abc.js");
     expect(res.status).toBe(200);
     expect(await res.text()).toBe("console.log(1)");
     expect(new URL(assetsFetch.mock.calls[0][0].url).pathname).toBe("/assets/app-abc.js");
@@ -123,7 +123,7 @@ describe("static panel", () => {
   });
 
   it("falls back to index.html for SPA routes, with the CSP and no-store", async () => {
-    for (const path of ["/admin/", "/admin/errors", "/admin/downloads", "/admin"]) {
+    for (const path of ["/", "/errors", "/downloads", "/admin"]) {
       const res = await call(path);
       expect(res.status).toBe(200);
       expect(await res.text()).toContain('id=app');
@@ -142,21 +142,21 @@ describe("static panel", () => {
   });
 
   it("does not fall back to index.html for a missing file", async () => {
-    expect((await call("/admin/assets/missing.js")).status).toBe(404);
+    expect((await call("/assets/missing.js")).status).toBe(404);
   });
 
   it("refuses encoded separators and non-GET methods", async () => {
-    expect((await call("/admin/assets/..%2f..%2fsecret")).status).toBe(404);
-    expect((await call("/admin/x%5cy")).status).toBe(404);
-    expect((await call("/admin/", { method: "POST" })).status).toBe(405);
+    expect((await call("/assets/..%2f..%2fsecret")).status).toBe(404);
+    expect((await call("/x%5cy")).status).toBe(404);
+    expect((await call("/", { method: "POST" })).status).toBe(405);
   });
 
   it("answers 503 when the panel is not built", async () => {
-    const res = await call("/admin/", {}, env({ ASSETS: undefined }));
+    const res = await call("/", {}, env({ ASSETS: undefined }));
     expect(res.status).toBe(503);
     expect(await res.text()).toBe("admin panel not built");
     const empty = env({ ASSETS: { fetch: async () => new Response("", { status: 404 }) } });
-    expect((await call("/admin/", {}, empty)).status).toBe(503);
+    expect((await call("/", {}, empty)).status).toBe(503);
   });
 });
 
@@ -165,7 +165,7 @@ describe("gateway proxy: GET", () => {
     upstream.mockImplementation(async (u: string | Request) =>
       String(u).includes("/cdn-cgi/") ? new Response(JSON.stringify({ keys: [{ ...jwk, kid: KID }] })) : jsonRes({ groups: [], truncated: false }),
     );
-    const res = await call("/admin/api/gw/admin/reports/groups?since=2026-11-01&kind=panic&limit=50&evil=1&status=x", {
+    const res = await call("/api/gw/admin/reports/groups?since=2026-11-01&kind=panic&limit=50&evil=1&status=x", {
       headers: { cookie: "CF_Authorization=secret", authorization: "Bearer user" },
     });
     expect(res.status).toBe(200);
@@ -184,7 +184,7 @@ describe("gateway proxy: GET", () => {
 
   it("serves the four GET routes, including a uuid report", async () => {
     for (const p of ["admin/reports/groups", `admin/reports/${UUID}`, "admin/installs/summary", "admin/installs?status=active&limit=10&cursor=abc_-="]) {
-      expect((await call(`/admin/api/gw/${p}`)).status).toBe(200);
+      expect((await call(`/api/gw/${p}`)).status).toBe(200);
     }
     expect(gwCalls()).toHaveLength(4);
     expect(String(gwCalls()[3][0])).toContain("status=active&limit=10&cursor=abc_-%3D");
@@ -206,7 +206,7 @@ describe("gateway proxy: GET", () => {
       "admin/installs%00",
     ];
     for (const p of bad) {
-      const res = await call(`/admin/api/gw/${p}`);
+      const res = await call(`/api/gw/${p}`);
       // URL normalisation turns the traversal spellings into the real POST-only path: a GET is refused.
       expect([404, 405], p).toContain(res.status);
     }
@@ -214,31 +214,31 @@ describe("gateway proxy: GET", () => {
   });
 
   it("answers 405 for the wrong method on a known path", async () => {
-    expect((await call("/admin/api/gw/admin/installs", { method: "DELETE" })).status).toBe(405);
-    expect((await call("/admin/api/gw/install/revoke")).status).toBe(405);
+    expect((await call("/api/gw/admin/installs", { method: "DELETE" })).status).toBe(405);
+    expect((await call("/api/gw/install/revoke")).status).toBe(405);
   });
 
   it("validates query values (400) instead of forwarding them", async () => {
     for (const q of ["since=yesterday", "kind=a%20b", "limit=abc", "limit=1000"]) {
-      expect((await call(`/admin/api/gw/admin/reports/groups?${q}`)).status, q).toBe(400);
+      expect((await call(`/api/gw/admin/reports/groups?${q}`)).status, q).toBe(400);
     }
-    expect((await call("/admin/api/gw/admin/installs?status=bogus")).status).toBe(400);
-    expect((await call("/admin/api/gw/admin/installs?cursor=a%2Fb")).status).toBe(400);
+    expect((await call("/api/gw/admin/installs?status=bogus")).status).toBe(400);
+    expect((await call("/api/gw/admin/installs?cursor=a%2Fb")).status).toBe(400);
     expect(gwCalls()).toHaveLength(0);
   });
 
   it("answers 503 without a long enough admin token, 503 for a non-https gateway URL", async () => {
     for (const t of [undefined, "short"]) {
-      const res = await call("/admin/api/gw/admin/installs", {}, env({ GATEWAY_ADMIN_TOKEN: t }));
+      const res = await call("/api/gw/admin/installs", {}, env({ GATEWAY_ADMIN_TOKEN: t }));
       expect(res.status).toBe(503);
       expect((await res.json()).message).toBe("gateway admin token not configured");
     }
-    expect((await call("/admin/api/gw/admin/installs", {}, env({ GATEWAY_URL: "http://gw.example.com" }))).status).toBe(503);
+    expect((await call("/api/gw/admin/installs", {}, env({ GATEWAY_URL: "http://gw.example.com" }))).status).toBe(503);
     expect(gwCalls()).toHaveLength(0);
   });
 
   it("uses GATEWAY_URL when set (origin only)", async () => {
-    await call("/admin/api/gw/admin/installs", {}, env({ GATEWAY_URL: "https://gw.example.com/ignored" }));
+    await call("/api/gw/admin/installs", {}, env({ GATEWAY_URL: "https://gw.example.com/ignored" }));
     expect(String(gwCalls()[0][0])).toMatch(/^https:\/\/gw\.example\.com\/v1\/admin\/installs/);
   });
 
@@ -246,7 +246,7 @@ describe("gateway proxy: GET", () => {
     upstream.mockImplementation(async (u: string | Request) =>
       String(u).includes("/cdn-cgi/") ? new Response(JSON.stringify({ keys: [{ ...jwk, kid: KID }] })) : new Response(null, { status: 302, headers: { location: "https://evil.example/" } }),
     );
-    const res = await call("/admin/api/gw/admin/installs");
+    const res = await call("/api/gw/admin/installs");
     expect(res.status).toBe(502);
     expect(res.headers.get("location")).toBeNull();
   });
@@ -258,7 +258,7 @@ describe("gateway proxy: GET", () => {
       () => new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode(big)); c.close(); } }), { headers: { "content-type": "application/json" } }),
     ]) {
       upstream.mockImplementation(async (u: string | Request) => (String(u).includes("/cdn-cgi/") ? new Response(JSON.stringify({ keys: [{ ...jwk, kid: KID }] })) : mk()));
-      expect((await call("/admin/api/gw/admin/installs")).status).toBe(502);
+      expect((await call("/api/gw/admin/installs")).status).toBe(502);
       resetAccessKeyCache();
     }
   });
@@ -267,17 +267,17 @@ describe("gateway proxy: GET", () => {
     const answer = (r: Response) =>
       upstream.mockImplementation(async (u: string | Request) => (String(u).includes("/cdn-cgi/") ? new Response(JSON.stringify({ keys: [{ ...jwk, kid: KID }] })) : r));
     answer(new Response("<html>", { headers: { "content-type": "text/html" } }));
-    expect((await call("/admin/api/gw/admin/installs")).status).toBe(502);
+    expect((await call("/api/gw/admin/installs")).status).toBe(502);
     resetAccessKeyCache();
     answer(jsonRes({ error: "unauthorized" }, 401));
-    expect((await call("/admin/api/gw/admin/installs")).status).toBe(502);
+    expect((await call("/api/gw/admin/installs")).status).toBe(502);
   });
 
   it("passes the gateway status and JSON through (404, 400, 503)", async () => {
     for (const status of [404, 400, 503]) {
       resetAccessKeyCache();
       upstream.mockImplementation(async (u: string | Request) => (String(u).includes("/cdn-cgi/") ? new Response(JSON.stringify({ keys: [{ ...jwk, kid: KID }] })) : jsonRes({ error: "NOT_FOUND" }, status)));
-      const res = await call("/admin/api/gw/admin/installs");
+      const res = await call("/api/gw/admin/installs");
       expect(res.status).toBe(status);
       expect(await res.json()).toEqual({ error: "NOT_FOUND" });
     }
@@ -286,7 +286,7 @@ describe("gateway proxy: GET", () => {
 
 describe("gateway proxy: POST", () => {
   const post = (path: string, body: unknown, headers: Record<string, string> = { "x-astral-admin": "1", origin: ORIGIN }) =>
-    call(`/admin/api/gw/${path}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: typeof body === "string" ? body : JSON.stringify(body) });
+    call(`/api/gw/${path}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: typeof body === "string" ? body : JSON.stringify(body) });
 
   it("needs X-Astral-Admin: 1 and the exact Origin", async () => {
     for (const headers of [{}, { "x-astral-admin": "1" }, { origin: ORIGIN }, { "x-astral-admin": "1", origin: "https://evil.example" }, { "x-astral-admin": "0", origin: ORIGIN }, { "x-astral-admin": "1", origin: "https://astrallab.dev.evil.example" }]) {
@@ -376,7 +376,7 @@ describe("health", () => {
   });
 
   it("checks the fixed list, skips Sentinel when unset, parses the manifest version", async () => {
-    const res = await call("/admin/api/health");
+    const res = await call("/api/health");
     expect(res.status).toBe(200);
     expect(res.headers.get("cache-control")).toBe("no-store");
     const body = await res.json();
@@ -398,20 +398,20 @@ describe("health", () => {
     answers["https://astrallab.dev/"] = () => {
       throw new Error("boom");
     };
-    const body = await (await call("/admin/api/health", {}, env({ SENTINEL_HEALTH_URL: "https://sentinel.example.com/health" }))).json();
+    const body = await (await call("/api/health", {}, env({ SENTINEL_HEALTH_URL: "https://sentinel.example.com/health" }))).json();
     const by = Object.fromEntries(body.checks.map((c: { name: string }) => [c.name, c]));
     expect(by.Sentinel).toMatchObject({ ok: false, status: 301, detail: "redirect" });
     expect(by.Landing).toMatchObject({ ok: false, status: 0, detail: "network error" });
   });
 
   it("refuses a non-https Sentinel URL without fetching it", async () => {
-    const body = await (await call("/admin/api/health", {}, env({ SENTINEL_HEALTH_URL: "http://sentinel.example.com/health" }))).json();
+    const body = await (await call("/api/health", {}, env({ SENTINEL_HEALTH_URL: "http://sentinel.example.com/health" }))).json();
     expect(body.checks.find((c: { name: string }) => c.name === "Sentinel")).toMatchObject({ ok: false, detail: "not https" });
     expect(gwCalls().some(([u]) => String(u).startsWith("http://"))).toBe(false);
   });
 
   it("is not reachable without Access, and only by GET", async () => {
-    expect((await call("/admin/api/health", {}, env(), false)).status).toBe(403);
-    expect((await call("/admin/api/health", { method: "POST" })).status).toBe(405);
+    expect((await call("/api/health", {}, env(), false)).status).toBe(403);
+    expect((await call("/api/health", { method: "POST" })).status).toBe(405);
   });
 });

@@ -5,8 +5,8 @@ import type { D1Like, D1Statement, Env } from "../src/env";
 
 const TEAM = "astral-team.cloudflareaccess.com";
 const AUD = "a".repeat(64);
-const URL_DASH = "https://admin.astrallab.dev/admin/";
-const URL_API = "https://admin.astrallab.dev/admin/api/stats";
+const URL_DASH = "https://admin.astrallab.dev/";
+const URL_API = "https://admin.astrallab.dev/api/stats";
 const KID = "test-kid-1";
 
 const b64u = (b: ArrayBuffer | Uint8Array | string): string => {
@@ -179,10 +179,15 @@ describe("admin access control", () => {
     expect(certsFetch).not.toHaveBeenCalled();
   });
 
-  it("covers encoded and upper-case spellings of /admin, and unknown admin paths are 404 after auth", async () => {
-    expect((await call("https://admin.astrallab.dev/%41dmin/downloads", null)).status).toBe(403);
-    expect((await call("https://admin.astrallab.dev/ADMIN/x", null)).status).toBe(403);
-    expect((await call("https://admin.astrallab.dev/admin/api/other", await sign(claims()))).status).toBe(404);
+  it("covers encoded and upper-case spellings of /api, and unknown API paths are 404 JSON after auth, never the SPA", async () => {
+    expect((await call("https://admin.astrallab.dev/%41pi/stats", null)).status).toBe(403);
+    expect((await call("https://admin.astrallab.dev/API/x", null)).status).toBe(403);
+    const jwt = await sign(claims());
+    for (const path of ["/api/other", "/API/other", "/api", "/api/"]) {
+      const res = await call(`https://admin.astrallab.dev${path}`, jwt);
+      expect(res.status, path).toBe(404);
+      expect(res.headers.get("content-type")).toContain("json");
+    }
   });
 
   it("answers 405 to non-GET after auth", async () => {
@@ -196,13 +201,13 @@ describe("hosts", () => {
     const fetchMock = vi.fn(async () => origin);
     vi.stubGlobal("fetch", fetchMock);
     const jwt = await sign(claims());
-    for (const path of ["/admin/", "/admin/api/stats", "/admin/api/gw/admin/installs"]) {
+    for (const path of ["/", "/api/stats", "/api/gw/admin/installs"]) {
       expect(await call(`https://astrallab.dev${path}`, jwt)).toBe(origin);
     }
     expect(certsFetch).not.toHaveBeenCalled();
   });
 
-  it("admin host: root redirects to /admin/ only after Access, other paths are 404, nothing is passed through", async () => {
+  it("admin host: every path is Access-checked first, nothing is passed through", async () => {
     const passThrough = vi.fn();
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
@@ -217,11 +222,11 @@ describe("hosts", () => {
     expect((await run("/", null)).status).toBe(403);
     expect((await run("/other", null)).status).toBe(403);
     const jwt = await sign(claims());
+    // The root is the SPA itself, not a redirect.
     const root = await run("/", jwt);
-    expect(root.status).toBe(302);
-    expect(root.headers.get("location")).toBe("/admin/");
-    expect((await run("/other", jwt)).status).toBe(404);
-    expect((await run("/astral-releases/_stats", jwt)).status).toBe(404);
+    expect(root.status).toBe(200);
+    expect(root.headers.get("location")).toBeNull();
+    expect((await run("/api/nope", jwt)).status).toBe(404);
     expect(passThrough).not.toHaveBeenCalled();
     expect(fetchMock.mock.calls.every(([u]) => String(u).includes("/cdn-cgi/access/certs"))).toBe(true);
   });
@@ -233,13 +238,13 @@ describe("hosts", () => {
     expect(passThrough).toHaveBeenCalledTimes(1);
   });
 
-  it("does not serve /admin on the downloads host: the origin answers, no data", async () => {
+  it("does not serve the API on the downloads host: the origin answers, no data", async () => {
     const origin = new Response("origin says no", { status: 404 });
     const fetchMock = vi.fn(async () => origin);
     vi.stubGlobal("fetch", fetchMock);
     const init = await sign(claims());
     for (const [i, host] of ["downloads.astrallab.dev", "downloads.perseusoft.tech"].entries()) {
-      const res = await call(`https://${host}/admin/api/stats`, init);
+      const res = await call(`https://${host}/api/stats`, init);
       expect(res).toBe(origin);
       expect(fetchMock).toHaveBeenCalledTimes(i + 1);
     }

@@ -3,8 +3,8 @@
  * static assets). `run_worker_first = true` in wrangler.toml means no asset is
  * ever served without going through handleAdmin, i.e. after the Access check.
  *
- * The SPA is built with base "/admin/", so /admin/assets/x.js maps to the asset
- * /assets/x.js and any non-file path falls back to /index.html (client router).
+ * The SPA is built with base "/", so /assets/x.js is the asset /assets/x.js
+ * and any non-file path falls back to /index.html (client router).
  */
 import type { Env } from "./env";
 
@@ -60,12 +60,12 @@ export async function serveAsset(request: Request, env: Env): Promise<Response> 
   if (!env.ASSETS) return notBuilt();
   const url = new URL(request.url);
   const raw = url.pathname;
-  // Case-sensitive prefix; encoded separators and backslashes are never a real asset.
-  if (!(raw === "/admin" || raw.startsWith("/admin/")) || /%2f|%5c|%00|\\/i.test(raw) || raw.includes("//")) {
+  // Encoded separators, backslashes and "//" are never a real asset.
+  if (/%2f|%5c|%00|\\/i.test(raw) || raw.includes("//")) {
     return new Response("Not found", { status: 404, headers: { ...BASE_HEADERS, "cache-control": "no-store" } });
   }
   const method = request.method === "HEAD" ? "HEAD" : "GET";
-  const path = raw.slice("/admin".length) || "/";
+  const path = raw;
   const last = path.split("/").pop() ?? "";
   const isFile = last.includes(".");
 

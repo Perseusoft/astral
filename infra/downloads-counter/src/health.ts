@@ -1,5 +1,5 @@
 /**
- * /admin/api/health: server-side checks of a FIXED list of URLs (nothing here
+ * /api/health: server-side checks of a FIXED list of URLs (nothing here
  * comes from the request). Each: 5 s timeout, no redirects followed, ok = 2xx.
  *
  * The landing (https://astrallab.dev/) is a different host from the panel and has

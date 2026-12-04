@@ -4,7 +4,7 @@ import {
   fixtureGroups, fixtureHealth, fixtureInstalls, fixtureReport, fixtureStats, fixtureSummary,
 } from "./src/fixtures";
 
-/** Dev-only: answers /admin/api/* from fixtures. Imported by vite.config.ts, never by the app. */
+/** Dev-only: answers /api/* from fixtures. Imported by vite.config.ts, never by the app. */
 export function mockApiPlugin(): Plugin {
   const revoked = new Set<string>();
   return {
@@ -13,8 +13,8 @@ export function mockApiPlugin(): Plugin {
     configureServer(server) {
       server.middlewares.use((req: IncomingMessage, res: ServerResponse, next: () => void) => {
         const url = new URL(req.url ?? "/", "http://localhost");
-        if (!url.pathname.startsWith("/admin/api/")) return next();
-        const path = url.pathname.slice("/admin/api".length);
+        if (!url.pathname.startsWith("/api/")) return next();
+        const path = url.pathname.slice("/api".length);
         const q = url.searchParams;
         const send = (status: number, body: unknown) => {
           res.statusCode = status;

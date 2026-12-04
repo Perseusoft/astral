@@ -94,7 +94,7 @@ export const MSG_SESSION = "Your Cloudflare Access session expired, reload the p
 export const MSG_GATEWAY_TOKEN = "The Worker's GATEWAY_ADMIN_TOKEN does not match the gateway's";
 export const MSG_NO_ADMIN_TOKEN = "This gateway does not have GATEWAY_ADMIN_TOKEN configured";
 
-const BASE = "/admin/api";
+const BASE = "/api";
 
 async function errorFor(path: string, res: Response): Promise<ApiError> {
   if (res.status === 401 || res.status === 403) return new ApiError(MSG_SESSION, "session", res.status);
