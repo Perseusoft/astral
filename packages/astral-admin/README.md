@@ -54,7 +54,13 @@ pnpm --filter @astral/admin start            # vite build + node server.mjs
 node packages/astral-admin/server.mjs --port 5000   # otro puerto (por defecto 4590), si dist/ ya existe
 ```
 
-Imprime solo `Admin panel: http://127.0.0.1:4590` y, para cada token, `yes` o `no`.
+Imprime solo `Admin panel: http://127.0.0.1:4590/?k=<clave>` y, para cada token, `yes` o `no`. Abre
+ese enlace: la clave se canjea por una cookie `astral_admin` (`HttpOnly`, `SameSite=Strict`) y el
+navegador es redirigido a la misma ruta sin `k`. La clave es aleatoria (32 bytes) y nueva en cada
+arranque; todo `/api/*` sin la cookie responde `401 {"error":"unauthorized"}` (el panel muestra
+"Open the panel with the link printed in the terminal"), así que otro proceso local no puede usar
+el proxy con tus tokens. Los ficheros estáticos se sirven sin cookie (no contienen datos).
+`ASTRAL_ADMIN_LAUNCH_KEY` fija la clave y existe **solo para pruebas**; no la uses en un arranque normal.
 
 Solo escucha en `127.0.0.1`. Rechaza (403) cualquier petición cuyo `Host` no sea `127.0.0.1:<puerto>` o
 `localhost:<puerto>` (DNS rebinding), y los `POST` exigen `X-Astral-Admin: 1` y un `Origin` igual a
@@ -71,6 +77,12 @@ caracteres. Guárdalos en el llavero sin poner el valor en la línea de comandos
 security add-generic-password -s astral-admin -a gateway-admin-token -w
 security add-generic-password -s astral-admin -a stats-token -w
 ```
+
+Un elemento del llavero creado así, sin `-T`, puede leerlo en silencio cualquier proceso del mismo
+usuario (igual que una variable de entorno). Alternativa más estricta: añade `-T ""` al crearlo
+(`security add-generic-password -s astral-admin -a gateway-admin-token -T "" -w`) y macOS pedirá
+confirmación en cada lectura, es decir, en cada arranque del panel. El comando por defecto se queda
+como está.
 
 | Token | Valor | Para qué |
 |---|---|---|

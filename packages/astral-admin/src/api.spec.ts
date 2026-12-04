@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, MSG_GATEWAY_TOKEN, MSG_NO_ADMIN_TOKEN, MSG_SESSION, api } from "./api";
+import { ApiError, MSG_GATEWAY_TOKEN, MSG_LOCKED, MSG_NO_ADMIN_TOKEN, MSG_SESSION, api } from "./api";
 
 function reply(status: number, body: unknown = {}) {
   const fetchMock = vi.fn(async () => new Response(JSON.stringify(body), { status }));
@@ -28,7 +28,7 @@ describe("api client", () => {
     expect(JSON.parse(init.body as string)).toEqual({ install_id: "inst_12345678", reason: "test" });
   });
 
-  it.each([401, 403])("maps %i to the refused-request message", async (status) => {
+  it.each([403])("maps %i to the refused-request message", async (status) => {
     reply(status);
     await expect(api.health()).rejects.toMatchObject({ message: MSG_SESSION, kind: "session" });
   });
@@ -69,5 +69,13 @@ describe("not configured section", () => {
   it("maps a 503 not_configured to a clear message with the hint", async () => {
     reply(503, { error: "not_configured", hint: "store the stats token" });
     await expect(api.stats()).rejects.toMatchObject({ kind: "not-configured", status: 503, message: "Not configured: store the stats token" });
+  });
+});
+
+describe("locked panel", () => {
+  it("maps a 401 from the local server to the open-the-link message", async () => {
+    reply(401, { error: "unauthorized" });
+    await expect(api.health()).rejects.toMatchObject({ message: MSG_LOCKED, kind: "locked", status: 401 });
+    expect(MSG_LOCKED).toBe("Open the panel with the link printed in the terminal");
   });
 });

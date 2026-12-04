@@ -12,10 +12,13 @@
  *   /api/health   a FIXED list of URLs
  *
  * Plain Node ESM, no dependencies. Binds 127.0.0.1 only; Host and Origin are checked
- * (DNS rebinding, CSRF). Tokens come from the environment or the macOS keychain, are
+ * (DNS rebinding, CSRF). Every /api request also needs the per-launch key, which
+ * the terminal link (/?k=<key>) turns into an HttpOnly cookie, so another local
+ * process cannot use the proxy. Tokens come from the environment or the macOS keychain, are
  * read once at start and are never logged or sent to the browser.
  */
 import { execFile } from "node:child_process";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -32,6 +35,8 @@ const HEALTH_TIMEOUT_MS = 5_000;
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 const MAX_BODY_BYTES = 4 * 1024;
 const MANIFEST_MAX_BYTES = 64 * 1024;
+const MANIFEST_READ_CAP = 256 * 1024;
+const COOKIE_NAME = "astral_admin";
 
 // PrimeVue (styled mode) injects <style> elements at run time, so style-src needs
 // 'unsafe-inline'. Scripts stay 'self' only: no inline script, no eval.
@@ -225,6 +230,26 @@ function parsePostBody(text) {
   return { value: reason === "" ? { install_id } : { install_id, reason } };
 }
 
+/** A fresh launch key: 32 random bytes, base64url. */
+export function newLaunchKey() {
+  return randomBytes(32).toString("base64url");
+}
+
+const digest = (v) => createHash("sha256").update(String(v)).digest();
+
+/** Constant-time comparison (on fixed-length digests, so lengths do not leak). */
+export function keysMatch(given, expected) {
+  return timingSafeEqual(digest(given), digest(expected));
+}
+
+function cookieValue(header, name) {
+  for (const part of String(header ?? "").split(";")) {
+    const i = part.indexOf("=");
+    if (i !== -1 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim();
+  }
+  return "";
+}
+
 // ---------------------------------------------------------------------------
 // The app
 // ---------------------------------------------------------------------------
@@ -236,12 +261,15 @@ function parsePostBody(text) {
  * @param {string} [opts.gatewayUrl]    https origin, default the production gateway
  * @param {string} [opts.statsUrl]      https URL of the _stats endpoint
  * @param {string} [opts.sentinelHealthUrl] https URL, empty = skip
+ * @param {string} opts.launchKey      per-launch key; every /api request needs it as a cookie
  * @param {typeof fetch} [opts.fetch]   injectable for tests
  */
 export function createApp(opts) {
   const doFetch = opts.fetch ?? globalThis.fetch;
   const tokens = opts.tokens;
   const distDir = path.resolve(opts.distDir);
+  const launchKey = String(opts.launchKey ?? "");
+  if (launchKey.length < 16) throw new Error("launchKey is required");
   const gatewayOrigin = httpsOrigin(opts.gatewayUrl || DEFAULT_GATEWAY_URL);
   const statsUrl = httpsUrl(opts.statsUrl || DEFAULT_STATS_URL);
   const sentinelRaw = (opts.sentinelHealthUrl ?? "").trim();
@@ -372,7 +400,9 @@ export function createApp(opts) {
       const ok = r.status >= 200 && r.status < 300;
       if (ok && t.manifest) {
         try {
-          const m = JSON.parse(await r.text());
+          const text = await readCapped(r, MANIFEST_READ_CAP);
+          if (text === null) return done(r.status, false, "manifest too large");
+          const m = JSON.parse(text);
           const v = typeof m.version === "string" ? m.version.slice(0, 40) : null;
           return v ? done(r.status, true, `version ${v}`) : done(r.status, false, "no version in manifest");
         } catch {
@@ -452,12 +482,26 @@ export function createApp(opts) {
       // keep raw
     }
     if (lower.startsWith("/api") || decodedLower.startsWith("/api")) {
+      if (!keysMatch(cookieValue(req.headers.cookie, COOKIE_NAME), launchKey)) return send(res, 401, { error: "unauthorized" });
       // Every spelling of /api is the API, never the SPA fallback.
       if (raw.startsWith("/api/gw/")) return handleGateway(req, res, raw.slice("/api/gw/".length), url.searchParams);
       const clean = raw.replace(/\/+$/, "");
       if (clean === "/api/stats") return handleStats(req, res, url.searchParams);
       if (clean === "/api/health") return handleHealth(req, res);
       return send(res, 404, { error: "not found" });
+    }
+    // The terminal link: trade ?k=<key> for the cookie and drop it from the address bar.
+    const k = url.searchParams.get("k");
+    if ((req.method === "GET" || req.method === "HEAD") && k !== null && keysMatch(k, launchKey)) {
+      url.searchParams.delete("k");
+      const rest = url.searchParams.toString();
+      res.writeHead(302, {
+        ...BASE_HEADERS,
+        "cache-control": "no-store",
+        "set-cookie": `${COOKIE_NAME}=${launchKey}; HttpOnly; SameSite=Strict; Path=/`,
+        location: raw.startsWith("//") ? "/" : raw + (rest ? `?${rest}` : ""),
+      });
+      return void res.end();
     }
     return serveStatic(req, res, raw);
   }
@@ -501,16 +545,19 @@ export function parsePort(argv) {
 async function main() {
   const port = parsePort(process.argv.slice(2));
   const tokens = await loadTokens();
+  // ASTRAL_ADMIN_LAUNCH_KEY exists for tests only; a normal run always generates a fresh key.
+  const launchKey = process.env.ASTRAL_ADMIN_LAUNCH_KEY || newLaunchKey();
   const here = path.dirname(fileURLToPath(import.meta.url));
   const app = createApp({
     tokens,
+    launchKey,
     distDir: path.join(here, "dist"),
     gatewayUrl: process.env.ASTRAL_ADMIN_GATEWAY_URL,
     statsUrl: process.env.ASTRAL_ADMIN_STATS_URL,
     sentinelHealthUrl: process.env.ASTRAL_ADMIN_SENTINEL_HEALTH_URL,
   });
   const bound = await app.listen(port);
-  console.log(`Admin panel: http://127.0.0.1:${bound}`);
+  console.log(`Admin panel: http://127.0.0.1:${bound}/?k=${launchKey}`);
   console.log(`Gateway admin token: ${tokens.gateway ? "yes" : "no"}`);
   console.log(`Stats token: ${tokens.stats ? "yes" : "no"}`);
 }

@@ -77,7 +77,7 @@ export interface HealthCheck {
 }
 export interface Health { ts: Ts; checks: HealthCheck[] }
 
-export type ApiErrorKind = "session" | "not-configured" | "no-admin-token" | "gateway-token" | "other";
+export type ApiErrorKind = "session" | "locked" | "not-configured" | "no-admin-token" | "gateway-token" | "other";
 
 export class ApiError extends Error {
   constructor(
@@ -91,13 +91,15 @@ export class ApiError extends Error {
 }
 
 export const MSG_SESSION = "The local admin server refused the request, reload the page";
+export const MSG_LOCKED = "Open the panel with the link printed in the terminal";
 export const MSG_GATEWAY_TOKEN = "The stored gateway admin token does not match the gateway's GATEWAY_ADMIN_TOKEN";
 export const MSG_NO_ADMIN_TOKEN = "This gateway does not have GATEWAY_ADMIN_TOKEN configured";
 
 const BASE = "/api";
 
 async function errorFor(path: string, res: Response): Promise<ApiError> {
-  if (res.status === 401 || res.status === 403) return new ApiError(MSG_SESSION, "session", res.status);
+  if (res.status === 401) return new ApiError(MSG_LOCKED, "locked", 401);
+  if (res.status === 403) return new ApiError(MSG_SESSION, "session", 403);
   let detail = "";
   let code = "";
   let hint = "";

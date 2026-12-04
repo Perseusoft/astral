@@ -4,11 +4,12 @@ import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { CSP, createApp, httpsOrigin, loadTokens, parsePort } from "./server.mjs";
+import { CSP, createApp, httpsOrigin, loadTokens, newLaunchKey, parsePort } from "./server.mjs";
 
 // Obvious fakes, long enough to pass the length check.
 const GW_TOKEN = "test-gw-token-".repeat(3);
 const STATS_TOKEN = "test-stats-token-".repeat(3);
+const KEY = "test-launch-key-".repeat(3);
 const ID = "123e4567-e89b-42d3-a456-426614174000";
 const GW = "https://gw.example.test";
 
@@ -33,7 +34,7 @@ afterEach(async () => {
 
 async function start({ tokens = { gateway: GW_TOKEN, stats: STATS_TOKEN }, fetch, ...rest } = {}) {
   const f = fetch ?? vi.fn(async () => json({ ok: true }));
-  const app = createApp({ tokens, distDir: dist, gatewayUrl: GW, statsUrl: "https://stats.example.test/_stats", fetch: f, ...rest });
+  const app = createApp({ tokens, launchKey: KEY, distDir: dist, gatewayUrl: GW, statsUrl: "https://stats.example.test/_stats", fetch: f, ...rest });
   const port = await app.listen(0);
   running.push(app);
   return { port, fetch: f };
@@ -42,7 +43,7 @@ async function start({ tokens = { gateway: GW_TOKEN, stats: STATS_TOKEN }, fetch
 /** Raw request so the Host and Origin headers can be chosen. */
 function call(port, method, url, { headers = {}, body } = {}) {
   return new Promise((resolve, reject) => {
-    const req = http.request({ host: "127.0.0.1", port, method, path: url, headers: { host: `127.0.0.1:${port}`, ...headers } }, (res) => {
+    const req = http.request({ host: "127.0.0.1", port, method, path: url, headers: { host: `127.0.0.1:${port}`, cookie: `astral_admin=${KEY}`, ...headers } }, (res) => {
       let text = "";
       res.on("data", (c) => (text += c));
       res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, text }));
@@ -114,7 +115,7 @@ describe("static files", () => {
 
   it("answers 503 when the panel is not built", async () => {
     const empty = mkdtempSync(path.join(tmpdir(), "admin-empty-"));
-    const app = createApp({ tokens: { gateway: null, stats: null }, distDir: empty, fetch: vi.fn() });
+    const app = createApp({ tokens: { gateway: null, stats: null }, launchKey: KEY, distDir: empty, fetch: vi.fn() });
     running.push(app);
     const port = await app.listen(0);
     expect((await call(port, "GET", "/")).status).toBe(503);
@@ -125,7 +126,7 @@ describe("/api/gw", () => {
   it("adds the token, forwards only the allowlisted query and nothing the browser sent", async () => {
     const { port, fetch } = await start({ fetch: vi.fn(async () => json({ groups: [], truncated: false })) });
     const r = await call(port, "GET", "/api/gw/admin/reports/groups?since=2026-11-01&kind=crash&limit=50&evil=1", {
-      headers: { cookie: "a=b", authorization: "Bearer browser", "x-forward": "1" },
+      headers: { cookie: `a=b; astral_admin=${KEY}`, authorization: "Bearer browser", "x-forward": "1" },
     });
     expect(r.status).toBe(200);
     expect(r.headers["cache-control"]).toBe("no-store");
@@ -349,5 +350,63 @@ describe("tokens and config", () => {
     const { port, fetch } = await start({ gatewayUrl: "http://gw.example.test" });
     expect((await call(port, "GET", "/api/gw/admin/installs/summary")).status).toBe(503);
     expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe("launch key", () => {
+  it("answers 401 on every /api path without the cookie or with a wrong one, and never calls upstream", async () => {
+    const { port, fetch } = await start();
+    for (const p of ["/api/health", "/api/stats", "/api/gw/admin/installs/summary", "/api/nope"]) {
+      for (const cookie of [undefined, "astral_admin=wrong", "astral_admin=", "other=" + KEY, `astral_admin=${KEY}x`]) {
+        const r = await call(port, "GET", p, { headers: cookie === undefined ? { cookie: "" } : { cookie } });
+        expect(r.status, `${p} ${cookie}`).toBe(401);
+        expect(JSON.parse(r.text)).toEqual({ error: "unauthorized" });
+      }
+    }
+    const rp = await call(port, "POST", "/api/gw/install/revoke", { body: "{}", headers: { cookie: "", "x-astral-admin": "1", origin: `http://127.0.0.1:${port}` } });
+    expect(rp.status).toBe(401);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("?k= sets an HttpOnly SameSite=Strict cookie and redirects to the same path without the key", async () => {
+    const { port } = await start();
+    const r = await call(port, "GET", `/errors?k=${KEY}&tab=1`, { headers: { cookie: "" } });
+    expect(r.status).toBe(302);
+    expect(r.headers.location).toBe("/errors?tab=1");
+    expect(r.headers["set-cookie"]).toEqual([`astral_admin=${KEY}; HttpOnly; SameSite=Strict; Path=/`]);
+    const root = await call(port, "GET", `/?k=${KEY}`, { headers: { cookie: "" } });
+    expect(root.headers.location).toBe("/");
+  });
+
+  it("ignores a wrong ?k= (no cookie) and serves static files without a cookie", async () => {
+    const { port } = await start();
+    const r = await call(port, "GET", "/?k=nope", { headers: { cookie: "" } });
+    expect(r.status).toBe(200);
+    expect(r.headers["set-cookie"]).toBeUndefined();
+    expect((await call(port, "GET", "/assets/app.js", { headers: { cookie: "" } })).status).toBe(200);
+  });
+
+  it("lets a request with the right cookie through, alongside other cookies", async () => {
+    const { port } = await start();
+    expect((await call(port, "GET", "/api/health", { headers: { cookie: `a=b; astral_admin=${KEY}; c=d` } })).status).toBe(200);
+  });
+
+  it("still checks Host before the key", async () => {
+    const { port } = await start();
+    expect((await call(port, "GET", "/api/health", { headers: { host: "evil.example" } })).status).toBe(403);
+  });
+
+  it("generates distinct 32-byte base64url keys", () => {
+    const a = newLaunchKey();
+    expect(a).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(newLaunchKey()).not.toBe(a);
+  });
+
+  it("caps the manifest read: an oversize manifest is a failed check", async () => {
+    const big = "x".repeat(300 * 1024);
+    const fetch = vi.fn(async (url) => (String(url).endsWith("latest.json") ? new Response(big, { status: 206 }) : json({ ok: true })));
+    const { port } = await start({ fetch });
+    const body = JSON.parse((await call(port, "GET", "/api/health")).text);
+    expect(body.checks.find((c) => c.name === "Releases manifest")).toMatchObject({ ok: false, detail: "manifest too large" });
   });
 });
