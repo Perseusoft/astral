@@ -1,15 +1,24 @@
 /**
- * /admin/* on astrallab.dev (#124): a dashboard and its JSON, behind Cloudflare Access.
- * The route is `astrallab.dev/admin/*`, so a bare `/admin` is served by the site, not by us.
- * Both paths verify the Access JWT here. Unconfigured (no team domain or AUD): 404.
+ * /admin/* on astrallab.dev (#124, #176): the Vue admin panel and its API,
+ * behind Cloudflare Access. The route is `astrallab.dev/admin/*`, so a bare
+ * `/admin` is served by the site, not by us. Everything (static files included,
+ * `run_worker_first`) verifies the Access JWT here first. Unconfigured (no team
+ * domain or AUD): 404.
+ *
+ *   /admin/api/stats      downloads counters (D1)
+ *   /admin/api/health     fixed service checks
+ *   /admin/api/gw/<rest>  allowlisted gateway proxy
+ *   anything else         the SPA (static assets, index.html fallback)
  */
-import { accessConfig, verifyAccessJwt, type AccessEnv } from "./access";
-import { dashboardResponse } from "./dashboard";
-import type { D1Like } from "./env";
+import { accessConfig, verifyAccessJwt } from "./access";
+import { serveAsset } from "./assets";
+import type { Env } from "./env";
+import { handleGateway } from "./gw";
+import { healthResponse } from "./health";
 import { json, statsResponse } from "./stats";
 
-export const DASHBOARD_PATH = "/admin/downloads";
 export const ADMIN_API_PATH = "/admin/api/stats";
+const GW_PREFIX = "/admin/api/gw/";
 
 export function isAdminPath(pathname: string): boolean {
   let p = pathname;
@@ -29,17 +38,29 @@ const FORBIDDEN_HEADERS = {
   "x-robots-tag": "noindex",
 };
 
-export async function handleAdmin(request: Request, env: AccessEnv & { DB: D1Like }): Promise<Response> {
+export async function handleAdmin(request: Request, env: Env): Promise<Response> {
   const config = accessConfig(env);
   if (!config) return new Response("Not found", { status: 404, headers: FORBIDDEN_HEADERS });
 
   const verified = await verifyAccessJwt(request.headers.get("cf-access-jwt-assertion"), config);
   if (!verified.ok) return new Response("Forbidden", { status: 403, headers: FORBIDDEN_HEADERS });
 
-  if (request.method !== "GET") return json(405, { error: "method not allowed" });
+  const raw = new URL(request.url).pathname;
 
-  const path = new URL(request.url).pathname.replace(/\/+$/, "");
-  if (path === DASHBOARD_PATH) return dashboardResponse();
-  if (path === ADMIN_API_PATH) return statsResponse(request, env.DB);
-  return new Response("Not found", { status: 404, headers: FORBIDDEN_HEADERS });
+  // The API: every spelling of /admin/api, never the SPA fallback.
+  if (raw.toLowerCase().startsWith("/admin/api")) {
+    if (raw.startsWith(GW_PREFIX)) {
+      return handleGateway(request, env, raw.slice(GW_PREFIX.length), verified.email);
+    }
+    if (request.method !== "GET") return json(405, { error: "method not allowed" });
+    const path = raw.replace(/\/+$/, "");
+    if (path === ADMIN_API_PATH) return statsResponse(request, env.DB);
+    if (path === "/admin/api/health") return healthResponse(env);
+    return json(404, { error: "not found" });
+  }
+
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return new Response("Method not allowed", { status: 405, headers: FORBIDDEN_HEADERS });
+  }
+  return serveAsset(request, env);
 }

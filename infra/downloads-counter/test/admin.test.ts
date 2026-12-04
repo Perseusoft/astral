@@ -5,7 +5,7 @@ import type { D1Like, D1Statement, Env } from "../src/env";
 
 const TEAM = "astral-team.cloudflareaccess.com";
 const AUD = "a".repeat(64);
-const URL_DASH = "https://astrallab.dev/admin/downloads";
+const URL_DASH = "https://astrallab.dev/admin/";
 const URL_API = "https://astrallab.dev/admin/api/stats";
 const KID = "test-kid-1";
 
@@ -63,7 +63,8 @@ function fakeDb(): D1Like {
   };
 }
 
-const CONFIGURED: Partial<Env> = { ACCESS_TEAM_DOMAIN: TEAM, ACCESS_AUD: AUD };
+const ASSETS = { fetch: async () => new Response("<!doctype html><title>x</title>", { headers: { "content-type": "text/html" } }) };
+const CONFIGURED: Partial<Env> = { ACCESS_TEAM_DOMAIN: TEAM, ACCESS_AUD: AUD, ASSETS };
 
 async function call(url: string, jwt: string | null, env: Partial<Env> = CONFIGURED, init: RequestInit = {}) {
   const headers = new Headers(init.headers);
@@ -95,6 +96,7 @@ describe("admin access control", () => {
     const dash = await call(URL_DASH, jwt);
     expect(dash.status).toBe(200);
     expect(dash.headers.get("content-type")).toContain("text/html");
+    expect(dash.headers.get("content-security-policy")).toContain("default-src 'self'");
     const api = await call(`${URL_API}?from=2026-11-01`, jwt);
     expect(api.status).toBe(200);
     const body = await api.json();
@@ -165,48 +167,11 @@ describe("admin access control", () => {
   it("covers encoded and upper-case spellings of /admin, and unknown admin paths are 404 after auth", async () => {
     expect((await call("https://astrallab.dev/%41dmin/downloads", null)).status).toBe(403);
     expect((await call("https://astrallab.dev/ADMIN/x", null)).status).toBe(403);
-    expect((await call("https://astrallab.dev/admin/other", await sign(claims()))).status).toBe(404);
+    expect((await call("https://astrallab.dev/admin/api/other", await sign(claims()))).status).toBe(404);
   });
 
   it("answers 405 to non-GET after auth", async () => {
     expect((await call(URL_API, await sign(claims()), CONFIGURED, { method: "POST" })).status).toBe(405);
-  });
-});
-
-describe("dashboard response", () => {
-  it("carries the strict headers and a CSP that matches the inline blocks", async () => {
-    const res = await call(URL_DASH, await sign(claims()));
-    const html = await res.text();
-    const csp = res.headers.get("content-security-policy")!;
-    expect(csp).toContain("default-src 'none'");
-    expect(csp).toContain("connect-src 'self'");
-    expect(csp).toContain("img-src data:");
-    expect(csp).toContain("frame-ancestors 'none'");
-    expect(csp).not.toContain("unsafe-inline");
-    expect(csp).not.toContain("unsafe-eval");
-    expect(res.headers.get("cache-control")).toBe("no-store");
-    expect(res.headers.get("x-robots-tag")).toContain("noindex");
-    expect(res.headers.get("referrer-policy")).toBe("no-referrer");
-
-    const hash = async (t: string) => {
-      const d = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t)));
-      return btoa(String.fromCharCode(...d));
-    };
-    const script = /<script>([\s\S]*?)<\/script>/.exec(html)![1];
-    const style = /<style>([\s\S]*?)<\/style>/.exec(html)![1];
-    expect(csp).toContain(`script-src 'sha256-${await hash(script)}'`);
-    expect(csp).toContain(`style-src 'sha256-${await hash(style)}'`);
-  });
-
-  it("is self-contained: no external URLs, no inline handlers, no style attributes, no innerHTML", async () => {
-    const html = await (await call(URL_DASH, await sign(claims()))).text();
-    expect(html).not.toMatch(/<script[^>]*\ssrc=/i);
-    expect(html).not.toMatch(/<link\b/i);
-    expect(html).not.toMatch(/https?:\/\/(?!www\.w3\.org)/);
-    expect(html).not.toMatch(/\son\w+=/i);
-    expect(html).not.toMatch(/\sstyle=/i);
-    expect(html).not.toContain("innerHTML");
-    expect(html).toContain("no guardamos datos personales");
   });
 });
 
@@ -296,7 +261,7 @@ describe("Access keys and time", () => {
   });
 
   it("answers 405 to HEAD after auth", async () => {
-    expect((await call(URL_DASH, await sign(claims()), CONFIGURED, { method: "HEAD" })).status).toBe(405);
+    expect((await call(URL_API, await sign(claims()), CONFIGURED, { method: "HEAD" })).status).toBe(405);
   });
 
   it("sends nosniff and noindex on errors and JSON", async () => {
