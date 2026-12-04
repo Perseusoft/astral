@@ -33,6 +33,28 @@ export interface StoredReport extends Report {
   count: number;
 }
 
+/** One error, grouped by fingerprint, for the admin panel. Carries no address, no OS version. */
+export interface ReportGroup {
+  fingerprint: string;
+  kind: string;
+  title: string;
+  count: number;
+  installs: number;
+  first_ts: string;
+  last_ts: string;
+  versions: { version: string; count: number }[];
+  os: { os: string; count: number }[];
+  sample_id: string;
+}
+
+const TITLE_MAX = 140;
+function titleOf(r: { summary?: unknown; events?: { level?: string; message?: string }[] }): string {
+  let t = typeof r.summary === "string" ? r.summary : "";
+  if (!t.trim()) t = r.events?.find((e) => e.level === "ERROR")?.message ?? r.events?.[0]?.message ?? "";
+  t = t.replace(/\s+/g, " ").trim();
+  return t.length > TITLE_MAX ? t.slice(0, TITLE_MAX - 1) + "…" : t;
+}
+
 export interface ReportCaps {
   maxBytesPerDay: number;
   maxBytesTotal: number;
@@ -211,6 +233,72 @@ export class ReportStore {
     return [...byId.values()]
       .sort((a, b) => (a.received_at < b.received_at ? 1 : -1))
       .slice(0, opts.limit);
+  }
+
+  /**
+   * Reports folded by fingerprint. `since` is a date or an ISO timestamp; `count`
+   * sums the stored counter (duplicates within 24 h per install). Sorted by the
+   * latest sighting, newest first.
+   */
+  groups(opts: { since?: string; kind?: string; limit: number }): { groups: ReportGroup[]; truncated: boolean } {
+    const sinceMs = opts.since ? Date.parse(opts.since) : Number.NEGATIVE_INFINITY;
+    const sinceDay = opts.since ? opts.since.slice(0, 10) : "";
+    interface Slim {
+      id: string; fp: string; kind: string; title: string; install: string; version: string;
+      os: string; first: number; last: number; count: number;
+    }
+    const byId = new Map<string, Slim>();
+    for (const f of this.files()) {
+      if (sinceDay && f.day < sinceDay) continue;
+      for (const l of readLines(f.path)) {
+        if (l.bump) {
+          const r = byId.get(l.bump);
+          if (r) {
+            r.count = l.count;
+            const at = Date.parse(l.at);
+            if (Number.isFinite(at) && at > r.last) r.last = at;
+          }
+        } else if (l.id && l.fingerprint && (!opts.kind || l.kind === opts.kind)) {
+          const at = Date.parse(l.received_at);
+          if (!(at >= sinceMs)) continue;
+          byId.set(l.id, {
+            id: l.id, fp: l.fingerprint, kind: l.kind, title: titleOf(l), install: String(l.install_id ?? ""),
+            version: String(l.app_version ?? "unknown"), os: String(l.os ?? "unknown"),
+            first: at, last: at, count: typeof l.count === "number" ? l.count : 1,
+          });
+        }
+      }
+    }
+    interface Acc extends ReportGroup { _installs: Set<string>; _v: Map<string, number>; _o: Map<string, number>; _latest: number }
+    const acc = new Map<string, Acc>();
+    for (const r of byId.values()) {
+      let g = acc.get(r.fp);
+      if (!g) {
+        g = {
+          fingerprint: r.fp, kind: r.kind, title: r.title, count: 0, installs: 0, first_ts: "", last_ts: "",
+          versions: [], os: [], sample_id: r.id, _installs: new Set(), _v: new Map(), _o: new Map(), _latest: -1,
+        };
+        acc.set(r.fp, g);
+      }
+      g.count += r.count;
+      g._installs.add(r.install);
+      g._v.set(r.version, (g._v.get(r.version) ?? 0) + r.count);
+      g._o.set(r.os, (g._o.get(r.os) ?? 0) + r.count);
+      if (!g.first_ts || r.first < Date.parse(g.first_ts)) g.first_ts = new Date(r.first).toISOString();
+      if (!g.last_ts || r.last > Date.parse(g.last_ts)) g.last_ts = new Date(r.last).toISOString();
+      if (r.first >= g._latest) {
+        g._latest = r.first; g.sample_id = r.id; g.kind = r.kind; g.title = r.title;
+      }
+    }
+    const rank = <K extends string>(m: Map<string, number>, key: K) =>
+      [...m].map(([k, count]) => ({ [key]: k, count }) as { count: number } & Record<K, string>)
+        .sort((a, b) => b.count - a.count || (a[key] < b[key] ? -1 : 1));
+    const all = [...acc.values()]
+      .map(({ _installs, _v, _o, _latest, ...g }) => ({
+        ...g, installs: _installs.size, versions: rank(_v, "version"), os: rank(_o, "os"),
+      }))
+      .sort((a, b) => (a.last_ts < b.last_ts ? 1 : a.last_ts > b.last_ts ? -1 : 0));
+    return { groups: all.slice(0, opts.limit), truncated: all.length > opts.limit };
   }
 
   /** Newest file first; stops at the match (plus the bumps in that file and the next). */

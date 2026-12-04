@@ -61,6 +61,7 @@ export const TAG = {
   quota: "quota",
   marks: "marks",
   reports: "reports",
+  admin: "admin",
 } as const;
 
 const tags: OpenAPIV3.TagObject[] = [
@@ -120,7 +121,14 @@ const tags: OpenAPIV3.TagObject[] = [
     name: TAG.reports,
     description:
       "Error reports from installs (astral-report/1). Submitting is signed like " +
-      "`/v1/llm`; reading is operator-only behind `GATEWAY_REPORTS_ADMIN_TOKEN`.",
+      "`/v1/llm`; reading is operator-only behind `GATEWAY_REPORTS_ADMIN_TOKEN` or `GATEWAY_ADMIN_TOKEN`.",
+  },
+  {
+    name: TAG.admin,
+    description:
+      "Operator-only read routes for the admin panel (grouped error reports, " +
+      "active installs by app version and OS family), behind `GATEWAY_ADMIN_TOKEN`. " +
+      "No addresses, address hashes, user agents or OS version strings.",
   },
 ];
 

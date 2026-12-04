@@ -11,6 +11,7 @@ import { sigBootLine } from "./security-posture.js";
 import { markRoutes } from "./routes/mark.js";
 import { prismRoutes } from "./routes/prism.js";
 import { healthRoutes } from "./routes/health.js";
+import { adminRoutes } from "./routes/admin.js";
 import { reportsBootLine, reportsRoutes } from "./routes/reports.js";
 import { startReportsMaintenance } from "./reports/store.js";
 import { getMeteringStore } from "./metering/meter.js";
@@ -107,6 +108,9 @@ const app = new Elysia()
 
   // ─── Error reports from installs (signed) + operator read (admin token) ─
   .use(reportsRoutes)
+
+  // ─── Operator-only read routes for the admin panel (GATEWAY_ADMIN_TOKEN) ─
+  .use(adminRoutes)
 
   // ─── Health check ─────────────────────────────────────────────────────
   .use(healthRoutes)

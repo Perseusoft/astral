@@ -130,6 +130,7 @@ import {
   resolveInstallCredential,
 } from "../install/credential.js";
 import { installSettings } from "../install/settings.js";
+import { APP_HEADER, clientInfoOf, parseAppHeader } from "../install/client-info.js";
 import { issueInstallToken, installSigningKey } from "../install/token.js";
 import {
   ADMIN_ONLY,
@@ -331,10 +332,13 @@ export const installRoutes = new Elysia({ prefix: "/v1/install" })
       // An id the CLIENT chose would let a caller pick an id that is already
       // enrolled, or re-take one that was revoked. The gateway mints it.
       const installId = crypto.randomUUID();
+      const info = clientInfoOf(h[APP_HEADER], body?.client);
       store.createInstall({
         installId,
         createdIpHash: hashIp(ip),
         client: (body?.client ?? "").slice(0, 64),
+        appVersion: info.appVersion,
+        os: info.os,
         ...(publicKey ? { publicKey } : {}),
       });
 
@@ -402,6 +406,9 @@ export const installRoutes = new Elysia({ prefix: "/v1/install" })
 
       const issued = await issueInstallToken(outcome.installId);
       getMeteringStore().noteTokenIssued(outcome.installId);
+      // Optional `X-Astral-App: <version> <os>`: keeps the recorded version
+      // current across updates. Invalid values are ignored.
+      getMeteringStore().setInstallClientInfo(outcome.installId, parseAppHeader(h[APP_HEADER]));
       return credentialResponse(outcome.installId, issued);
     },
     {

@@ -6,9 +6,10 @@
  *                           The install id stored comes from the verified proof,
  *                           never from the body.
  *   GET  /v1/reports        operator only: `Authorization: Bearer
- *   GET  /v1/reports/:id    $GATEWAY_REPORTS_ADMIN_TOKEN`. Answers 404 (not
- *                           mounted, as far as a caller can tell) when that
- *                           variable is unset or shorter than 32 characters.
+ *   GET  /v1/reports/:id    $GATEWAY_REPORTS_ADMIN_TOKEN` (or the operator
+ *                           GATEWAY_ADMIN_TOKEN, as Bearer or X-Astral-Admin-Token).
+ *                           Answers 404 (not mounted, as far as a caller can
+ *                           tell) when neither is set at 32+ characters.
  *                           Install credentials do not open it.
  *
  * Not for browsers: no CORS origin is added for it.
@@ -20,6 +21,7 @@ import { installRequiredBody } from "../install/credential.js";
 import { installSettings } from "../install/settings.js";
 import { gatewayGate } from "../middleware/gateway-gate.js";
 import { installIdOf, quotaGuard } from "../middleware/quota.js";
+import { adminTokenConfigured, adminVerdict as operatorVerdict } from "../admin/guard.js";
 import { MAX_REPORT_BYTES, KINDS, parseReport, redactReport } from "../reports/schema.js";
 import { tryReportStore } from "../reports/store.js";
 import {
@@ -42,10 +44,15 @@ function sameSecret(a: string, b: string): boolean {
 
 type AdminVerdict = "disabled" | "denied" | "ok";
 function adminVerdict(request: Request): AdminVerdict {
+  // Either token opens the read routes, each only when it is 32+ characters.
   const expected = (process.env.GATEWAY_REPORTS_ADMIN_TOKEN ?? "").trim();
-  if (expected.length < 32) return "disabled";
-  const m = /^Bearer\s+(.+)$/i.exec(request.headers.get("authorization") ?? "");
-  return m && sameSecret(m[1]!.trim(), expected) ? "ok" : "denied";
+  const reportsOn = expected.length >= 32;
+  if (!reportsOn && !adminTokenConfigured()) return "disabled";
+  if (reportsOn) {
+    const m = /^Bearer\s+(.+)$/i.exec(request.headers.get("authorization") ?? "");
+    if (m && sameSecret(m[1]!.trim(), expected)) return "ok";
+  }
+  return operatorVerdict(request) === "ok" ? "ok" : "denied";
 }
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;

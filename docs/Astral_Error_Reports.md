@@ -127,8 +127,29 @@ En Docker el directorio es `/var/lib/astral-gateway/reports`, dentro del volumen
 
 `GET /v1/reports?since=YYYY-MM-DD&kind=&limit=` y `GET /v1/reports/:id` exigen
 `Authorization: Bearer $GATEWAY_REPORTS_ADMIN_TOKEN` (comparación en tiempo
-constante). Si la variable no está definida o tiene menos de 32 caracteres, ambas
-rutas responden 404. Las credenciales de instalación no las abren.
+constante). También las abre el token de operador `GATEWAY_ADMIN_TOKEN` (como
+`Authorization: Bearer` o `X-Astral-Admin-Token`); sirve cualquiera de los dos, cada
+uno solo si tiene 32+ caracteres. Si ninguno está definido, ambas rutas responden 404.
+Las credenciales de instalación no las abren.
+
+### Rutas de administración (`/v1/admin`, #176)
+
+Solo lectura, para el panel de administración. Las protege `GATEWAY_ADMIN_TOKEN`
+(el mismo de `/v1/install/revoke`; sin definir responde 404, con token erróneo 401).
+No añaden CORS. Nunca devuelven direcciones IP, hashes de IP, user agents ni la cadena
+`os_version`: solo la versión de la app y la familia de SO (`macos|windows|linux`).
+
+| Ruta | Respuesta |
+|---|---|
+| `GET /v1/admin/reports/groups?since=<fecha ISO>&kind=&limit=` (≤500, 100 por defecto) | `{ groups: [{ fingerprint, kind, title, count, installs, first_ts, last_ts, versions: [{version,count}], os: [{os,count}], sample_id }], truncated }`, por último avistamiento descendente. `title` sale del `summary` ya redactado (≤140 caracteres). |
+| `GET /v1/admin/reports/:id` | El informe redactado, sin `os_version`. |
+| `GET /v1/admin/installs/summary` | `{ total, active_7d, active_30d, revoked, by_version: [{version, active_30d}], by_os: [{os, active_30d}], generated_ts }`. Activa = vista en la ventana y no revocada; sin dato cuenta como `unknown`. |
+| `GET /v1/admin/installs?status=active\|revoked\|all&limit=&cursor=` (≤200, 50 por defecto) | `{ items: [{ install_id, created_at, last_seen_at, app_version, os, revoked }], next_cursor }`, alta más reciente primero. |
+
+Cada instalación guarda `app_version` y `os` al enrolarse y al refrescar la
+credencial: del campo `client` del cuerpo de `enroll` (`astral-desktop/<versión> <so>`)
+o de la cabecera opcional `X-Astral-App: <versión> <so>` (enroll y refresh, tiene
+prioridad). Un valor inválido se ignora.
 
 ```bash
 export GATEWAY_REPORTS_ADMIN_TOKEN=...   # nunca se imprime
