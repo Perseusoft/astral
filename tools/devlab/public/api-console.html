@@ -13,14 +13,14 @@
 </style>
 </head>
 <body>
-<header><nav><a href="/" data-testid="nav-home">Store</a> <a href="/api-console.html" aria-current="page" data-testid="nav-api-console">API console</a></nav></header>
+<header><nav><a href="/" data-testid="nav-home">Store</a> <a href="/api-console.html" aria-current="page" data-testid="nav-api-console">API console</a> <a href="/docs" data-testid="nav-docs">API docs (Swagger)</a> <a href="/scalar" data-testid="nav-scalar">Scalar</a></nav></header>
 <main class="console">
   <h1>API console</h1>
   <p class="hint">A small form that calls this server's own API with <code>fetch</code>, like a Swagger page would. Use it to see Astral remember the calls per endpoint.</p>
 
   <form id="order-form" data-testid="order-form">
     <label for="order-body">POST /api/orders (JSON body)</label>
-    <textarea id="order-body" data-testid="order-body" rows="5" spellcheck="false">{"items":[{"productId":1,"qty":2}]}</textarea>
+    <textarea id="order-body" data-testid="order-body" rows="5" spellcheck="false">{"items":[{"productId":"p-1","qty":2}]}</textarea>
     <label for="order-token">Bearer token (optional)</label>
     <input id="order-token" data-testid="order-token" type="password" autocomplete="off" placeholder="leave empty to send none">
     <p>

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>API docs (Scalar) | DevLab</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<style>
+  body { margin: 0; }
+  .devlab-bar { font: 14px/1.4 system-ui, sans-serif; padding: 10px 24px; background: #f3f4f8; border-bottom: 1px solid #d9dbe3; }
+  .devlab-bar a { color: #333; text-decoration: none; margin-right: 14px; }
+  .devlab-bar a[aria-current="page"] { font-weight: 700; }
+  .cdn-error { display: none; font: 15px/1.5 system-ui, sans-serif; margin: 24px; padding: 16px; border: 1px solid #c0392b; border-radius: 6px; color: #7b241c; background: #fdecea; }
+</style>
+</head>
+<body data-page="scalar">
+<header class="devlab-bar"><nav aria-label="Main"><a href="/" data-testid="nav-home">Store</a> <a href="/api-console.html" data-testid="nav-api-console">API console</a> <a href="/docs" data-testid="nav-docs">API docs (Swagger)</a> <a href="/scalar" aria-current="page" data-testid="nav-scalar">Scalar</a> <a href="/openapi.json" data-testid="nav-openapi">openapi.json</a></nav></header>
+<p class="cdn-error" id="cdn-error" role="alert" data-testid="cdn-error">Scalar could not load from the CDN; the raw spec is at <a href="/openapi.json">/openapi.json</a>.</p>
+<div id="app" data-testid="scalar-app"></div>
+<script src="https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.86.2/dist/browser/standalone.js" integrity="sha384-YuOZ5jIbldSgSuttNfyeouw1g/AT8JOEM2ghjtTg9JAozxF7Ut4FOSqfQXp3LU33" crossorigin="anonymous"></script>
+<script src="/scalar.js"></script>
+</body>
+</html>
