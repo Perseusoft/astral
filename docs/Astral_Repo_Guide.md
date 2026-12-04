@@ -103,6 +103,7 @@ astral/
 │   ├── astral-ui/                  # Design tokens and primitives
 │   ├── astral-gateway/             # Bun: LLM chain, agent loop, routes (bun test)
 │   ├── astral-sentinel/            # Bun: identity, account and sync service
+│   ├── astral-admin/               # Vue + PrimeVue: panel interno (descargas, informes, instalaciones, salud)
 │   ├── astral-mind/
 │   └── uadp-anime-guide/
 │

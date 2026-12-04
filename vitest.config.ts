@@ -15,6 +15,8 @@ export default defineConfig({
       'ref/**',
       'packages/astral-gateway/**',
       'packages/astral-sentinel/**',
+      // Vue panel: its own jsdom + Vue plugin config (`pnpm --filter @astral/admin test`).
+      'packages/astral-admin/**',
       // Agent worktrees are full copies of the repo living inside it. Without
       // this, every test file in every worktree is collected twice over —
       // and the gateway ones fail to import at all, since a worktree has no
