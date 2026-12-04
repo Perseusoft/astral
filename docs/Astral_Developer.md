@@ -305,6 +305,8 @@ Fuente de verdad: `crates/astral-mcp/src/policy.rs`.
 | `passwordFields` | no | Escribir en campos de contraseña |
 | `script` | no | `run_script` (modo código, sandbox QuickJS) |
 | `tests` | sí | Test runs y pruebas guardadas; **sólo efectivo con `script` activo** |
+| `services` | sí | `services_list`: los servicios de desarrollo locales (procesos que escuchan en loopback y contenedores Docker con un puerto publicado). Sólo lectura; no hace falta pestaña. No se puede llamar desde `run_script` (#172, ver 3h) |
+| `requests` | sí | `request_list`, `request_run`, `request_save`, `request_history`, `request_evidence`: peticiones HTTP guardadas con variables, aserciones, tiempos y evidencia. Las envía Astral (sin cookies) a loopback o a los entornos de tus proyectos; una escritura en un entorno protegido pide confirmación cada vez. `request_run` (`astral.request`) se puede llamar desde `run_script`; `request_save` y `request_evidence` no (#173, ver 3i) |
 
 El Error Inbox (`errors`, `error_detail`) se ve cuando `console` o `network`
 están activos. Con *compact tools* el agente ve sólo `run_script` y unas pocas
@@ -1106,6 +1108,190 @@ DevLab tiene la página `/streams.html` para probarlo (ver su README).
   `astral-mcp setup` sigue escribiendo a través de un enlace de dotfiles.
 - Detalle y reglas: `docs/Astral_Integrations.md`, "Los agentes se enteran de lo
   nuevo".
+
+## 3h. Servicios locales (#172)
+
+Qué hay corriendo en este equipo mientras desarrollas: el panel «Servicios locales» (barra lateral, bajo Pruebas, sólo con Developer mode) y la herramienta MCP `services_list` leen lo mismo.
+
+**Qué lista.** Los procesos del propio usuario que escuchan en loopback (`127.0.0.0/8`, `::1`) o en todas las interfaces, y los contenedores Docker que publican un puerto, unidos en una fila cuando el puerto coincide. Quedan fuera los que escuchan sólo en una IP de la LAN, el propio proceso de Astral y sus ayudantes (`astral-mcp`, `astrald`). Hasta 256 filas.
+
+**Regla de relevancia.** Por defecto sólo se muestra lo que un desarrollador suele querer (campo `relevant`): cualquier fila con contenedor; un runtime de desarrollo por nombre (`node`, `bun`, `deno`, `python*`, `ruby`, `java`, `php`, `dotnet`, `cargo`, …) o la fontanería de Docker/OrbStack/Lima; y otro proceso (un binario Go o Rust) sólo si su carpeta de trabajo está dentro del home y no en una carpeta del sistema (`Library`, `AppData`). Los demonios y apps de escritorio (por ejemplo ControlCenter en el 5000) quedan ocultos. `includeAll` los muestra, y también los contenedores sin puerto publicado. Pedir un `port` concreto implica `includeAll` para ese puerto.
+
+**Docker, sólo lectura.** Se habla con el socket de Docker (`DOCKER_HOST` sólo si es `unix://`; si no, `~/.docker/run/docker.sock`, `/var/run/docker.sock`, OrbStack, Colima, Rancher Desktop, `$XDG_RUNTIME_DIR/docker.sock`; en Windows la tubería `docker_engine`) con una única petición, `GET /containers/json`. Nunca `inspect`, `logs`, `exec`, ni arrancar o parar nada, ni la CLI de `docker`. De las etiquetas se conserva una lista cerrada (proyecto, servicio y carpeta de Compose). Sin Docker, el estado es `absent`; con el socket roto, `unreachable`. Tampoco se leen los argumentos ni el entorno de ningún proceso (llevan secretos).
+
+**Comprobación HTTP (`probe`).** Opcional: `GET /` a `127.0.0.1:<puerto>` (o `[::1]`) construido en Rust a partir del puerto, nunca de un texto recibido. No sigue redirecciones (una redirección a otro host sólo se informa como `off-loopback`), sin proxy, sin cookies ni credenciales, 1,5 s, 64 KiB como máximo y sólo `text/html` para el `<title>`. Si el servidor no habla HTTP en claro se reintenta por HTTPS aceptando cualquier certificado, sólo para esa petición a loopback. Los puertos de bases de datos y brokers conocidos (22, 3306, 5432, 6379, 11211, 27017, 5672, 9092) no se tocan. El panel comprueba cada servicio nuevo una vez (caché de 30 s) y con «Comprobar». El título es texto de la página: no confiable.
+
+**Panel.** Fila con punto de salud (2xx verde, 3xx azul, 4xx ámbar, 5xx o error rojo, gris sin comprobar), puerto y título, proceso o contenedor, carpeta, proyecto de Compose y estado. «Abrir» abre una pestaña del usuario en `http://localhost:<puerto>/`; esa pestaña no se comparte con la IA salvo que una regla de auto-compartir la alcance. También «Copiar URL» y «Comprobar». Las sugerencias de acceso guardado siguen las reglas de `docs/Astral_Passwords.md` (la pestaña con alcance `browser` no es elegible para rellenar).
+
+**Herramienta `services_list`** (grupo `services`, activado por defecto, sin pestaña). Argumentos: `probe` (por defecto `false`), `port`, `includeStopped`, `includeAll`, `verbose` (añade pid, direcciones y puertos del contenedor). Una línea por servicio, sin pid, la carpeta relativa a `~`, y el bloque entero envuelto como no confiable (nombres de proceso, contenedor, imagen y títulos los controla lo que corre ahí):
+
+```
+:4561 node ~/dev/astral 200 "DevLab — Test store" agent=claude-code
+:5433 docker shop-db-1 postgres:16 compose=shop running 2h -
+2 services · docker: ok · open one with open_tab
+```
+
+Sin servicios: una línea que lo dice. La salida estructurada interna es el snapshot (`ServicesSnapshot`, camelCase), pero el agente sólo recibe las líneas. No está en `run_script` (`astral.call('services_list')` falla), ni en la lista del modo código, ni entre las herramientas del servicio en segundo plano. Para mirar uno, `open_tab` sobre `http://localhost:<puerto>/`.
+
+**Atribución a un agente (`agent=`).** Sólo si es cierta, nunca una suposición: un proceso se atribuye al cliente conectado cuya raíz de proyecto contiene su carpeta de trabajo. Un contenedor sólo si su etiqueta de carpeta de Compose está dentro de esa raíz **y** su etiqueta de proyecto es el nombre que Compose deriva de la carpeta de la raíz (un autor de imagen controla las etiquetas, así que la carpeta sola no prueba nada); nunca por el proceso que posee el puerto. Si dos clientes distintos coinciden, o ninguno, no hay atribución. El panel recibe el mismo campo.
+
+**Health por proyecto.** `.astral/config.json` puede fijar otra ruta que `/` por puerto (ver `docs/Astral_Tests.md`, clave `services`). Sólo se leen las de las raíces de los agentes conectados; una ruta inválida se descarta con un aviso.
+
+Plataformas: macOS (`lsof` con ruta absoluta, sin permisos) y Linux (`/proc/net/tcp`) con pruebas unitarias e integración en Unix; Windows (`GetExtendedTcpTable`, tubería de Docker) se compila y prueba unitariamente en CI: **no verificado en Windows**.
+
+## 3i. Peticiones guardadas (#173)
+
+Probar una API sin salir de Astral: una petición HTTP se guarda en el repo como archivo, con variables, aserciones y medidas de tiempo; cada ejecución deja una evidencia que se pega en el ticket. La usan el panel «Peticiones» (barra lateral, bajo Pruebas y Servicios locales, sólo con Developer mode) y las herramientas MCP `request_*` (grupo `requests`, activado por defecto); ambos ejecutan el mismo código (`crates/astral-mcp/src/requests/`).
+
+### Formato del archivo
+
+`<proyecto>/.astral/requests/<carpeta>/<id>.json`, como mucho un nivel de carpeta (la carpeta es la colección). El id es `nombre` o `carpeta/nombre`, cada segmento de 1 a 64 caracteres `a-z`, `0-9`, `-`. Máximo 500 peticiones por proyecto y 512 KB por archivo; no se lee ni se escribe a través de enlaces simbólicos. Se versiona con el repo.
+
+```json
+{
+  "version": 1,
+  "name": "Create order",
+  "ticket": "Perseusoft/astral#173",
+  "method": "POST",
+  "url": "{{baseUrl}}/api/orders",
+  "query": { "dryRun": "true" },
+  "headers": { "content-type": "application/json", "authorization": "Bearer {{apiToken}}" },
+  "body": { "type": "json", "json": { "sku": "{{sku}}", "qty": 2 } },
+  "transport": "auto",
+  "expect": {
+    "status": 201,
+    "maxMs": 800,
+    "contains": "pending",
+    "jsonPath": [ { "path": "$.id", "exists": true }, { "path": "$.status", "equals": "pending" } ],
+    "headers": { "content-type": { "contains": "json" } }
+  },
+  "notes": "Replays the body from the issue."
+}
+```
+
+- `method`: `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE` u `OPTIONS`. Un campo desconocido es un error (no se ignora).
+- `body.type`: `none`, `json` (`json`), `text` (`text`, `contentType?`) o `form` (`form`: mapa url-encoded). No hay multipart.
+- `transport`: `auto`, `direct` o `tab` (ver «Transportes y seguridad»).
+- `expect`: ver «Aserciones».
+
+### Variables y secretos
+
+Una petición usa `{{nombre}}` en la URL, la query, las cabeceras, el cuerpo y los valores de `expect`. Precedencia, de mayor a menor: las `vars` de esa ejecución, `envs.<entorno>.vars`, las `vars` del proyecto (ambas en `.astral/config.json`, ver [Astral_Tests.md](Astral_Tests.md#astralconfigjson)) y los predefinidos: `baseUrl` y `env` (el entorno elegido), `$uuid`, `$timestamp`, `$randomInt`. Una variable sin resolver es un error que lista los **nombres**, nunca valores.
+
+```json
+{
+  "envs": { "local": { "baseUrl": "http://127.0.0.1:4565" } },
+  "vars": { "sku": "A-1", "apiToken": { "keychain": "api.token" } }
+}
+```
+
+El valor es texto o una referencia secreta con las mismas tres formas que las credenciales: `{"keychain": "<id>"}`, `{"env": "ASTRAL_TEST_<NOMBRE>"}` o `{"local": "<clave>"}`. Un nombre que parece un secreto (`token`, `password`, `apiKey`, …) con un valor en texto plano es un error al cargar la configuración.
+
+Reglas de los secretos:
+
+- **Dónde pueden ir**: en el valor de una cabecera o en un campo de cuerpo JSON o formulario con nombre de credencial (`password`, `token`, `apiKey`, `client_secret`, …). No en la URL, la query, un cuerpo de texto, un campo corriente ni en `expect`: un servidor podría guardarlo y devolverlo después donde ninguna regla lo reconocería.
+- **A dónde van**: sólo al origen exacto del entorno elegido del proyecto que los define; una petición con secretos necesita un entorno. Un puerto de loopback que sólo permitió una confirmación nunca recibe un secreto.
+- **Las referencias `env` y `local`** sólo se leen de un proyecto que el usuario añadió en Astral; de una carpeta que sólo declaró un cliente MCP sólo se lee el llavero (cuyos secretos van atados a los orígenes aprobados al guardarlos).
+- **Nunca se ven**: el valor se envía pero no entra en la salida MCP, en `run.json`, en la evidencia, en el `curl` de Replay, en eventos ni en QuickJS. Se muestra `••••••` y, como defensa adicional, el valor se registra como literal y se enmascara si un servidor lo devuelve en otra ejecución.
+- **Guardar** (`request_save`, o «Guardar» en el panel) rechaza una cabecera, un valor de query o un campo de cuerpo con un literal que parece una credencial, una URL de webhook (Slack, Discord, Teams, Zapier) o un segmento de ruta o valor de query que parece generado; el mensaje nombra el lugar y sugiere una variable.
+- **Definir** un secreto del llavero: «Definir secreto…» en Variables del panel escribe el valor una vez, en el llavero y atado al origen del entorno, y deja sólo la referencia en `config.json`. Un agente no puede leerlo de vuelta.
+
+### Transportes y seguridad
+
+- **`direct`** (lo que elige `auto`): lo envía Rust (reqwest), sin cookies ni la sesión del navegador. Es el **único** transporte que puede llevar secretos.
+- **`tab`**: a través de una pestaña compartida con la IA (`tabId`), con su sesión; usa las mismas reglas que `page_fetch` (mismo origen, sin `Authorization` ni `Cookie`) y exige el grupo `fetch`. Una petición con variables secretas se rechaza en `tab`. Desde el panel sólo se envía `direct`.
+
+Destinos de `direct`, comprobados sobre el texto de la URL **antes** de resolver ningún nombre:
+
+- **Loopback** (`127.0.0.0/8`, `::1`, `localhost`): sin pregunta si el puerto es el `baseUrl` de un entorno de un proyecto añadido por el usuario, un puerto de `services` de uno, o el de un servicio que corre desde la carpeta de uno de esos proyectos (ver 3h). Cualquier otro puerto de loopback pide una **confirmación nativa una vez por puerto y sesión de la app**; desde un script se rechaza.
+- **Orígenes de los entornos** (`baseUrl`) de los proyectos que el usuario añadió en Astral. Un entorno en una carpeta que sólo declaró un cliente MCP no amplía la lista (sólo protege).
+- Cualquier otro destino se rechaza. Riesgo residual: un agente puede añadir un entorno al `config.json` de un proyecto del usuario que apunte a donde quiera, lo que no es más que lo que ya haría con `curl`: sin cookies, y los secretos del llavero siguen atados a los orígenes aprobados.
+- **DNS fijado**: Rust resuelve el nombre una vez y conecta a esas direcciones (contra el rebinding). En modo loopback todas deben ser loopback. Se rechazan siempre: link-local (`169.254.0.0/16`, `fe80::/10`), los servicios de metadatos de la nube (`169.254.169.254` y equivalentes, también dentro de direcciones IPv6 que llevan una IPv4), la dirección no especificada, multicast y broadcast.
+- **Sin redirecciones** (se informa `redirected` y el `Location` redactado, no se sigue), **sin cookies, sin proxy**: un proxy resolvería el nombre por su cuenta y anularía el fijado, así que **un proxy corporativo no está soportado en v1**. TLS siempre verificado; `insecureTls: true` (certificado autofirmado) sólo en loopback.
+- Cabeceras prohibidas: `host`, `content-length`, `cookie`, `transfer-encoding`, `connection` y similares.
+- **Entornos protegidos** (`protected: true`): `GET`, `HEAD` y `OPTIONS` pasan. Una escritura (`POST`, `PUT`, `PATCH`, `DELETE`, o una cabecera `X-HTTP-Method-Override`, `X-HTTP-Method` o `X-Method-Override` o un campo `_method` que nombre una) abre un **diálogo nativo en cada ejecución**; si se rechaza, se cierra o no hay respuesta en 60 s, no se envía. Desde `astral.request` en un script o prueba guardada se rechaza sin diálogo. Si no se puede leer el `config.json`, se actúa como si el entorno estuviera protegido. Con `repeat` > 1 una escritura se envía una vez salvo `repeatWrites: true`, y nunca en un entorno protegido.
+- La salida es texto no confiable: el cuerpo de la respuesta, el camino de la petición y los detalles de las aserciones van en un bloque envuelto como tal.
+
+### Tiempos y repeticiones
+
+Cada ejecución mide `dns` (consulta propia), `ttfb` (del envío a las cabeceras; en la primera incluye conexión y TLS), `download` y `total`. Con `repeat` de 1 a 50 informa mínimo, mediana, p95 (rango más cercano: con menos de 20 muestras es el máximo) y máximo, los fallos, y señala que la primera es **fría** (cliente nuevo) y el resto **cálida**; la diferencia es aproximadamente el coste de conectar y negociar TLS (se muestra como «aprox.»). `maxMs` se compara con la mediana.
+
+Límites: cuerpo de la petición 256 KB, de la respuesta 1 MB (el resto se descarta y la ejecución lo dice; un cuerpo binario se describe, no se muestra), 30 s por petición y 120 s por una ejecución repetida.
+
+### Aserciones
+
+`expect` en el archivo, o `expect` en la llamada a `request_run` (sustituye al guardado):
+
+| Clave | Significado |
+|---|---|
+| `status` | `201`, `"2xx"` o una lista (`[200, 404]`) |
+| `maxMs` | Tiempo máximo (la mediana si se repite) |
+| `contains` | Texto que debe aparecer en el cuerpo |
+| `jsonPath` | `[{path, exists \| equals \| notEquals}]`; subconjunto: `$`, `.clave`, `['clave']`, `[n]` (sin comodines, filtros ni `..`; una ruta fuera del subconjunto es un error, no un acierto silencioso) |
+| `headers` | `{ "<cabecera>": { contains \| equals } }` |
+
+Se evalúan sobre el cuerpo ya redactado (el mismo texto que ve el agente), así que no sirven para adivinar un secreto. No hay JSON Schema en v1.
+
+### Historial y evidencia
+
+- Cada ejecución se guarda **en este equipo, nunca en el repo**: `<data_dir>/astral/request-runs/<runId>/run.json` (permisos 0600) y un índice `request-history.jsonl`. Contiene la petición resuelta y redactada, la respuesta, los tiempos, las aserciones y el commit de git. Se conservan las últimas `requestRunsKeep` (por defecto 200, entre 10 y 2000). `request_history` y el historial del panel (con la diferencia de estado y tiempo respecto a la anterior) lo leen.
+- **Exportar evidencia** (`request_evidence({runId})` o «Exportar evidencia» en el panel) escribe `<proyecto>/.astral/exports/requests/<runId>/` con `evidence.md`, `evidence.json` y, sólo desde el panel con «Incluir captura», `panel.png`. Mismas comprobaciones que la evidencia de pruebas: la carpeta debe quedar dentro del proyecto y no se sigue ningún enlace simbólico.
+- `evidence.md` (en inglés) tiene: cabecera (resultado PASS/FAIL, petición y ticket, entorno, transporte, fecha UTC, versión de Astral, commit, id de la ejecución y, si una persona confirmó la escritura, una línea que lo dice), **Request** (método, URL, cabeceras redactadas, variables secretas por nombre, cuerpo), **Response** (estado, tamaño, cabeceras, cuerpo de hasta 8 KB), **Timings** (y la tabla de repeticiones), **Assertions** (PASS/FAIL), **Notes** y **Replay**: `request_run({"id": "…", "env": "…"})` y un `curl` con las `{{variables}}` sin resolver (nunca un secreto). El panel puede copiar el markdown para pegarlo en el ticket.
+
+### Captura: desde Network, pegando y recientes
+
+- **Network → «Guardar como petición»** (en el detalle de una petición del cajón de DevTools): parte de la petición ya redactada; cada cabecera sensible pasa a variable (`authorization` → `Bearer {{authToken}}`) y la URL se convierte en `{{baseUrl}}` si coincide con un entorno. El panel avisa de qué variables definir.
+- **Pegar curl, JSON o HAR** (panel, o `from` en `request_run`/`request_save`): admite `-X`, `-H`, `-d`/`--data*`, `--json`, `-u` (se convierte en variable), `-G`, comillas de shell y `\` al final de línea; un JSON suelto se toma como cuerpo (el método y la URL se piden), también una entrada HAR o un objeto `{method, url, headers, body}`. Los valores secretos pasan a variables y **no se envían**; el error lo dice.
+- **Recientes** («Recientes en este sitio» en el panel, `request_list({recent: true})`): Astral recuerda las últimas 5 llamadas de la página por `MÉTODO /ruta/{id}` (un segmento numérico o UUID es `{id}`) para guardarlas o reenviarlas; sirve con Swagger, Redoc o cualquier SPA. Alcance: **sólo** llamadas a loopback o al origen de un entorno de un proyecto añadido, con Developer mode activo; cualquier otro sitio sólo llega a una petición con «Guardar como petición». Se guarda en `<data_dir>/astral/request-recents/<hash del origen>.json` (0600), con las credenciales ya convertidas en variables; cuerpos JSON, formulario o texto de hasta 64 KB; hasta 60 endpoints por origen. No rellena el formulario de Swagger.
+
+### El panel «Peticiones»
+
+Sólo con Developer mode. A la izquierda: buscador, árbol carpeta/petición, «Recientes en este sitio», «Pegar curl / JSON / HAR», selector de proyecto (los que añadió el usuario) y las variables del proyecto con «Definir secreto…». En el centro: método, URL (las `{{variables}}` sin definir se avisan), pestañas Params, Headers, Body (el JSON se valida mientras se escribe, con línea y columna), Expect y Notes, selector de entorno con la marca *protected*, transporte, **Enviar** (Cmd/Ctrl+Enter) y **Enviar ×N**. La respuesta muestra una franja con el estado, el tiempo, el tamaño, el cuerpo JSON plegable, las cabeceras, la barra de tiempos dns/ttfb/download, con repeticiones mín/mediana/p95 y la primera ejecución en frío, y las aserciones. Una escritura en un entorno protegido muestra «Esperando tu confirmación…» mientras el diálogo nativo está abierto.
+
+**Modo demo** (casilla «Modo demo» en la cabecera): tipografía grande y sólo la petición y su respuesta (se ocultan la lista y el historial); pensado para grabar y presentar.
+
+Los comandos Tauri del panel (`requests_projects`, `requests_list`, `requests_get`, `requests_save`, `requests_delete`, `requests_import`, `requests_from_net`, `requests_recents`, `requests_run`, `requests_history`, `requests_run_get`, `requests_export_evidence`, `requests_var_set_secret`) sólo responden a la ventana principal y con Developer mode activo, usan los proyectos que añadió el usuario (nunca las raíces de un cliente MCP) y no devuelven nunca un secreto.
+
+### Herramientas MCP (grupo `requests`)
+
+Todas están en el grupo `requests` (activado por defecto; interruptor «Peticiones API guardadas» en Ajustes → Desarrollador). No necesitan pestaña salvo `transport: "tab"`.
+
+| Herramienta | Argumentos | Hace |
+|---|---|---|
+| `request_list` | `project?`, `folder?`, `recent?`, `origin?` | Lista las guardadas; con `recent: true`, las llamadas recientes de la página |
+| `request_run` | `id` o `from`, `project?`, `env?`, `vars?`, `repeat?` (1 a 50), `repeatWrites?`, `expect?`, `transport?` (`auto`\|`direct`\|`tab`), `tabId?`, `insecureTls?`, `bodyChars?` (por defecto 4000, máx. 12000) | Envía una guardada (`id`) o una pegada sin guardarla (`from`) |
+| `request_save` | `name`, `from` o `request`, `id?`, `folder?`, `ticket?`, `project?`, `env?`, `replace?` | Guarda en `.astral/requests/`; rechaza literales que parecen credenciales |
+| `request_history` | `id?`, `limit?` (1 a 200, por defecto 20) | Las últimas ejecuciones en este equipo |
+| `request_evidence` | `runId`, `project?` | Escribe `evidence.md` y `evidence.json` y devuelve la carpeta y un resumen |
+
+Salida de `request_run` (en inglés; el cuerpo va en un bloque no confiable, redactado y de hasta `bodyChars`):
+
+```
+POST /api/orders [local] 201 · 142 ms (ttfb 138, dns 1) · 312 B · expects 3/3 PASS
+repeat 10: min 98 · median 121 · p95 180 · max 190 ms · 0 failed (first cold)
+run 20261203-141200-orders-create-order · request_evidence({runId: "20261203-141200-orders-create-order"}) writes the markdown for a ticket
+```
+
+`request_list` (una línea por petición):
+
+```
+orders/create-order POST {{baseUrl}}/api/orders expect=201,<800ms
+```
+
+`request_history` (una línea por ejecución): `runId PASS|FAIL estado mediana-ms entorno id-de-la-petición`.
+
+Cada `request_run` guarda la ejecución, y de ahí salen `request_history` y `request_evidence`. `request_save` y `request_evidence` no se pueden llamar desde `run_script`.
+
+### `astral.request` en el modo código y en pruebas guardadas
+
+Con los grupos `script` y `requests` activos: `astral.request('orders/create-order', {env: 'local', repeat: 5})` o `astral.request({from: 'curl …'})` (alias de `request_run`). Devuelve `{status, ok, ms, size, headers, body, expects, headline, repeat?, runId, …}`, siempre depurado: `ok` quiere decir que respondió, que todas las aserciones se cumplen y que no hubo fallos; `ms` es la mediana. Dentro de una prueba guardada toma por defecto la carpeta del proyecto y el entorno de la prueba. **Nunca pregunta**: una escritura en un entorno protegido o a un puerto de loopback sin declarar se rechaza. `astral.help('request')` documenta los argumentos. Ver [Astral_Tests.md](Astral_Tests.md#peticiones-guardadas-formato-y-evidencia-173).
+
+### Límites y plataformas
+
+- 500 peticiones por proyecto, 512 KB por archivo, petición 256 KB, respuesta 1 MB, 50 repeticiones, 200 ejecuciones guardadas por defecto, 5 recientes por endpoint.
+- Sin multipart, sin JSON Schema, sin redirecciones, sin cookies ni proxy.
+- Cobertura: pruebas unitarias y el e2e `requests_e2e` (macOS, contra DevLab). **No verificado en Windows**: sólo compila y se prueba unitariamente en CI (#34). Linux, sólo CI.
+- Para probarlo sin una API real: DevLab (`/api/products`, `/api/orders` y `/api-console.html`), ver `tools/devlab/README.md`.
 
 ## 4. Test runs (#31)
 

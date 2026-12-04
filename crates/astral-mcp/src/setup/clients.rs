@@ -24,6 +24,7 @@ pub enum Client {
     Windsurf,
     Antigravity,
     JetBrains,
+    CopilotJetBrains,
     GeminiCli,
     Orca,
 }
@@ -46,7 +47,7 @@ pub enum Target {
 }
 
 impl Client {
-    pub const ALL: [Client; 9] = [Self::ClaudeCode, Self::Codex, Self::VsCode, Self::Cursor, Self::Windsurf, Self::Antigravity, Self::JetBrains, Self::GeminiCli, Self::Orca];
+    pub const ALL: [Client; 10] = [Self::ClaudeCode, Self::Codex, Self::VsCode, Self::Cursor, Self::Windsurf, Self::Antigravity, Self::JetBrains, Self::CopilotJetBrains, Self::GeminiCli, Self::Orca];
 
     #[must_use]
     pub fn name(self) -> &'static str {
@@ -58,6 +59,7 @@ impl Client {
             Self::Windsurf => "windsurf",
             Self::Antigravity => "antigravity",
             Self::JetBrains => "jetbrains",
+            Self::CopilotJetBrains => "copilot-jetbrains",
             Self::GeminiCli => "gemini-cli",
             Self::Orca => "orca",
         }
@@ -71,6 +73,7 @@ impl Client {
             "code" | "vs-code" | "copilot" | "github-copilot" => "vscode",
             "gemini" => "gemini-cli",
             "intellij" | "junie" => "jetbrains",
+            "copilot-intellij" | "jetbrains-copilot" | "github-copilot-jetbrains" | "copilot-for-jetbrains" => "copilot-jetbrains",
             other => other,
         };
         Self::ALL.into_iter().find(|c| c.name() == alias)
@@ -87,6 +90,7 @@ impl Client {
             Self::Windsurf => &["https://docs.devin.ai/cli/reference/configuration/read-config-from", "https://code.visualstudio.com/docs/agents/reference/mcp-configuration"],
             Self::Antigravity => &["https://antigravity.google/docs/mcp"],
             Self::JetBrains => &["https://www.jetbrains.com/help/ai-assistant/mcp.html"],
+            Self::CopilotJetBrains => &["https://docs.github.com/en/copilot/how-tos/provide-context/use-mcp/extend-copilot-chat-with-mcp"],
             Self::GeminiCli => &["https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md", "https://github.com/google-gemini/gemini-cli/blob/main/docs/reference/configuration.md"],
             Self::Orca => &["https://www.onorca.dev/docs/cli/skills"],
         }
@@ -119,6 +123,9 @@ impl Client {
             (Self::Antigravity, Scope::Global) => file(home.join(".gemini").join("config").join("mcp_config.json"), json("mcpServers")),
             (Self::GeminiCli, Scope::Project(d)) => file(d.join(".gemini").join("settings.json"), json("mcpServers")),
             (Self::GeminiCli, Scope::Global) => file(home.join(".gemini").join("settings.json"), json("mcpServers")),
+            // Copilot for JetBrains keeps one user-level file; it has no project one.
+            // The IDE writes its own `<ide>-<version>` SSE entries into it: they stay.
+            (Self::CopilotJetBrains, _) => file(copilot_jetbrains_dir(ctx).join("mcp.json"), Format::Json { key: "servers", typed: true }),
             (Self::JetBrains, _) => Target::Print {
                 how: format!(
                     "JetBrains AI Assistant keeps MCP servers in the IDE settings, not in a documented file:\n  \
@@ -173,6 +180,7 @@ impl Client {
             (Self::VsCode, Scope::Project(_)) => Some("VS Code: start it from the CodeLens in .vscode/mcp.json or MCP: List Servers."),
             (Self::VsCode, Scope::Global) => Some("This is the Copilot Global file (also read by GitHub Copilot CLI); use --project for .vscode/mcp.json."),
             (Self::Windsurf | Self::Antigravity | Self::Cursor, _) => Some("Reload the MCP servers (or restart the app) to pick it up."),
+            (Self::CopilotJetBrains, _) => Some("Restart the JetBrains IDE (or reopen Copilot → MCP Servers) to pick it up; this file is user-level, for every project."),
             (Self::GeminiCli, _) => Some("Check it with /mcp inside gemini."),
             _ => None,
         }
@@ -206,10 +214,25 @@ impl Client {
             Self::Windsurf => any_dir(&[h.join(".codeium").join("windsurf")]) || ctx.on_path("windsurf"),
             Self::Antigravity => any_dir(&[h.join(".gemini").join("antigravity"), h.join(".gemini").join("config")]) || ctx.on_path("antigravity"),
             Self::GeminiCli => h.join(".gemini").join("settings.json").is_file() || ctx.on_path("gemini"),
+            Self::CopilotJetBrains => any_dir(&[copilot_jetbrains_dir(ctx)]),
             Self::JetBrains => any_dir(&[h.join("Library/Application Support/JetBrains"), h.join(".config/JetBrains"), h.join("AppData/Roaming/JetBrains")]),
             Self::Orca => any_dir(&[PathBuf::from("/Applications/Orca.app"), h.join("Applications/Orca.app")]) || ctx.on_path("orca"),
         }
     }
+}
+
+/// The folder of the Copilot plugin's user config: `$XDG_CONFIG_HOME/github-copilot/intellij`
+/// (Linux) or `~/.config/github-copilot/intellij` (macOS observed, Linux default).
+/// Windows is `%LOCALAPPDATA%\github-copilot\intellij`: NOT verified on Windows.
+fn copilot_jetbrains_dir(ctx: &Context) -> PathBuf {
+    let base = if cfg!(windows) {
+        ctx.var("LOCALAPPDATA").map_or_else(|| ctx.home.join("AppData").join("Local"), PathBuf::from)
+    } else if cfg!(target_os = "linux") {
+        ctx.var("XDG_CONFIG_HOME").map_or_else(|| ctx.home.join(".config"), PathBuf::from)
+    } else {
+        ctx.home.join(".config")
+    };
+    base.join("github-copilot").join("intellij")
 }
 
 /// The JSON a user pastes, `{"<key>": {"astral": {…}}}`.
@@ -257,6 +280,8 @@ mod tests {
             assert!(!c.sources().is_empty() && c.sources().iter().all(|s| s.starts_with("https://")));
         }
         assert_eq!(Client::parse("Copilot"), Some(Client::VsCode));
+        assert_eq!(Client::parse("copilot-intellij"), Some(Client::CopilotJetBrains));
+        assert_eq!(Client::parse("jetbrains-copilot"), Some(Client::CopilotJetBrains));
         assert_eq!(Client::parse("gemini"), Some(Client::GeminiCli));
         assert_eq!(Client::parse("nope"), None);
     }

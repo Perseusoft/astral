@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>API docs (Swagger UI) | DevLab</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.36.0/swagger-ui.css" integrity="sha384-z/AtSaOHGn5MJ5auAHXUypohywlIWLBZo1jeGmhdpVIbCnFhxAH92cwdV41oyINc" crossorigin="anonymous">
+<style>
+  body { margin: 0; }
+  .devlab-bar { font: 14px/1.4 system-ui, sans-serif; padding: 10px 24px; background: #f3f4f8; border-bottom: 1px solid #d9dbe3; }
+  .devlab-bar a { color: #333; text-decoration: none; margin-right: 14px; }
+  .devlab-bar a[aria-current="page"] { font-weight: 700; }
+  .cdn-error { display: none; font: 15px/1.5 system-ui, sans-serif; margin: 24px; padding: 16px; border: 1px solid #c0392b; border-radius: 6px; color: #7b241c; background: #fdecea; }
+</style>
+</head>
+<body data-page="docs">
+<header class="devlab-bar"><nav aria-label="Main"><a href="/" data-testid="nav-home">Store</a> <a href="/api-console.html" data-testid="nav-api-console">API console</a> <a href="/docs" aria-current="page" data-testid="nav-docs">API docs (Swagger)</a> <a href="/scalar" data-testid="nav-scalar">Scalar</a> <a href="/openapi.json" data-testid="nav-openapi">openapi.json</a></nav></header>
+<p class="cdn-error" id="cdn-error" role="alert" data-testid="cdn-error">Swagger UI could not load from the CDN; the raw spec is at <a href="/openapi.json">/openapi.json</a>.</p>
+<div id="swagger-ui" data-testid="swagger-ui"></div>
+<script src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.36.0/swagger-ui-bundle.js" integrity="sha384-fUpRgC19yPykTqzdrUbdAg8NTiu16NEKf9U12J+IJWCg8/1mEI8f2+PEIz60Wyd+" crossorigin="anonymous"></script>
+<script src="/docs.js"></script>
+</body>
+</html>

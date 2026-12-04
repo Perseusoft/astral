@@ -43,6 +43,8 @@ const activity = await import('../../store/devtools-activity');
 const errorsStore = await import('../../store/devtools-errors');
 const dev = await import('../../store/devmcp');
 const { setLanguage } = await import('../../store/language');
+const requestsStore = await import('../../store/requests');
+const { dataStore } = await import('../../store/data');
 const { t } = await import('../../i18n');
 const fx = await import('../../lib/devtools.fixtures');
 import type { ConsoleEntry, DevMcpStatus, ErrorGroup, NetRequest, PerfRecord } from '../../lib/commands';
@@ -368,6 +370,51 @@ describe('network', () => {
 
     q<HTMLButtonElement>('[data-devtools-detail-close]')!.click();
     expect(q('[data-devtools-detail]')).toBeNull();
+  });
+
+  it('"Save as request" sends the redacted request and opens the Requests panel with the draft', async () => {
+    // What Rust returns for this row: the redacted authorization became a variable, the URL a {{baseUrl}} path.
+    const imported = {
+      request: {
+        version: 1, name: 'POST /api/orders/42/pay', method: 'POST', url: '{{baseUrl}}/api/orders/42/pay',
+        headers: { authorization: '{{authToken}}', 'content-type': 'application/json' }, body: { type: 'json', json: { method: 'card' } },
+      },
+      variables: [{ name: 'authToken', hint: 'define authToken in Variables' }],
+      missing: [], notes: [], project: '/work/shop', env: 'local',
+    };
+    const base = invoke.getMockImplementation()!;
+    invoke.mockImplementation((cmd: string, args: unknown) => {
+      if (cmd === 'requests_from_net') return Promise.resolve(imported);
+      if (cmd === 'requests_projects') return Promise.resolve([{ root: '/work/shop', name: 'shop', defaultEnv: 'local', envs: [{ name: 'local', baseUrl: 'http://127.0.0.1:4555', origin: 'http://127.0.0.1:4555', protected: false }], vars: [], envVars: {} }]);
+      return base(cmd, args);
+    });
+    requestsStore.resetRequestsForTests();
+    dataStore.clear();
+    mount();
+    await openDrawer();
+    await openTab('network');
+    q('[data-devtools-req="r-pay-1"]')!.click();
+    q<HTMLButtonElement>('[data-devtools-save-request]')!.click();
+    await settle();
+    const sent = calls('requests_from_net')[0][1] as { args: { method: string; url: string; requestHeaders: string[][]; requestBodyPreview: string } };
+    expect(sent.args.method).toBe('POST');
+    expect(sent.args.requestHeaders).toContainEqual(['authorization', '[redacted]']);
+    expect(JSON.stringify(sent)).not.toMatch(/Bearer/);
+    expect(dataStore.panels.some((p) => p.kind === 'requests')).toBe(true);
+    expect(requestsStore.requestsDraft().headers.find((h) => h.key === 'authorization')?.value).toBe('{{authToken}}');
+    expect(requestsStore.requestsDraft().url).toBe('{{baseUrl}}/api/orders/42/pay');
+    expect(requestsStore.requestsImported()?.variables[0].name).toBe('authToken');
+    expect(requestsStore.requestsEnv()).toBe('local');
+  });
+
+  it('has no "Save as request" button while Developer mode is off', async () => {
+    dev.applyDevMcpStatus(status(false));
+    mount();
+    await openDrawer();
+    await openTab('network');
+    q('[data-devtools-req="r-pay-1"]')!.click();
+    expect(q('[data-devtools-curl]')).not.toBeNull();
+    expect(q('[data-devtools-save-request]')).toBeNull();
   });
 
   it('moves the selection with the arrow keys and closes it with Escape', async () => {

@@ -44,6 +44,7 @@ jobs:
       run:
         working-directory: infra/downloads-counter
     steps:
+      # A fresh checkout: nothing from the build job's workspace is reused.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false

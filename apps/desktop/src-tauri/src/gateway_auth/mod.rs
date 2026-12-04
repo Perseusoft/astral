@@ -75,6 +75,14 @@ const RESYNC_INTERVAL: Duration = Duration::from_secs(30);
 
 const ENROL_PATH: &str = "/v1/install/enroll";
 const REFRESH_PATH: &str = "/v1/install/refresh";
+/// Tells the gateway which build this is, so its active-installs-by-version
+/// count follows auto-updates. Not part of the signed canonical string.
+const APP_INFO_HEADER: &str = "X-Astral-App";
+
+/// `<semver> <os>`, e.g. `0.2.13 macos` (os is `macos`, `windows` or `linux`).
+fn app_info() -> String {
+    format!("{} {}", env!("CARGO_PKG_VERSION"), std::env::consts::OS)
+}
 
 /// Where the install credential lives. The OS keychain in production; a map in
 /// tests (the real keychain would prompt, and leave residue).
@@ -536,6 +544,9 @@ impl GatewayAuth {
             }
             for (name, value) in self.build_headers(Service::Gateway, "POST", path, body, who) {
                 request = request.header(name, value);
+            }
+            if path == ENROL_PATH || path == REFRESH_PATH {
+                request = request.header(APP_INFO_HEADER, app_info());
             }
             if let Some(t) = timeout {
                 request = request.timeout(t);

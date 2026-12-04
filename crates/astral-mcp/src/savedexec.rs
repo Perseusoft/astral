@@ -1291,6 +1291,12 @@ impl<H: Host> Player<H> {
         self.shared.all_client_roots()
     }
 
+    /// [`Player::client_roots`] with the name of the client each root belongs to.
+    #[must_use]
+    pub fn client_roots_named(&self) -> Vec<(String, PathBuf)> {
+        self.shared.client_roots_named()
+    }
+
     /// ▶ Play from Astral: open a tab at the env's base URL (unless `tab_id`),
     /// then replay the test in the background with slow motion (default
     /// [`UI_SLOW_MO_MS`]) and the controls. Returns `(runId, tabId)`; progress

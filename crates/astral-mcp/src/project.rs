@@ -194,6 +194,13 @@ pub enum FieldValue {
     Secret(SecretRef),
 }
 
+/// A `vars` value (#173): plain text, or a secret reference.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VarValue {
+    Plain(String),
+    Secret(SecretRef),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Credential {
     pub name: String,
@@ -319,18 +326,32 @@ pub struct TestSettings {
     pub layout_check: bool,
 }
 
+/// `services.<port>` in `.astral/config.json`: what Astral knows about a local
+/// service of this project.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ServiceConfig {
+    /// The path the HTTP check requests instead of `/` (`"/healthz"`).
+    pub health: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ProjectConfig {
     pub project: Option<String>,
     pub envs: BTreeMap<String, EnvConfig>,
     pub default_env: Option<String>,
     pub credentials: BTreeMap<String, Credential>,
+    /// `vars`: project-level variables of saved requests (#173).
+    pub vars: BTreeMap<String, VarValue>,
+    /// `envs.<name>.vars`: per-env variables, by env name (only envs that declare some).
+    pub env_vars: BTreeMap<String, BTreeMap<String, VarValue>>,
     /// `collections`, by id.
     pub collections: BTreeMap<String, Collection>,
     /// `tests.<id>`: viewports and layout check per saved test.
     pub tests: BTreeMap<String, TestSettings>,
     /// `layout`: ignore selectors and thresholds of every layout check.
     pub layout: crate::layout::LayoutConfig,
+    /// `services.<port>`: per-port settings of the local services list (#172).
+    pub services: BTreeMap<u16, ServiceConfig>,
     /// Things worth telling the user that do not stop the config from loading.
     pub warnings: Vec<String>,
 }
@@ -498,7 +519,7 @@ pub fn parse_config(raw: &str) -> Result<ProjectConfig, String> {
     let Value::Object(top) = v else { return Err("must be a JSON object".into()) };
     let mut cfg = ProjectConfig::default();
     for k in top.keys() {
-        if !matches!(k.as_str(), "project" | "envs" | "defaultEnv" | "credentials" | "collections" | "tests" | "layout" | "$schema") {
+        if !matches!(k.as_str(), "project" | "envs" | "defaultEnv" | "credentials" | "vars" | "collections" | "tests" | "layout" | "services" | "$schema") {
             cfg.warnings.push(format!("unknown key {k:?} ignored"));
         }
     }
@@ -526,8 +547,14 @@ pub fn parse_config(raw: &str) -> Result<ProjectConfig, String> {
                 Some(_) => return Err(format!("envs.{name}.protected must be true or false")),
             };
             if let Value::Object(o) = e {
-                for k in o.keys().filter(|k| !matches!(k.as_str(), "baseUrl" | "protected")) {
+                for k in o.keys().filter(|k| !matches!(k.as_str(), "baseUrl" | "protected" | "vars")) {
                     cfg.warnings.push(format!("envs.{name}: unknown key {k:?} ignored"));
+                }
+            }
+            if let Some(vars) = e.get("vars") {
+                let parsed = parse_vars(vars, &format!("envs.{name}.vars"))?;
+                if !parsed.is_empty() {
+                    cfg.env_vars.insert(name.clone(), parsed);
                 }
             }
             cfg.envs.insert(name.clone(), EnvConfig { name: name.clone(), base_url: url, protected });
@@ -590,16 +617,80 @@ pub fn parse_config(raw: &str) -> Result<ProjectConfig, String> {
             cfg.credentials.insert(name.clone(), cred);
         }
     }
+    if let Some(vars) = top.get("vars") {
+        cfg.vars = parse_vars(vars, "vars")?;
+    }
     if let Some(cols) = top.get("collections") {
         cfg.collections = parse_collections(cols, &mut cfg.warnings)?;
     }
     if let Some(t) = top.get("tests") {
         cfg.tests = parse_test_settings(t, &mut cfg.warnings)?;
     }
+    if let Some(sv) = top.get("services") {
+        cfg.services = parse_services(sv, &mut cfg.warnings);
+    }
     if let Some(l) = top.get("layout") {
         cfg.layout = crate::layout::parse_layout_config(l, &mut cfg.warnings)?;
     }
     Ok(cfg)
+}
+
+/// `vars` / `envs.<n>.vars`: `{ "<name>": "text" | {"keychain"|"env"|"local": …} }`.
+/// Same rule as credential fields: a secret-looking name with a plain-text
+/// value is an error (the message never carries the value).
+fn parse_vars(v: &Value, at: &str) -> Result<BTreeMap<String, VarValue>, String> {
+    let Value::Object(map) = v else { return Err(format!("{at} must be an object of {{\"<name>\": \"text\" | {{\"keychain\": …}}}}")) };
+    let mut out = BTreeMap::new();
+    for (name, val) in map {
+        let at_v = format!("{at}.{name}");
+        if !valid_name(name) || name.starts_with('$') {
+            return Err(format!("{at_v}: variable names are 1-64 letters, digits, . _ -"));
+        }
+        let parsed = match val {
+            Value::String(_) if is_secret_name(name) || crate::redact::is_sensitive_body_key(name) => {
+                return Err(format!("{at_v} looks like a secret and is plain text: {PLAIN_TEXT_HELP}"));
+            }
+            Value::String(s) => VarValue::Plain(s.clone()),
+            Value::Number(n) => VarValue::Plain(n.to_string()),
+            Value::Bool(b) => VarValue::Plain(b.to_string()),
+            other => VarValue::Secret(SecretRef::parse(other, &at_v)?),
+        };
+        out.insert(name.clone(), parsed);
+    }
+    Ok(out)
+}
+
+/// `services`: `{ "<port>": { "health": "/healthz" } }`. A bad entry is
+/// dropped with a warning: a typo here must not stop saved tests from loading.
+fn parse_services(v: &Value, warnings: &mut Vec<String>) -> BTreeMap<u16, ServiceConfig> {
+    let mut out = BTreeMap::new();
+    let Value::Object(map) = v else {
+        warnings.push("services must be an object of {\"<port>\": {\"health\": \"/path\"}}; ignored".into());
+        return out;
+    };
+    for (key, entry) in map {
+        let Some(port) = key.parse::<u16>().ok().filter(|p| *p > 0 && key.bytes().all(|b| b.is_ascii_digit())) else {
+            warnings.push(format!("services.{key:?}: keys are port numbers (1-65535); ignored"));
+            continue;
+        };
+        let Value::Object(o) = entry else {
+            warnings.push(format!("services.{key} must be an object; ignored"));
+            continue;
+        };
+        for k in o.keys().filter(|k| k.as_str() != "health") {
+            warnings.push(format!("services.{key}: unknown key {k:?} ignored"));
+        }
+        let health = match o.get("health") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(h)) if crate::services::valid_health_path(h) => Some(h.clone()),
+            Some(_) => {
+                warnings.push(format!("services.{key}.health must be a path on the service itself: it starts with a single /, has no scheme, host or spaces and is at most 200 characters; ignored"));
+                None
+            }
+        };
+        out.insert(port, ServiceConfig { health });
+    }
+    out
 }
 
 /// `collections`: `{ "<id>": { "name": "…", "tests": ["<test id>", …] } }`.
@@ -792,6 +883,42 @@ pub fn save_envs(root: &Path, envs: &[EnvEdit], default_env: &DefaultEnvEdit<'_>
         }
     }
     top.insert("envs".into(), Value::Object(next));
+    let mut text = serde_json::to_string_pretty(&Value::Object(top)).map_err(|e| e.to_string())?;
+    text.push('\n');
+    let cfg = parse_config(&text)?;
+    write_atomic(&path, text.as_bytes()).map_err(|e| format!("could not write .astral/{CONFIG_FILE}: {e}"))?;
+    Ok(cfg)
+}
+
+/// Point a request variable at a secret reference in `.astral/config.json`:
+/// `vars.<name>` (project level) or `envs.<env>.vars.<name>`. Every other key
+/// is kept; the result is validated as a whole before it is written
+/// atomically. Only a reference is written, never a value.
+///
+/// # Errors
+///
+/// An invalid variable name, an unknown env, a config that is not a JSON
+/// object, a symlinked `.astral` or config, a result that does not validate, I/O.
+pub fn set_var_ref(root: &Path, env: Option<&str>, name: &str, r: &SecretRef) -> Result<ProjectConfig, String> {
+    if !valid_name(name) || name.starts_with('$') {
+        return Err(format!("{:?} is not a variable name (1-64 of letters, digits, . _ -)", name.chars().take(64).collect::<String>()));
+    }
+    let dir = astral_dir(root)?.ok_or("this project has no .astral/config.json")?;
+    let path = dir.join(CONFIG_FILE);
+    let raw = read_small(&path)?.ok_or("this project has no .astral/config.json")?;
+    let Ok(Value::Object(mut top)) = serde_json::from_str::<Value>(&raw) else {
+        return Err(format!(".astral/{CONFIG_FILE} is not a JSON object: fix it by hand before editing variables in Astral"));
+    };
+    let reference = serde_json::to_value(r).map_err(|e| e.to_string())?;
+    let vars = match env {
+        None => top.entry("vars").or_insert_with(|| Value::Object(Map::new())),
+        Some(e) => match top.get_mut("envs").and_then(|v| v.get_mut(e)) {
+            Some(Value::Object(o)) => o.entry("vars").or_insert_with(|| Value::Object(Map::new())),
+            _ => return Err(format!("no env {e:?} in .astral/{CONFIG_FILE}")),
+        },
+    };
+    let Value::Object(vars) = vars else { return Err(format!("`vars` in .astral/{CONFIG_FILE} is not an object: fix it by hand")) };
+    vars.insert(name.to_owned(), reference);
     let mut text = serde_json::to_string_pretty(&Value::Object(top)).map_err(|e| e.to_string())?;
     text.push('\n');
     let cfg = parse_config(&text)?;
@@ -1332,6 +1459,69 @@ pub fn info_text(p: &ProjectInfo) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vars_parse_plain_and_secret_refs() {
+        let c = parse_config(
+            r#"{
+              "vars": { "sku": "A-1", "qty": 2, "apiToken": { "keychain": "api.token" } },
+              "envs": { "local": { "baseUrl": "http://127.0.0.1:1", "vars": { "tenant": "acme", "apiToken": { "env": "ASTRAL_TEST_API_TOKEN" } } },
+                        "bare": { "baseUrl": "http://127.0.0.1:2" } }
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(c.vars["sku"], VarValue::Plain("A-1".into()));
+        assert_eq!(c.vars["qty"], VarValue::Plain("2".into()));
+        assert_eq!(c.vars["apiToken"], VarValue::Secret(SecretRef::Keychain("api.token".into())));
+        assert_eq!(c.env_vars["local"]["apiToken"], VarValue::Secret(SecretRef::Env("ASTRAL_TEST_API_TOKEN".into())));
+        assert!(!c.env_vars.contains_key("bare"));
+        assert!(c.warnings.is_empty(), "{:?}", c.warnings);
+    }
+
+    #[test]
+    fn a_var_reference_is_written_keeping_every_other_key() {
+        let d = tempfile::tempdir().unwrap();
+        assert!(set_var_ref(d.path(), None, "tok", &SecretRef::Keychain("k".into())).unwrap_err().contains("no .astral/config.json"));
+        std::fs::create_dir_all(d.path().join(".astral")).unwrap();
+        std::fs::write(
+            d.path().join(".astral/config.json"),
+            r#"{"project":"p","custom":{"a":1},"envs":{"dev":{"baseUrl":"http://127.0.0.1:1","extra":true}}}"#,
+        )
+        .unwrap();
+        set_var_ref(d.path(), None, "tok", &SecretRef::Keychain("var:tok".into())).unwrap();
+        let c = set_var_ref(d.path(), Some("dev"), "tenant.key", &SecretRef::Local("k2".into())).unwrap();
+        assert_eq!(c.vars["tok"], VarValue::Secret(SecretRef::Keychain("var:tok".into())));
+        assert_eq!(c.env_vars["dev"]["tenant.key"], VarValue::Secret(SecretRef::Local("k2".into())));
+        let raw: Value = serde_json::from_str(&std::fs::read_to_string(d.path().join(".astral/config.json")).unwrap()).unwrap();
+        assert_eq!(raw["custom"]["a"], 1);
+        assert_eq!(raw["envs"]["dev"]["extra"], true);
+        assert!(set_var_ref(d.path(), Some("nope"), "x", &SecretRef::Local("k".into())).unwrap_err().contains("no env"));
+        assert!(set_var_ref(d.path(), None, "$uuid", &SecretRef::Local("k".into())).is_err());
+        assert!(set_var_ref(d.path(), None, "bad name", &SecretRef::Local("k".into())).is_err());
+    }
+
+    #[test]
+    fn config_without_vars_parses_unchanged() {
+        let c = parse_config(GOOD).unwrap();
+        assert!(c.vars.is_empty() && c.env_vars.is_empty());
+        assert!(c.warnings.is_empty(), "{:?}", c.warnings);
+        assert_eq!(c.envs.len(), 2);
+    }
+
+    #[test]
+    fn plain_text_secret_looking_var_is_an_error_without_the_value() {
+        for raw in [
+            r#"{"vars": {"apiToken": "fake-value-1"}}"#,
+            r#"{"vars": {"password": "fake-value-2"}}"#,
+            r#"{"envs": {"a": {"baseUrl": "http://127.0.0.1:1", "vars": {"clientSecret": "fake-value-3"}}}}"#,
+        ] {
+            let e = parse_config(raw).unwrap_err();
+            assert!(e.contains("plain text") && !e.contains("fake-value"), "{e}");
+        }
+        assert!(parse_config(r#"{"vars": {"$uuid": "x"}}"#).is_err());
+        assert!(parse_config(r#"{"vars": {"a": {"env": "HOME"}}}"#).unwrap_err().contains("ASTRAL_TEST_"));
+        assert!(parse_config(r#"{"vars": ["a"]}"#).is_err());
+    }
 
     const GOOD: &str = r#"{
       "project": "devlab",

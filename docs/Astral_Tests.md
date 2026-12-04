@@ -123,6 +123,9 @@ proyecto ya no está en esa lista no se ejecuta.
 | `defaultEnv` | string | Debe existir en `envs`; si falta se usa el primero (orden alfabético) |
 | `collections` | `{ "<id>": { "name": string, "tests": string[], "viewports"?: Viewport[], "layoutCheck"?: boolean } }` | Opcional. `tests` son ids de pruebas guardadas, en orden de ejecución; un id que no existe en `.astral/tests/` es un error. `viewports` y `layoutCheck`: ver «Viewports y validador de layout» |
 | `tests` | `{ "<id de prueba>": { "viewports"?: Viewport[], "layoutCheck"?: boolean } }` | Opcional (#39). Ajustes por prueba sin tocar su cabecera; el id debe existir en `.astral/tests/` |
+| `services` | `{ "<puerto>": { "health"?: "/ruta" } }` | Opcional (#172). Ruta que la comprobación HTTP de `services_list` y del panel «Servicios locales» pide en ese puerto en lugar de `/`. Empieza por una sola `/`, sin esquema ni host ni espacios, hasta 200 caracteres; si no, la entrada se descarta con un aviso (no impide cargar la configuración). Se leen las raíces de los agentes conectados y gana la primera que fija el puerto |
+| `vars` | `{ "<nombre>": texto \| SecretRef }` | Opcional (#173). Variables `{{nombre}}` de las peticiones guardadas, para todo el proyecto. Nombres de 1 a 64 letras, dígitos, `.`, `_`, `-`. Un nombre que parece un secreto (`token`, `password`, `apiKey`, …) con un valor en texto plano es un error |
+| `envs.<n>.vars` | igual que `vars` | Opcional (#173). Variables de un entorno; ganan a las del proyecto y pierden contra las `vars` de la propia ejecución |
 | `layout` | `{ "ignore"?: string[], "thresholds"?: {…} }` | Opcional (#39). Selectores que el validador ignora y umbrales del proyecto |
 | `credentials` | `{ "<nombre>": Credencial }` | Nombres: letras, dígitos, `.`, `_`, `-` |
 
@@ -167,6 +170,7 @@ Reglas:
 | `astral.fill({tabId?, locator \| ref, credential, field?})` | `{typed: true, masked: true, credential, field, …}` |
 | `astral.fill({tabId?, locator \| ref, fromEval})` | `{typed: true, masked: true, …}`: escribe un valor calculado en la página, que no vuelve al script (#139) |
 | `astral.fetch(url, init?)` | `{status, ok, headers, body, …}`: petición del mismo origen con la sesión de la pestaña, registrada en Network (#138) |
+| `astral.request(id \| {from}, {env?, vars?, repeat?, expect?})` | `{status, ok, ms, size, headers, body, expects, headline, runId, …}`: una petición guardada (o un curl, sin guardarla) enviada por Astral, sin cookies, siempre depurada (#173) |
 
 `astral.type` acepta lo mismo. `field` por defecto es `"password"`; también
 `"username"`, `"otp"` (el código TOTP actual, calculado de `otpSecret`) o una
@@ -199,6 +203,17 @@ cuentan como acciones: en un entorno protegido `astral.fetch` sólo envía `GET`
 `type`. Las credenciales **no** se pueden usar en cabeceras de `astral.fetch`
 (no existe esa vía: se escriben en campos), y un valor de `fromEval` se trata como
 un secreto en el informe (`••••••`).
+
+## Peticiones guardadas: formato y evidencia (#173)
+
+`astral.request` (grupos `script` y `requests`) envía una petición guardada en `.astral/requests/` desde una prueba o un `run_script`, y comprueba la respuesta con `expect` o con las aserciones del archivo. Toma por defecto la carpeta del proyecto y el entorno de la prueba, y **nunca pregunta**: una escritura en un entorno protegido, o a un puerto de loopback que ningún proyecto declara, se rechaza. Los secretos (`vars` con referencia `keychain`, `env` o `local`) se envían pero no entran en QuickJS, en el informe ni en la evidencia. `ok` es `true` si respondió, se cumplen todas las aserciones y no hubo fallos.
+
+```js
+const r = await astral.request('orders/create-order', {env: 'local', repeat: 5, expect: {status: 201, maxMs: 800}});
+if (!r.ok) throw new Error(r.headline);
+```
+
+El formato del archivo, las variables y los secretos, los destinos permitidos, los entornos protegidos, los tiempos, la evidencia (`<proyecto>/.astral/exports/requests/<runId>/evidence.md`) y las herramientas `request_*` están en [Astral_Developer.md](Astral_Developer.md), sección 3i.
 
 ## Colecciones y entornos protegidos (#36)
 

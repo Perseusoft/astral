@@ -1167,6 +1167,8 @@ fn main() {
             astral_desktop::commands::passwords::passwords_suggest_get,
             astral_desktop::commands::passwords::passwords_suggest_set,
             astral_desktop::commands::passwords::passwords_suggest_pick,
+            astral_desktop::commands::passwords::passwords_fill_other_tab,
+            astral_desktop::commands::passwords::passwords_copy_resolve,
             astral_desktop::commands::passwords::passwords_suggest_close,
             astral_desktop::devmcp::devmcp_get_settings,
             astral_desktop::devmcp::devmcp_set_settings,

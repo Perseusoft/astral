@@ -12,6 +12,11 @@
 //! focused, so the frontend picks the panel. The default menu has no other
 //! item on those keys (View → Enter Full Screen is Ctrl+Cmd+F).
 //!
+//! Reload (#169): View → Reload (Cmd+R) and Hard Reload (Shift+Cmd+R) emit
+//! `browser:reload-shortcut` `{ action: 'reload' | 'hard' }` the same way. The
+//! default menu has no Reload item, so the key is free, and with the menu
+//! owning it a Cmd+R can never reach the main webview's own reload.
+//!
 //! Labels are English: the app has no Rust-side locale (the UI language lives in
 //! the frontend).
 //!
@@ -42,6 +47,21 @@ const FIND: &str = "astral-find";
 const FIND_NEXT: &str = "astral-find-next";
 #[cfg(target_os = "macos")]
 const FIND_PREV: &str = "astral-find-prev";
+
+#[cfg(target_os = "macos")]
+const RELOAD: &str = "astral-reload";
+#[cfg(target_os = "macos")]
+const HARD_RELOAD: &str = "astral-hard-reload";
+
+/// The reload action a menu item id stands for (#169).
+#[cfg(target_os = "macos")]
+fn reload_action_for(id: &str) -> Option<&'static str> {
+    match id {
+        RELOAD => Some("reload"),
+        HARD_RELOAD => Some("hard"),
+        _ => None,
+    }
+}
 
 /// The find action a menu item id stands for.
 #[cfg(target_os = "macos")]
@@ -99,6 +119,9 @@ fn try_install(app: &AppHandle) -> tauri::Result<()> {
     // Cmd+= is what the key produces; Cmd+Plus is the label people expect, so
     // both are offered (the second as its own item: one item holds one key).
     view.prepend_items(&[
+        &MenuItem::with_id(app, RELOAD, "Reload", true, Some("CmdOrCtrl+R"))?,
+        &MenuItem::with_id(app, HARD_RELOAD, "Hard Reload", true, Some("CmdOrCtrl+Shift+R"))?,
+        &PredefinedMenuItem::separator(app)?,
         &MenuItem::with_id(app, IN, "Zoom In", true, Some("CmdOrCtrl+="))?,
         &MenuItem::with_id(app, IN_PLUS, "Zoom In (Plus)", true, Some("CmdOrCtrl+Plus"))?,
         &MenuItem::with_id(app, OUT, "Zoom Out", true, Some("CmdOrCtrl+-"))?,
@@ -123,6 +146,13 @@ pub fn on_menu_event(app: &AppHandle, event: &MenuEvent) {
             serde_json::json!({ "action": action }),
         );
     }
+    if let Some(action) = reload_action_for(event.id().as_ref()) {
+        let _ = app.emit_to(
+            tauri::EventTarget::webview(&target),
+            "browser:reload-shortcut",
+            serde_json::json!({ "action": action }),
+        );
+    }
     if let Some(action) = action_for(event.id().as_ref()) {
         let _ = app.emit_to(
             tauri::EventTarget::webview(&target),
@@ -143,6 +173,15 @@ mod tests {
         assert_eq!(action_for(OUT), Some("out"));
         assert_eq!(action_for(RESET), Some("reset"));
         assert_eq!(action_for("something-else"), None);
+    }
+
+    #[test]
+    fn reload_items_map_to_reload_and_hard() {
+        assert_eq!(reload_action_for(RELOAD), Some("reload"));
+        assert_eq!(reload_action_for(HARD_RELOAD), Some("hard"));
+        assert_eq!(reload_action_for(FIND), None);
+        assert_eq!(action_for(RELOAD), None);
+        assert_eq!(find_action_for(HARD_RELOAD), None);
     }
 
     #[test]

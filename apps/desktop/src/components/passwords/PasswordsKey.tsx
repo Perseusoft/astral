@@ -20,6 +20,7 @@ import { Portal } from 'solid-js/web';
 import { listen } from '@tauri-apps/api/event';
 
 import { t } from '../../i18n';
+import { PICK_GUARD_MS } from './PasswordSuggest';
 import { placePopup, toRect } from '../../lib/native-overlap';
 import { openSettingsTab } from '../../lib/connector-intents';
 import { OPEN_SETTINGS_EVENT } from '../../lib/tour-steps';
@@ -27,8 +28,13 @@ import {
   displayOrigin,
   onAvailable,
   onChanged,
+  OPEN_PICKER_EVENT,
   passwordsErrorMessage,
+  passwordsFillOtherTab,
   passwordsFillTab,
+  passwordsList,
+  pickerEntries,
+  type PasswordEntry,
   passwordsSaveFromTab,
   passwordsTabState,
   shouldShowKey,
@@ -60,6 +66,8 @@ export const PasswordsKey: Component<{ tabId: string; disabled?: boolean }> = (p
   const [open, setOpen] = createSignal(false);
   const [message, setMessage] = createSignal<string | null>(null);
   const [notice, setNotice] = createSignal<string | null>(null);
+  // The menu opens on the "another site" picker (asked for from the suggestion list).
+  const [pickerFirst, setPickerFirst] = createSignal(false);
   const unlisten: Array<() => void> = [];
   let disposed = false;
   // Only the newest refresh may write: a slow older answer must not undo it.
@@ -93,18 +101,25 @@ export const PasswordsKey: Component<{ tabId: string; disabled?: boolean }> = (p
     }).then((u) => (disposed ? u() : unlisten.push(u)))
       .catch(() => {}); // no event bridge (tests, a torn-down webview): nothing to listen to
   });
+  // The suggestion list's "Other site…" chip asks for the picker.
+  const onOpenPicker = (e: Event) => {
+    if ((e as CustomEvent<string>).detail === props.tabId) void toggle(true);
+  };
+  window.addEventListener(OPEN_PICKER_EVENT, onOpenPicker);
   onCleanup(() => {
     disposed = true;
+    window.removeEventListener(OPEN_PICKER_EVENT, onOpenPicker);
     unlisten.forEach((u) => u());
   });
 
   const visible = () => shouldShowKey(state());
 
-  async function toggle() {
-    if (open()) {
+  async function toggle(picker = false) {
+    if (open() && !picker) {
       setOpen(false);
       return;
     }
+    setPickerFirst(picker);
     setMessage(null);
     setNotice(null);
     await refresh();
@@ -120,6 +135,19 @@ export const PasswordsKey: Component<{ tabId: string; disabled?: boolean }> = (p
     setNotice(null);
     try {
       await passwordsFillTab(props.tabId, id);
+    } catch (e) {
+      setMessage(passwordsErrorMessage(e));
+    }
+  }
+
+  /** A login chosen by name from the "another site" picker (#170). */
+  async function fillOther(id: string, pageOrigin: string | null) {
+    setOpen(false);
+    setMessage(null);
+    setNotice(null);
+    try {
+      if (!pageOrigin) throw new Error('this site is not supported');
+      await passwordsFillOtherTab(props.tabId, id, pageOrigin);
     } catch (e) {
       setMessage(passwordsErrorMessage(e));
     }
@@ -155,7 +183,7 @@ export const PasswordsKey: Component<{ tabId: string; disabled?: boolean }> = (p
         title={message() ? t('passwords.error', { error: message()! }) : t('passwords.key.tip')}
         disabled={props.disabled}
         onMouseDown={(e: MouseEvent) => e.stopPropagation()}
-        onClick={() => void toggle()}
+        onClick={() => void toggle(false)}
         style={{
           display: 'flex',
           'align-items': 'center',
@@ -195,6 +223,8 @@ export const PasswordsKey: Component<{ tabId: string; disabled?: boolean }> = (p
               if (buttonRef?.isConnected) buttonRef.focus();
             }}
             onFill={(id) => void fill(id)}
+            onFillOther={(id, origin) => void fillOther(id, origin)}
+            startInPicker={pickerFirst()}
             onSave={() => void saveFromPage()}
             onManage={manage}
           />
@@ -210,11 +240,48 @@ const KeyMenu: Component<{
   anchor: () => HTMLElement | undefined;
   onClose: () => void;
   onFill: (id: string) => void;
+  onFillOther: (id: string, pageOrigin: string | null) => void;
+  startInPicker: boolean;
   onSave: () => void;
   onManage: () => void;
 }> = (props) => {
   let boxRef: HTMLDivElement | undefined;
   const [placed, setPlaced] = createSignal<{ left: number; top: number } | null>(null);
+  const [picker, setPicker] = createSignal(props.startInPicker);
+  const [query, setQuery] = createSignal('');
+  // Origin and username only: `passwords_list` never carries a secret.
+  const [all, setAll] = createSignal<PasswordEntry[]>([]);
+  const [listError, setListError] = createSignal<string | null>(null);
+  // A pointer click on a picker row counts only once the pointer moved inside
+  // the list after it appeared and PICK_GUARD_MS have passed (as in the
+  // suggestion list); Enter and Space do not wait.
+  let pickerShownAt = Date.now();
+  let pointerEntered = false;
+  const chooseOther = (e: MouseEvent, id: string) => {
+    if (e.detail > 0 && (!pointerEntered || Date.now() - pickerShownAt < PICK_GUARD_MS)) return;
+    props.onFillOther(id, props.state.origin);
+  };
+  const results = () => pickerEntries(all(), props.state.origin, query());
+
+  async function loadAll() {
+    try {
+      setAll(await passwordsList());
+    } catch (e) {
+      setListError(passwordsErrorMessage(e));
+    }
+  }
+  if (props.startInPicker) void loadAll();
+
+  function openPicker() {
+    pickerShownAt = Date.now();
+    pointerEntered = false;
+    setPicker(true);
+    void loadAll();
+    requestAnimationFrame(() => {
+      place();
+      boxRef?.querySelector<HTMLInputElement>('input[data-passwords-other-search]')?.focus();
+    });
+  }
 
   function items(): HTMLButtonElement[] {
     return boxRef ? Array.from(boxRef.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]')) : [];
@@ -254,6 +321,8 @@ const KeyMenu: Component<{
     }
     const list = items();
     if (!list.length || !boxRef?.contains(document.activeElement) && e.key !== 'ArrowDown') return;
+    // In the search box, Home and End move the caret.
+    if (document.activeElement instanceof HTMLInputElement && (e.key === 'Home' || e.key === 'End')) return;
     const at = list.indexOf(document.activeElement as HTMLButtonElement);
     let next = -1;
     if (e.key === 'ArrowDown') next = (at + 1) % list.length;
@@ -281,13 +350,17 @@ const KeyMenu: Component<{
           boxRef = el;
           requestAnimationFrame(() => {
             place();
-            items()[0]?.focus();
+            if (picker()) boxRef?.querySelector<HTMLInputElement>('input[data-passwords-other-search]')?.focus();
+            else items()[0]?.focus();
           });
         }}
         role="menu"
         aria-label={t('passwords.menu.title', { site: site() })}
         data-passwords-menu={props.tabId}
         data-native-placing={placed() ? undefined : ''}
+        onPointerMove={() => {
+          pointerEntered = true;
+        }}
         style={{
           ...popupBoxStyle,
           left: `${(placed() ?? fallbackPos()).left}px`,
@@ -297,6 +370,43 @@ const KeyMenu: Component<{
           padding: '6px',
         }}
       >
+        <Show
+          when={!picker()}
+          fallback={
+            <>
+              <div style={{ padding: '4px 10px 6px', 'font-size': '10px', 'font-weight': '600', 'letter-spacing': '0.04em', 'text-transform': 'uppercase', color: 'var(--text-muted)', 'overflow-wrap': 'anywhere' }}>
+                {t('passwords.menu.other_title', { site: site() })}
+              </div>
+              <input
+                type="search"
+                data-passwords-other-search
+                aria-label={t('passwords.menu.other_search')}
+                placeholder={t('passwords.menu.other_search')}
+                value={query()}
+                onInput={(e) => setQuery(e.currentTarget.value)}
+                style={{ width: '100%', 'box-sizing': 'border-box', margin: '0 0 4px', padding: '6px 8px', 'font-size': '12px', 'font-family': 'inherit', color: 'var(--text-primary)', background: 'var(--surface-2)', border: '1px solid var(--border-subtle)', 'border-radius': '6px' }}
+              />
+              <div style={{ 'max-height': '240px', 'overflow-y': 'auto' }}>
+                <Show
+                  when={results().length > 0}
+                  fallback={<div style={{ padding: '4px 10px 8px', 'font-size': '12px', color: 'var(--text-muted)' }}>{listError() ?? t('passwords.menu.other_none')}</div>}
+                >
+                  <For each={results()}>
+                    {(entry) => (
+                      <button type="button" role="menuitem" data-passwords-other-fill={entry.id} style={ITEM} onClick={(e) => chooseOther(e, entry.id)}>
+                        {t('passwords.menu.other_fill', { username: entry.username, site: displayOrigin(entry.origin) })}
+                      </button>
+                    )}
+                  </For>
+                </Show>
+              </div>
+              <div role="separator" style={{ height: '1px', background: 'var(--border-subtle)', margin: '4px 0' }} />
+              <button type="button" role="menuitem" data-passwords-other-back style={ITEM} onClick={() => setPicker(false)}>
+                {t('passwords.menu.other_back')}
+              </button>
+            </>
+          }
+        >
         <div style={{ padding: '4px 10px 6px', 'font-size': '10px', 'font-weight': '600', 'letter-spacing': '0.04em', 'text-transform': 'uppercase', color: 'var(--text-muted)', 'overflow-wrap': 'anywhere' }}>
           {t('passwords.menu.title', { site: site() })}
         </div>
@@ -321,6 +431,10 @@ const KeyMenu: Component<{
         <button type="button" role="menuitem" data-passwords-manage style={ITEM} onClick={() => props.onManage()}>
           {t('passwords.menu.manage')}
         </button>
+          <button type="button" role="menuitem" data-passwords-other-open style={ITEM} onClick={openPicker}>
+            {t('passwords.menu.other')}
+          </button>
+        </Show>
       </div>
     </Portal>
   );

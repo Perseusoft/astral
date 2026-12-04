@@ -9,6 +9,7 @@ export const MIN_TOKEN_LENGTH = 32;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 const HEADERS = {
+  "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
   "content-type": "application/json; charset=utf-8",
   "cache-control": "no-store",
   "x-content-type-options": "nosniff",

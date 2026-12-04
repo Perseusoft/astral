@@ -1,0 +1,31 @@
+{
+  "name": "@astral/admin",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --mode mock",
+    "build": "vite build",
+    "preview": "vite preview",
+    "start": "vite build && node server.mjs",
+    "test": "vitest run",
+    "type-check": "vue-tsc --noEmit"
+  },
+  "dependencies": {
+    "@primeuix/themes": "2.0.3",
+    "primeicons": "7.0.0",
+    "primevue": "4.5.5",
+    "vue": "3.5.47",
+    "vue-router": "4.6.5"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "@vitejs/plugin-vue": "6.1.1",
+    "@vue/test-utils": "2.6.0",
+    "jsdom": "26.1.0",
+    "typescript": "5.9.3",
+    "vite": "7.3.8",
+    "vitest": "3.2.7",
+    "vue-tsc": "3.3.14"
+  }
+}

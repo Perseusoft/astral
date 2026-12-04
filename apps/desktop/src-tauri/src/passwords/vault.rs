@@ -263,6 +263,42 @@ impl Vault {
         Ok((entry, secret))
     }
 
+    /// Save a copy of login `source_id` for `target_origin` (same username, the
+    /// same secret, read and written inside Rust: it never leaves the keychain
+    /// path). Insert-only: an existing `(target_origin, username)` is a
+    /// [`PasswordsError::Conflict`], decided by the unique index, never a
+    /// replaced password.
+    ///
+    /// # Errors
+    ///
+    /// [`PasswordsError::NotFound`], [`PasswordsError::BadOrigin`],
+    /// [`PasswordsError::Conflict`], the keychain, or storage.
+    pub async fn copy_to_origin(&self, source_id: &str, target_origin: &str) -> Result<PasswordEntry> {
+        let (src, password) = self.secret(source_id).await?;
+        let target = normalize_origin(target_origin)?;
+        let username = clean_username(&src.username)?;
+        check_password(&password)?;
+        if self.store.find(&target, &username).await?.is_some() {
+            return Err(PasswordsError::Conflict);
+        }
+        let now = now_ms();
+        let e = PasswordEntry { id: uuid::Uuid::new_v4().to_string(), origin: target, username, created_at: now, updated_at: now, last_used_at: None };
+        // A fresh id: nothing of the target's can be overwritten in the keychain.
+        // On a failed write, or a unique violation (a concurrent save), the new
+        // keychain item is removed again.
+        if let Err(err) = self.put_secret(&e.id, &password).await {
+            self.restore_secret(&e.id, None).await;
+            return Err(err);
+        }
+        match self.store.insert(&e).await {
+            Ok(()) => Ok(e),
+            Err(err) => {
+                self.restore_secret(&e.id, None).await;
+                Err(err)
+            }
+        }
+    }
+
     /// Whether `(origin, username)` is saved with exactly this password.
     ///
     /// Returns `(exists, identical)`.
@@ -408,6 +444,31 @@ mod tests {
 
     fn pw(s: &str) -> &str {
         s
+    }
+
+    #[tokio::test]
+    async fn copy_to_origin_copies_the_secret_and_never_replaces() {
+        let (v, secrets, _d) = vault().await;
+        let src = v.add("http://localhost:3000", "ana", pw("hunter2-fake")).await.unwrap();
+        let copy = v.copy_to_origin(&src.id, "http://localhost:3001/login").await.unwrap();
+        assert_eq!((copy.origin.as_str(), copy.username.as_str()), ("http://localhost:3001", "ana"));
+        assert_ne!(copy.id, src.id);
+        assert_eq!(secrets.map.lock().unwrap().get(&copy.id).map(String::as_str), Some("hunter2-fake"));
+        assert_eq!(secrets.map.lock().unwrap().get(&src.id).map(String::as_str), Some("hunter2-fake"), "the source is untouched");
+        // A second copy would replace the target's password: refused.
+        v.update(&copy.id, None, Some("changed-fake")).await.unwrap();
+        assert!(matches!(v.copy_to_origin(&src.id, "http://localhost:3001").await, Err(PasswordsError::Conflict)));
+        assert_eq!(secrets.map.lock().unwrap().get(&copy.id).map(String::as_str), Some("changed-fake"));
+        assert!(matches!(v.copy_to_origin(&src.id, "http://example.com").await, Err(PasswordsError::BadOrigin)));
+        assert!(matches!(v.copy_to_origin("nope", "http://localhost:3002").await, Err(PasswordsError::NotFound)));
+        // The refused copies left no stray keychain item behind: source and copy only.
+        assert_eq!(secrets.map.lock().unwrap().len(), 2);
+        // A keychain failure leaves nothing either.
+        secrets.fail_set.store(true, Ordering::SeqCst);
+        assert!(v.copy_to_origin(&src.id, "http://localhost:3003").await.is_err());
+        secrets.fail_set.store(false, Ordering::SeqCst);
+        assert!(v.list(Some("http://localhost:3003")).await.unwrap().is_empty());
+        assert_eq!(secrets.map.lock().unwrap().len(), 2);
     }
 
     #[tokio::test]

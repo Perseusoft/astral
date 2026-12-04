@@ -614,6 +614,17 @@ export interface DevMcpGroups {
    */
   streamSend?: boolean;
   /**
+   * `services_list` (#172): the agent sees the local dev services (listening processes and Docker containers). On by
+   * default; optional for old backends, read it through `?? true`.
+   */
+  services?: boolean;
+  /**
+   * `request_*` and `astral.request` (#173): the agent sends the project's saved API requests (variables, assertions,
+   * timings, evidence). On by default; a write on a protected environment asks the user each time. Optional for old
+   * backends, read it through `?? true`.
+   */
+  requests?: boolean;
+  /**
    * Code mode (issue #26): agents may call `run_script`, sandboxed JavaScript
    * that calls Astral's tools and returns only what the script returns. Off by
    * default. Optional only because a backend built before code mode does not
@@ -650,6 +661,8 @@ export interface DevMcpSettings {
   compactTools?: boolean;
   /** Test-run folders kept (oldest deleted first). Rust default 50, range 1–1000. */
   testRunsKeep?: number;
+  /** Saved-request runs kept (#173, oldest deleted first). Rust default 200, range 10–2000. Passed through untouched. */
+  requestRunsKeep?: number;
   /**
    * Action cues (#112): the agent's pointer, click ripple and typing ring in
    * shared tabs. Visual only. Optional because an older settings file or
@@ -935,7 +948,7 @@ export const devmcpBackgroundRestart = (): Promise<BackgroundStatus> => invoke<B
 /** `clients.rs` skills state: the `astral-testing` skill and `astral-tester` subagent (Claude Code only). */
 export type McpSkillsState = 'unsupported' | 'missing' | 'outdated' | 'installed' | 'conflict';
 
-export type McpClientId = 'claudeCode' | 'cursor' | 'vscode' | 'windsurf' | 'devinDesktop' | 'claudeDesktop';
+export type McpClientId = 'claudeCode' | 'cursor' | 'vscode' | 'windsurf' | 'devinDesktop' | 'claudeDesktop' | 'copilotJetbrains';
 
 /** `clients.rs` `ClientTarget`. */
 export interface McpClientTarget {
@@ -2634,3 +2647,436 @@ export async function openFullDiskAccessSettings(): Promise<void> {
   const { openUrl } = await import('@tauri-apps/plugin-opener');
   await openUrl(FULL_DISK_ACCESS_SETTINGS_URL);
 }
+
+// Local services (#172). Developer mode only; the main window only.
+export interface LocalServiceProcess {
+  pid: number;
+  name: string;
+  cwd: string | null;
+  /** Unix ms. */
+  startedTs: number | null;
+}
+
+export interface LocalServiceContainerPort {
+  public: number | null;
+  private: number;
+  proto: string;
+  ip: string;
+}
+
+export interface LocalServiceContainer {
+  id12: string;
+  name: string;
+  image: string;
+  state: string;
+  status: string;
+  /** Unix seconds. */
+  createdTs: number;
+  composeProject: string | null;
+  composeService: string | null;
+  composeDir: string | null;
+  ports: LocalServiceContainerPort[];
+}
+
+export interface LocalServiceProbe {
+  /** `http`, `https`, or `tcp` for a port that is not probed. */
+  scheme: string;
+  status: number | null;
+  /** Page text: untrusted. */
+  title: string | null;
+  ms: number;
+  redirect: string | null;
+  error: string | null;
+  /** Omitted by Rust when false. */
+  skipped?: boolean;
+}
+
+export interface LocalService {
+  /** `p:3000` or `c:<12 hex>`. */
+  key: string;
+  port: number | null;
+  addrs: string[];
+  url: string | null;
+  process: LocalServiceProcess | null;
+  container: LocalServiceContainer | null;
+  probe: LocalServiceProbe | null;
+  agent: string | null;
+  /** Looks like a developer's service, not a system or GUI-app listener. */
+  relevant: boolean;
+}
+
+export interface LocalServicesDocker {
+  state: 'ok' | 'absent' | 'unreachable' | 'unsupported';
+  socket: string | null;
+  error: string | null;
+}
+
+export interface LocalServicesSnapshot {
+  ts: number;
+  services: LocalService[];
+  docker: LocalServicesDocker;
+  notes: string[];
+  truncated: boolean;
+}
+
+export interface LocalServicesScanOptions {
+  /** Probe each returned row over loopback. */
+  probe?: boolean;
+  includeStopped?: boolean;
+  /** Also the non-relevant listeners and portless containers. */
+  includeAll?: boolean;
+}
+
+export const localServicesScan = (options: LocalServicesScanOptions = {}): Promise<LocalServicesSnapshot> =>
+  invoke('local_services_scan', { options });
+
+/** `key` must be in the last scan; rejects otherwise, and when Developer mode is off. */
+export const localServicesProbe = (key: string): Promise<LocalServiceProbe> =>
+  invoke('local_services_probe', { key });
+
+// ── Saved API requests (#173) ───────────────────────────────────────────────
+// Main window only, and only while Developer mode is on (each rejects otherwise).
+// They run the same code as the `request_*` MCP tools. No command returns a secret:
+// a variable is listed by name and whether it is set, never by value.
+
+export type RequestTransport = 'auto' | 'direct' | 'tab';
+
+/** `201`, `'2xx'`, or a list of either. */
+export type RequestStatusSpec = number | string | Array<number | string>;
+
+export interface RequestJsonPathCheck {
+  path: string;
+  exists?: boolean;
+  equals?: unknown;
+  notEquals?: unknown;
+}
+
+export interface RequestExpect {
+  status?: RequestStatusSpec;
+  /** Compared with the median when a run is repeated. */
+  maxMs?: number;
+  contains?: string;
+  jsonPath?: RequestJsonPathCheck[];
+  headers?: Record<string, { contains?: string; equals?: string }>;
+}
+
+export type RequestBody =
+  | { type: 'none' }
+  | { type: 'json'; json: unknown }
+  | { type: 'text'; text: string; contentType?: string }
+  | { type: 'form'; form: Record<string, string> };
+
+/** The saved file, `{{variables}}` unresolved. Unknown keys are refused by Rust. */
+export interface SavedRequest {
+  version: number;
+  name: string;
+  ticket?: string;
+  /** GET | HEAD | POST | PUT | PATCH | DELETE | OPTIONS */
+  method: string;
+  url: string;
+  query?: Record<string, string>;
+  headers?: Record<string, string>;
+  body?: RequestBody;
+  transport?: RequestTransport;
+  expect?: RequestExpect;
+  notes?: string;
+}
+
+/** A variable of the config. Never its value. */
+export interface RequestVarInfo {
+  name: string;
+  source: 'plain' | 'keychain' | 'env' | 'local';
+  /** Keychain id, environment variable or local key of a secret. */
+  reference?: string;
+  /** Secrets only: a value is available right now. */
+  set?: boolean;
+  /** Keychain secrets that are set: the origins they may be sent to. */
+  origins?: string[];
+}
+
+export interface RequestEnvInfo {
+  name: string;
+  baseUrl: string;
+  origin: string;
+  /** By its own flag, or by sharing the origin of a protected env. */
+  protected: boolean;
+}
+
+export interface RequestsProject {
+  root: string;
+  name: string;
+  /** The config could not be read. */
+  error?: string;
+  envs: RequestEnvInfo[];
+  defaultEnv?: string;
+  vars: RequestVarInfo[];
+  /** Variables per env name. */
+  envVars: Record<string, RequestVarInfo[]>;
+}
+
+export interface RequestBrief {
+  /** `name` or `folder/name`. */
+  id: string;
+  name: string;
+  method: string;
+  url: string;
+  ticket?: string;
+  transport: RequestTransport;
+  /** `orders/create-order POST {{baseUrl}}/api/orders expect=201,<800ms` */
+  summary: string;
+  /** The file is not a valid request: why (the other fields are empty). */
+  error?: string;
+}
+
+export interface RequestSaved {
+  id: string;
+  /** Relative to the project: `.astral/requests/orders/create-order.json`. */
+  path: string;
+  summary: string;
+}
+
+export interface RequestNewVariable {
+  name: string;
+  hint: string;
+}
+
+export interface RequestImported {
+  request: SavedRequest;
+  /** Credentials became these variables: define them before sending. */
+  variables: RequestNewVariable[];
+  /** What the text did not say (`method`, `url`). */
+  missing: string[];
+  notes: string[];
+}
+
+/** Either `id` (a saved request) or `request` (an unsaved draft), never both. */
+export interface RequestRunArgs {
+  project: string;
+  id?: string;
+  request?: Partial<SavedRequest> & Pick<SavedRequest, 'method' | 'url'>;
+  env?: string;
+  /** This run's variables (highest precedence), plain text. */
+  vars?: Record<string, string>;
+  /** 1..50 */
+  repeat?: number;
+  /** Replaces the request's `expect` for this run. */
+  expect?: RequestExpect;
+  repeatWrites?: boolean;
+  /** `tab` is refused here. */
+  transport?: 'auto' | 'direct';
+  /** Loopback only. */
+  insecureTls?: boolean;
+}
+
+// The run outcome keeps Rust's snake_case field names.
+export interface RequestShownTimings {
+  dns_ms: number | null;
+  ttfb_ms: number | null;
+  download_ms: number | null;
+  total_ms: number;
+}
+
+export interface RequestShownResponse {
+  status: number;
+  headers: Array<[string, string]>;
+  /** Redacted text, null for a body that is not text. Untrusted: render it as text. */
+  body: string | null;
+  binary: boolean;
+  truncated: boolean;
+  size: number;
+  redirected: boolean;
+  location: string | null;
+  remote_ip: string | null;
+}
+
+export interface RequestSampleOutcome {
+  ms: number;
+  status: number | null;
+  ok: boolean;
+  error: string | null;
+  timings: RequestShownTimings;
+}
+
+export interface RequestExpectResult {
+  check: string;
+  pass: boolean;
+  detail: string;
+}
+
+export interface RequestRunOutcome {
+  request: { method: string; url: string; path: string; headers: Array<[string, string]>; body: string | null };
+  env: string | null;
+  transport: 'direct' | 'tab';
+  /** `local`, the env's name, or `tab`. */
+  target: string;
+  /** Names of the secret variables used, never values. */
+  secret_vars: string[];
+  samples: RequestSampleOutcome[];
+  response: RequestShownResponse | null;
+  timings: RequestShownTimings | null;
+  stats: { stats: { n: number; min: number; median: number; p95: number; max: number }; failed: number; cold_extra_ms: number | null } | null;
+  expects: RequestExpectResult[];
+  error: string | null;
+  /** A person confirmed a protected write for this run. */
+  confirmed: boolean;
+  notes: string[];
+}
+
+export interface RequestRunResult {
+  /** Absent when the run could not be recorded (see `note`). */
+  runId?: string;
+  headline: string;
+  repeatLine?: string;
+  /** It answered and every assertion held. */
+  passed: boolean;
+  outcome: RequestRunOutcome;
+  note?: string;
+}
+
+export interface RequestHistoryEntry {
+  runId: string;
+  requestId?: string;
+  /** Canonical root of the project the run was made in. */
+  project?: string;
+  name: string;
+  env?: string;
+  /** Epoch ms. */
+  at: number;
+  status?: number;
+  /** Median ms. */
+  ms?: number;
+  passed: boolean;
+  repeats: number;
+  gitHead?: string;
+}
+
+export interface RequestStoredRun {
+  version: number;
+  runId: string;
+  requestId?: string;
+  /** Canonical root of the project the run was made in; an export goes only there. */
+  project?: string;
+  name: string;
+  ticket?: string;
+  at: number;
+  astralVersion: string;
+  git?: { head?: string; dirty: boolean; changed?: number };
+  passed: boolean;
+  headline: string;
+  repeatLine?: string;
+  /** curl with the `{{variables}}` unresolved, never a secret. */
+  curl?: string;
+  outcome: RequestRunOutcome;
+}
+
+/** The panel's rectangle in the main window, CSS px (`getBoundingClientRect()`). */
+export interface RequestPanelRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface RequestEvidenceExport {
+  runId: string;
+  /** `<project>/.astral/exports/requests/<runId>` */
+  dir: string;
+  markdownPath: string;
+  jsonPath: string;
+  panelPath?: string;
+  files: string[];
+  bytes: number;
+  /** For the clipboard (cut at 64 KB). */
+  markdown: string;
+  summary: string;
+}
+
+/** The projects added in Astral: envs (with `protected`) and variable names. */
+export const requestsProjects = (): Promise<RequestsProject[]> => invoke('requests_projects');
+
+export const requestsList = (project: string): Promise<RequestBrief[]> => invoke('requests_list', { project });
+
+export const requestsGet = (project: string, id: string): Promise<SavedRequest> => invoke('requests_get', { project, id });
+
+/**
+ * Rejects on a literal that looks like a credential (use `{{name}}`), on an existing id without
+ * `replace: true`, and past 500 requests. `id` or `folder` picks the file; neither = slug of the name.
+ */
+export const requestsSave = (
+  project: string,
+  request: Partial<SavedRequest> & Pick<SavedRequest, 'name' | 'method' | 'url'>,
+  opts: { id?: string; folder?: string; replace?: boolean } = {},
+): Promise<RequestSaved> => invoke('requests_save', { project, request, id: opts.id, folder: opts.folder, replace: opts.replace });
+
+/** Ask the user first: Rust does not. */
+export const requestsDelete = (project: string, id: string): Promise<void> => invoke('requests_delete', { project, id });
+
+/** curl, HAR entry, `{method,url,headers,body}` or bare JSON. Nothing is saved or sent. */
+export const requestsImport = (text: string, baseUrl?: string): Promise<RequestImported> => invoke('requests_import', { text, baseUrl });
+
+/**
+ * A write on a protected env, or a first request to an undeclared loopback port, opens a native
+ * confirmation drawn by Rust; declined or timed out rejects.
+ */
+export const requestsRun = (args: RequestRunArgs): Promise<RequestRunResult> => invoke('requests_run', { args });
+
+/** Newest first; only runs made in the projects you added. */
+export const requestsHistory = (id?: string, limit?: number): Promise<RequestHistoryEntry[]> => invoke('requests_history', { id, limit });
+
+export const requestsRunGet = (runId: string): Promise<RequestStoredRun> => invoke('requests_run_get', { runId });
+
+/** Only into the project the run was made in (rejects otherwise). With `includeScreenshot` Rust photographs `panelRect` of the window itself (native capture); rejects when it cannot. */
+export const requestsExportEvidence = (
+  runId: string,
+  project: string,
+  opts: { includeScreenshot?: boolean; panelRect?: RequestPanelRect } = {},
+): Promise<RequestEvidenceExport> =>
+  invoke('requests_export_evidence', { runId, project, includeScreenshot: opts.includeScreenshot ?? false, panelRect: opts.panelRect });
+
+/**
+ * Stores a secret variable in the OS keychain, bound to the env's origin (every env's when `env`
+ * is omitted), and writes only a reference into `.astral/config.json`. Write-only: the value is
+ * sent once and never read back; list with `requestsProjects` (`set`).
+ */
+export const requestsVarSetSecret = (project: string, name: string, value: string, env?: string): Promise<void> =>
+  invoke('requests_var_set_secret', { project, env, name, value });
+
+/** A request as the Network feed holds it, for "Save as request" (already redacted). */
+export interface RequestFromNetArgs {
+  method: string;
+  url: string;
+  requestHeaders: Array<[string, string]>;
+  requestBodyPreview?: string;
+}
+
+/** The draft, plus the project and env whose origin the URL matched (the URL is then `{{baseUrl}}/…`). */
+export interface RequestNetImported extends RequestImported {
+  project?: string;
+  env?: string;
+}
+
+/**
+ * DevTools → Network → "Save as request" (#173): a captured request as a draft. Credential headers
+ * become `{{variables}}` (`authorization` becomes `Bearer {{authToken}}`). Nothing is saved or sent.
+ */
+export const requestsFromNet = (args: RequestFromNetArgs): Promise<RequestNetImported> => invoke('requests_from_net', { args });
+
+/** One call the page made that Astral remembered: the last 5 per `METHOD /path/{id}`. */
+export interface RequestRecent {
+  origin: string;
+  /** `POST /api/orders/{id}` */
+  key: string;
+  /** How many calls of this endpoint are kept. */
+  seen: number;
+  /** The call as a request: absolute URL, credentials as `{{variables}}`. */
+  request: SavedRequest;
+  /** Variables the request needs for its credentials. */
+  variables: string[];
+  status?: number;
+  ms?: number;
+  /** Epoch ms. */
+  ts: number;
+}
+
+/** Recent calls of loopback and your projects' env origins, newest first; `origin` narrows it. */
+export const requestsRecents = (origin?: string): Promise<RequestRecent[]> => invoke('requests_recents', { origin });

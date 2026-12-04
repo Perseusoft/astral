@@ -273,3 +273,54 @@ fn skills_conflicts_follow_the_rules_in_the_cli() {
     assert!(!ok && out.contains("SKILL.md") && out.contains("not managed by Astral"), "{out}");
     assert!(!agent.exists());
 }
+
+#[test]
+fn copilot_jetbrains_keeps_the_ides_own_sse_entry_and_is_idempotent() {
+    let f = Fixture::new();
+    let dir = f.ctx.home.join(".config/github-copilot/intellij");
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("mcp.json");
+    let ide = serde_json::json!({"type": "sse", "url": "http://127.0.0.1:64402/sse", "x-metadata": {"ide": "datagrip", "version": "2026.2"}});
+    fs::write(&path, serde_json::to_string_pretty(&serde_json::json!({"servers": {"datagrip-2026.2": ide}})).unwrap()).unwrap();
+
+    let (ok, out) = f.run(&["--client", "copilot-jetbrains"]);
+    assert!(ok, "{out}");
+    let v = json(&path);
+    assert_eq!(v["servers"]["datagrip-2026.2"], ide);
+    assert_eq!(v["servers"]["astral"]["type"], "stdio");
+    assert_eq!(v["servers"]["astral"]["command"], f.bin());
+    assert_eq!(v["servers"].as_object().unwrap().len(), 2);
+
+    let before = fs::read_to_string(&path).unwrap();
+    let n = backups(&dir);
+    let (ok, out) = f.run(&["--client", "copilot-intellij"]);
+    assert!(ok, "{out}");
+    assert_eq!(fs::read_to_string(&path).unwrap(), before);
+    assert_eq!(backups(&dir), n);
+}
+
+#[test]
+fn copilot_jetbrains_creates_the_file_dry_run_writes_nothing_and_is_detected() {
+    let f = Fixture::new();
+    let (ok, out) = f.run(&["--client", "copilot-jetbrains", "--dry-run"]);
+    assert!(ok && out.contains("github-copilot") && out.contains("mcp.json") && out.contains("astral"), "{out}");
+    assert_eq!(fs::read_dir(&f.ctx.home).unwrap().count(), 0);
+
+    assert!(!Client::CopilotJetBrains.detect(&f.ctx));
+    fs::create_dir_all(f.ctx.home.join(".config/github-copilot/intellij")).unwrap();
+    assert!(Client::CopilotJetBrains.detect(&f.ctx));
+    let (ok, out) = f.run(&["--client", "copilot-jetbrains"]);
+    assert!(ok, "{out}");
+    assert_eq!(json(&f.ctx.home.join(".config/github-copilot/intellij/mcp.json"))["servers"]["astral"]["command"], f.bin());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn copilot_jetbrains_honours_xdg_config_home() {
+    let mut f = Fixture::new();
+    let xdg = f.ctx.home.join("xdg");
+    f.ctx.vars.insert("XDG_CONFIG_HOME".into(), xdg.to_string_lossy().into_owned());
+    let (ok, out) = f.run(&["--client", "copilot-jetbrains"]);
+    assert!(ok, "{out}");
+    assert!(xdg.join("github-copilot/intellij/mcp.json").is_file());
+}

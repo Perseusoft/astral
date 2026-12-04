@@ -111,6 +111,10 @@ async fn a_credential_past_renew_after_is_refreshed_before_the_call() {
     assert_eq!(refresh[0].header("x-astral-install"), Some("token-1"), "refresh presents the current token");
     assert!(refresh[0].header("x-astral-install-sig").is_some(), "and the install proof");
     assert_eq!(mock.seen(ENROL_PATH).len(), 1, "same install, no new enrolment");
+    let expected = format!("{} {}", env!("CARGO_PKG_VERSION"), std::env::consts::OS);
+    assert_eq!(refresh[0].header("x-astral-app"), Some(expected.as_str()), "refresh tells the gateway the app version and OS");
+    assert_eq!(mock.seen(ENROL_PATH)[0].header("x-astral-app"), Some(expected.as_str()), "so does enrolment");
+    assert!(mock.seen("/v1/llm").iter().all(|r| r.header("x-astral-app").is_none()), "other routes do not carry it");
     assert_eq!(mock.seen("/v1/llm").last().expect("call").header("x-astral-install"), Some("token-101"), "the call uses the rotated token");
     assert_eq!(store.map.lock().expect("lock").get("install_token").map(String::as_str), Some("token-101"));
 }

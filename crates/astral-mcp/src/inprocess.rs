@@ -227,6 +227,8 @@ impl Grant {
                 password_fields: false,
                 script: false,
                 tests: false,
+                services: false,
+                requests: false,
             },
             tabs: BTreeSet::new(),
             origins: BTreeSet::new(),
@@ -947,6 +949,7 @@ fn out_text(out: Out) -> String {
             s
         }
         Out::Plain(v) => json_compact(&v),
+        Out::Rendered { text, .. } => text,
         Out::Failed { message, .. } => message,
         Out::Image(_) => "(an image: images are not sent to the chat model)".into(),
         Out::Images { value, .. } => format!("{}\n(images were omitted)", json_compact(&value)),

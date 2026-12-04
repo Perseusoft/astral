@@ -1,0 +1,36 @@
+//! Saved API requests (#173): `.astral/requests/<folder>/<id>.json`.
+//!
+//! The core is pure (no network, no UI); [`exec`] runs it through the `Host`.
+//!
+//! | module | what |
+//! |---|---|
+//! | [`model`] | the saved request, its ids and limits, validation, literal-secret check |
+//! | [`vars`] | `{{variables}}`: precedence, built-ins, secret resolution, substitution, masking |
+//! | [`import`] | curl, JSON, HAR entry or `{method,url,headers,body}` object into a request; secrets become variables |
+//! | [`expect`] | assertions on a response: status, `maxMs`, `contains`, headers, a `jsonPath` subset |
+//! | [`recents`] | the page's recent calls per endpoint (loopback and project env origins only) |
+//! | [`stats`] | min / median / p95 / max over repeated runs |
+//! | [`plan`] | the safety rules of the `direct` transport: allowlist, addresses, headers, caps, writes |
+//! | [`history`] | stored runs (`run.json`), the index, pruning |
+//! | [`evidence`] | the markdown + JSON export of a stored run, ready for a ticket |
+//! | [`tools`] | the MCP tools and `astral.request` |
+//! | [`exec`] | run a request: variables, secrets, protected-env confirmation, `direct` or `tab`, repeats, assertions |
+
+pub mod exec;
+pub mod evidence;
+pub mod expect;
+pub mod history;
+pub mod import;
+pub mod model;
+pub mod plan;
+pub mod recents;
+pub mod stats;
+pub mod tools;
+pub mod vars;
+
+/// At most this many saved requests per project.
+pub const MAX_REQUESTS: usize = 500;
+/// A request file is at most this large.
+pub const MAX_FILE_BYTES: usize = 512 * 1024;
+/// Repeats per run: 1..=this.
+pub const MAX_REPEAT: u32 = 50;

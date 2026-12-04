@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-requests-import"
+description = "Enables the requests_import command without any pre-configured scope."
+commands.allow = ["requests_import"]
+
+[[permission]]
+identifier = "deny-requests-import"
+description = "Denies the requests_import command without any pre-configured scope."
+commands.deny = ["requests_import"]

@@ -60,6 +60,17 @@ pub struct Groups {
     /// (see [`Groups::allows`]), so turning scripts on turns test runs on and
     /// the user can still switch them off on their own.
     pub tests: bool,
+    /// `services_list` (#172): the dev services listening on this machine and
+    /// the Docker containers that publish a port. On by default (read only,
+    /// loopback only); a settings file from before it deserializes to `true`.
+    pub services: bool,
+    /// Saved API requests (#173): `request_list`, `request_run`,
+    /// `request_save`, `request_history`, `request_evidence` and
+    /// `astral.request` in a script. On by default: reads and writes run free
+    /// on loopback and non-protected envs; a write on a protected env needs a
+    /// person's confirmation (never given inside a script). A settings file
+    /// from before it deserializes to `true`.
+    pub requests: bool,
 }
 
 impl Default for Groups {
@@ -79,6 +90,8 @@ impl Default for Groups {
             password_fields: false,
             script: false,
             tests: true,
+            services: true,
+            requests: true,
         }
     }
 }
@@ -115,6 +128,10 @@ pub struct Settings {
     /// `AGENTS.md` section it installed earlier (only files that carry its
     /// marker, each backed up first; #167). On by default.
     pub auto_update_agent_files: bool,
+    /// How many saved-request runs to keep under
+    /// `<data_dir>/astral/request-runs` (#173, oldest deleted first). Clamped
+    /// to [`crate::requests::history::KEEP_RANGE`] on use.
+    pub request_runs_keep: u32,
 }
 
 /// The `actionCues` setting: `{ "enabled": true, "moveMs": 180 }`.
@@ -165,12 +182,16 @@ impl Default for Settings {
             action_cues: ActionCues::default(),
             agent_windows: AGENT_WINDOWS_DEFAULT,
             auto_update_agent_files: true,
+            request_runs_keep: DEFAULT_REQUEST_RUNS_KEEP,
         }
     }
 }
 
 /// Whether `Settings::agent_windows` is on for a user who never chose.
 pub const AGENT_WINDOWS_DEFAULT: bool = true;
+
+/// Saved-request runs kept by default (`requests::history::DEFAULT_KEEP`).
+pub const DEFAULT_REQUEST_RUNS_KEEP: u32 = 200;
 
 /// Test-run folders kept by default.
 pub const DEFAULT_TEST_RUNS_KEEP: u32 = 50;
@@ -188,6 +209,12 @@ impl Settings {
     #[must_use]
     pub fn slow_api_ms(&self) -> u32 {
         self.slow_api_ms.clamp(*SLOW_API_MS_RANGE.start(), *SLOW_API_MS_RANGE.end())
+    }
+
+    /// `requestRunsKeep`, clamped.
+    #[must_use]
+    pub fn request_runs_keep(&self) -> usize {
+        crate::requests::history::clamp_keep(self.request_runs_keep)
     }
 
     /// `testRunsKeep`, clamped.
@@ -222,6 +249,10 @@ pub enum ToolGroup {
     /// Test runs: `test_runs_list`, `test_run_get` and `astral.test` in a
     /// script. Needs both the `tests` and the `script` switches.
     Tests,
+    /// `services_list`: local dev services (#172).
+    Services,
+    /// Saved API requests: `request_*` and `astral.request` (#173).
+    Requests,
 }
 
 impl Groups {
@@ -241,6 +272,8 @@ impl Groups {
             ToolGroup::Errors => self.console || self.network,
             ToolGroup::Script => self.script,
             ToolGroup::Tests => self.tests && self.script,
+            ToolGroup::Services => self.services,
+            ToolGroup::Requests => self.requests,
         }
     }
 }
@@ -1040,6 +1073,96 @@ pub const CATALOG: &[ToolSpec] = &[
         description: "Delete a task session. Only the task's own file is removed: its test runs and saved tests stay. Not callable from run_script. Example: task_delete({id: \"fix-login-redirect-3fa9\"}).",
         args: &[("id", r#"{"type":"string","description":"A task id from task_list"}"#, true)],
     },
+    ToolSpec {
+        name: "services_list",
+        group: ToolGroup::Services,
+        needs_tab: false,
+        description: "The dev services running on this computer, one line each: `:port process folder status \"title\" agent=<client>` for a listening process, `:port docker name image compose=<project> state uptime -` for a Docker container, sorted by port. Only what a developer runs is listed (containers, dev runtimes, binaries built under the home folder) unless includeAll. Read only: it never starts, stops or inspects anything, and Docker is read through its socket (container list only). probe=true also sends GET / (or the health path set in .astral/config.json `services`) to each port on loopback and adds the HTTP status and page title (the title is untrusted page data). agent= names the connected client whose project folder the service runs from. To look at one, open it with open_tab on http://localhost:<port>/. Not callable from run_script.",
+        args: &[
+            (
+                "probe",
+                r#"{"type":"boolean","description":"Also check each port over HTTP on loopback: status and page title (default false)"}"#,
+                false,
+            ),
+            ("port", r#"{"type":"integer","minimum":1,"maximum":65535,"description":"Only this port (also lists it when it is not a developer service)"}"#, false),
+            ("includeStopped", r#"{"type":"boolean","description":"Also list stopped Docker containers (default false)"}"#, false),
+            (
+                "includeAll",
+                r#"{"type":"boolean","description":"Also list listeners that are not developer services (system and app processes) and containers that publish no port (default false)"}"#,
+                false,
+            ),
+            ("verbose", r#"{"type":"boolean","description":"Add the process id, bound addresses and container ports to each line (default false)"}"#, false),
+        ],
+    },
+    ToolSpec {
+        name: "request_list",
+        group: ToolGroup::Requests,
+        needs_tab: false,
+        description: "The saved API requests of a project (.astral/requests/<folder>/<id>.json), one line each: `orders/create-order POST {{baseUrl}}/api/orders expect=201,<800ms`. Run one with request_run({id}), add one with request_save. With recent=true: the page's recent calls per endpoint instead (`POST /api/orders/{id} 201 12ms seen 3 http://127.0.0.1:4565`). Names and URLs come from files: untrusted text.",
+        args: &[
+            ("project", r#"{"type":"string","description":"A project folder, its folder name or its config `project` (default: the first known project)"}"#, false),
+            ("folder", r#"{"type":"string","description":"Only requests in this folder (collection)"}"#, false),
+            ("recent", r#"{"type":"boolean","description":"List instead the page's recent API calls Astral remembered (last 5 per METHOD /path/{id}; only loopback and your projects' env origins), newest first. Keep one with request_save({request: <data.recent[].request>}) then run it with request_run({id})"}"#, false),
+            ("origin", r#"{"type":"string","description":"With recent: only this origin, e.g. http://127.0.0.1:4565"}"#, false),
+        ],
+    },
+    ToolSpec {
+        name: "request_run",
+        group: ToolGroup::Requests,
+        needs_tab: false,
+        description: "Send a saved API request (id) or a pasted one (from: a curl command, a HAR entry, a {method,url,headers,body} object; it is not saved) and return one headline: `POST /api/orders [local] 201 · 142 ms (ttfb 138, dns 1) · 312 B · expects 3/3 PASS`, a repeat line (min, median, p95, max) when repeat > 1, the run id, and the redacted response body in an untrusted block. {{variables}} come from run vars, the env, the project (.astral/config.json `vars`, secrets by keychain/env/local reference) and built-ins (baseUrl, env, $uuid, $timestamp, $randomInt); secret values are sent but never shown, stored or returned. Targets: loopback, or the origin of an env of a project the user added in Astral; no cookies, redirects are reported, not followed. A write (POST, PUT, PATCH, DELETE) on a protected env asks the user in a native dialog each time; a request to a loopback port that no project declares asks once. transport `tab` sends it through a shared tab (needs the fetch group and a tabId). Each run is kept for request_history and request_evidence. Example: request_run({id: \"orders/create-order\", env: \"local\", repeat: 5}).",
+        args: &[
+            ("id", r#"{"type":"string","description":"A saved request id from request_list, e.g. orders/create-order. Give id or from"}"#, false),
+            ("from", r#"{"type":"string","description":"A request to run without saving: curl command, HAR entry or {method,url,headers,body} JSON. Credentials in it become variables and are not sent"}"#, false),
+            ("project", r#"{"type":"string","description":"A project folder, its folder name or its config `project` (default: the one holding the id)"}"#, false),
+            ("env", r#"{"type":"string","description":"An env name from .astral/config.json (default: its defaultEnv)"}"#, false),
+            ("vars", r#"{"type":"object","additionalProperties":{"type":["string","number","boolean"]},"description":"Plain-text variables for this run; they win over the env and the project"}"#, false),
+            ("repeat", r#"{"type":"integer","minimum":1,"maximum":50,"description":"Send it this many times and report min, median, p95, max (the first one is cold). A write is sent once unless repeatWrites"}"#, false),
+            ("repeatWrites", r#"{"type":"boolean","description":"Allow repeat > 1 for a write on an env that is not protected (default false)"}"#, false),
+            ("expect", r#"{"type":"object","description":"Replaces the saved request's assertions: {status: 200 | \"2xx\" | [200, 404], maxMs, contains, jsonPath: [{path: \"$.a.b[0]\", exists | equals | notEquals}], headers: {name: {contains | equals}}}"}"#, false),
+            ("transport", r#"{"type":"string","enum":["auto","direct","tab"],"description":"direct = sent by Astral, the only one that may carry secrets (default); tab = through a shared tab with its session (needs the fetch group and tabId)"}"#, false),
+            ("tabId", r#"{"type":"string","description":"The shared tab for transport tab"}"#, false),
+            ("insecureTls", r#"{"type":"boolean","description":"Accept a self-signed certificate; loopback only (default false)"}"#, false),
+            ("bodyChars", r#"{"type":"integer","minimum":0,"maximum":12000,"description":"How much of the response body to show (default 4000)"}"#, false),
+        ],
+    },
+    ToolSpec {
+        name: "request_save",
+        group: ToolGroup::Requests,
+        needs_tab: false,
+        description: "Save a request as <project>/.astral/requests/<id>.json so it can be re-run and versioned. Give it from (a pasted curl command, HAR entry or request object: credentials become variables) or request ({method, url, headers, query, body: {type: json|text|form|none, ...}, expect, transport, notes}). Refused when a header, query value or body field holds a literal that looks like a credential: use a {{variable}} (define it in .astral/config.json `vars` with a keychain reference) instead. Never writes outside .astral/requests, never through a symlink. Not callable from run_script. Example: request_save({name: \"Create order\", ticket: \"Perseusoft/astral#173\", folder: \"orders\", request: {method: \"POST\", url: \"{{baseUrl}}/api/orders\", headers: {authorization: \"Bearer {{apiToken}}\"}, body: {type: \"json\", json: {items: []}}, expect: {status: 201}}}).",
+        args: &[
+            ("name", r#"{"type":"string","description":"A readable name, 1-120 characters (English)"}"#, true),
+            ("id", r#"{"type":"string","description":"Where to save it: name or folder/name of a-z, 0-9, - (default: folder/slug of the name)"}"#, false),
+            ("folder", r#"{"type":"string","description":"The folder (collection) when id is not given"}"#, false),
+            ("from", r#"{"type":"string","description":"A curl command, HAR entry or {method,url,headers,body} JSON to import"}"#, false),
+            ("request", r#"{"type":"object","description":"The request itself: {method, url, query?, headers?, body?, transport?, expect?, notes?}; version and name are filled in"}"#, false),
+            ("ticket", r#"{"type":"string","description":"The ticket it belongs to, e.g. Perseusoft/astral#173"}"#, false),
+            ("project", r#"{"type":"string","description":"A project folder, its folder name or its config `project` (default: the first known project)"}"#, false),
+            ("env", r#"{"type":"string","description":"With from: the env whose baseUrl becomes {{baseUrl}} in the URL (default: the project's default env)"}"#, false),
+            ("replace", r#"{"type":"boolean","description":"Overwrite an existing request with the same id (default false)"}"#, false),
+        ],
+    },
+    ToolSpec {
+        name: "request_history",
+        group: ToolGroup::Requests,
+        needs_tab: false,
+        description: "The recent runs of saved requests on this computer, newest first, one line each: `runId PASS|FAIL status median-ms env request-id`. Pass the runId to request_evidence. The newest requestRunsKeep runs are kept (default 200). Names come from files: untrusted text.",
+        args: &[
+            ("id", r#"{"type":"string","description":"Only the runs of this saved request id"}"#, false),
+            ("limit", r#"{"type":"integer","minimum":1,"maximum":200,"description":"How many runs (default 20)"}"#, false),
+        ],
+    },
+    ToolSpec {
+        name: "request_evidence",
+        group: ToolGroup::Requests,
+        needs_tab: false,
+        description: "Write the evidence of a run for a ticket to <project>/.astral/exports/requests/<runId>/: evidence.md (request, response, timings, assertions, a Replay section with request_run and a curl whose {{variables}} stay unresolved) and evidence.json. Returns the folder and a three-line summary; nothing secret is in the files. Not callable from run_script. Example: request_evidence({runId: \"20261203-141200-orders-create-order\"}).",
+        args: &[
+            ("runId", r#"{"type":"string","description":"A run id from request_run or request_history"}"#, true),
+            ("project", r#"{"type":"string","description":"The project to export into (default: the first known project)"}"#, false),
+        ],
+    },
 ];
 
 /// What `tools/list` shows in code mode (`compactTools` with the `script`
@@ -1210,6 +1333,47 @@ mod tests {
         let off: Settings = serde_json::from_str(r#"{"actionCues":{"enabled":false}}"#).unwrap();
         assert_eq!(off.action_cues.config(), None);
         assert_eq!(serde_json::to_value(Settings::default()).unwrap()["actionCues"], serde_json::json!({"enabled": true, "moveMs": 180}));
+    }
+
+    #[test]
+    fn the_services_group_is_on_by_default_and_old_settings_files_get_it_on() {
+        assert!(Groups::default().services && Settings::default().groups.services);
+        let old: Settings = serde_json::from_str(r#"{"enabled":true,"groups":{"read":true,"script":true}}"#).unwrap();
+        assert!(old.groups.services, "a settings file from before the group existed");
+        let off: Settings = serde_json::from_str(r#"{"enabled":true,"groups":{"services":false}}"#).unwrap();
+        assert!(!off.groups.services);
+        let mut s = on(Scope::Shared);
+        assert!(authorize(&s, "services_list", None, None).is_ok(), "no tab needed");
+        s.groups.services = false;
+        assert!(!visible_tools(&s).iter().any(|t| t.name == "services_list"));
+        assert!(matches!(authorize(&s, "services_list", None, None), Err(Denied::GroupOff("services_list"))));
+        assert!(!COMPACT_TOOLS.contains(&"services_list") && !crate::tools::BATCH_TOOLS.contains(&"services_list"));
+    }
+
+    #[test]
+    fn the_requests_group_is_on_by_default_and_old_settings_files_get_it_on() {
+        assert!(Groups::default().requests && Settings::default().groups.requests);
+        let old: Settings = serde_json::from_str(r#"{"enabled":true,"groups":{"read":true,"script":true}}"#).unwrap();
+        assert!(old.groups.requests && old.request_runs_keep == 200, "a settings file from before the group existed");
+        assert_eq!(serde_json::to_value(Settings::default()).unwrap()["requestRunsKeep"], 200);
+        assert_eq!(DEFAULT_REQUEST_RUNS_KEEP as usize, crate::requests::history::DEFAULT_KEEP);
+        let clamped: Settings = serde_json::from_str(r#"{"requestRunsKeep":1}"#).unwrap();
+        assert_eq!(clamped.request_runs_keep(), 10);
+        let big: Settings = serde_json::from_str(r#"{"requestRunsKeep":99999}"#).unwrap();
+        assert_eq!(big.request_runs_keep(), 2000);
+        let off: Settings = serde_json::from_str(r#"{"enabled":true,"groups":{"requests":false}}"#).unwrap();
+        assert!(!off.groups.requests);
+        let mut s = on(Scope::Shared);
+        let names = ["request_list", "request_run", "request_save", "request_history", "request_evidence"];
+        for n in names {
+            assert!(authorize(&s, n, None, None).is_ok(), "{n} needs no tab");
+            assert!(!COMPACT_TOOLS.contains(&n) && !crate::tools::BATCH_TOOLS.contains(&n));
+        }
+        s.groups.requests = false;
+        for n in names {
+            assert!(!visible_tools(&s).iter().any(|t| t.name == n));
+            assert!(matches!(authorize(&s, n, None, None), Err(Denied::GroupOff(x)) if x == n));
+        }
     }
 
     #[test]
@@ -1413,6 +1577,8 @@ mod tests {
                 }
                 ToolGroup::Script => s.groups.script = false,
                 ToolGroup::Tests => s.groups.tests = false,
+                ToolGroup::Services => s.groups.services = false,
+                ToolGroup::Requests => s.groups.requests = false,
             }
             assert_eq!(authorize(&s, t.name, Some("p1"), tab).map(|t| t.name), Err(Denied::GroupOff(t.name)));
         }

@@ -1346,6 +1346,7 @@ impl Host for DevMcp {
     }
 
     fn on_feed(&self, tab_id: &str, activity: astral_mcp::feed::Activity) {
+        remember_recents(&activity.requests);
         if self.is_watched(tab_id) {
             self.emit(EVENT_DEVTOOLS_ACTIVITY, ActivityEvent { tab_id: tab_id.to_owned(), activity });
         }
@@ -1353,6 +1354,39 @@ impl Host for DevMcp {
 
     async fn fetch_dev_resource(&self, url: Url, max_bytes: usize) -> Result<Vec<u8>, String> {
         fetch_local(url, max_bytes).await
+    }
+
+    async fn local_services(&self, req: astral_mcp::services::ServicesRequest) -> Result<astral_mcp::services::ServicesSnapshot, String> {
+        if !developer_mode_on() {
+            return Err("Developer mode is off".to_owned());
+        }
+        Ok(crate::localsvc::scan_request(&req).await)
+    }
+
+    async fn http_request(&self, req: astral_mcp::requests::plan::HttpRequest) -> Result<Vec<astral_mcp::requests::plan::HttpSample>, String> {
+        if !developer_mode_on() {
+            return Err("Developer mode is off".to_owned());
+        }
+        crate::apireq::send(req).await
+    }
+
+    async fn confirm_request(&self, notice: astral_mcp::requests::plan::ConfirmNotice) -> bool {
+        crate::apireq::confirm(&self.app, &notice).await
+    }
+
+    /// A relevant Local services listener on `port` that runs from a project
+    /// the user added (never an MCP client's declared roots, which could
+    /// name any folder). Uses the shared, two-second scan cache.
+    async fn loopback_port_trusted(&self, port: u16) -> bool {
+        if !developer_mode_on() {
+            return false;
+        }
+        let roots = saved_tests::user_projects();
+        if roots.is_empty() {
+            return false;
+        }
+        let snap = crate::localsvc::scan(astral_mcp::services::ScanOptions::default()).await;
+        astral_mcp::services::project_owns_port(&snap, port, &roots)
     }
 
     fn test_runs_dir(&self) -> Option<PathBuf> {
@@ -1914,6 +1948,43 @@ pub fn opened_by_agent_tab(tab_id: &str) -> bool {
     state().is_ok_and(|st| lock(&st.agent_tabs).contains(tab_id))
 }
 
+/// The project folders of every connected agent, with the agent's name, as the
+/// server last learned them (empty while the server is not running).
+pub async fn client_roots_named() -> Vec<(String, PathBuf)> {
+    match state() {
+        Ok(st) => st.server.lock().await.as_ref().map(|s| s.player().client_roots_named()).unwrap_or_default(),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// The running Developer mode host, for the IPC commands that run the same
+/// code as the MCP tools (saved requests).
+///
+/// # Errors
+///
+/// Developer mode has not been initialised yet.
+pub(crate) fn host() -> Result<Arc<DevMcp>, String> {
+    state().cloned()
+}
+
+/// A picture of a rectangle of Astral's own window (CSS px, window
+/// coordinates): the Requests panel for an evidence export. Native capture,
+/// the same mechanism as the DevTools drawer picture; nothing comes from the
+/// webview but the rectangle, which is bounded here.
+///
+/// # Errors
+///
+/// A rectangle that is not finite, empty or larger than 8192 CSS px a side,
+/// the window missing, or the engine unable to capture.
+pub(crate) async fn snapshot_main_rect(app: &AppHandle, x: f64, y: f64, w: f64, h: f64) -> Result<Vec<u8>, String> {
+    let sane = [x, y, w, h].iter().all(|v| v.is_finite()) && x >= 0.0 && y >= 0.0 && w >= 1.0 && h >= 1.0 && w <= 8192.0 && h <= 8192.0;
+    if !sane {
+        return Err("the panel rectangle is not a usable size".into());
+    }
+    let main = app.get_webview(MAIN_WINDOW).ok_or("Astral's window is not available")?;
+    engine::snapshot_region(&main, astral_mcp::shots::Region { x, y, w, h }, 1.0).await
+}
+
 /// Is Developer mode on?
 #[must_use]
 pub fn developer_mode_on() -> bool {
@@ -2156,7 +2227,7 @@ pub async fn streams_for_ui(tab_id: &str, stream_id: Option<&str>, since: Option
             astral_mcp::capture::clean_text(&e, 300, false)
         }
     })?;
-    astral_mcp::streams::ui_answer(tab_id, &raw, stream_id, since)
+    astral_mcp::streams::ui_answer(Host::hub(&**st).agent_sends(), tab_id, &raw, stream_id, since)
 }
 
 /// A tab's page-performance records changed after `sinceSeq` (one per
@@ -2204,6 +2275,29 @@ pub fn devtools_activity_clear(webview: tauri::Webview, tab_id: String, what: St
 }
 
 // ── Test runs (main window only) ─────────────────────────────────────────────
+
+/// Remember the page's finished API calls per endpoint (#173): loopback and the
+/// origins of the envs of projects the user added, nothing else. Developer mode
+/// only; the files are written off the capture path.
+fn remember_recents(requests: &[astral_mcp::feed::NetRequest]) {
+    if requests.iter().all(|r| r.pending) || !developer_mode_on() {
+        return;
+    }
+    let Some(dir) = dirs::data_dir().map(|d| astral_mcp::requests::recents::dir_in(&d.join("astral"))) else { return };
+    let batch: Vec<astral_mcp::feed::NetRequest> = requests.iter().filter(|r| !r.pending).cloned().collect();
+    tauri::async_runtime::spawn_blocking(move || {
+        let origins = || {
+            saved_tests::user_projects()
+                .iter()
+                .filter_map(|root| astral_mcp::project::load_config(root).ok().flatten())
+                .flat_map(|cfg| astral_mcp::project::env_origins(&cfg))
+                .collect::<Vec<String>>()
+        };
+        if let Err(e) = astral_mcp::requests::recents::observe(&dir, &batch, origins) {
+            tracing::debug!(error = %e, "devmcp: recent requests not kept");
+        }
+    });
+}
 
 /// `<data_dir>/astral/test-runs`: where `astral.test` writes its reports.
 #[must_use]

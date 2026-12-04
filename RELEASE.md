@@ -361,7 +361,7 @@ eso va en el `env:` del workflow y no en `secrets`.
 
 ## Unsigned builds — user bypass instructions
 
-Builds are currently unsigned. Users need a one-time bypass:
+Windows and Linux builds are unsigned, and so is a macOS build made without the Apple secrets (ad-hoc). Users need a one-time bypass:
 
 **macOS** — Gatekeeper blocks the first open:
 1. Right-click `Astral.dmg` in Finder, choose **Open**.
@@ -376,9 +376,11 @@ Builds are currently unsigned. Users need a one-time bypass:
 
 ## Future signing
 
-### Apple Developer certificate (macOS notarization)
+### Apple Developer ID (macOS)
 
-Once an Apple Developer account ($99/year) is available, generate a Developer ID Application certificate, export it as a `.p12`, and store it in GitHub Secrets (`APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID`). Fill in `signingIdentity` and `providerShortName` in the `bundle.macOS` section of `tauri.conf.json`. The Tauri action picks them up automatically. See https://tauri.app/distribute/sign/macos/ for the full procedure.
+Hecho: con los seis secretos `APPLE_*` puestos, `release.yml` firma la app y los sidecars con
+Developer ID y la notariza; sin ellos la build sale ad-hoc. Añade los secretos antes de
+etiquetar la versión. Procedimiento y verificación en `docs/SIGNING.md`.
 
 ### SignPath.io Foundation (Windows code signing)
 

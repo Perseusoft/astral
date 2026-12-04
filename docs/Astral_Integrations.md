@@ -35,7 +35,7 @@ astral-mcp setup --list
 
 | Opción | Efecto |
 |---|---|
-| `--client` | `claude-code`, `codex`, `vscode` (VS Code y el modo agente de GitHub Copilot), `cursor`, `windsurf`, `antigravity`, `jetbrains`, `gemini-cli`, `orca`, o `all-detected` |
+| `--client` | `claude-code`, `codex`, `vscode` (VS Code y el modo agente de GitHub Copilot), `cursor`, `windsurf`, `antigravity`, `jetbrains` (AI Assistant), `copilot-jetbrains` (GitHub Copilot en los IDEs de JetBrains), `gemini-cli`, `orca`, o `all-detected` |
 | `--project [DIR]` | Config del proyecto (por defecto, el directorio actual) |
 | `--global` | Config del usuario, para todos los proyectos. Es el valor por defecto si el cliente tiene un archivo global documentado; si no, el proyecto actual |
 | `--print` | Muestra el fragmento y dónde va; no escribe nada |
@@ -94,6 +94,7 @@ se pudo confirmar, `setup` imprime instrucciones en vez de adivinar una ruta.
 | Windsurf | — (no tiene config de proyecto) | `~/.codeium/windsurf/mcp_config.json` | JSON `mcpServers` | Global: escritura. Proyecto: instrucciones | [Devin CLI: Configuration Import](https://docs.devin.ai/cli/reference/configuration/read-config-from), [tabla de descubrimiento de VS Code](https://code.visualstudio.com/docs/agents/reference/mcp-configuration) |
 | Antigravity (IDE, app y CLI) | `.agents/mcp_config.json` | `~/.gemini/config/mcp_config.json` | JSON `mcpServers` (`command`/`args` o `serverUrl`) | Escritura | [antigravity.google/docs/mcp](https://antigravity.google/docs/mcp) |
 | Gemini CLI | `.gemini/settings.json` | `~/.gemini/settings.json` | JSON `mcpServers` dentro de los ajustes | Escritura | [docs/tools/mcp-server.md](https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md), [docs/reference/configuration.md](https://github.com/google-gemini/gemini-cli/blob/main/docs/reference/configuration.md) |
+| GitHub Copilot en JetBrains (IntelliJ, DataGrip, PyCharm…) | — (sólo archivo de usuario) | `~/.config/github-copilot/intellij/mcp.json` (Linux: `$XDG_CONFIG_HOME/github-copilot/intellij/mcp.json`; Windows: `%LOCALAPPDATA%\github-copilot\intellij\mcp.json`, ruta sin confirmar: no verificado en Windows) | JSON `servers` con `"type": "stdio"`; las entradas del propio IDE (`datagrip-*`, SSE) se conservan | Escritura (`--client copilot-jetbrains`; `copilot` sigue apuntando a VS Code) | [Extend Copilot Chat with MCP](https://docs.github.com/en/copilot/how-tos/provide-context/use-mcp/extend-copilot-chat-with-mcp) (pestaña JetBrains) |
 | JetBrains (AI Assistant) | Ajustes del IDE | Ajustes del IDE | JSON `mcpServers` pegado en *Settings \| Tools \| AI Assistant \| Model Context Protocol (MCP) → Add* | Instrucciones (`--print`) | [jetbrains.com/help/ai-assistant/mcp.html](https://www.jetbrains.com/help/ai-assistant/mcp.html) |
 | Orca | *Settings → Integrations → MCP* | ídem | UI; Orca reenvía los servidores a los agentes que lanza | Instrucciones; o configurar el agente que corre dentro de Orca | [onorca.dev/docs/cli/skills](https://www.onorca.dev/docs/cli/skills) |
 

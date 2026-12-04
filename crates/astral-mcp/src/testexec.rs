@@ -33,7 +33,7 @@ use crate::testrun::{
 };
 
 /// Tools whose calls a run records as actions (and marks on the page).
-const ACTING: &[&str] = &["navigate", "back", "forward", "reload", "hard_reload", "open_tab", "click", "type", "select", "press_key", "scroll", "wait_for", "batch", "evaluate", "page_fetch", "upload", "stream_send"];
+const ACTING: &[&str] = &["navigate", "back", "forward", "reload", "hard_reload", "open_tab", "click", "type", "select", "press_key", "scroll", "wait_for", "batch", "evaluate", "page_fetch", "upload", "stream_send", "request_run"];
 /// …and of those, the ones marked on the page and photographed in `actions` mode.
 const MARKED: &[&str] = &["navigate", "back", "forward", "reload", "hard_reload", "click", "type", "select", "press_key"];
 /// Runs per `run_script` call.
@@ -989,6 +989,8 @@ impl<H: Host> Handler<H> {
     /// the page first, recorded as actions of the open step, and (record
     /// `actions`/`video`) photographed while the marker is on screen.
     pub(crate) async fn script_call_in_test(&self, s: &mut TestSession, tool: &str, args: Value, default_tab: Option<&str>, run: &str) -> Result<Value, String> {
+        // `astral.request` works in the run's project and env unless the call names its own (#173).
+        let args = if tool == "request_run" { crate::requests::tools::script_defaults(s.project.as_deref(), args) } else { args };
         let guarded = s.saved.as_ref().filter(|sv| sv.nav_guard.is_some() && ACTING.contains(&if tool == "fill" { "type" } else { tool })).cloned();
         let tab = args.get("tabId").and_then(Value::as_str).map(str::to_owned).or_else(|| s.active.as_ref().and_then(|r| r.tab.clone())).or_else(|| default_tab.map(str::to_owned));
         let result = self.script_call_in_test_inner(s, tool, args, default_tab, run).await;
@@ -1287,6 +1289,7 @@ impl<H: Host> Handler<H> {
             "navigate" | "open_tab" => args.get("url").and_then(Value::as_str).map(|u| clean_text(&redact_url(u), 200, false)),
             "press_key" => args.get("key").and_then(Value::as_str).map(|k| format!("key {}", clean_text(k, 30, false))),
             "stream_send" => args.get("streamId").and_then(Value::as_str).map(|i| clean_text(&format!("stream {i}"), 80, false)),
+            "request_run" => Some(args.get("id").and_then(Value::as_str).map_or_else(|| "pasted request".to_owned(), |i| clean_text(i, 100, false))),
             "page_fetch" => args.get("url").and_then(Value::as_str).map(|u| {
                 let m = args.get("method").and_then(Value::as_str).map_or_else(|| "GET".to_owned(), |m| clean_text(&m.to_ascii_uppercase(), 10, false));
                 clean_text(&format!("{m} {}", crate::pagefetch::shown_arg(u)), 200, false)

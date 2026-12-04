@@ -22,6 +22,7 @@ import { isReaderCandidateUrl, readerDetect, readerExtract, readerShowsImages, t
 import { listen } from '@tauri-apps/api/event';
 import { PasswordsKey } from '../passwords/PasswordsKey';
 import { PasswordOfferBanner } from '../passwords/PasswordOfferBanner';
+import { PasswordCopyBanner } from '../passwords/PasswordCopyBanner';
 import { PasswordSuggest } from '../passwords/PasswordSuggest';
 import { searchUrlFor } from '../../store/search-engine';
 import { SearchSuggestList, createSearchSuggest } from './SearchSuggest';
@@ -586,6 +587,7 @@ export const BrowserPanelBody: Component<Props> = (props) => {
 
       {/* Stays mounted while minimised (hidden): the offer lives in the component. */}
       <PasswordOfferBanner tabId={props.panelId} url={panelState()?.history[panelState()!.current] ?? null} hidden={props.minimized} />
+      <PasswordCopyBanner tabId={props.panelId} url={panelState()?.history[panelState()!.current] ?? null} hidden={props.minimized} />
 
       <Show when={!props.minimized && panelState()?.error}>
         <div

@@ -295,6 +295,17 @@ describe('native menu shortcuts (page webview has the focus)', () => {
     expect(calls('browser_tab_set_zoom').at(-1)![1]).toEqual({ tabId: 'panel-a', factor: 1 });
   });
 
+  it('browser:reload-shortcut reloads and hard-reloads the active tab', async () => {
+    await mount(detached());
+    handlers.get('browser:reload-shortcut')!({ payload: { action: 'reload' } });
+    handlers.get('browser:reload-shortcut')!({ payload: { action: 'hard' } });
+    await settle();
+    expect(calls('tabwin_nav').map((c) => c[1])).toEqual([
+      { tabId: 'panel-a', action: 'reload', url: undefined },
+      { tabId: 'panel-a', action: 'hardReload', url: undefined },
+    ]);
+  });
+
   it('find next with find closed does nothing', async () => {
     await mount(detached());
     handlers.get('browser:find-shortcut')!({ payload: { action: 'next' } });

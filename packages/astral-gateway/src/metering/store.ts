@@ -115,6 +115,10 @@ export interface NewInstall {
   client?: string;
   /** Ed25519 public key, base64url (32 raw bytes). Absent for legacy installs. */
   publicKey?: string;
+  /** Validated app version (see install/client-info.ts), or absent. */
+  appVersion?: string | null;
+  /** OS family, or absent. */
+  os?: "macos" | "windows" | "linux" | null;
 }
 
 /** A row of `installs`, in SQLite's own column names. */
@@ -130,6 +134,27 @@ export interface InstallRow {
   revoked_reason: string | null;
   /** base64url Ed25519 public key, or null for an install enrolled without one. */
   public_key: string | null;
+  app_version?: string | null;
+  os?: string | null;
+}
+
+/** What the admin panel gets of an install: no address hash, no client string. */
+export interface AdminInstallRow {
+  install_id: string;
+  created_at: number;
+  last_seen_at: number;
+  app_version: string | null;
+  os: string | null;
+  revoked: boolean;
+}
+
+export interface InstallSummary {
+  total: number;
+  active_7d: number;
+  active_30d: number;
+  revoked: number;
+  by_version: { version: string; active_30d: number }[];
+  by_os: { os: string; active_30d: number }[];
 }
 
 const CLEANUP_INTERVAL_MS = 6 * 60 * 60 * 1000; // 6h
@@ -213,6 +238,12 @@ export class MeteringStore {
       .map((c) => c.name);
     if (!installCols.includes("public_key")) {
       this.db.exec(`ALTER TABLE installs ADD COLUMN public_key TEXT;`);
+    }
+    if (!installCols.includes("app_version")) {
+      this.db.exec(`ALTER TABLE installs ADD COLUMN app_version TEXT;`);
+    }
+    if (!installCols.includes("os")) {
+      this.db.exec(`ALTER TABLE installs ADD COLUMN os TEXT;`);
     }
     this.db.exec(`CREATE INDEX IF NOT EXISTS idx_installs_created ON installs(created_at);`);
     this.db.exec(
@@ -405,10 +436,103 @@ export class MeteringStore {
     this.db
       .query(
         `INSERT OR IGNORE INTO installs
-           (install_id, created_at, created_ip_hash, client, token_issued_at, last_seen_at, request_count, public_key)
-         VALUES (?, ?, ?, ?, ?, ?, 0, ?)`
+           (install_id, created_at, created_ip_hash, client, token_issued_at, last_seen_at, request_count, public_key, app_version, os)
+         VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`
       )
-      .run(row.installId, ts, row.createdIpHash ?? "", row.client ?? "", ts, ts, row.publicKey ?? null);
+      .run(
+        row.installId, ts, row.createdIpHash ?? "", row.client ?? "", ts, ts,
+        row.publicKey ?? null, row.appVersion ?? null, row.os ?? null
+      );
+  }
+
+  /**
+   * Record the app version and OS family an install reported. A null half keeps
+   * what is stored, so a partial or invalid report never erases a known value.
+   */
+  setInstallClientInfo(installId: string, info: { appVersion: string | null; os: string | null }): void {
+    if (!info.appVersion && !info.os) return;
+    this.db
+      .query(
+        `UPDATE installs SET app_version = COALESCE(?, app_version), os = COALESCE(?, os)
+          WHERE install_id = ?`
+      )
+      .run(info.appVersion, info.os, installId);
+  }
+
+  /** Counts for the admin panel. "Active" = seen in the window and not revoked. */
+  installSummary(now: Date = new Date()): InstallSummary {
+    const t = now.getTime();
+    const d7 = t - 7 * 86_400_000;
+    const d30 = t - 30 * 86_400_000;
+    const row = this.db
+      .query<{ total: number; revoked: number; a7: number; a30: number }, [number, number]>(
+        `SELECT COUNT(*) AS total,
+                COALESCE(SUM(revoked_at IS NOT NULL), 0) AS revoked,
+                COALESCE(SUM(revoked_at IS NULL AND last_seen_at >= ?), 0) AS a7,
+                COALESCE(SUM(revoked_at IS NULL AND last_seen_at >= ?), 0) AS a30
+           FROM installs`
+      )
+      .get(d7, d30);
+    const by = (col: "app_version" | "os") =>
+      this.db
+        .query<{ k: string; n: number }, [number]>(
+          `SELECT COALESCE(${col}, 'unknown') AS k, COUNT(*) AS n FROM installs
+            WHERE revoked_at IS NULL AND last_seen_at >= ?
+            GROUP BY k ORDER BY n DESC, k ASC`
+        )
+        .all(d30);
+    return {
+      total: row?.total ?? 0,
+      active_7d: row?.a7 ?? 0,
+      active_30d: row?.a30 ?? 0,
+      revoked: row?.revoked ?? 0,
+      // Self-reported, so unbounded: the top 20 by active_30d, the rest summed as "other".
+      by_version: (() => {
+        const all = by("app_version").map((r) => ({ version: r.k, active_30d: r.n }));
+        if (all.length <= 20) return all;
+        const rest = all.slice(20).reduce((n, r) => n + r.active_30d, 0);
+        return [...all.slice(0, 20), { version: "other", active_30d: rest }];
+      })(),
+      by_os: by("os").map((r) => ({ os: r.k, active_30d: r.n })),
+    };
+  }
+
+  /**
+   * Newest enrolments first, keyset-paged by (created_at, install_id). `after`
+   * is the last row of the previous page.
+   */
+  listInstalls(opts: {
+    status: "active" | "revoked" | "all";
+    limit: number;
+    after?: { createdAt: number; installId: string } | null;
+  }): { items: AdminInstallRow[]; hasMore: boolean } {
+    const limit = Math.max(1, Math.min(200, Math.floor(opts.limit)));
+    const where: string[] = [];
+    const params: (string | number)[] = [];
+    if (opts.status === "active") where.push("revoked_at IS NULL");
+    if (opts.status === "revoked") where.push("revoked_at IS NOT NULL");
+    if (opts.after) {
+      where.push("(created_at < ? OR (created_at = ? AND install_id < ?))");
+      params.push(opts.after.createdAt, opts.after.createdAt, opts.after.installId);
+    }
+    const rows = this.db
+      .query<InstallRow, (string | number)[]>(
+        `SELECT install_id, created_at, last_seen_at, revoked_at, app_version, os
+           FROM installs ${where.length ? "WHERE " + where.join(" AND ") : ""}
+          ORDER BY created_at DESC, install_id DESC LIMIT ?`
+      )
+      .all(...params, limit + 1);
+    return {
+      hasMore: rows.length > limit,
+      items: rows.slice(0, limit).map((r) => ({
+        install_id: r.install_id,
+        created_at: r.created_at,
+        last_seen_at: r.last_seen_at,
+        app_version: r.app_version ?? null,
+        os: r.os ?? null,
+        revoked: r.revoked_at !== null,
+      })),
+    };
   }
 
   /** The install row, or null when the gateway has no record of that id. */

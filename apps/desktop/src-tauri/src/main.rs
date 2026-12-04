@@ -7,6 +7,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod agent_runtime;
+mod apireq;
 mod bookmarks;
 mod history;
 mod changelog;
@@ -18,6 +19,7 @@ mod embed;
 mod gateway_auth;
 #[cfg(target_os = "linux")]
 mod linux_panels;
+mod localsvc;
 mod os_media;
 mod passwords;
 mod pip;
@@ -476,6 +478,21 @@ fn main() {
             devmcp::devmcp_set_tab_shared,
             devmcp::devmcp_get_auto_share,
             devmcp::devmcp_set_auto_share,
+            commands::local_services::local_services_scan,
+            commands::local_services::local_services_probe,
+            commands::requests::requests_projects,
+            commands::requests::requests_list,
+            commands::requests::requests_get,
+            commands::requests::requests_save,
+            commands::requests::requests_delete,
+            commands::requests::requests_import,
+            commands::requests::requests_from_net,
+            commands::requests::requests_recents,
+            commands::requests::requests_run,
+            commands::requests::requests_history,
+            commands::requests::requests_run_get,
+            commands::requests::requests_export_evidence,
+            commands::requests::requests_var_set_secret,
             devmcp::devmcp_disconnect,
             devmcp::devmcp_status,
             devmcp::background::devmcp_background_status,
@@ -580,6 +597,8 @@ fn main() {
             commands::passwords::passwords_suggest_get,
             commands::passwords::passwords_suggest_set,
             commands::passwords::passwords_suggest_pick,
+            commands::passwords::passwords_fill_other_tab,
+            commands::passwords::passwords_copy_resolve,
             commands::passwords::passwords_suggest_close,
             // Local browsing history for address-bar suggestions (`commands/history.rs`, #132). Main window only.
             commands::history::history_query,

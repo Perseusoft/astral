@@ -9,6 +9,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { randomUUID, randomBytes, createHash, scryptSync, timingSafeEqual } from 'node:crypto';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { openapi } from './openapi.mjs';
 
 const HOST = '127.0.0.1';
 const PUBLIC_DIR = resolve(fileURLToPath(new URL('./public/', import.meta.url)));
@@ -350,6 +351,23 @@ const routes = {
       headers: { ETag: CONFIG_ETAG },
       timing: { db: jitter(10), cache: 'miss' },
     });
+  },
+
+  // OpenAPI description of the /api routes, for the Swagger UI and Scalar pages.
+  'GET /openapi.json': async (req, res) => {
+    sendJson(req, res, 200, openapi, { cache: 'no-cache' });
+  },
+  'GET /docs': async (req, res) => {
+    await serveFile(req, res, 'docs.html');
+  },
+  'GET /scalar': async (req, res) => {
+    await serveFile(req, res, 'scalar.html');
+  },
+  'HEAD /docs': async (req, res) => {
+    await serveFile(req, res, 'docs.html');
+  },
+  'HEAD /scalar': async (req, res) => {
+    await serveFile(req, res, 'scalar.html');
   },
 
   'GET /__devlab/state': async (req, res) => {

@@ -54,7 +54,7 @@ mod tests {
 
     #[test]
     fn every_tool_it_names_exists() {
-        for tool in ["streams_list", "stream_messages", "stream_wait", "stream_send", "activate_tab", "close_tab", "open_tab", "upload", "find"] {
+        for tool in ["streams_list", "stream_messages", "stream_wait", "stream_send", "activate_tab", "close_tab", "open_tab", "upload", "find", "services_list", "request_run"] {
             assert!(TEXT.contains(tool), "{tool} is not in the list");
             assert!(crate::policy::spec(tool).is_some(), "{tool} is not an MCP tool");
         }

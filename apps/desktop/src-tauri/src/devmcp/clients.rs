@@ -7,7 +7,7 @@
 //! ## Contract for the frontend (main window only)
 //!
 //! ```ts
-//! type McpClientId = 'claudeCode' | 'cursor' | 'vscode' | 'windsurf' | 'devinDesktop' | 'claudeDesktop';
+//! type McpClientId = 'claudeCode' | 'cursor' | 'vscode' | 'windsurf' | 'devinDesktop' | 'claudeDesktop' | 'copilotJetbrains';
 //! interface McpClientTarget {
 //!   id: McpClientId; name: string;
 //!   detected: boolean;            // the client looks installed on this machine
@@ -52,6 +52,7 @@
 //! | VS Code | `<user dir>/mcp.json`: macOS `~/Library/Application Support/Code/User`, Linux `~/.config/Code/User`, Windows `%APPDATA%\Code\User` | `servers` | code.visualstudio.com/docs/copilot/reference/mcp-configuration + docs/configure/settings |
 //! | Devin Desktop (formerly Windsurf) | `~/.config/devin/mcp_config.json` (Windows `%APPDATA%\devin\mcp_config.json`) | `mcpServers` | docs.devin.ai/cli/extensibility/mcp/configuration |
 //! | Windsurf (pre-Devin builds) | `~/.codeium/windsurf/mcp_config.json` | `mcpServers` | **assumed**: docs.windsurf.com now redirects to Devin's docs |
+//! | GitHub Copilot (JetBrains IDEs) | `~/.config/github-copilot/intellij/mcp.json` (Linux `$XDG_CONFIG_HOME`; Windows `%LOCALAPPDATA%\github-copilot\intellij`, unconfirmed) | `servers` (`type: "stdio"`) | docs.github.com/en/copilot/how-tos/provide-context/use-mcp/extend-copilot-chat-with-mcp |
 //! | Claude Desktop | macOS `~/Library/Application Support/Claude/claude_desktop_config.json`, Windows `%APPDATA%\Claude\…`, Linux `~/.config/Claude/…` | `mcpServers` | modelcontextprotocol.io/docs/develop/connect-local-servers |
 //!
 //! ## How a file is changed
@@ -88,10 +89,11 @@ pub enum ClientId {
     Windsurf,
     DevinDesktop,
     ClaudeDesktop,
+    CopilotJetbrains,
 }
 
 impl ClientId {
-    pub const ALL: [Self; 6] = [Self::ClaudeCode, Self::Cursor, Self::Vscode, Self::Windsurf, Self::DevinDesktop, Self::ClaudeDesktop];
+    pub const ALL: [Self; 7] = [Self::ClaudeCode, Self::Cursor, Self::Vscode, Self::Windsurf, Self::DevinDesktop, Self::ClaudeDesktop, Self::CopilotJetbrains];
 
     fn name(self) -> &'static str {
         match self {
@@ -101,12 +103,13 @@ impl ClientId {
             Self::Windsurf => "Windsurf",
             Self::DevinDesktop => "Devin Desktop",
             Self::ClaudeDesktop => "Claude Desktop",
+            Self::CopilotJetbrains => "GitHub Copilot (JetBrains)",
         }
     }
 
     fn servers_key(self) -> &'static str {
         match self {
-            Self::Vscode => "servers",
+            Self::Vscode | Self::CopilotJetbrains => "servers",
             _ => "mcpServers",
         }
     }
@@ -122,7 +125,7 @@ impl ClientId {
         match self {
             // What `claude mcp add` itself writes for a stdio server.
             Self::ClaudeCode => json!({ "type": "stdio", "command": bridge, "args": [], "env": {} }),
-            Self::Cursor | Self::Vscode => json!({ "type": "stdio", "command": bridge }),
+            Self::Cursor | Self::Vscode | Self::CopilotJetbrains => json!({ "type": "stdio", "command": bridge }),
             Self::Windsurf | Self::DevinDesktop | Self::ClaudeDesktop => json!({ "command": bridge }),
         }
     }
@@ -161,6 +164,19 @@ pub fn locate(id: ClientId, d: &Dirs) -> (PathBuf, PathBuf) {
         ClientId::DevinDesktop => {
             let dir = if cfg!(windows) { d.config.join("devin") } else { d.home.join(".config").join("devin") };
             (dir.join("mcp_config.json"), dir)
+        }
+        ClientId::CopilotJetbrains => {
+            // Linux: dirs::config_dir() already honours XDG_CONFIG_HOME. Windows
+            // (%LOCALAPPDATA%) is unconfirmed: not verified on Windows.
+            let base = if cfg!(target_os = "linux") {
+                d.config.clone()
+            } else if cfg!(windows) {
+                d.home.join("AppData").join("Local")
+            } else {
+                d.home.join(".config")
+            };
+            let dir = base.join("github-copilot").join("intellij");
+            (dir.join("mcp.json"), dir)
         }
         ClientId::ClaudeDesktop => {
             let dir = d.config.join("Claude");
@@ -965,7 +981,7 @@ mod tests {
         assert_eq!(ClientId::Cursor.entry("/b"), json!({"type": "stdio", "command": "/b"}));
         assert_eq!(ClientId::Vscode.entry("/b"), json!({"type": "stdio", "command": "/b"}));
         assert_eq!(ClientId::ClaudeDesktop.entry("/b"), json!({"command": "/b"}));
-        assert_eq!(serde_json::to_value(ClientId::ALL).unwrap(), json!(["claudeCode", "cursor", "vscode", "windsurf", "devinDesktop", "claudeDesktop"]));
+        assert_eq!(serde_json::to_value(ClientId::ALL).unwrap(), json!(["claudeCode", "cursor", "vscode", "windsurf", "devinDesktop", "claudeDesktop", "copilotJetbrains"]));
     }
 
     fn scratch(name: &str) -> PathBuf {

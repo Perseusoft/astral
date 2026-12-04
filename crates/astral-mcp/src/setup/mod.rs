@@ -42,7 +42,8 @@ pub const HELP: &str = "astral-mcp setup — add Astral's MCP server to a coding
 Usage: astral-mcp setup --client <name>[,<name>…] [--project [DIR] | --global] [--print] [--dry-run] [--instructions] [--skills] [--binary PATH]
 
 Clients: claude-code, codex, vscode (VS Code / GitHub Copilot agent mode), cursor, windsurf,
-         antigravity, jetbrains, gemini-cli, orca, or all-detected.
+         antigravity, jetbrains (AI Assistant), copilot-jetbrains (GitHub Copilot
+         in JetBrains IDEs), gemini-cli, orca, or all-detected.
 
   --project [DIR]  the project's config (default DIR: the current directory)
   --global         the user's config, for every project (default when the client has one)

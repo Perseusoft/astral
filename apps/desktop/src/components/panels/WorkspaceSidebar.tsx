@@ -12,6 +12,8 @@ import { pluginPlayback, pluginsStore } from '../../store/plugins';
 import { profileOf, statusLabelKey } from '../../lib/plugin-types';
 import { devmcpClientConnected, devmcpEnabled } from '../../store/devmcp';
 import { openTestsPanel, savedTests } from '../../store/saved-tests';
+import { localServicesSnapshot, openServicesPanel } from '../../store/local-services';
+import { openRequestsPanel } from '../../store/requests';
 import { lastRunGlyph } from '../../lib/saved-tests';
 import { BookmarksSection } from '../bookmarks/BookmarksSection';
 import { motionReduced } from '../../store/render-prefs';
@@ -506,6 +508,76 @@ const TestsSection: Component = () => {
   );
 };
 
+/** A plug, for the LOCAL SERVICES row. */
+const SERVICES_ICON = 'M9 2v6M15 2v6M6 8h12v4a6 6 0 01-12 0V8zM12 18v4';
+
+/** Local services (#172): one row under Tests, a developer feature like it. */
+const servicesPanel = () => dataStore.panels.find((p) => p.kind === 'services') ?? null;
+const servicesRowVisible = () => devmcpEnabled() && matches(t('services.title'));
+const ServicesSection: Component = () => {
+  const panel = servicesPanel;
+  const count = () => localServicesSnapshot()?.services.filter((s) => s.relevant).length ?? 0;
+  return (
+    <Show when={servicesRowVisible()}>
+      <div data-workspace-group="services" style={{ 'margin-top': 'var(--space-2)' }}>
+        <div data-ws-row style={{ display: 'flex', margin: '0 var(--space-2)', 'border-radius': 'var(--radius-md)' }}>
+          <button
+            type="button"
+            data-ws-nav
+            data-workspace-services
+            onClick={() => openServicesPanel()}
+            title={t('services.open_panel')}
+            style={{
+              flex: '1', 'min-width': '0', 'min-height': '32px', display: 'flex', 'align-items': 'center', gap: 'var(--space-2)',
+              padding: '0 var(--space-2)', background: 'none', border: 'none', 'border-radius': 'var(--radius-md)', cursor: 'pointer',
+              color: panel()?.hidden || panel()?.minimized ? 'var(--text-muted)' : 'var(--text-primary)',
+              'font-family': 'inherit', 'font-size': 'var(--font-ui)', 'font-weight': '500', 'text-align': 'left',
+            }}
+          >
+            <IconTile color="var(--info, var(--success))" path={SERVICES_ICON} />
+            <span style={{ flex: '1', 'min-width': '0' }}>{t('services.title')}</span>
+            <span style={{ 'font-size': 'var(--font-caption)', 'font-weight': '400', color: 'var(--text-muted)' }}>{count() || ''}</span>
+          </button>
+        </div>
+      </div>
+    </Show>
+  );
+};
+
+/** An arrow out of a box (send), for the REQUESTS row. */
+const REQUESTS_ICON = 'M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z';
+
+/** Requests (#173): one row under Local services, a developer feature like it. */
+const requestsPanel = () => dataStore.panels.find((p) => p.kind === 'requests') ?? null;
+const requestsRowVisible = () => devmcpEnabled() && matches(t('requests.title'));
+const RequestsSection: Component = () => {
+  const panel = requestsPanel;
+  return (
+    <Show when={requestsRowVisible()}>
+      <div data-workspace-group="requests" style={{ 'margin-top': 'var(--space-2)' }}>
+        <div data-ws-row style={{ display: 'flex', margin: '0 var(--space-2)', 'border-radius': 'var(--radius-md)' }}>
+          <button
+            type="button"
+            data-ws-nav
+            data-workspace-requests
+            onClick={() => openRequestsPanel()}
+            title={t('requests.open_panel')}
+            style={{
+              flex: '1', 'min-width': '0', 'min-height': '32px', display: 'flex', 'align-items': 'center', gap: 'var(--space-2)',
+              padding: '0 var(--space-2)', background: 'none', border: 'none', 'border-radius': 'var(--radius-md)', cursor: 'pointer',
+              color: panel()?.hidden || panel()?.minimized ? 'var(--text-muted)' : 'var(--text-primary)',
+              'font-family': 'inherit', 'font-size': 'var(--font-ui)', 'font-weight': '500', 'text-align': 'left',
+            }}
+          >
+            <IconTile color="var(--info, var(--success))" path={REQUESTS_ICON} />
+            <span style={{ flex: '1', 'min-width': '0' }}>{t('requests.title')}</span>
+          </button>
+        </div>
+      </div>
+    </Show>
+  );
+};
+
 const SETTINGS_ICON = 'M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6';
 
 const WorkspaceSidebar: Component<Props> = (props) => {
@@ -526,7 +598,7 @@ const WorkspaceSidebar: Component<Props> = (props) => {
       // A plugin's panel is reached from the PLUGINS section's row for it.
       if (panel.kind === 'plugin') continue;
       // So is the Tests panel, from the TESTS row.
-      if (panel.kind === 'tests') continue;
+      if (panel.kind === 'tests' || panel.kind === 'services' || panel.kind === 'requests') continue;
       if (!matches(panel.title)) continue;
       const g = panelGroup(panel);
       if (!groups[g]) groups[g] = [];
@@ -555,7 +627,8 @@ const WorkspaceSidebar: Component<Props> = (props) => {
     !dataStore.panels.some((p) => isStreamingPanel(p) && matches(p.title, p.streamingServiceId)) &&
     !pluginsStore.list().some((p) => matches(p.name)) &&
     !notesStore.items.some((i) => matches(i.title, i.content, i.sourceTitle)) &&
-    !testsRowVisible();
+    !testsRowVisible() &&
+    !servicesRowVisible();
 
   return (
     <Show when={props.open}>
@@ -585,7 +658,7 @@ const WorkspaceSidebar: Component<Props> = (props) => {
             {t('topbar.workspace')}
           </h2>
           <span style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-muted)', flex: '1', 'font-variant-numeric': 'tabular-nums' }}>
-            {dataStore.panels.filter((p) => p.kind !== 'tests' || devmcpEnabled()).length}
+            {dataStore.panels.filter((p) => (p.kind !== 'tests' && p.kind !== 'services' && p.kind !== 'requests') || devmcpEnabled()).length}
           </span>
           <button
             type="button"
@@ -632,7 +705,7 @@ const WorkspaceSidebar: Component<Props> = (props) => {
 
         {/* Panel groups */}
         <div style={{ flex: '1', overflow: 'auto', padding: 'var(--space-1) 0 var(--space-2)' }}>
-          <Show when={dataStore.panels.filter((p) => p.kind !== 'tests' || devmcpEnabled()).length === 0 && needle() === ''}>
+          <Show when={dataStore.panels.filter((p) => (p.kind !== 'tests' && p.kind !== 'services' && p.kind !== 'requests') || devmcpEnabled()).length === 0 && needle() === ''}>
             <div style={{
               padding: 'var(--space-5) var(--space-4)', 'text-align': 'center',
               color: 'var(--text-muted)', 'font-size': 'var(--font-small)', 'line-height': '1.5',
@@ -700,6 +773,8 @@ const WorkspaceSidebar: Component<Props> = (props) => {
             onToggle={() => toggleGroup('plugins')}
           />
           <TestsSection />
+          <ServicesSection />
+          <RequestsSection />
 
           {/* Library (#35): bookmarks, notes, todos, clipboard. Local data. */}
           <div data-workspace-library style={{ 'margin-top': 'var(--space-3)', 'padding-top': 'var(--space-2)', 'border-top': '1px solid var(--border-subtle)' }}>

@@ -15,6 +15,8 @@ export default defineConfig({
       'ref/**',
       'packages/astral-gateway/**',
       'packages/astral-sentinel/**',
+      // Vue panel: its own jsdom + Vue plugin config (`pnpm --filter @astral/admin test`).
+      'packages/astral-admin/**',
       // Agent worktrees are full copies of the repo living inside it. Without
       // this, every test file in every worktree is collected twice over —
       // and the gateway ones fail to import at all, since a worktree has no
@@ -24,6 +26,8 @@ export default defineConfig({
       // Plugin mock + conformance tests use Node's own runner (`node --test`),
       // run by their own CI step.
       'tools/mock-plugins/**',
+      // node:test file (the reports-to-issues script), run by its own CI step.
+      'scripts/reports-to-issues.test.mjs',
     ],
   },
 });

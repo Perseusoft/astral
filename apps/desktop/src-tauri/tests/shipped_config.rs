@@ -1747,3 +1747,66 @@ fn the_tab_window_chrome_is_granted_only_its_own_commands() {
         assert!(body.contains("require_chrome(&caller)") || body.contains("caller_hosts(caller.label()"), "{name} must re-check the caller");
     }
 }
+
+/// Local services (#172): the two commands are granted to the main window
+/// only, and each one checks the caller's label first and the Developer-mode
+/// gate second, both in Rust (the panel hiding itself is not a guard).
+#[test]
+fn the_local_services_commands_are_main_window_only_and_gated_by_developer_mode() {
+    let commands = ["local-services-scan", "local-services-probe"];
+    let default = granted_by("capabilities/default.json");
+    for cmd in commands {
+        assert!(default.contains(cmd), "default.json must grant {cmd}");
+        assert!(!granted_by("capabilities/streaming-media.json").contains(cmd), "{cmd} granted to remote pages");
+        assert!(!granted_by("capabilities/pip.json").contains(cmd), "{cmd} granted to PiP");
+    }
+    let source = std::fs::read_to_string(src_tauri().join("src/commands/local_services.rs")).expect("commands/local_services.rs");
+    let code = strip_comments(&source);
+    for name in ["local_services_scan", "local_services_probe"] {
+        let at = code.find(&format!("pub async fn {name}")).unwrap_or_else(|| panic!("{name} not found"));
+        let body = &code[at..];
+        let end = body.find("#[tauri::command]").unwrap_or(body.len());
+        let body = &body[..end];
+        let main = body.find("main_only(&webview)?;").unwrap_or_else(|| panic!("{name} must call main_only(&webview)?;"));
+        let gate = body.find("gate(crate::devmcp::developer_mode_on())?;").unwrap_or_else(|| panic!("{name} must check the Developer-mode gate"));
+        assert!(main < gate, "{name} checks the caller before the gate");
+    }
+    assert_eq!(code.matches("main_only(&webview)?;").count(), 2, "every local services command re-checks the caller's label");
+}
+
+/// Saved requests (#173): the commands are granted to the main window only,
+/// and each one enters through `enter(&webview)?`, which checks the caller's
+/// label first and the Developer-mode gate second, both in Rust.
+#[test]
+fn the_requests_commands_are_main_window_only_and_gated_by_developer_mode() {
+    let names = ["projects", "list", "get", "save", "delete", "import", "from_net", "recents", "run", "history", "run_get", "export_evidence", "var_set_secret"];
+    let default = granted_by("capabilities/default.json");
+    for n in names {
+        let cmd = format!("requests-{}", n.replace('_', "-"));
+        assert!(default.contains(&cmd), "default.json must grant {cmd}");
+        assert!(!granted_by("capabilities/streaming-media.json").contains(&cmd), "{cmd} granted to remote pages");
+        assert!(!granted_by("capabilities/pip.json").contains(&cmd), "{cmd} granted to PiP");
+    }
+    let source = std::fs::read_to_string(src_tauri().join("src/commands/requests.rs")).expect("commands/requests.rs");
+    let code = strip_comments(&source);
+    // The entry point: the caller's label, then the gate, then the host.
+    let at = code.find("fn enter(").expect("enter not found");
+    let body = &code[at..];
+    let body = &body[..body.find("\n}\n").unwrap_or(body.len())];
+    let main = body.find("main_only(webview)?;").expect("enter must call main_only");
+    let gate = body.find("gate(crate::devmcp::developer_mode_on())?;").expect("enter must check the Developer-mode gate");
+    assert!(main < gate, "enter checks the caller before the gate");
+    // Every command starts with it, before anything else.
+    for n in names {
+        let name = format!("requests_{n}");
+        let at = code.find(&format!("pub async fn {name}(")).unwrap_or_else(|| panic!("{name} not found"));
+        let body = &code[at..];
+        let end = body.find("#[tauri::command]").unwrap_or(body.len());
+        let body = &body[..end];
+        let open = body.find('{').expect("body");
+        let first = body[open + 1..].lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
+        assert!(first.starts_with("let host = enter(&webview)?;") || first.starts_with("enter(&webview)?;"), "{name} must enter through enter(&webview)? first, found {first:?}");
+        assert!(body.contains("webview: tauri::Webview"), "{name} must take the caller's webview");
+    }
+    assert_eq!(code.matches("enter(&webview)?;").count(), names.len(), "every requests command enters through enter(&webview)?");
+}

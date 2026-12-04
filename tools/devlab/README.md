@@ -191,6 +191,40 @@ nada: lista lo que la página recibió (`received-file`: nombre, tamaño, tipo y
 SHA-256 de los bytes) y cuenta los eventos `input` y `change` (`events`). La usa
 la herramienta `upload` de Astral en los e2e.
 
+## Consola de API (#173)
+
+`/api-console.html` es un formulario mínimo que llama a la propia API con
+`fetch`, como haría una página de Swagger: `POST /api/orders` con un cuerpo JSON
+(`order-form`, `order-body`, `order-send`; el token Bearer es opcional,
+`order-token`), `GET` del último pedido (`order-get`) y `GET /api/products`
+(`products-get`). Muestra el estado y el cuerpo (`api-status`, `api-body`). Sirve
+para ver cómo Astral recuerda las llamadas recientes por endpoint
+(`request_list({recent:true})`) en `requests_e2e`.
+
+## Documentación de la API (Swagger UI / Scalar) (#175)
+
+| URL | Qué es |
+|-----|--------|
+| `/openapi.json` | Especificación OpenAPI 3.1 de la API («DevLab Store API»), en `openapi.mjs` |
+| `/docs` | Swagger UI (Try it out activado, la autorización persiste, muestra la duración) |
+| `/scalar` | Scalar API Reference |
+
+Escenario: un desarrollador de backend prueba su API local desde Swagger o Scalar,
+solo o con su agente, dentro de Astral. Astral registra las llamadas: aparecen en
+Network, en los recientes de Requests (`request_list({recent:true})`) y se pueden
+guardar con «Save as request». El servidor es el mismo origen (`servers: [{url: "/"}]`),
+así que Try it out funciona en cualquier puerto. La sesión es la cookie
+`devlab_session`: haz primero `POST /api/login` o `POST /api/auth/login` y el navegador
+la envía sola.
+
+Las páginas cargan Swagger UI (`swagger-ui-dist@5.36.0`) y Scalar
+(`@scalar/api-reference@1.86.2`) desde `cdn.jsdelivr.net`, con versión fija y SRI, así
+que **necesitan conexión** (el resto de DevLab funciona sin ella). Sin conexión
+muestran un aviso y la especificación sigue en `/openapi.json`. La especificación
+no describe `/__devlab/*`, las páginas HTML ni `GET /api/streams/sse` y
+`/api/streams/open` (no terminan). `test/openapi.test.mjs` llama a cada operación con
+sus ejemplos y comprueba que el estado está declarado.
+
 ## Página de conexiones en streaming (#161)
 
 `/streams.html` abre al cargar un WebSocket (`/ws`), un EventSource

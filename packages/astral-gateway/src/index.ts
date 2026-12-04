@@ -1,6 +1,6 @@
 import { Elysia } from "elysia";
-import { cors } from "@elysiajs/cors";
 import { config } from "./config.js";
+import { gatewayCors } from "./cors-policy.js";
 import { chatRoutes } from "./routes/chat.js";
 import { llmRoutes } from "./routes/llm.js";
 import { ttsRoutes } from "./routes/tts.js";
@@ -11,6 +11,7 @@ import { sigBootLine } from "./security-posture.js";
 import { markRoutes } from "./routes/mark.js";
 import { prismRoutes } from "./routes/prism.js";
 import { healthRoutes } from "./routes/health.js";
+import { adminRoutes } from "./routes/admin.js";
 import { reportsBootLine, reportsRoutes } from "./routes/reports.js";
 import { startReportsMaintenance } from "./reports/store.js";
 import { getMeteringStore } from "./metering/meter.js";
@@ -20,36 +21,7 @@ import { referenceBootLine, referenceRoutes } from "./openapi/reference.js";
 
 const app = new Elysia()
   // ─── Global middleware ──────────────────────────────────────────────────
-  .use(
-    cors({
-      origin: config.allowedOrigins,
-      methods: ["GET", "POST", "OPTIONS"],
-      // Must list every header our own clients send, or the browser blocks the
-      // request at preflight before it ever leaves. Both of these are ours:
-      //   x-gateway-sig       — the app signature (astral-gw/2), sent by every
-      //                         Astral build (see middleware/gateway-sig.ts)
-      //   x-astral-install-sig — the install's proof of possession (Ed25519)
-      //   x-astral-device-id  — free-tier quota identity (see metering/identity.ts)
-      // Omitting x-gateway-sig broke every browser-side call from a build that
-      // had the key: "Request header field x-gateway-sig is not allowed by
-      // Access-Control-Allow-Headers".
-      //   x-astral-install   — the install credential every paid path checks
-      //                        (see install/credential.ts). Without it here, a
-      //                        browser-side caller would fail preflight and the
-      //                        gateway would never see the credential at all.
-      //   x-astral-admin-token — operator-only routes and the money figures in
-      //                        /v1/quota. Listed so an operator can use a browser.
-      allowedHeaders: [
-        "Content-Type",
-        "Authorization",
-        "x-gateway-sig",
-        "x-astral-install-sig",
-        "x-astral-device-id",
-        "x-astral-install",
-        "x-astral-admin-token",
-      ],
-    })
-  )
+  .use(gatewayCors(config.allowedOrigins))
 
   // ─── Global error handler ──────────────────────────────────────────────
   .onError(({ error, code, set }) => {
@@ -107,6 +79,9 @@ const app = new Elysia()
 
   // ─── Error reports from installs (signed) + operator read (admin token) ─
   .use(reportsRoutes)
+
+  // ─── Operator-only read routes for the admin panel (GATEWAY_ADMIN_TOKEN) ─
+  .use(adminRoutes)
 
   // ─── Health check ─────────────────────────────────────────────────────
   .use(healthRoutes)

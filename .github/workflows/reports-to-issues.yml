@@ -1,0 +1,49 @@
+name: Reports to issues
+
+# Error reports from installs (#94) become GitHub issues, one per fingerprint
+# (#176). The script is scripts/reports-to-issues.mjs; the doc is the
+# "Informes -> issues" section of docs/Astral_Error_Reports.md.
+on:
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Print what would happen, change nothing
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: reports-to-issues
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The admin token lives in the `reports` environment (deployment branches
+    # limited to main), not as a repository secret.
+    environment: reports
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 20
+      - name: Open issues from new report fingerprints
+        env:
+          GATEWAY_REPORTS_ADMIN_TOKEN: ${{ secrets.GATEWAY_REPORTS_ADMIN_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '' }}
+        run: |
+          if [ -z "$GATEWAY_REPORTS_ADMIN_TOKEN" ]; then
+            echo "::notice::GATEWAY_REPORTS_ADMIN_TOKEN is not set; skipping"
+            exit 0
+          fi
+          node scripts/reports-to-issues.mjs

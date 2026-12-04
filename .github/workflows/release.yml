@@ -262,6 +262,70 @@ jobs:
           RUST_TARGET: ${{ matrix.rust_target }}
         run: bash scripts/ci/build-sidecar.sh
 
+      - name: Prepare Apple signing (macOS)
+        # Signs with the Developer ID and notarizes when the six Apple secrets
+        # exist (docs/SIGNING.md); otherwise the build stays ad-hoc
+        # (`signingIdentity: "-"`) and passes, as in a fork or before the
+        # secrets are added. Nothing is passed to the build when the secrets are
+        # empty: an empty APPLE_* variable would make the bundler try to sign
+        # with "". The certificate goes into a temporary keychain made here (and
+        # deleted by the cleanup step), never into the login keychain.
+        id: apple
+        if: startsWith(matrix.platform, 'macos')
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          set -euo pipefail
+          if [ -z "${APPLE_CERTIFICATE}" ]; then
+            echo "::warning::APPLE_CERTIFICATE is not set: this macOS build is ad-hoc signed and not notarized"
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          for v in APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_API_ISSUER APPLE_API_KEY APPLE_API_KEY_P8; do
+            if [ -z "${!v}" ]; then
+              echo "::error::APPLE_CERTIFICATE is set but ${v} is empty: set all six Apple secrets or none (docs/SIGNING.md)"
+              exit 1
+            fi
+          done
+          umask 077
+          KEYCHAIN="${RUNNER_TEMP}/astral-signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(uuidgen)"
+          echo "::add-mask::${KEYCHAIN_PASSWORD}"
+          printf '%s' "${APPLE_CERTIFICATE}" | base64 --decode > "${RUNNER_TEMP}/astral-cert.p12"
+          security create-keychain -p "${KEYCHAIN_PASSWORD}" "${KEYCHAIN}"
+          security set-keychain-settings -lut 21600 "${KEYCHAIN}"
+          security unlock-keychain -p "${KEYCHAIN_PASSWORD}" "${KEYCHAIN}"
+          security import "${RUNNER_TEMP}/astral-cert.p12" -k "${KEYCHAIN}" \
+            -P "${APPLE_CERTIFICATE_PASSWORD}" -T /usr/bin/codesign -T /usr/bin/security >/dev/null
+          rm -f "${RUNNER_TEMP}/astral-cert.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s \
+            -k "${KEYCHAIN_PASSWORD}" "${KEYCHAIN}" >/dev/null
+          # Search list: ours first, then what was there.
+          # shellcheck disable=SC2046
+          security list-keychains -d user -s "${KEYCHAIN}" $(security list-keychains -d user | tr -d '"')
+          # The notarization key, where `xcrun notarytool` expects to find it.
+          KEY_DIR="${HOME}/.appstoreconnect"
+          mkdir -p "${KEY_DIR}"
+          printf '%s' "${APPLE_API_KEY_P8}" > "${KEY_DIR}/AuthKey_${APPLE_API_KEY}.p8"
+          # The env the bundler reads, only now that every value is present. The
+          # identity name goes through an extra config file because the repo's
+          # config says "-" and it is not clear which wins over the env.
+          printf '{"bundle":{"macOS":{"signingIdentity":"%s"}}}' "${APPLE_SIGNING_IDENTITY}" > "${RUNNER_TEMP}/astral-sign.conf.json"
+          {
+            echo "APPLE_SIGNING_IDENTITY=${APPLE_SIGNING_IDENTITY}"
+            echo "APPLE_API_ISSUER=${APPLE_API_ISSUER}"
+            echo "APPLE_API_KEY=${APPLE_API_KEY}"
+            echo "APPLE_API_KEY_PATH=${KEY_DIR}/AuthKey_${APPLE_API_KEY}.p8"
+          } >> "$GITHUB_ENV"
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+          echo "config_arg=--config ${RUNNER_TEMP}/astral-sign.conf.json" >> "$GITHUB_OUTPUT"
+
       - name: Build Tauri app
         # KEEP IN STEP with the `release-dry-run` job in ci.yml, which runs this
         # same build (ubuntu leg) without signing secrets or uploads, so a
@@ -290,7 +354,7 @@ jobs:
           # above). Absolute, so it does not depend on the action's cwd. Anything
           # after `--` goes to cargo: `--locked` makes the shipped desktop binary
           # the one Cargo.lock describes (release builds never rewrite the lock).
-          args: ${{ matrix.args }} --config ${{ github.workspace }}/apps/desktop/src-tauri/tauri.sidecar.conf.json -- --locked
+          args: ${{ matrix.args }} --config ${{ github.workspace }}/apps/desktop/src-tauri/tauri.sidecar.conf.json ${{ steps.apple.outputs.config_arg }} -- --locked
 
       - name: Fail if the built app contains the in-memory secret store switch
         # #114: the examples' in-memory secret store is debug-only code. A
@@ -353,6 +417,42 @@ jobs:
           if [ "$(uname -m)" = "$(lipo -archs "${APP}/Contents/MacOS/astrald")" ]; then
             "${APP}/Contents/MacOS/astrald" --version
           fi
+
+      - name: The app and its sidecars are Developer ID signed and notarized (macOS)
+        # Only when the Apple secrets exist (see "Prepare Apple signing"). The
+        # check that the bundle is signed at all is the step above. Hardened
+        # runtime needs no entitlement beyond the audio-input one in
+        # entitlements.plist: WKWebView does not need allow-jit, the QuickJS
+        # sandbox is an interpreter, and Astral is not an App Sandbox app.
+        if: startsWith(matrix.platform, 'macos')
+        shell: bash
+        env:
+          RUST_TARGET: ${{ matrix.rust_target }}
+          SIGNED: ${{ steps.apple.outputs.signed }}
+        run: |
+          set -euo pipefail
+          if [ "${SIGNED}" != "true" ]; then
+            echo "::warning::ad-hoc (no Developer ID secrets)"
+            exit 0
+          fi
+          APP=$(find "target/${RUST_TARGET}/release/bundle/macos" -maxdepth 1 -name "*.app" -type d | head -1)
+          for f in "${APP}" "${APP}/Contents/MacOS/astral-mcp" "${APP}/Contents/MacOS/astrald"; do
+            info=$(codesign -dv --verbose=4 "$f" 2>&1)
+            echo "$info" | grep -E "^(Identifier|Authority|TeamIdentifier|Runtime)" || true
+            echo "$info" | grep -q "^TeamIdentifier=6CF5F295UK$" || { echo "::error::$f: wrong or missing TeamIdentifier"; exit 1; }
+            echo "$info" | grep -q "^Authority=Developer ID Application" || { echo "::error::$f: not signed with a Developer ID Application certificate"; exit 1; }
+          done
+          # `-t exec` is the assessment for an app; `-t install` is for packages and disk images.
+          spctl -a -vvv -t exec "${APP}"
+          xcrun stapler validate "${APP}"
+
+      - name: Remove the signing keychain and the notarization key (macOS)
+        if: always() && startsWith(matrix.platform, 'macos')
+        shell: bash
+        run: |
+          security delete-keychain "${RUNNER_TEMP}/astral-signing.keychain-db" 2>/dev/null || true
+          rm -f "${RUNNER_TEMP}/astral-cert.p12" "${RUNNER_TEMP}/astral-sign.conf.json"
+          rm -f "${HOME}"/.appstoreconnect/AuthKey_*.p8
 
       - name: The bundled MCP bridge and astrald are inside the .deb and the AppImage (Linux)
         if: matrix.platform == 'ubuntu-22.04'

@@ -127,8 +127,42 @@ En Docker el directorio es `/var/lib/astral-gateway/reports`, dentro del volumen
 
 `GET /v1/reports?since=YYYY-MM-DD&kind=&limit=` y `GET /v1/reports/:id` exigen
 `Authorization: Bearer $GATEWAY_REPORTS_ADMIN_TOKEN` (comparación en tiempo
-constante). Si la variable no está definida o tiene menos de 32 caracteres, ambas
-rutas responden 404. Las credenciales de instalación no las abren.
+constante). También las abre el token de operador `GATEWAY_ADMIN_TOKEN` (como
+`Authorization: Bearer` o `X-Astral-Admin-Token`); sirve cualquiera de los dos, cada
+uno solo si tiene 32+ caracteres. Si ninguno está definido, ambas rutas responden 404.
+Las credenciales de instalación no las abren.
+
+### Rutas de administración (`/v1/admin`, #176)
+
+Solo lectura, para el panel de administración. Las protege `GATEWAY_ADMIN_TOKEN`
+(el mismo de `/v1/install/revoke`; sin definir responde 404, con token erróneo 401).
+No tienen CORS: ni `/v1/admin/*`, ni `GET /v1/reports`, ni `/v1/install/revoke|restore` reciben
+`Access-Control-Allow-Origin` y su preflight no se aprueba (`src/cors-policy.ts`); se llaman desde
+servidor (el Worker del panel) o CLI, y `X-Astral-Admin-Token` ya no figura en las cabeceras
+permitidas de CORS. Nunca devuelven direcciones IP, hashes de IP, user agents ni la cadena
+`os_version`: solo la versión de la app y la familia de SO (`macos|windows|linux`).
+
+| Ruta | Respuesta |
+|---|---|
+| `GET /v1/admin/reports/groups?since=<fecha ISO>&kind=&limit=` (≤500, 100 por defecto) | `{ groups: [{ fingerprint, kind, title, count, installs, first_ts, last_ts, versions: [{version,count}], os: [{os,count}], sample_id }], truncated, window, approximate }`, por último avistamiento descendente. `title` sale del `summary` ya redactado (≤140 caracteres). |
+| `GET /v1/admin/reports/:id` | El informe redactado, sin `os_version`. `GET /v1/reports/:id` tampoco devuelve `os_version`. |
+| `GET /v1/admin/installs/summary` | `{ total, active_7d, active_30d, revoked, by_version: [{version, active_30d}], by_os: [{os, active_30d}], generated_ts }`; `by_version` se limita a las 20 versiones con más activas más una fila `{version:"other", active_30d}` con la suma del resto (el dato lo informa el cliente). Activa = vista en la ventana y no revocada; sin dato cuenta como `unknown`. |
+| `GET /v1/admin/installs?status=active\|revoked\|all&limit=&cursor=` (≤200, 50 por defecto) | `{ items: [{ install_id, created_at, last_seen_at, app_version, os, revoked }], next_cursor }`, alta más reciente primero. |
+
+Ventana de lectura (`/v1/admin/reports/groups` y `GET /v1/reports`): `since` por defecto es hace 7 días
+y nunca más de 31; un valor más antiguo se recorta y `window.clamped` lo indica
+(`window: { since, default_days, max_days, clamped }`). El recorrido no guarda un registro por informe:
+`groups` solo acumula por huella (instalaciones contadas hasta 10 000 por huella y 500 000 en total,
+20 000 huellas, 20 versiones por grupo) y `list` solo conserva los `limit` más recientes sin `events`
+ni `mcp`; `approximate: true` avisa de que se alcanzó un límite (también si la ventana supera 512 MiB
+y se omiten los ficheros más antiguos). Ambos ceden el bucle de eventos entre bloques de lectura.
+`get` usa un índice id → día en memoria (se construye en la primera consulta y se mantiene al enviar),
+así que un id desconocido no lee ningún fichero.
+
+Cada instalación guarda `app_version` y `os` al enrolarse y al refrescar la
+credencial: del campo `client` del cuerpo de `enroll` (`astral-desktop/<versión> <so>`)
+o de la cabecera opcional `X-Astral-App: <versión> <so>` (enroll y refresh, tiene
+prioridad). Un valor inválido se ignora.
 
 ```bash
 export GATEWAY_REPORTS_ADMIN_TOKEN=...   # nunca se imprime
@@ -149,3 +183,53 @@ scripts/reports.sh show <id>
 
 `scripts/reports.sh` solo usa https (http únicamente para localhost/127.0.0.1) y
 exige un UUID en `show`.
+
+### Informes → issues
+
+El workflow `.github/workflows/reports-to-issues.yml` (cada hora, minuto 23, y a
+mano con `workflow_dispatch`) ejecuta `scripts/reports-to-issues.mjs` (#176). Lee
+`GET /v1/reports` de las últimas 48 h (`REPORTS_SINCE_HOURS`), agrupa por huella y
+abre un issue por huella en `Perseusoft/astral` con las etiquetas `origen: informe`,
+`estado: propuesto` y `area: developer`. La etiqueta `origen: informe` la crea el
+propio script si falta.
+
+- Deduplicación: el cuerpo del issue lleva marcadores ocultos
+  (`astral-report-fingerprint`, `astral-report-count`, `astral-report-version`). Con
+  el issue abierto, solo se añade un comentario si el contador creció desde el último
+  marcador (un comentario por issue y ejecución). Con el issue cerrado, solo se
+  reabre si llega una `app_version` más nueva que la anotada en los marcadores.
+- Topes por ejecución: `MAX_NEW_ISSUES=5` issues nuevos y `MAX_COMMENTS=10`
+  comentarios o reaperturas; lo que no cabe se registra en el log y se retoma en la
+  siguiente. Además `MAX_NEW_ISSUES_PER_DAY=15`: se cuentan los issues
+  `origen: informe` creados en las últimas 24 h (la consulta pagina con
+  `gh api --paginate`, sin el límite de 1000; por encima de 5000 issues no se abre
+  ninguno nuevo). La API de informes no pagina: con 500 informes devueltos el script
+  vuelve a pedir por `kind` y avisa si un tipo por sí solo llega a 500.
+- Anti-inundación: cualquier instalación puede enviar informes con la huella y la
+  `app_version` que quiera. Los grupos se ordenan por instalaciones distintas y
+  después por contador. Un issue **nuevo** exige `MIN_INSTALLS=2` instalaciones
+  distintas o al menos un informe con una versión publicada.
+- Versiones: la versión publicada se lee del `Cargo.toml` del checkout
+  (`[workspace.package] version`, que `cargo xtask bump` mantiene sincronizado con
+  `tauri.conf.json`). Una `app_version` que no sea semver o sea mayor que esa se
+  trata como desconocida: no reabre issues ni se escribe en los marcadores (los
+  marcadores ya existentes con versión mayor también se ignoran).
+- Privacidad: todo campo se trata como texto no fiable (sin caracteres de control,
+  tope de 2 KB por campo y 20 KB por issue, sin cierre de bloque de código, sin
+  `@menciones` ni `#123` activos). No se publica ni el id de instalación ni la
+  versión del sistema, solo familia de SO y arquitectura.
+- Si el gateway responde 404 (lectura desactivada), el script lo anota y termina
+  sin error.
+
+El job usa el entorno de GitHub `reports`. El propietario debe crearlo (Settings →
+Environments → `reports`) con **Deployment branches: solo `main`**, y definir ahí
+el secreto (mismo valor que el gateway), no como secreto del repositorio:
+
+```bash
+gh secret set GATEWAY_REPORTS_ADMIN_TOKEN --env reports --repo Perseusoft/astral
+```
+
+Sin el secreto, el workflow avisa y sale con éxito. Prueba sin cambios: lanzar el
+workflow con `dry_run` (por defecto activado a mano) o en local
+`DRY_RUN=1 node scripts/reports-to-issues.mjs`, que no hace ninguna mutación con `gh`.
+Tests: `node --test scripts/reports-to-issues.test.mjs`.

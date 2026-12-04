@@ -483,6 +483,46 @@ pub trait Host: Send + Sync + 'static {
         let _ = (url, max_bytes);
         async { Err("fetching source maps is not available on this host".to_owned()) }
     }
+    /// The dev services listening on this computer and the Docker containers
+    /// that publish a port (#172), read-only. Hosts that cannot see the
+    /// machine (the headless runner) keep the default.
+    fn local_services(&self, req: crate::services::ServicesRequest) -> impl Future<Output = Result<crate::services::ServicesSnapshot, String>> + Send {
+        let _ = req;
+        async { Err("local services are not available on this host".to_owned()) }
+    }
+    /// Send a saved request directly from Rust (#173): `req` is already
+    /// checked by [`crate::requests::plan`] (allowlist, headers, caps). The
+    /// host resolves the name ONCE, refuses what [`crate::requests::plan::check_addrs`]
+    /// refuses, pins the addresses, sends no cookie, follows no redirect,
+    /// verifies TLS (unless `insecure_tls`), and returns one result per repeat
+    /// (the first on a fresh connection). Hosts without HTTP keep the default.
+    ///
+    /// # Errors
+    ///
+    /// The whole call was refused (a name that resolves somewhere it may not).
+    fn http_request(&self, req: crate::requests::plan::HttpRequest) -> impl Future<Output = Result<Vec<crate::requests::plan::HttpSample>, String>> + Send {
+        let _ = req;
+        async { Err("direct HTTP requests are not available on this host".to_owned()) }
+    }
+    /// Ask a person to confirm a write on a protected env (#173). `true` only
+    /// when they said yes; no answer in 60 s, Cancel or no way to ask is
+    /// `false`. Hosts without a UI keep the default, so such writes are refused.
+    fn confirm_request(&self, notice: crate::requests::plan::ConfirmNotice) -> impl Future<Output = bool> + Send {
+        let _ = notice;
+        async { false }
+    }
+    /// Whether a saved request may go to loopback `port` without asking
+    /// (#173): a Local services (#172) listener on that port that is
+    /// `relevant` AND runs from a project the user added
+    /// ([`Host::user_projects`]): its process's working folder, or its
+    /// Compose folder and project label ([`crate::services::project_owns_port`]),
+    /// is under one. Ports of envs and `services` in those projects' configs
+    /// are trusted by the executor itself. The default trusts nothing, so a
+    /// host without a services scan asks (or refuses, in a script).
+    fn loopback_port_trusted(&self, port: u16) -> impl Future<Output = bool> + Send {
+        let _ = port;
+        async { false }
+    }
     /// Error Inbox groups of a tab that were created or changed by a drain
     /// (source maps already resolved). Called for every captured tab, shared
     /// or not: the host decides what to tell whom.
@@ -518,6 +558,17 @@ pub trait Host: Send + Sync + 'static {
     /// `None`: the task tools are then unavailable.
     fn tasks_dir(&self) -> Option<std::path::PathBuf> {
         self.test_runs_dir().map(|r| crate::tasks::tasks_dir(&r))
+    }
+    /// Where saved-request runs are kept (`<data_dir>/astral/request-runs` in
+    /// the app, next to the test runs, #173). Hosts without a data folder
+    /// return `None`: nothing is recorded and `request_history` is empty.
+    fn request_runs_dir(&self) -> Option<std::path::PathBuf> {
+        self.test_runs_dir().and_then(|r| r.parent().map(crate::requests::history::runs_root))
+    }
+    /// Where the page's recent API calls are kept (`<data_dir>/astral/request-recents`, #173).
+    /// Hosts without a data folder return `None`: `request_list({recent})` is empty.
+    fn request_recents_dir(&self) -> Option<std::path::PathBuf> {
+        self.test_runs_dir().and_then(|r| r.parent().map(crate::requests::recents::dir_in))
     }
     /// Encode a test run's frames (PNG files, in order, each with its time
     /// in ms from the first) into an H.264 `.mp4` at `out`. Hosts without a
@@ -885,6 +936,19 @@ impl<H: Host> Shared<H> {
         ids.sort_unstable();
         let map = self.sessions.lock();
         ids.iter().filter_map(|id| map.get(id)).filter_map(|s| s.roots.clone()).flatten().collect()
+    }
+    /// The qualifying roots of every connected client with the client's name,
+    /// as last fetched. A client that never introduced itself is left out:
+    /// attribution needs a name.
+    pub(crate) fn client_roots_named(&self) -> Vec<(String, std::path::PathBuf)> {
+        let mut ids: Vec<u64> = self.sessions.lock().keys().copied().collect();
+        ids.sort_unstable();
+        let map = self.sessions.lock();
+        ids.iter()
+            .filter_map(|id| map.get(id))
+            .filter_map(|s| Some((s.name.clone().or_else(|| s.init_name.clone())?, s.roots.clone()?)))
+            .flat_map(|(n, roots)| roots.into_iter().map(move |r| (n.clone(), r)))
+            .collect()
     }
     /// A session's qualifying roots, asking the client (`roots/list`) the
     /// first time if it said it can answer.
@@ -1547,6 +1611,10 @@ pub(crate) enum Out {
     PageError { what: String, value: Value, audit: String },
     /// JSON with no page content in it.
     Plain(Value),
+    /// Text already laid out by the tool, with its own untrusted block where
+    /// one is needed (`request_run`, #173), and the same result as `data` for
+    /// scripts and batches. Not wrapped again.
+    Rendered { text: String, data: Value },
     /// A failure that is ours (no page content) and carries structured
     /// `detail` for the audit log (`guide_export` after a partial write).
     Failed { message: String, detail: Value },
@@ -1596,6 +1664,7 @@ impl Out {
                 vec![text_block(s)]
             }
             Out::Plain(v) => vec![text_block(json_compact(&v))],
+            Out::Rendered { text, .. } => vec![text_block(text)],
             Out::Failed { message, .. } => vec![text_block(message)],
             Out::Image(png) => vec![ContentBlock::image(base64::engine::general_purpose::STANDARD.encode(png), "image/png")],
             Out::Images { value, pngs } => std::iter::once(text_block(json_compact(&value)))
@@ -1611,7 +1680,7 @@ impl Out {
     /// As one `batch` step result.
     pub(crate) fn into_step(self) -> Value {
         match self {
-            Out::Page(_, v) | Out::Plain(v) | Out::Lines { data: v, .. } | Out::PageError { value: v, .. } | Out::PageImage { value: v, .. } | Out::Images { value: v, .. } => v,
+            Out::Page(_, v) | Out::Plain(v) | Out::Lines { data: v, .. } | Out::Rendered { data: v, .. } | Out::PageError { value: v, .. } | Out::PageImage { value: v, .. } | Out::Images { value: v, .. } => v,
             Out::PageText { body, trailer, .. } => {
                 let mut m = Map::new();
                 m.insert("text".into(), Value::String(body));

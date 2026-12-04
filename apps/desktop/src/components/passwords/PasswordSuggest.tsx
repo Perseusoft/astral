@@ -35,6 +35,7 @@ import {
   passwordsErrorMessage,
   passwordsSuggestClose,
   passwordsSuggestPick,
+  requestOpenPicker,
   type PasswordEntry,
 } from '../../lib/passwords';
 
@@ -78,7 +79,7 @@ export const PasswordSuggest: Component<{ tabId: string }> = (props) => {
   let lastPressInside = 0;
 
   const options = (): HTMLButtonElement[] =>
-    boxRef ? Array.from(boxRef.querySelectorAll<HTMLButtonElement>('button[data-passwords-suggest-pick]')) : [];
+    boxRef ? Array.from(boxRef.querySelectorAll<HTMLButtonElement>('button[data-passwords-suggest-pick], button[data-passwords-suggest-other]')) : [];
 
   /** Close the list; tell Rust so a late pick from it is refused. */
   function close(refocus: boolean) {
@@ -231,15 +232,37 @@ export const PasswordSuggest: Component<{ tabId: string }> = (props) => {
                   <button
                     type="button"
                     data-passwords-suggest-pick={entry.id}
-                    aria-label={t('passwords.suggest.pick', { username: entry.username })}
-                    title={entry.username}
+                    aria-label={
+                      entry.origin === o().origin
+                        ? t('passwords.suggest.pick', { username: entry.username })
+                        : t('passwords.suggest.pick_from', { username: entry.username, site: displayOrigin(entry.origin) })
+                    }
+                    title={entry.origin === o().origin ? entry.username : `${entry.username} (${displayOrigin(entry.origin)})`}
                     style={CHIP}
                     onClick={(e) => void pick(e, entry.id)}
                   >
                     {entry.username}
+                    {/* A login saved for another origin (the loopback group, #170) always shows where from. */}
+                    <Show when={entry.origin !== o().origin}>
+                      <span style={{ color: 'var(--text-muted)' }}> · {t('passwords.suggest.from', { site: displayOrigin(entry.origin) })}</span>
+                    </Show>
                   </button>
                 )}
               </For>
+              {/* On demand only: opens the key menu's searchable list of every saved login. */}
+              <button
+                type="button"
+                data-passwords-suggest-other
+                aria-label={t('passwords.suggest.other_label')}
+                style={{ ...CHIP, background: 'transparent' }}
+                onClick={() => {
+                  const tabId = props.tabId;
+                  close(false);
+                  requestOpenPicker(tabId);
+                }}
+              >
+                {t('passwords.suggest.other')}
+              </button>
             </div>
             <button
               type="button"

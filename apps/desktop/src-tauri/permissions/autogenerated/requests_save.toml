@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-requests-save"
+description = "Enables the requests_save command without any pre-configured scope."
+commands.allow = ["requests_save"]
+
+[[permission]]
+identifier = "deny-requests-save"
+description = "Denies the requests_save command without any pre-configured scope."
+commands.deny = ["requests_save"]

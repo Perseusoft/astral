@@ -84,14 +84,25 @@ pub(crate) async fn confirm<R: tauri::Runtime>(
     title: &str,
     message: String,
 ) -> bool {
+    confirm_with(app, title, message, "Continue", "Cancel").await
+}
+
+/// [`confirm`] with its own button labels. `ok` is the only way to a `true`.
+pub(crate) async fn confirm_with<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    title: &str,
+    message: String,
+    ok_label: &str,
+    cancel_label: &str,
+) -> bool {
     let (tx, rx) = tokio::sync::oneshot::channel();
     app.dialog()
         .message(message)
         .title(title)
         .kind(MessageDialogKind::Warning)
         .buttons(MessageDialogButtons::OkCancelCustom(
-            "Continue".to_string(),
-            "Cancel".to_string(),
+            ok_label.to_string(),
+            cancel_label.to_string(),
         ))
         .show(move |ok| {
             let _ = tx.send(ok);

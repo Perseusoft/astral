@@ -10,13 +10,11 @@
  *
  * The one thing the Worker answers itself is `/astral-releases/_stats`.
  */
-import { handleAdmin, isAdminPath } from "./admin";
 import { classify } from "./classify";
 import { record } from "./count";
 import type { Ctx, Env } from "./env";
 import { handleStats, isStatsPath } from "./stats";
 
-const ADMIN_HOST = "astrallab.dev";
 // Both are custom domains of the same R2 bucket, same paths. The legacy one is
 // the updater endpoint baked into apps up to 0.2.11, so it keeps being counted
 // (and answering /_stats) until the owner retires it.
@@ -24,22 +22,12 @@ const DOWNLOADS_HOSTS: ReadonlySet<string> = new Set(["downloads.astrallab.dev",
 
 export default {
   async fetch(request: Request, env: Env, ctx: Ctx): Promise<Response> {
-    // If this script throws for any reason, Cloudflare sends the request on to
-    // the origin (R2) as if there were no Worker. That also covers a throwing
-    // `fetch(request)` below, so there is no extra catch around it: the response
-    // is the origin's, untouched.
-    ctx.passThroughOnException();
-
     const { pathname, hostname } = new URL(request.url);
-    // astrallab.dev/admin/*: answered here, never proxied. Host-bound, so a
-    // /admin path on the downloads host is just an (absent) R2 object.
-    if (hostname === ADMIN_HOST && isAdminPath(pathname)) {
-      try {
-        return await handleAdmin(request, env);
-      } catch {
-        return new Response("Error", { status: 500, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff", "x-robots-tag": "noindex" } });
-      }
-    }
+    // Downloads hosts only. If this script throws for any reason, Cloudflare sends
+    // the request on to the origin (R2) as if there were no Worker. That also
+    // covers a throwing `fetch(request)` below, so there is no extra catch around
+    // it: the response is the origin's, untouched.
+    ctx.passThroughOnException();
 
     if (DOWNLOADS_HOSTS.has(hostname) && isStatsPath(pathname)) {
       try {

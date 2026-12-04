@@ -22,7 +22,7 @@ import { dividerHandles, ratioFromPointer, snapShortcut, type Axis } from '../..
 import { installTextDragSource } from '../../lib/text-drag';
 
 const Canvas: Component = () => {
-  const visiblePanels = () => dataStore.panels.filter(p => !p.hidden && (p.kind !== 'tests' || devmcpEnabled()));
+  const visiblePanels = () => dataStore.panels.filter(p => !p.hidden && ((p.kind !== 'tests' && p.kind !== 'services' && p.kind !== 'requests') || devmcpEnabled()));
   const hasPanels = () => visiblePanels().length > 0;
 
   /* ── The agentic render state (canvas register) ──────────────────────────
