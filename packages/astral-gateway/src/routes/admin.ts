@@ -7,7 +7,9 @@
  *   GET /v1/admin/installs          installs, newest enrolment first
  *
  * Guard: GATEWAY_ADMIN_TOKEN (X-Astral-Admin-Token or Bearer); 404 while it is
- * unset, 401 when wrong. Not for browsers: no CORS origin is added for it.
+ * unset, 401 when wrong. Not for browsers: the global CORS plugin refuses to
+ * approve any origin for /v1/admin/* (see ../cors-policy.ts), so a preflight is
+ * not approved and no Access-Control-Allow-Origin is sent.
  *
  * Privacy: nothing here returns an address, an address hash, a user agent or an
  * OS version string. Only the app version and the OS family (macos|windows|linux).
@@ -53,7 +55,7 @@ export const adminRoutes = new Elysia({ prefix: "/v1/admin" })
 
   .get(
     "/reports/groups",
-    ({ query, set }) => {
+    async ({ query, set }) => {
       const q = query as Q;
       if (q.since !== undefined && (!SINCE_RE.test(q.since) || Number.isNaN(Date.parse(q.since)))) {
         set.status = 400;
@@ -67,7 +69,7 @@ export const adminRoutes = new Elysia({ prefix: "/v1/admin" })
       if (limit === null) { set.status = 400; return { error: "limit must be an integer 1..500" }; }
       const store = tryReportStore();
       if (!store) { set.status = 503; return { error: "reports_unavailable" }; }
-      return store.groups({ since: q.since, kind: q.kind, limit });
+      return await store.groups({ since: q.since, kind: q.kind, limit });
     },
     {
       detail: {
@@ -75,7 +77,9 @@ export const adminRoutes = new Elysia({ prefix: "/v1/admin" })
         summary: "Error reports grouped by fingerprint (operator)",
         description:
           "`{ groups: [{ fingerprint, kind, title, count, installs, first_ts, last_ts, versions, os, sample_id }], truncated }`, " +
-          "newest sighting first. Query: `since` (ISO date), `kind`, `limit` (1..500, default 100). " +
+          "newest sighting first, plus `window` (`{ since, default_days, max_days, clamped }`) and `approximate`. " +
+          "Query: `since` (ISO date; default 7 days ago; an older value is clamped to 31 days, `window.clamped` says so), `kind`, `limit` (1..500, default 100). " +
+          "`approximate` is true when a scan bound was hit (install set size, fingerprint count, scan budget) and counts are lower bounds. " +
           "`count` sums the per-install daily counter; `installs` is the distinct install count.",
         ...ADMIN_ONLY,
         responses: refusal,
@@ -85,10 +89,10 @@ export const adminRoutes = new Elysia({ prefix: "/v1/admin" })
 
   .get(
     "/reports/:id",
-    ({ params, set }) => {
+    async ({ params, set }) => {
       const store = tryReportStore();
       if (!store) { set.status = 503; return { error: "reports_unavailable" }; }
-      const found = ID_RE.test(params.id) ? store.get(params.id) : null;
+      const found = ID_RE.test(params.id) ? await store.get(params.id) : null;
       if (!found) { set.status = 404; return { error: "NOT_FOUND" }; }
       // The OS version string is not served to the panel (family only).
       const { os_version: _omit, ...rest } = found;
@@ -113,7 +117,7 @@ export const adminRoutes = new Elysia({ prefix: "/v1/admin" })
         tags: [TAG.admin],
         summary: "Active installs by app version and OS family (operator)",
         description:
-          "`{ total, active_7d, active_30d, revoked, by_version: [{version, active_30d}], by_os: [{os, active_30d}], generated_ts }`. " +
+          "`{ total, active_7d, active_30d, revoked, by_version: [{version, active_30d}] (top 20, then one `{ version: \"other\", active_30d }` row), by_os: [{os, active_30d}], generated_ts }`. " +
           "Active = seen in the window and not revoked; installs that never reported a version or OS count as `unknown`.",
         ...ADMIN_ONLY,
         responses: refusal,

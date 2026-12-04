@@ -486,7 +486,13 @@ export class MeteringStore {
       active_7d: row?.a7 ?? 0,
       active_30d: row?.a30 ?? 0,
       revoked: row?.revoked ?? 0,
-      by_version: by("app_version").map((r) => ({ version: r.k, active_30d: r.n })),
+      // Self-reported, so unbounded: the top 20 by active_30d, the rest summed as "other".
+      by_version: (() => {
+        const all = by("app_version").map((r) => ({ version: r.k, active_30d: r.n }));
+        if (all.length <= 20) return all;
+        const rest = all.slice(20).reduce((n, r) => n + r.active_30d, 0);
+        return [...all.slice(0, 20), { version: "other", active_30d: rest }];
+      })(),
       by_os: by("os").map((r) => ({ os: r.k, active_30d: r.n })),
     };
   }

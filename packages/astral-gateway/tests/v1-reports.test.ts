@@ -96,7 +96,7 @@ describe("POST /v1/reports", () => {
     const b = (await (await post(r, { "x-astral-install": token })).json()) as any;
     expect(a.duplicate).toBe(false);
     expect(b).toEqual({ id: a.id, duplicate: true });
-    expect(getReportStore().get(a.id)!.count).toBe(2);
+    expect((await getReportStore().get(a.id))!.count).toBe(2);
   });
 
   it("rejects unknown top-level keys, oversize fields and a bad kind with 400", async () => {
@@ -161,7 +161,7 @@ describe("POST /v1/reports", () => {
     const res = await post({ ...report(), install_id: "spoofed" }, { "x-astral-install": token });
     expect(res.status).toBe(400); // the body key is unknown, so it cannot be smuggled in
     const ok = (await (await post(report(), { "x-astral-install": token })).json()) as any;
-    expect(getReportStore().get(ok.id)!.install_id).toBe(installId);
+    expect((await getReportStore().get(ok.id))!.install_id).toBe(installId);
   });
 });
 
@@ -268,7 +268,7 @@ describe("disk caps and robustness", () => {
     resetReportStore();
   });
 
-  it("drops expired dedupe entries and lets server fields win over report fields", () => {
+  it("drops expired dedupe entries and lets server fields win over report fields", async () => {
     const d = tmp();
     let t = now;
     const s = new ReportStore(d, 30, () => t, caps({}));
@@ -278,7 +278,7 @@ describe("disk caps and robustness", () => {
     const second = s.submit("a", r);
     expect(second.duplicate).toBe(false);
     expect(second.id).not.toBe(first.id);
-    expect(s.get(second.id)!.install_id).toBe("a");
+    expect((await s.get(second.id))!.install_id).toBe("a");
     rmSync(d, { recursive: true, force: true });
   });
 });
@@ -315,7 +315,7 @@ describe("redaction and boot", () => {
       events: [{ ts: "2026-01-01T00:00:00Z", level: "ERROR", target: "t", message: `m ${k}` }],
     });
     const id = ((await (await post(body, { "x-astral-install": token })).json()) as any).id;
-    const stored = JSON.stringify(getReportStore().get(id));
+    const stored = JSON.stringify(await getReportStore().get(id));
     expect(stored).not.toContain(k);
     expect(stored).toContain("[redacted]");
   });

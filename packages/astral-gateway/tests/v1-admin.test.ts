@@ -117,7 +117,7 @@ describe("GET /v1/admin/reports/groups", () => {
     t += 1000;
     store.submit("inst-c", report(fp(2), { kind: "crash", summary: "x".repeat(300) }) as any);
 
-    const { groups, truncated } = store.groups({ limit: 10 });
+    const { groups, truncated } = await store.groups({ limit: 10 });
     expect(truncated).toBe(false);
     expect(groups.map((g) => g.fingerprint)).toEqual([fp(2), fp(1)]); // last_ts desc
     const g1 = groups[1]!;
@@ -130,9 +130,9 @@ describe("GET /v1/admin/reports/groups", () => {
     expect(Date.parse(g1.last_ts)).toBe(Date.parse("2026-03-01T10:00:02Z"));
     expect(groups[0]!.title.length).toBe(140);
     expect(groups[0]!.kind).toBe("crash");
-    expect(store.groups({ limit: 1 })).toMatchObject({ truncated: true });
-    expect(store.groups({ kind: "crash", limit: 10 }).groups).toHaveLength(1);
-    expect(store.groups({ since: "2026-03-02", limit: 10 }).groups).toHaveLength(0);
+    expect(await store.groups({ limit: 1 })).toMatchObject({ truncated: true });
+    expect((await store.groups({ kind: "crash", limit: 10 })).groups).toHaveLength(1);
+    expect((await store.groups({ since: "2026-03-02", limit: 10 })).groups).toHaveLength(0);
     const keys = keysOf(groups);
     for (const k of FORBIDDEN) expect(keys.has(k)).toBe(false);
     rmSync(gdir, { recursive: true, force: true });
@@ -269,5 +269,148 @@ describe("install client info", () => {
     expect(row(a.install_id)).toMatchObject({ app_version: "0.2.6", os: "linux" });
     expect((await refresh(a.token, { "x-astral-app": "junk" })).status).toBe(200);
     expect(row(a.install_id)).toMatchObject({ app_version: "0.2.6", os: "linux" });
+  });
+});
+
+describe("bounded report scans (#176)", () => {
+  const NOW = Date.parse("2026-03-20T12:00:00Z");
+  const mk = async (now: () => number) => {
+    const { ReportStore } = await import("../src/reports/store.js");
+    const d = mkdtempSync(join(tmpdir(), "astral-admin-scan-"));
+    return { store: new ReportStore(d, 90, now), d };
+  };
+  const writeDay = (d: string, day: string, lines: unknown[]) =>
+    appendFileSync(join(d, `${day}.ndjson`), lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
+  const rec = (i: number, at: string, over: Record<string, unknown> = {}) => ({
+    ...report(fp(i % 50)), id: `00000000-0000-4000-8000-${i.toString(16).padStart(12, "0")}`,
+    received_at: at, install_id: `inst-${i % 200}`, count: 1, ...over,
+  });
+
+  it("defaults since to 7 days and clamps to 31 days, saying so in `window`", async () => {
+    const { store, d } = await mk(() => NOW);
+    writeDay(d, "2026-03-19", [rec(1, "2026-03-19T01:00:00Z")]);
+    writeDay(d, "2026-03-05", [rec(2, "2026-03-05T01:00:00Z", { fingerprint: fp(77) })]); // 15 days old
+    writeDay(d, "2026-01-01", [rec(3, "2026-01-01T01:00:00Z", { fingerprint: fp(88) })]); // 78 days old
+    const def = await store.groups({ limit: 10 });
+    expect(def.groups.map((g) => g.fingerprint)).toEqual([fp(1)]);
+    expect(def.window).toMatchObject({ default_days: 7, max_days: 31, clamped: false });
+    expect(def.window.since).toBe(new Date(NOW - 7 * DAY).toISOString());
+    const wide = await store.groups({ since: "2026-01-01", limit: 10 });
+    expect(wide.window.clamped).toBe(true);
+    expect(wide.window.since).toBe(new Date(NOW - 31 * DAY).toISOString());
+    expect(wide.groups.map((g) => g.fingerprint).sort()).toEqual([fp(1), fp(77)].sort());
+    expect((await store.list({ since: "2026-01-01", limit: 10 })).map((r) => r.id)).toHaveLength(2);
+    expect((await store.list({ limit: 10 })).map((r) => r.id)).toHaveLength(1);
+    rmSync(d, { recursive: true, force: true });
+  });
+
+  it("groups 5000 reports into per-fingerprint aggregates with bumps folded", async () => {
+    const { store, d } = await mk(() => NOW);
+    const lines: unknown[] = [];
+    for (let i = 0; i < 5000; i++) lines.push(rec(i, new Date(NOW - 3_600_000 + i).toISOString()));
+    lines.push({ bump: rec(0, "").id, count: 2, at: new Date(NOW - 1000).toISOString() });
+    writeDay(d, "2026-03-20", lines);
+    const t0 = performance.now();
+    const res = await store.groups({ limit: 500 });
+    expect(performance.now() - t0).toBeLessThan(5000);
+    expect(res.groups).toHaveLength(50);
+    expect(res.approximate).toBe(false);
+    expect(res.groups.reduce((n, g) => n + g.count, 0)).toBe(5001);
+    const g0 = res.groups.find((g) => g.fingerprint === fp(0))!;
+    expect(g0.count).toBe(101); // 100 reports + 1 bump
+    expect(g0.installs).toBe(4); // install = i % 200, i multiple of 50
+    expect(g0.versions).toEqual([{ version: "0.2.1", count: 101 }]);
+    expect(Date.parse(g0.last_ts)).toBeGreaterThanOrEqual(NOW - 1000);
+    rmSync(d, { recursive: true, force: true });
+  });
+
+  it("keeps at most 20 versions per group", async () => {
+    const { store, d } = await mk(() => NOW);
+    const lines = Array.from({ length: 40 }, (_, i) => rec(i * 50, new Date(NOW - 1000 + i).toISOString(), { app_version: `1.0.${i}` }));
+    writeDay(d, "2026-03-20", lines);
+    const { groups } = await store.groups({ limit: 10 });
+    expect(groups[0]!.versions.length).toBeLessThanOrEqual(20);
+    rmSync(d, { recursive: true, force: true });
+  });
+
+  it("list drops events and mcp, and keeps only the newest `limit`", async () => {
+    const { store, d } = await mk(() => NOW);
+    const lines = Array.from({ length: 300 }, (_, i) =>
+      rec(i, new Date(NOW - 3_600_000 + i * 1000).toISOString(), { events: [{ level: "ERROR", message: "x".repeat(50) }], mcp: { calls: [{}, {}] } }));
+    lines.push({ bump: lines[299]!.id, count: 2, at: "x" } as any);
+    writeDay(d, "2026-03-20", lines);
+    const out = await store.list({ limit: 5 });
+    expect(out).toHaveLength(5);
+    expect(out[0]!.id).toBe(lines[299]!.id);
+    expect(out[0]!.count).toBe(2);
+    expect(out[0]!.events).toBe(1);
+    expect(out[0]!.mcp_calls).toBe(2);
+    expect(JSON.stringify(out)).not.toContain("xxxxxxxx");
+    rmSync(d, { recursive: true, force: true });
+  });
+
+  it("get answers a miss from the index without reading a day file, and a hit from one", async () => {
+    const { store, d } = await mk(() => NOW);
+    writeDay(d, "2026-03-19", [rec(1, "2026-03-19T01:00:00Z")]);
+    writeDay(d, "2026-03-20", [rec(2, "2026-03-20T01:00:00Z")]);
+    expect(await store.get("11111111-1111-4111-8111-111111111111")).toBeNull(); // builds the index
+    const built = store.filesScanned;
+    expect(built).toBe(2);
+    expect(await store.get("22222222-2222-4222-8222-222222222222")).toBeNull();
+    expect(store.filesScanned).toBe(built); // a miss reads nothing
+    const hit = await store.get(rec(2, "").id);
+    expect(hit?.id).toBe(rec(2, "").id);
+    expect(store.filesScanned - built).toBe(1); // latest file, no next file
+    const fresh = store.submit("inst-new", report(fp(999)) as any);
+    expect((await store.get(fresh.id))?.id).toBe(fresh.id); // submit keeps the index current
+    rmSync(d, { recursive: true, force: true });
+  });
+
+  it("by_version is the top 20 plus one `other` row", () => {
+    const s = new MeteringStore({ path: ":memory:", autoCleanup: false });
+    for (let i = 0; i < 30; i++) {
+      s.createInstall({ installId: `ver-inst-${i}-xxxxxx`, appVersion: `9.0.${i}`, os: "linux" });
+      s.touchInstall(`ver-inst-${i}-xxxxxx`, new Date());
+    }
+    const { by_version } = s.installSummary();
+    expect(by_version).toHaveLength(21);
+    expect(by_version[20]).toEqual({ version: "other", active_30d: 10 });
+    s.close();
+  });
+});
+
+describe("operator routes are off CORS (#176)", () => {
+  it("no Access-Control-Allow-Origin and no approved preflight on admin and operator routes", async () => {
+    const { gatewayCors } = await import("../src/cors-policy.js");
+    const origin = "http://localhost:1420";
+    const capp = new Elysia().use(gatewayCors([origin])).use(adminRoutes).use(reportsRoutes);
+    process.env.GATEWAY_ADMIN_TOKEN = ADMIN;
+    const h = (extra: Record<string, string> = {}) => ({ origin, ...extra });
+    const get = await capp.handle(new Request("http://localhost/v1/admin/installs/summary", { headers: h({ authorization: `Bearer ${ADMIN}` }) }));
+    expect(get.status).toBe(200);
+    expect(get.headers.get("access-control-allow-origin")).toBeNull();
+    const pre = await capp.handle(new Request("http://localhost/v1/admin/installs/summary", {
+      method: "OPTIONS", headers: h({ "access-control-request-method": "GET", "access-control-request-headers": "authorization" }),
+    }));
+    expect(pre.headers.get("access-control-allow-origin")).toBeNull();
+    expect(pre.headers.get("access-control-allow-headers") ?? "").not.toContain("x-astral-admin-token");
+    for (const p of ["/v1/reports", "/v1/reports/00000000-0000-4000-8000-000000000000"]) {
+      const r = await capp.handle(new Request(`http://localhost${p}`, { headers: h({ authorization: `Bearer ${ADMIN}` }) }));
+      expect(r.headers.get("access-control-allow-origin")).toBeNull();
+      const o = await capp.handle(new Request(`http://localhost${p}`, { method: "OPTIONS", headers: h({ "access-control-request-method": "GET" }) }));
+      expect(o.headers.get("access-control-allow-origin")).toBeNull();
+    }
+  });
+
+  it("still approves an allowed origin on a non-operator route, and the client POST /v1/reports preflight", async () => {
+    const { gatewayCors } = await import("../src/cors-policy.js");
+    const origin = "http://localhost:1420";
+    const capp = new Elysia().use(gatewayCors([origin])).get("/v1/ping", () => "ok").use(reportsRoutes);
+    const r = await capp.handle(new Request("http://localhost/v1/ping", { headers: { origin } }));
+    expect(r.headers.get("access-control-allow-origin")).toBe(origin);
+    const o = await capp.handle(new Request("http://localhost/v1/reports", { method: "OPTIONS", headers: { origin, "access-control-request-method": "POST" } }));
+    expect(o.headers.get("access-control-allow-origin")).toBe(origin);
+    const other = await capp.handle(new Request("http://localhost/v1/ping", { headers: { origin: "http://evil.example" } }));
+    expect(other.headers.get("access-control-allow-origin")).toBeNull();
   });
 });

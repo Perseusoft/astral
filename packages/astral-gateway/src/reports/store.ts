@@ -25,6 +25,35 @@ export const REPORT_RATE_LIMIT = 20;
 const RATE_WINDOW_MS = 3_600_000;
 const MIB = 1024 * 1024;
 
+/** Read-window rules for the operator reads (list, groups): default and ceiling, in days. */
+export const DEFAULT_WINDOW_DAYS = 7;
+export const MAX_WINDOW_DAYS = 31;
+/** Most bytes one list/groups call reads; older day files are skipped past it and the result is `approximate`. */
+export const SCAN_BUDGET_BYTES = 512 * MIB;
+/** Aggregation bounds for groups(): everything held while scanning is capped by these. */
+const MAX_GROUPS = 20_000;
+const MAX_INSTALLS_PER_GROUP = 10_000;
+const MAX_INSTALLS_TOTAL = 500_000;
+const MAX_KEYS_PER_COUNTER = 64;
+const TOP_N = 20;
+/** Bumps follow their record within 24 h, so only the last two day files can hold the target. */
+const MAX_LIVE_IDS = 200_000;
+/** get(): ids indexed in memory before a miss falls back to a scan. */
+const MAX_ID_INDEX = 1_000_000;
+const YIELD_EVERY_CHUNKS = 16;
+
+export interface ReadWindow {
+  /** ISO start of the window actually used. */
+  since: string;
+  default_days: number;
+  max_days: number;
+  /** True when the requested `since` was older than the ceiling and was moved up to it. */
+  clamped: boolean;
+}
+
+/** A report as listed: the heavy fields are reduced to counts while scanning. */
+export type ReportSummary = Omit<StoredReport, "events" | "mcp"> & { events: number; mcp_calls: number };
+
 export interface StoredReport extends Report {
   id: string;
   received_at: string;
@@ -45,6 +74,14 @@ export interface ReportGroup {
   versions: { version: string; count: number }[];
   os: { os: string; count: number }[];
   sample_id: string;
+}
+
+export interface GroupsResult {
+  groups: ReportGroup[];
+  truncated: boolean;
+  window: ReadWindow;
+  /** True when a scan bound was hit (install set, fingerprint count, scan budget): counts are lower bounds. */
+  approximate: boolean;
 }
 
 const TITLE_MAX = 140;
@@ -96,7 +133,39 @@ function* readLines(path: string): Generator<any> {
   }
 }
 
+/** Same as readLines, but yields to the event loop every ~1 MiB so a long scan never starves requests. */
+async function* scanLines(path: string, onFile?: () => void): AsyncGenerator<any> {
+  onFile?.();
+  const fd = openSync(path, "r");
+  try {
+    const buf = Buffer.allocUnsafe(64 * 1024);
+    let rest = "";
+    let chunks = 0;
+    for (;;) {
+      const n = readSync(fd, buf, 0, buf.length, null);
+      if (n === 0) break;
+      const parts = (rest + buf.toString("utf8", 0, n)).split("\n");
+      rest = parts.pop() ?? "";
+      for (const line of parts) {
+        if (!line) continue;
+        try { yield JSON.parse(line); } catch { /* a torn line is skipped */ }
+      }
+      if (++chunks % YIELD_EVERY_CHUNKS === 0) await new Promise<void>((r) => setImmediate(r));
+    }
+    if (rest) {
+      try { yield JSON.parse(rest); } catch { /* torn last line */ }
+    }
+  } finally {
+    closeSync(fd);
+  }
+}
+
 export class ReportStore {
+  /** Day files opened by list/groups/get since boot (a test seam: proves a miss does not scan). */
+  filesScanned = 0;
+  private idDay: Map<string, string> | null = null;
+  private idDayComplete = true;
+  private idDayBuilding: Promise<void> | null = null;
   private index = new Map<string, IndexEntry>();
   private rate = new Map<string, { count: number; resetAt: number }>();
   private dayBytes = new Map<string, number>();
@@ -213,106 +282,206 @@ export class ReportStore {
       ...report, id, received_at: new Date(t).toISOString(), install_id: installId, count: 1,
     };
     this.append(utcDay(t), installId, rec);
+    this.noteId(id, utcDay(t));
     this.index.set(key, { id, firstAt: t, count: 1 });
     return { id, duplicate: false };
   }
 
-  list(opts: { since?: string; kind?: string; limit: number }): StoredReport[] {
-    const byId = new Map<string, StoredReport>();
-    for (const f of this.files()) {
-      if (opts.since && f.day < opts.since) continue;
-      for (const l of readLines(f.path)) {
+  /** The read window for list/groups: `since` (date or ISO) or 7 days ago, never older than 31 days. */
+  resolveWindow(since?: string): { sinceMs: number; sinceDay: string; window: ReadWindow } {
+    const t = this.now();
+    const floor = t - MAX_WINDOW_DAYS * DAY_MS;
+    const asked = since ? Date.parse(since) : t - DEFAULT_WINDOW_DAYS * DAY_MS;
+    const clamped = !(asked >= floor);
+    const sinceMs = clamped ? floor : asked;
+    return {
+      sinceMs,
+      sinceDay: utcDay(sinceMs),
+      window: { since: new Date(sinceMs).toISOString(), default_days: DEFAULT_WINDOW_DAYS, max_days: MAX_WINDOW_DAYS, clamped },
+    };
+  }
+
+  /** Day files of the window, oldest first, minus the oldest ones past the scan budget. */
+  private windowFiles(sinceDay: string): { files: { day: string; path: string }[]; partial: boolean } {
+    let files = this.files().filter((f) => f.day >= sinceDay);
+    let bytes = files.reduce((n, f) => n + (this.dayBytes.get(f.day) ?? 0), 0);
+    let partial = false;
+    while (files.length > 1 && bytes > SCAN_BUDGET_BYTES) {
+      bytes -= this.dayBytes.get(files[0]!.day) ?? 0;
+      files = files.slice(1);
+      partial = true;
+    }
+    return { files, partial };
+  }
+
+  private onFile = () => { this.filesScanned++; };
+
+  /**
+   * Newest `limit` reports in the window, without their events or MCP calls (only
+   * counts). Heap use is bounded by `limit`, not by the volume on disk.
+   */
+  async list(opts: { since?: string; kind?: string; limit: number }): Promise<ReportSummary[]> {
+    const { sinceMs, sinceDay } = this.resolveWindow(opts.since);
+    const kept: ReportSummary[] = [];
+    const byId = new Map<string, ReportSummary>();
+    for (const f of this.windowFiles(sinceDay).files) {
+      for await (const l of scanLines(f.path, this.onFile)) {
         if (l.bump) {
           const r = byId.get(l.bump);
           if (r) r.count = l.count;
         } else if (l.id && (!opts.kind || l.kind === opts.kind)) {
-          byId.set(l.id, l as StoredReport);
+          if (!(Date.parse(l.received_at) >= sinceMs)) continue;
+          const { events, mcp, ...rest } = l as StoredReport;
+          const slim: ReportSummary = {
+            ...rest, events: Array.isArray(events) ? events.length : 0, mcp_calls: mcp?.calls?.length ?? 0,
+          };
+          kept.push(slim);
+          byId.set(slim.id, slim);
+          if (kept.length > opts.limit * 2) {
+            for (const gone of kept.splice(0, kept.length - opts.limit)) byId.delete(gone.id);
+          }
         }
       }
     }
-    return [...byId.values()]
+    return kept
       .sort((a, b) => (a.received_at < b.received_at ? 1 : -1))
       .slice(0, opts.limit);
   }
 
   /**
-   * Reports folded by fingerprint. `since` is a date or an ISO timestamp; `count`
-   * sums the stored counter (duplicates within 24 h per install). Sorted by the
-   * latest sighting, newest first.
+   * Reports folded by fingerprint. `since` is a date or an ISO timestamp (default
+   * 7 days ago, at most 31). Only a per-fingerprint aggregate is kept while
+   * scanning, never a per-report record; the id lookup that folds bumps holds
+   * the last two day files' ids at most. Sorted by latest sighting, newest first.
    */
-  groups(opts: { since?: string; kind?: string; limit: number }): { groups: ReportGroup[]; truncated: boolean } {
-    const sinceMs = opts.since ? Date.parse(opts.since) : Number.NEGATIVE_INFINITY;
-    const sinceDay = opts.since ? opts.since.slice(0, 10) : "";
-    interface Slim {
-      id: string; fp: string; kind: string; title: string; install: string; version: string;
-      os: string; first: number; last: number; count: number;
+  async groups(opts: { since?: string; kind?: string; limit: number }): Promise<GroupsResult> {
+    const { sinceMs, sinceDay, window } = this.resolveWindow(opts.since);
+    interface Acc {
+      g: ReportGroup; installs: Set<string>; v: Map<string, number>; o: Map<string, number>;
+      latest: number; firstMs: number; lastMs: number;
     }
-    const byId = new Map<string, Slim>();
-    for (const f of this.files()) {
-      if (sinceDay && f.day < sinceDay) continue;
-      for (const l of readLines(f.path)) {
+    interface Live { acc: Acc; version: string; os: string }
+    const acc = new Map<string, Acc>();
+    let installsHeld = 0;
+    let approximate = false;
+    // Ids that a later bump line can still point at: this day file's and the previous one's.
+    let prevIds = new Map<string, Live>();
+    let curIds = new Map<string, Live>();
+    const bumpCounter = (m: Map<string, number>, k: string, by: number) => {
+      if (m.has(k) || m.size < MAX_KEYS_PER_COUNTER) m.set(k, (m.get(k) ?? 0) + by);
+      else approximate = true;
+    };
+
+    const win = this.windowFiles(sinceDay);
+    if (win.partial) approximate = true;
+    for (const f of win.files) {
+      prevIds = curIds;
+      curIds = new Map();
+      for await (const l of scanLines(f.path, this.onFile)) {
         if (l.bump) {
-          const r = byId.get(l.bump);
+          const r = curIds.get(l.bump) ?? prevIds.get(l.bump);
           if (r) {
-            r.count = l.count;
+            // Each bump line is exactly one more sighting (the stored count is cumulative).
+            r.acc.g.count += 1;
+            bumpCounter(r.acc.v, r.version, 1);
+            bumpCounter(r.acc.o, r.os, 1);
             const at = Date.parse(l.at);
-            if (Number.isFinite(at) && at > r.last) r.last = at;
+            if (Number.isFinite(at) && at > r.acc.lastMs) r.acc.lastMs = at;
           }
         } else if (l.id && l.fingerprint && (!opts.kind || l.kind === opts.kind)) {
           const at = Date.parse(l.received_at);
           if (!(at >= sinceMs)) continue;
-          byId.set(l.id, {
-            id: l.id, fp: l.fingerprint, kind: l.kind, title: titleOf(l), install: String(l.install_id ?? ""),
-            version: String(l.app_version ?? "unknown"), os: String(l.os ?? "unknown"),
-            first: at, last: at, count: typeof l.count === "number" ? l.count : 1,
-          });
+          const fp = String(l.fingerprint);
+          let a = acc.get(fp);
+          if (!a) {
+            if (acc.size >= MAX_GROUPS) { approximate = true; continue; }
+            a = {
+              g: {
+                fingerprint: fp, kind: l.kind, title: titleOf(l), count: 0, installs: 0, first_ts: "", last_ts: "",
+                versions: [], os: [], sample_id: l.id,
+              },
+              installs: new Set(), v: new Map(), o: new Map(), latest: -1, firstMs: at, lastMs: at,
+            };
+            acc.set(fp, a);
+          }
+          const version = String(l.app_version ?? "unknown");
+          const os = String(l.os ?? "unknown");
+          // A record's stored count already folds its bumps in later lines; those lines add 1 each
+          // on top of the initial 1, so count the record itself once.
+          a.g.count += 1;
+          bumpCounter(a.v, version, 1);
+          bumpCounter(a.o, os, 1);
+          const install = String(l.install_id ?? "");
+          if (!a.installs.has(install)) {
+            if (a.installs.size < MAX_INSTALLS_PER_GROUP && installsHeld < MAX_INSTALLS_TOTAL) {
+              a.installs.add(install);
+              installsHeld++;
+            } else approximate = true;
+          }
+          if (at < a.firstMs) a.firstMs = at;
+          if (at > a.lastMs) a.lastMs = at;
+          if (at >= a.latest) { a.latest = at; a.g.sample_id = l.id; a.g.kind = l.kind; a.g.title = titleOf(l); }
+          if (curIds.size < MAX_LIVE_IDS) curIds.set(l.id, { acc: a, version, os });
+          else approximate = true;
         }
-      }
-    }
-    interface Acc extends ReportGroup { _installs: Set<string>; _v: Map<string, number>; _o: Map<string, number>; _latest: number }
-    const acc = new Map<string, Acc>();
-    for (const r of byId.values()) {
-      let g = acc.get(r.fp);
-      if (!g) {
-        g = {
-          fingerprint: r.fp, kind: r.kind, title: r.title, count: 0, installs: 0, first_ts: "", last_ts: "",
-          versions: [], os: [], sample_id: r.id, _installs: new Set(), _v: new Map(), _o: new Map(), _latest: -1,
-        };
-        acc.set(r.fp, g);
-      }
-      g.count += r.count;
-      g._installs.add(r.install);
-      g._v.set(r.version, (g._v.get(r.version) ?? 0) + r.count);
-      g._o.set(r.os, (g._o.get(r.os) ?? 0) + r.count);
-      if (!g.first_ts || r.first < Date.parse(g.first_ts)) g.first_ts = new Date(r.first).toISOString();
-      if (!g.last_ts || r.last > Date.parse(g.last_ts)) g.last_ts = new Date(r.last).toISOString();
-      if (r.first >= g._latest) {
-        g._latest = r.first; g.sample_id = r.id; g.kind = r.kind; g.title = r.title;
       }
     }
     const rank = <K extends string>(m: Map<string, number>, key: K) =>
       [...m].map(([k, count]) => ({ [key]: k, count }) as { count: number } & Record<K, string>)
-        .sort((a, b) => b.count - a.count || (a[key] < b[key] ? -1 : 1));
+        .sort((a, b) => b.count - a.count || (a[key] < b[key] ? -1 : 1))
+        .slice(0, TOP_N);
     const all = [...acc.values()]
-      .map(({ _installs, _v, _o, _latest, ...g }) => ({
-        ...g, installs: _installs.size, versions: rank(_v, "version"), os: rank(_o, "os"),
+      .map((a) => ({
+        ...a.g, installs: a.installs.size, versions: rank(a.v, "version"), os: rank(a.o, "os"),
+        first_ts: new Date(a.firstMs).toISOString(), last_ts: new Date(a.lastMs).toISOString(),
       }))
       .sort((a, b) => (a.last_ts < b.last_ts ? 1 : a.last_ts > b.last_ts ? -1 : 0));
-    return { groups: all.slice(0, opts.limit), truncated: all.length > opts.limit };
+    return { groups: all.slice(0, opts.limit), truncated: all.length > opts.limit, window, approximate };
   }
 
-  /** Newest file first; stops at the match (plus the bumps in that file and the next). */
-  get(id: string): StoredReport | null {
+  /** Remember which day file holds an id, while the index exists and has room. */
+  private noteId(id: string, day: string): void {
+    if (!this.idDay) return;
+    if (this.idDay.size >= MAX_ID_INDEX) { this.idDayComplete = false; return; }
+    this.idDay.set(id, day);
+  }
+
+  /** One scan of the ids in the retained files (async, yields), then kept current by submit(). */
+  private async ensureIdIndex(): Promise<void> {
+    if (this.idDay) { await this.idDayBuilding; return; }
+    this.idDay = new Map();
+    this.idDayComplete = true;
+    this.idDayBuilding = (async () => {
+      for (const f of this.files()) {
+        for await (const l of scanLines(f.path, this.onFile)) {
+          if (l.id && !l.bump) this.noteId(String(l.id), f.day);
+        }
+      }
+    })();
+    await this.idDayBuilding;
+  }
+
+  /**
+   * One report by id. A day index (built on first use) names the file, so an
+   * unknown id reads nothing. Past MAX_ID_INDEX ids a miss falls back to a scan,
+   * newest file first.
+   */
+  async get(id: string): Promise<StoredReport | null> {
+    await this.ensureIdIndex();
     const files = this.files();
-    for (let i = files.length - 1; i >= 0; i--) {
+    const day = this.idDay!.get(id);
+    if (!day && this.idDayComplete) return null;
+    let order = files.map((_, i) => i).reverse();
+    if (day) order = order.filter((i) => files[i]!.day === day);
+    for (const i of order) {
       let found: StoredReport | null = null;
-      for (const l of readLines(files[i]!.path)) {
+      for await (const l of scanLines(files[i]!.path, this.onFile)) {
         if (l.id === id) found = l as StoredReport;
         else if (found && l.bump === id) found.count = l.count;
       }
       if (found) {
         const next = files[i + 1];
-        if (next) for (const l of readLines(next.path)) if (l.bump === id) found.count = l.count;
+        if (next) for await (const l of scanLines(next.path, this.onFile)) if (l.bump === id) found.count = l.count;
         return found;
       }
     }
@@ -331,6 +500,7 @@ export class ReportStore {
         gone.push(f.day);
       }
     }
+    if (gone.length) { this.idDay = null; this.idDayBuilding = null; }
     return gone;
   }
 }

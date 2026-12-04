@@ -136,15 +136,28 @@ Las credenciales de instalación no las abren.
 
 Solo lectura, para el panel de administración. Las protege `GATEWAY_ADMIN_TOKEN`
 (el mismo de `/v1/install/revoke`; sin definir responde 404, con token erróneo 401).
-No añaden CORS. Nunca devuelven direcciones IP, hashes de IP, user agents ni la cadena
+No tienen CORS: ni `/v1/admin/*`, ni `GET /v1/reports`, ni `/v1/install/revoke|restore` reciben
+`Access-Control-Allow-Origin` y su preflight no se aprueba (`src/cors-policy.ts`); se llaman desde
+servidor (el Worker del panel) o CLI, y `X-Astral-Admin-Token` ya no figura en las cabeceras
+permitidas de CORS. Nunca devuelven direcciones IP, hashes de IP, user agents ni la cadena
 `os_version`: solo la versión de la app y la familia de SO (`macos|windows|linux`).
 
 | Ruta | Respuesta |
 |---|---|
-| `GET /v1/admin/reports/groups?since=<fecha ISO>&kind=&limit=` (≤500, 100 por defecto) | `{ groups: [{ fingerprint, kind, title, count, installs, first_ts, last_ts, versions: [{version,count}], os: [{os,count}], sample_id }], truncated }`, por último avistamiento descendente. `title` sale del `summary` ya redactado (≤140 caracteres). |
-| `GET /v1/admin/reports/:id` | El informe redactado, sin `os_version`. |
-| `GET /v1/admin/installs/summary` | `{ total, active_7d, active_30d, revoked, by_version: [{version, active_30d}], by_os: [{os, active_30d}], generated_ts }`. Activa = vista en la ventana y no revocada; sin dato cuenta como `unknown`. |
+| `GET /v1/admin/reports/groups?since=<fecha ISO>&kind=&limit=` (≤500, 100 por defecto) | `{ groups: [{ fingerprint, kind, title, count, installs, first_ts, last_ts, versions: [{version,count}], os: [{os,count}], sample_id }], truncated, window, approximate }`, por último avistamiento descendente. `title` sale del `summary` ya redactado (≤140 caracteres). |
+| `GET /v1/admin/reports/:id` | El informe redactado, sin `os_version`. Nota: `GET /v1/reports/:id` sí devuelve `os_version`; la diferencia está pendiente de decisión del propietario. |
+| `GET /v1/admin/installs/summary` | `{ total, active_7d, active_30d, revoked, by_version: [{version, active_30d}], by_os: [{os, active_30d}], generated_ts }`; `by_version` se limita a las 20 versiones con más activas más una fila `{version:"other", active_30d}` con la suma del resto (el dato lo informa el cliente). Activa = vista en la ventana y no revocada; sin dato cuenta como `unknown`. |
 | `GET /v1/admin/installs?status=active\|revoked\|all&limit=&cursor=` (≤200, 50 por defecto) | `{ items: [{ install_id, created_at, last_seen_at, app_version, os, revoked }], next_cursor }`, alta más reciente primero. |
+
+Ventana de lectura (`/v1/admin/reports/groups` y `GET /v1/reports`): `since` por defecto es hace 7 días
+y nunca más de 31; un valor más antiguo se recorta y `window.clamped` lo indica
+(`window: { since, default_days, max_days, clamped }`). El recorrido no guarda un registro por informe:
+`groups` solo acumula por huella (instalaciones contadas hasta 10 000 por huella y 500 000 en total,
+20 000 huellas, 20 versiones por grupo) y `list` solo conserva los `limit` más recientes sin `events`
+ni `mcp`; `approximate: true` avisa de que se alcanzó un límite (también si la ventana supera 512 MiB
+y se omiten los ficheros más antiguos). Ambos ceden el bucle de eventos entre bloques de lectura.
+`get` usa un índice id → día en memoria (se construye en la primera consulta y se mantiene al enviar),
+así que un id desconocido no lee ningún fichero.
 
 Cada instalación guarda `app_version` y `os` al enrolarse y al refrescar la
 credencial: del campo `client` del cuerpo de `enroll` (`astral-desktop/<versión> <so>`)

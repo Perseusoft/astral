@@ -156,7 +156,7 @@ export const reportsRoutes = new Elysia({ prefix: "/v1" })
 
   .get(
     "/reports",
-    ({ request, query, set }) => {
+    async ({ request, query, set }) => {
       const v = adminVerdict(request);
       if (v === "disabled") { set.status = 404; return { error: "NOT_FOUND" }; }
       if (v === "denied") { set.status = 401; return { error: "unauthorized" }; }
@@ -179,11 +179,10 @@ export const reportsRoutes = new Elysia({ prefix: "/v1" })
       }
       const store = tryReportStore();
       if (!store) { set.status = 503; return { error: "reports_unavailable" }; }
-      const reports = store
-        .list({ since: q.since, kind: q.kind, limit })
-        // Listing is a summary; GET /v1/reports/:id has the events and MCP calls.
-        .map(({ events, mcp, ...rest }) => ({ ...rest, events: events.length, mcp_calls: mcp?.calls.length ?? 0 }));
-      return { reports };
+      // Listing is a summary (the store drops events and MCP calls while scanning);
+      // GET /v1/reports/:id has them.
+      const reports = await store.list({ since: q.since, kind: q.kind, limit });
+      return { reports, window: store.resolveWindow(q.since).window };
     },
     {
       detail: {
@@ -192,7 +191,7 @@ export const reportsRoutes = new Elysia({ prefix: "/v1" })
         description:
           "Newest first. `Authorization: Bearer $GATEWAY_REPORTS_ADMIN_TOKEN`; 404 " +
           "while that variable is unset or shorter than 32 characters. Query: " +
-          "`since=YYYY-MM-DD`, `kind`, `limit` (1..500, default 50).",
+          "`since=YYYY-MM-DD` (default 7 days ago; older than 31 days is clamped, see `window` in the answer), `kind`, `limit` (1..500, default 50).",
         ...ADMIN_ONLY,
         responses: { 200: { description: "`{ reports: [...] }`." }, 401: { description: "Wrong or missing token." }, 404: { description: "Disabled." } },
       },
@@ -201,13 +200,13 @@ export const reportsRoutes = new Elysia({ prefix: "/v1" })
 
   .get(
     "/reports/:id",
-    ({ request, params, set }) => {
+    async ({ request, params, set }) => {
       const v = adminVerdict(request);
       if (v === "disabled") { set.status = 404; return { error: "NOT_FOUND" }; }
       if (v === "denied") { set.status = 401; return { error: "unauthorized" }; }
       const store = tryReportStore();
       if (!store) { set.status = 503; return { error: "reports_unavailable" }; }
-      const found = ID_RE.test(params.id) ? store.get(params.id) : null;
+      const found = ID_RE.test(params.id) ? await store.get(params.id) : null;
       if (!found) { set.status = 404; return { error: "NOT_FOUND" }; }
       return found;
     },
