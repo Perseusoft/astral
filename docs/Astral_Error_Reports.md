@@ -149,3 +149,38 @@ scripts/reports.sh show <id>
 
 `scripts/reports.sh` solo usa https (http únicamente para localhost/127.0.0.1) y
 exige un UUID en `show`.
+
+### Informes → issues
+
+El workflow `.github/workflows/reports-to-issues.yml` (cada hora, minuto 23, y a
+mano con `workflow_dispatch`) ejecuta `scripts/reports-to-issues.mjs` (#176). Lee
+`GET /v1/reports` de las últimas 48 h (`REPORTS_SINCE_HOURS`), agrupa por huella y
+abre un issue por huella en `Perseusoft/astral` con las etiquetas `origen: informe`,
+`estado: propuesto` y `area: developer`. La etiqueta `origen: informe` la crea el
+propio script si falta.
+
+- Deduplicación: el cuerpo del issue lleva marcadores ocultos
+  (`astral-report-fingerprint`, `astral-report-count`, `astral-report-version`). Con
+  el issue abierto, solo se añade un comentario si el contador creció desde el último
+  marcador (un comentario por issue y ejecución). Con el issue cerrado, solo se
+  reabre si llega una `app_version` más nueva que la anotada en los marcadores.
+- Topes por ejecución: `MAX_NEW_ISSUES=5` issues nuevos y `MAX_COMMENTS=10`
+  comentarios o reaperturas; lo que no cabe se registra en el log y se retoma en la
+  siguiente. La API no pagina: con 500 informes devueltos el script avisa.
+- Privacidad: todo campo se trata como texto no fiable (sin caracteres de control,
+  tope de 2 KB por campo y 20 KB por issue, sin cierre de bloque de código, sin
+  `@menciones` ni `#123` activos). No se publica ni el id de instalación ni la
+  versión del sistema, solo familia de SO y arquitectura.
+- Si el gateway responde 404 (lectura desactivada), el script lo anota y termina
+  sin error.
+
+El propietario debe definir el secreto (con el mismo valor que el gateway):
+
+```bash
+gh secret set GATEWAY_REPORTS_ADMIN_TOKEN --repo Perseusoft/astral
+```
+
+Sin el secreto, el workflow avisa y sale con éxito. Prueba sin cambios: lanzar el
+workflow con `dry_run` (por defecto activado a mano) o en local
+`DRY_RUN=1 node scripts/reports-to-issues.mjs`, que no hace ninguna mutación con `gh`.
+Tests: `node --test scripts/reports-to-issues.test.mjs`.

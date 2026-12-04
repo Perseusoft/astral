@@ -24,6 +24,8 @@ export default defineConfig({
       // Plugin mock + conformance tests use Node's own runner (`node --test`),
       // run by their own CI step.
       'tools/mock-plugins/**',
+      // node:test file (the reports-to-issues script), run by its own CI step.
+      'scripts/reports-to-issues.test.mjs',
     ],
   },
 });
