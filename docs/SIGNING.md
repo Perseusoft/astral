@@ -76,17 +76,6 @@ tienen aprobaciones separadas. Tests, ejemplos (siguen con secretos en memoria),
 `astral-mcp`, `astrald` y `xtask` se ejecutan sin tocar. Sin identidad, el binario corre
 tal cual. `ASTRAL_RUN_SIGNED_ONLY=1` firma y sale sin ejecutar, para comprobar la firma.
 
---------|-------|
-| `APPLE_CERTIFICATE` | base64-encoded `.p12` |
-| `APPLE_CERTIFICATE_PASSWORD` | `.p12` export password |
-| `APPLE_SIGNING_IDENTITY` | Full cert name, e.g. `Developer ID Application: Acme Inc (TEAMID)` |
-| `APPLE_ID` | Apple ID email |
-| `APPLE_PASSWORD` | App-specific password |
-| `APPLE_TEAM_ID` | 10-character team ID from developer.apple.com |
-
-**Tauri config**
-
-Set `bundle.macOS.signingIdentity` in `apps/desktop/src-tauri/tauri.conf.json` to the cert name above, then enable notarization in `.github/workflows/release.yml`.
 
 ---
 
