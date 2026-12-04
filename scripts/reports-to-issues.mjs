@@ -11,6 +11,9 @@
 //   GITHUB_REPOSITORY            default Perseusoft/astral
 //   REPORTS_SINCE_HOURS          look-back window, default 48
 //   MAX_NEW_ISSUES (5), MAX_COMMENTS (10)   per-run caps
+//   MAX_NEW_ISSUES_PER_DAY (15)  new report issues in any 24 h, counted from GitHub
+//   MIN_INSTALLS (2)             a NEW issue needs this many distinct installs, or
+//                                one report from a released app_version (flood guard)
 //   DRY_RUN=1                    print what would happen, make no gh mutation
 //
 // Plain Node 20, no dependencies. `gh` is called with argv arrays, never a shell.
@@ -18,6 +21,7 @@
 // The core is pure and exported; main() only runs when the file is executed directly.
 
 import { execFile } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
@@ -29,6 +33,7 @@ export const FIELD_CAP = 2048;
 export const BODY_CAP = 20000;
 export const TITLE_CAP = 90;
 export const FETCH_LIMIT = 500;
+export const LOOKUP_CEILING = 5000;
 const KINDS = ["crash", "abnormal_exit", "error", "mcp", "manual"];
 const OSES = ["macos", "windows", "linux"];
 const ARCHES = ["aarch64", "x86_64"];
@@ -72,6 +77,24 @@ export function sanitizeLine(value, cap = TITLE_CAP) {
 
 const pick = (v, allowed, fallback = "unknown") => (allowed.includes(v) ? v : fallback);
 const safeVersion = (v) => (typeof v === "string" && /^[0-9A-Za-z.+-]{1,32}$/.test(v) ? v : "unknown");
+
+/**
+ * A report's app_version is attacker-chosen. It counts only when it is valid
+ * semver and not newer than the latest released version (null = unknown, so
+ * nothing counts). Anything else is "unknown".
+ */
+export function trustedVersion(v, released) {
+  if (typeof v !== "string" || !/^[0-9A-Za-z.+-]{1,32}$/.test(v) || !parseSemver(v)) return "unknown";
+  const c = compareSemver(v, released);
+  return c === -1 || c === 0 ? v : "unknown";
+}
+
+/** Latest released version, read from the checked-out workspace `Cargo.toml`. */
+export function readReleasedVersion(cargoTomlText) {
+  const section = /\[workspace\.package\]([\s\S]*?)(?:\n\[|$)/.exec(cargoTomlText);
+  const m = section && /^version\s*=\s*"([^"]+)"/m.exec(section[1]);
+  return m && parseSemver(m[1]) ? m[1] : null;
+}
 
 // ------------------------------------------------------------------ versions
 
@@ -119,12 +142,22 @@ export const markers = (fp, count, version) =>
 
 /** Reads the markers out of one or more texts (an issue body and its comments). */
 export function parseMarkers(...texts) {
+  return collectMarkers(texts, () => true);
+}
+
+/** Like parseMarkers, but ignores a version marker newer than `released` (or any, when unknown). */
+export function parseMarkersWithin(released, ...texts) {
+  return collectMarkers(texts, (v) => trustedVersion(v, released) !== "unknown");
+}
+
+function collectMarkers(texts, acceptVersion) {
   const out = { fingerprints: [], count: 0, version: null };
   for (const t of texts) {
     if (typeof t !== "string") continue;
     for (const m of t.matchAll(FP_MARKER)) out.fingerprints.push(m[1]);
     for (const m of t.matchAll(COUNT_MARKER)) out.count = Math.max(out.count, Number(m[1]));
     for (const m of t.matchAll(VERSION_MARKER)) {
+      if (!acceptVersion(m[1])) continue;
       if (out.version === null || compareSemver(m[1], out.version) === 1) out.version = m[1];
     }
   }
@@ -141,7 +174,7 @@ function tally(map, key, n) {
  * Group the reports of the window by fingerprint. `count` sums the gateway's
  * per-record counters; `installs` counts distinct install ids (never printed).
  */
-export function groupReports(reports) {
+export function groupReports(reports, released = null) {
   const groups = new Map();
   for (const r of reports) {
     if (!r || typeof r.fingerprint !== "string" || !FINGERPRINT_RE.test(r.fingerprint)) continue;
@@ -157,6 +190,7 @@ export function groupReports(reports) {
         first: ts,
         last: ts,
         versions: new Map(),
+        knownRelease: false,
         oses: new Map(),
         sample: r,
         sampleTs: ts,
@@ -171,12 +205,14 @@ export function groupReports(reports) {
       g.sample = r; // newest report is the sample
       g.sampleTs = ts;
     }
-    tally(g.versions, safeVersion(r.app_version), n);
+    const tv = trustedVersion(r.app_version, released);
+    if (tv !== "unknown") g.knownRelease = true;
+    tally(g.versions, tv, n);
     tally(g.oses, `${pick(r.os, OSES)}/${pick(r.arch, ARCHES)}`, n);
   }
   return [...groups.values()]
     .map((g) => ({ ...g, installs: g.installs.size, newestVersion: newestVersion([...g.versions.keys()]) }))
-    .sort((a, b) => b.count - a.count || (a.fingerprint < b.fingerprint ? -1 : 1));
+    .sort((a, b) => b.installs - a.installs || b.count - a.count || (a.fingerprint < b.fingerprint ? -1 : 1));
 }
 
 // ----------------------------------------------------------------- rendering
@@ -271,7 +307,7 @@ export function commentBody(g, previousCount) {
  * `existing` is {state, markers} where markers come from parseMarkers over the
  * issue body and its comments (highest count, highest version seen so far).
  */
-export function decide(group, existing) {
+export function decide(group, existing, released) {
   if (!existing) return { action: "create" };
   const state = String(existing.state).toLowerCase();
   const m = existing.markers;
@@ -280,7 +316,9 @@ export function decide(group, existing) {
       ? { action: "comment", previousCount: m.count }
       : { action: "skip", reason: "no new reports since the last update" };
   }
-  if (m.version && group.newestVersion && compareSemver(group.newestVersion, m.version) === 1) {
+  // Reopen only on a version that is released (not forged) and newer than the recorded one.
+  const real = group.newestVersion && released && compareSemver(group.newestVersion, released) !== 1;
+  if (m.version && real && compareSemver(group.newestVersion, m.version) === 1) {
     return { action: "reopen", previousCount: m.count };
   }
   return { action: "skip", reason: "closed and no newer app version" };
@@ -303,10 +341,11 @@ export function checkGatewayUrl(raw) {
 }
 
 /** Returns {disabled: true} on 404, {reports} otherwise. The token never appears in an error. */
-export async function fetchReports({ baseUrl, token, sinceDay, limit = FETCH_LIMIT, fetchFn = fetch }) {
+export async function fetchReports({ baseUrl, token, sinceDay, kind, limit = FETCH_LIMIT, fetchFn = fetch }) {
   const u = new URL("/v1/reports", baseUrl);
   u.searchParams.set("since", sinceDay);
   u.searchParams.set("limit", String(limit));
+  if (kind) u.searchParams.set("kind", kind);
   const res = await fetchFn(u.toString(), {
     headers: { authorization: `Bearer ${token}`, accept: "application/json" },
     redirect: "error",
@@ -334,7 +373,7 @@ const intEnv = (v, d) => {
  * @param {() => number} [o.now]
  * @param {(line: string) => void} [o.log]
  */
-export async function run({ env, fetchFn = fetch, gh, now = Date.now, log = console.log }) {
+export async function run({ env, fetchFn = fetch, gh, now = Date.now, log = console.log, releasedVersion = null }) {
   const token = (env.GATEWAY_REPORTS_ADMIN_TOKEN ?? "").trim();
   if (!token) throw new Error("set GATEWAY_REPORTS_ADMIN_TOKEN in the environment");
   const baseUrl = checkGatewayUrl(env.GATEWAY_URL || "https://astral-gateway.perseusoft.tech").toString();
@@ -343,6 +382,10 @@ export async function run({ env, fetchFn = fetch, gh, now = Date.now, log = cons
   const sinceHours = intEnv(env.REPORTS_SINCE_HOURS, 48) || 48;
   const maxNew = intEnv(env.MAX_NEW_ISSUES, 5);
   const maxComments = intEnv(env.MAX_COMMENTS, 10);
+  const maxPerDay = intEnv(env.MAX_NEW_ISSUES_PER_DAY, 15);
+  const minInstalls = intEnv(env.MIN_INSTALLS, 2);
+  const released = releasedVersion && parseSemver(releasedVersion) ? releasedVersion : null;
+  if (!released) log("warning: latest released version unknown; no report version is trusted (no reopen)");
 
   const cutoff = now() - sinceHours * 3600_000;
   const sinceDay = new Date(cutoff).toISOString().slice(0, 10);
@@ -355,23 +398,40 @@ export async function run({ env, fetchFn = fetch, gh, now = Date.now, log = cons
     return stats;
   }
   if (got.reports.length >= FETCH_LIMIT) {
-    log(`warning: the gateway returned ${FETCH_LIMIT} reports (its maximum, no pagination); older ones in the window may be missing`);
+    // The API has no pagination: narrow the window per kind so one noisy kind cannot hide the rest.
+    log(`warning: the gateway returned ${FETCH_LIMIT} reports (its maximum); fetching each kind separately`);
+    const byId = new Map();
+    for (const kind of KINDS) {
+      const part = await fetchReports({ baseUrl, token, sinceDay, kind, fetchFn });
+      if (part.reports.length >= FETCH_LIMIT) {
+        log(`warning: kind ${kind} alone reached ${FETCH_LIMIT} reports; older ones in the window may be missing`);
+      }
+      for (const r of part.reports) byId.set(r?.id ?? Symbol(), r);
+    }
+    for (const r of got.reports) if (typeof r?.id === "string" && !byId.has(r.id)) byId.set(r.id, r);
+    got.reports = [...byId.values()];
   }
   // `since` has day granularity; narrow it to the real window here.
   const inWindow = got.reports.filter((r) => {
     const t = Date.parse(r?.received_at ?? r?.occurred_at ?? "");
     return Number.isNaN(t) || t >= cutoff;
   });
-  const groups = groupReports(inWindow);
+  const groups = groupReports(inWindow, released);
   stats.groups = groups.length;
   log(`${inWindow.length} reports in the last ${sinceHours} h, ${groups.length} fingerprints${dry ? " (dry run)" : ""}`);
   if (groups.length === 0) return stats;
 
   // One listing of every report issue, matched by marker locally: deterministic
   // and free of search-index lag (a search could miss an issue made an hour ago).
-  const listed = JSON.parse(
-    await gh(["issue", "list", "--repo", repo, "--label", LABEL_ORIGIN, "--state", "all", "--limit", "1000", "--json", "number,state,body"]) || "[]",
-  );
+  const listed = parseLines(await gh(listArgs(repo)));
+  let lookupComplete = true;
+  if (listed.length > LOOKUP_CEILING) {
+    lookupComplete = false;
+    log(`warning: more than ${LOOKUP_CEILING} report issues; opening no new issue this run`);
+  }
+  const dayAgo = now() - 24 * 3600_000;
+  const createdLastDay = listed.filter((i) => Date.parse(i.created_at ?? "") >= dayAgo).length;
+  const newBudget = lookupComplete ? Math.max(0, Math.min(maxNew, maxPerDay - createdLastDay)) : 0;
   const byFingerprint = new Map();
   for (const issue of listed) {
     for (const fp of new Set(parseMarkers(issue.body).fingerprints)) {
@@ -392,9 +452,9 @@ export async function run({ env, fetchFn = fetch, gh, now = Date.now, log = cons
     if (issue) {
       const view = JSON.parse((await gh(["issue", "view", String(issue.number), "--repo", repo, "--json", "comments"])) || "{}");
       const commentTexts = (view.comments ?? []).map((c) => c.body);
-      existing = { state: issue.state, markers: parseMarkers(issue.body, ...commentTexts) };
+      existing = { state: issue.state, markers: parseMarkersWithin(released, issue.body, ...commentTexts) };
     }
-    const d = decide(g, existing);
+    const d = decide(g, existing, released);
     const tag = `${g.kind} ${g.fingerprint.slice(0, 12)} x${g.count}`;
 
     if (d.action === "skip") {
@@ -403,9 +463,14 @@ export async function run({ env, fetchFn = fetch, gh, now = Date.now, log = cons
       continue;
     }
     if (d.action === "create") {
-      if (stats.created >= maxNew) {
+      if (g.installs < minInstalls && !g.knownRelease) {
+        stats.skipped++;
+        log(`skip ${tag}: needs ${minInstalls} distinct installs or a released app version`);
+        continue;
+      }
+      if (stats.created >= newBudget) {
         stats.capped++;
-        log(`skip ${tag}: new-issue cap (${maxNew}) reached`);
+        log(`skip ${tag}: new-issue cap reached (${maxNew} per run, ${maxPerDay} per day, ${createdLastDay} in the last 24 h)`);
         continue;
       }
       const title = issueTitle(g);
@@ -442,13 +507,28 @@ export async function run({ env, fetchFn = fetch, gh, now = Date.now, log = cons
 
 // ----------------------------------------------------------------------- main
 
+// Every report issue, paged by gh itself (no 1000 limit), one JSON object per line.
+const LIST_JQ = ".[] | select(.pull_request | not) | {number, state, body, created_at}";
+export const listArgs = (repo) => [
+  "api", "-X", "GET", `repos/${repo}/issues`, "--paginate",
+  "-f", `labels=${LABEL_ORIGIN}`, "-f", "state=all", "-f", "per_page=100", "--jq", LIST_JQ,
+];
+const parseLines = (out) =>
+  String(out ?? "").split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
+
 async function realGh(args) {
-  const { stdout } = await execFileP("gh", args, { maxBuffer: 64 * 1024 * 1024 });
+  const { stdout } = await execFileP("gh", args, { maxBuffer: 256 * 1024 * 1024 });
   return stdout;
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  run({ env: process.env, gh: realGh }).catch((err) => {
+  let releasedVersion = null;
+  try {
+    releasedVersion = readReleasedVersion(readFileSync(new URL("../Cargo.toml", import.meta.url), "utf8"));
+  } catch {
+    // run() warns and trusts no report version.
+  }
+  run({ env: process.env, gh: realGh, releasedVersion }).catch((err) => {
     // Never print more than the message: no request headers, no token.
     console.error(`error: ${err instanceof Error ? err.message : "failed"}`);
     process.exit(1);

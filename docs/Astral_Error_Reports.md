@@ -187,7 +187,20 @@ propio script si falta.
   reabre si llega una `app_version` más nueva que la anotada en los marcadores.
 - Topes por ejecución: `MAX_NEW_ISSUES=5` issues nuevos y `MAX_COMMENTS=10`
   comentarios o reaperturas; lo que no cabe se registra en el log y se retoma en la
-  siguiente. La API no pagina: con 500 informes devueltos el script avisa.
+  siguiente. Además `MAX_NEW_ISSUES_PER_DAY=15`: se cuentan los issues
+  `origen: informe` creados en las últimas 24 h (la consulta pagina con
+  `gh api --paginate`, sin el límite de 1000; por encima de 5000 issues no se abre
+  ninguno nuevo). La API de informes no pagina: con 500 informes devueltos el script
+  vuelve a pedir por `kind` y avisa si un tipo por sí solo llega a 500.
+- Anti-inundación: cualquier instalación puede enviar informes con la huella y la
+  `app_version` que quiera. Los grupos se ordenan por instalaciones distintas y
+  después por contador. Un issue **nuevo** exige `MIN_INSTALLS=2` instalaciones
+  distintas o al menos un informe con una versión publicada.
+- Versiones: la versión publicada se lee del `Cargo.toml` del checkout
+  (`[workspace.package] version`, que `cargo xtask bump` mantiene sincronizado con
+  `tauri.conf.json`). Una `app_version` que no sea semver o sea mayor que esa se
+  trata como desconocida: no reabre issues ni se escribe en los marcadores (los
+  marcadores ya existentes con versión mayor también se ignoran).
 - Privacidad: todo campo se trata como texto no fiable (sin caracteres de control,
   tope de 2 KB por campo y 20 KB por issue, sin cierre de bloque de código, sin
   `@menciones` ni `#123` activos). No se publica ni el id de instalación ni la
@@ -195,10 +208,12 @@ propio script si falta.
 - Si el gateway responde 404 (lectura desactivada), el script lo anota y termina
   sin error.
 
-El propietario debe definir el secreto (con el mismo valor que el gateway):
+El job usa el entorno de GitHub `reports`. El propietario debe crearlo (Settings →
+Environments → `reports`) con **Deployment branches: solo `main`**, y definir ahí
+el secreto (mismo valor que el gateway), no como secreto del repositorio:
 
 ```bash
-gh secret set GATEWAY_REPORTS_ADMIN_TOKEN --repo Perseusoft/astral
+gh secret set GATEWAY_REPORTS_ADMIN_TOKEN --env reports --repo Perseusoft/astral
 ```
 
 Sin el secreto, el workflow avisa y sale con éxito. Prueba sin cambios: lanzar el
