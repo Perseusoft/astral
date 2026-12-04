@@ -145,7 +145,7 @@ permitidas de CORS. Nunca devuelven direcciones IP, hashes de IP, user agents ni
 | Ruta | Respuesta |
 |---|---|
 | `GET /v1/admin/reports/groups?since=<fecha ISO>&kind=&limit=` (≤500, 100 por defecto) | `{ groups: [{ fingerprint, kind, title, count, installs, first_ts, last_ts, versions: [{version,count}], os: [{os,count}], sample_id }], truncated, window, approximate }`, por último avistamiento descendente. `title` sale del `summary` ya redactado (≤140 caracteres). |
-| `GET /v1/admin/reports/:id` | El informe redactado, sin `os_version`. Nota: `GET /v1/reports/:id` sí devuelve `os_version`; la diferencia está pendiente de decisión del propietario. |
+| `GET /v1/admin/reports/:id` | El informe redactado, sin `os_version`. `GET /v1/reports/:id` tampoco devuelve `os_version`. |
 | `GET /v1/admin/installs/summary` | `{ total, active_7d, active_30d, revoked, by_version: [{version, active_30d}], by_os: [{os, active_30d}], generated_ts }`; `by_version` se limita a las 20 versiones con más activas más una fila `{version:"other", active_30d}` con la suma del resto (el dato lo informa el cliente). Activa = vista en la ventana y no revocada; sin dato cuenta como `unknown`. |
 | `GET /v1/admin/installs?status=active\|revoked\|all&limit=&cursor=` (≤200, 50 por defecto) | `{ items: [{ install_id, created_at, last_seen_at, app_version, os, revoked }], next_cursor }`, alta más reciente primero. |
 

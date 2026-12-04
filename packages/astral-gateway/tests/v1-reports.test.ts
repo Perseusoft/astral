@@ -184,7 +184,9 @@ describe("GET /v1/reports (operator)", () => {
     expect(((await list.json()) as any).reports.some((r: any) => r.id === id)).toBe(true);
     const one = await get(`/v1/reports/${id}`, `Bearer ${ADMIN}`);
     expect(one.status).toBe(200);
-    expect(((await one.json()) as any).events).toHaveLength(1);
+    const body = (await one.json()) as any;
+    expect(body.events).toHaveLength(1);
+    expect(Object.keys(body)).not.toContain("os_version");
     expect((await get("/v1/reports?kind=bogus", `Bearer ${ADMIN}`)).status).toBe(400);
     expect((await get("/v1/reports?since=yesterday", `Bearer ${ADMIN}`)).status).toBe(400);
   });

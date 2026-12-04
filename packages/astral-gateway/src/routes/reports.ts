@@ -208,15 +208,17 @@ export const reportsRoutes = new Elysia({ prefix: "/v1" })
       if (!store) { set.status = 503; return { error: "reports_unavailable" }; }
       const found = ID_RE.test(params.id) ? await store.get(params.id) : null;
       if (!found) { set.status = 404; return { error: "NOT_FOUND" }; }
-      return found;
+      // The OS version string is not served (family only), as in the admin route.
+      const { os_version: _omit, ...rest } = found;
+      return rest;
     },
     {
       detail: {
         tags: [TAG.reports],
         summary: "One report in full (operator)",
-        description: "Same token and 404 rule as the list.",
+        description: "Same token and 404 rule as the list. The stored `os_version` is not returned.",
         ...ADMIN_ONLY,
-        responses: { 200: { description: "The stored report." }, 401: { description: "Wrong or missing token." }, 404: { description: "Disabled, or no such report." } },
+        responses: { 200: { description: "The stored report, without `os_version`." }, 401: { description: "Wrong or missing token." }, 404: { description: "Disabled, or no such report." } },
       },
     }
   );
