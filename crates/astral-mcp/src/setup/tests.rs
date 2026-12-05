@@ -137,6 +137,12 @@ fn malformed_files_are_reported_and_left_alone() {
     assert_eq!(fs::read_to_string(&toml).unwrap(), "[mcp_servers\n");
 }
 
+/// The JSON-escaped form of `s` (what a JSON diff prints), without the quotes.
+fn json_escaped(s: &str) -> String {
+    let q = serde_json::to_string(s).unwrap();
+    q[1..q.len() - 1].to_owned()
+}
+
 #[test]
 fn dry_run_and_print_write_nothing() {
     let f = Fixture::new();
@@ -147,7 +153,7 @@ fn dry_run_and_print_write_nothing() {
 
     let (ok, out) = f.run(&["--client", "gemini-cli", "--global", "--dry-run"]);
     assert!(ok, "{out}");
-    assert!(out.contains("dry run") && out.contains("+    \"astral\"") && out.contains(&f.bin()), "{out}");
+    assert!(out.contains("dry run") && out.contains("+    \"astral\"") && out.contains(&json_escaped(&f.bin())), "{out}");
     assert!(!out.contains("sk-abcdefghijklmnopqrstuvwx"), "{out}");
 
     let (ok, out) = f.run(&["--client", "gemini-cli", "--project", "--dry-run"]);
@@ -168,7 +174,7 @@ fn print_only_clients_never_touch_files() {
     assert!(ok, "{out}");
     assert!(out.contains("Settings | Tools | AI Assistant | Model Context Protocol (MCP)"), "{out}");
     assert!(out.contains("Settings → Integrations → MCP"), "{out}");
-    assert!(out.contains(&format!("claude mcp add --scope user astral -- {}", f.bin())), "{out}");
+    assert!(out.contains(&format!("claude mcp add --scope user astral -- {}", super::clients::shell_quote(&f.bin()))), "{out}");
     let (ok, out) = f.run(&["--client", "windsurf", "--project"]);
     assert!(ok && out.contains("use --global"), "{out}");
     assert_eq!(fs::read_dir(&f.ctx.home).unwrap().count(), 0);

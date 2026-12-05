@@ -75,6 +75,25 @@ BRIDGE="$ROOT/target/debug/astral-mcp${EXT}"
 EXAMPLE_BIN="$ROOT/target/debug/examples/${EXAMPLE}${EXT}"
 test -x "$BRIDGE"
 test -x "$EXAMPLE_BIN"
+if [[ $OS == windows ]]; then
+  # Build scripts drop DLLs (WebView2Loader.dll among them) next to the main
+  # binaries in target/debug, while an example lives one level down in
+  # target/debug/examples. Windows looks for a DLL beside the exe and on PATH,
+  # so without this the example cannot start (bash reports exit 127).
+  export PATH="$ROOT/target/debug:$ROOT/target/debug/deps:$PATH"
+  echo "DLLs beside the binaries:"; ls "$ROOT"/target/debug/*.dll "$ROOT"/target/debug/examples/*.dll 2>/dev/null || echo "  (none)"
+  # Loader DLLs a build script produced anywhere under target/debug. Copied
+  # beside the example when it has none of its own (a no-op if the loader is
+  # linked statically, which is the default for webview2-com: then none exist).
+  echo "Loader DLLs in the build tree:"
+  find "$ROOT/target/debug" -name 'WebView2Loader.dll' 2>/dev/null || true
+  while IFS= read -r dll; do
+    [[ -e "$ROOT/target/debug/examples/$(basename "$dll")" ]] || cp "$dll" "$ROOT/target/debug/examples/" || true
+  done < <(find "$ROOT/target/debug/build" -name 'WebView2Loader.dll' 2>/dev/null)
+  # Imported DLLs, so a missing one shows by name in the log.
+  echo "Imports of $EXAMPLE_BIN:"
+  { ldd "$EXAMPLE_BIN" 2>&1 || cygcheck "$EXAMPLE_BIN" 2>&1; } | head -60 || true
+fi
 
 CLEAN_DIRS=()
 # E2E_HOME is the path bash uses; HOME_NATIVE the one handed to the app.
@@ -161,6 +180,20 @@ SAVED_TESTS_E2E_BRIDGE="$BRIDGE" \
   "$EXAMPLE_BIN" 2>&1 | tee "$OUT/$EXAMPLE.log"
 rc=${PIPESTATUS[0]}
 set -e
+
+# 126/127 and the 128+ range mean the example never ran to its own exit (the
+# program could not be started or was killed by a signal / loader error), not
+# that a check failed. Say so instead of leaving a bare status.
+if [[ $rc -eq 126 || $rc -eq 127 || $rc -ge 128 ]]; then
+  if [[ $OS == windows ]]; then
+    # Bash folds the loader's failure into 127. Ask Windows itself: the native
+    # exit code names it (-1073741515 = 0xC0000135 DLL not found, -1073741701 =
+    # 0xC000007B bad image, -1073741819 = 0xC0000005 crash).
+    echo "Native exit code, run from PowerShell:"
+    powershell -NoProfile -Command "& '$(cygpath -w "$EXAMPLE_BIN")' 2>&1 | Select-Object -First 20; 'native exit code: ' + \$LASTEXITCODE" || true
+  fi
+  echo "::error::$EXAMPLE exited with $rc before reporting a result: the binary could not start or was killed (a missing DLL or shared library, a crash at startup). $EXAMPLE_BIN exists=$([[ -f $EXAMPLE_BIN ]] && echo yes || echo no). See $OUT/$EXAMPLE.log."
+fi
 
 # The reports the run wrote (report.html per test, the collection report).
 for d in test-runs collection-runs; do

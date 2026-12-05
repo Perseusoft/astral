@@ -1,0 +1,4 @@
+# Files compared byte for byte against generated output, and scripts run by
+# bash, keep LF on Windows runners (core.autocrlf=true there checks out CRLF).
+apps/landing/src/data/mcp-tools.json text eol=lf
+*.sh text eol=lf
