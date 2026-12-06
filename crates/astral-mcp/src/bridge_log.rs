@@ -32,6 +32,8 @@ static LOG: OnceLock<Mutex<Inner>> = OnceLock::new();
 /// processes. (Unix only; elsewhere `f` just runs, and the size re-check inside
 /// it still keeps a lost race harmless.)
 fn with_rotation_lock<T>(path: &Path, f: impl FnOnce() -> T) -> T {
+    #[cfg(not(unix))]
+    let _ = path;
     #[cfg(unix)]
     {
         use std::os::fd::AsRawFd;
