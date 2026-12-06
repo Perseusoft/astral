@@ -1,9 +1,8 @@
-# Files compared byte for byte against generated output, and scripts run by
-# bash, keep LF on Windows runners (core.autocrlf=true there checks out CRLF).
-apps/landing/src/data/mcp-tools.json text eol=lf
-*.sh text eol=lf
-# Embedded into the binaries (include_str!) and written to disk byte for byte:
-# a CRLF checkout would break the frontmatter marker and the up-to-date check.
-integrations/**/*.md text eol=lf
-# Some tests read Rust sources with include_str! and search for "\n}\n".
-*.rs text eol=lf
+# Text files keep LF on every checkout, Windows runners included (core.autocrlf=true
+# there checks out CRLF). Tests compare generated output byte for byte, search
+# sources and configs for "\n" (Info.plist, workflows, include_str! of Rust and
+# Markdown), and binaries embed integrations/**/*.md; a CRLF checkout breaks them.
+* text=auto eol=lf
+# Windows batch scripts are left exactly as committed.
+*.bat -text
+*.cmd -text
