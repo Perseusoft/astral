@@ -203,11 +203,11 @@ pub fn chrome_needs_no_sandbox(env: crate::engine::discover::Env) -> bool {
 /// Bounded: 5 tries, 20 ms apart; every other error returns at once. The callers
 /// are synchronous (`Command::spawn` is not async), so the wait is a plain
 /// thread sleep of at most 100 ms, only on this rare race.
+#[cfg(unix)]
 fn spawn_cmd(cmd: &mut Command) -> std::io::Result<Child> {
     let mut tries = 0;
     loop {
         match cmd.spawn() {
-            #[cfg(unix)]
             Err(e) if e.raw_os_error() == Some(libc::ETXTBSY) && tries < 5 => {
                 tries += 1;
                 std::thread::sleep(Duration::from_millis(20));
@@ -215,6 +215,12 @@ fn spawn_cmd(cmd: &mut Command) -> std::io::Result<Child> {
             r => return r,
         }
     }
+}
+
+/// No ETXTBSY outside Unix: spawn once.
+#[cfg(not(unix))]
+fn spawn_cmd(cmd: &mut Command) -> std::io::Result<Child> {
+    cmd.spawn()
 }
 
 fn spawn(bin: &Path, args: &[String], envs: &[(&str, &str)]) -> Result<Child, String> {
