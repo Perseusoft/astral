@@ -27,7 +27,7 @@ fn main() {
 
     tauri_build::try_build(
         tauri_build::Attributes::new()
-            .windows_attributes(tauri_build::WindowsAttributes::new_without_app_manifest())
+            .windows_attributes(windows_attributes())
             .app_manifest(
             tauri_build::AppManifest::new().commands(&[
                 "ping",
@@ -449,6 +449,17 @@ fn random_bytes(n: usize) -> Vec<u8> {
     }
     out.truncate(n);
     out
+}
+
+/// MSVC builds get the manifest from the linker flags above, so tauri-build's
+/// own is skipped; every other target keeps tauri-build's default (windows-gnu
+/// does not understand those flags).
+fn windows_attributes() -> tauri_build::WindowsAttributes {
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        tauri_build::WindowsAttributes::new_without_app_manifest()
+    } else {
+        tauri_build::WindowsAttributes::new()
+    }
 }
 
 /// MSVC only: the linker embeds a manifest that depends on Common-Controls v6
