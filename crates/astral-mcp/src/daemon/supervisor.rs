@@ -744,12 +744,18 @@ mod tests {
         Spec { binary: PathBuf::from("/Applications/Astral.app/Contents/MacOS/astrald"), dev_dir: PathBuf::from("/Users/a b/Library/Application Support/astral/dev") }
     }
 
+    /// The socket path as the generators print it: `PathBuf::join` uses the
+    /// host separator, so the expectation is built the same way.
+    fn sock_path() -> String {
+        spec().dev_dir.join("astrald.sock").to_string_lossy().into_owned()
+    }
+
     #[test]
     fn the_plist_activates_on_the_socket_and_relaunches_only_after_a_crash() {
         let p = launchd_plist(&spec());
         assert!(p.contains("<string>tech.perseusoft.astrald</string>"));
         assert!(p.contains("<key>Sockets</key>") && p.contains("<key>SockPathName</key>"));
-        assert!(p.contains("/Users/a b/Library/Application Support/astral/dev/astrald.sock"));
+        assert!(p.contains(&sock_path()));
         assert!(p.contains("<key>SockPathMode</key>\n      <integer>384</integer>"), "0600");
         assert!(p.contains("<key>SuccessfulExit</key>\n    <false/>"));
         assert!(p.contains("<key>ThrottleInterval</key>\n  <integer>10</integer>"));
@@ -767,7 +773,7 @@ mod tests {
         }
         assert!(svc.contains(r#"ExecStart=/Applications/Astral.app/Contents/MacOS/astrald --dir "/Users/a b/Library/Application Support/astral/dev""#), "{svc}");
         let sock = systemd_socket(&spec());
-        assert!(sock.contains("ListenStream=/Users/a b/Library/Application Support/astral/dev/astrald.sock"));
+        assert!(sock.contains(&format!("ListenStream={}", sock_path())));
         assert!(sock.contains("SocketMode=0600") && sock.contains("WantedBy=sockets.target"));
         assert_eq!(systemd_arg("100%"), "100%%");
     }

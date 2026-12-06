@@ -463,7 +463,7 @@ mod tests {
         let proj = project(d.path());
         let png = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2];
         let out = export(&root, &id, &proj, &[], Some(&png)).unwrap();
-        assert!(out.dir.ends_with(&format!(".astral/exports/requests/{id}")), "{out:?}");
+        assert!(Path::new(&out.dir).ends_with(format!(".astral/exports/requests/{id}")), "{out:?}");
         assert_eq!(out.files, ["evidence.md", "evidence.json", "panel.png"]);
         assert_eq!(std::fs::read(Path::new(&out.dir).join("panel.png")).unwrap(), png);
         let j: Value = serde_json::from_slice(&std::fs::read(&out.json_path).unwrap()).unwrap();

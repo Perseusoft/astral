@@ -224,7 +224,7 @@ impl Client {
 /// The folder of the Copilot plugin's user config: `$XDG_CONFIG_HOME/github-copilot/intellij`
 /// (Linux) or `~/.config/github-copilot/intellij` (macOS observed, Linux default).
 /// Windows is `%LOCALAPPDATA%\github-copilot\intellij`: NOT verified on Windows.
-fn copilot_jetbrains_dir(ctx: &Context) -> PathBuf {
+pub(crate) fn copilot_jetbrains_dir(ctx: &Context) -> PathBuf {
     let base = if cfg!(windows) {
         ctx.var("LOCALAPPDATA").map_or_else(|| ctx.home.join("AppData").join("Local"), PathBuf::from)
     } else if cfg!(target_os = "linux") {
