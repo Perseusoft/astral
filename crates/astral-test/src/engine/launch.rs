@@ -196,6 +196,25 @@ pub fn chrome_needs_no_sandbox(env: crate::engine::discover::Env) -> bool {
     }
 }
 
+/// `spawn`, retried a few times while the kernel answers "text file busy"
+/// (ETXTBSY). That happens when the binary was written an instant ago and a
+/// `fork` in another thread still holds the write descriptor until its own
+/// `exec` closes it (a freshly written browser stub, an installer finishing).
+/// Bounded: 5 tries, 20 ms apart; every other error returns at once.
+fn spawn_cmd(cmd: &mut Command) -> std::io::Result<Child> {
+    let mut tries = 0;
+    loop {
+        match cmd.spawn() {
+            #[cfg(unix)]
+            Err(e) if e.raw_os_error() == Some(libc::ETXTBSY) && tries < 5 => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            r => return r,
+        }
+    }
+}
+
 fn spawn(bin: &Path, args: &[String], envs: &[(&str, &str)]) -> Result<Child, String> {
     let mut cmd = Command::new(bin);
     cmd.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).kill_on_drop(true);
@@ -204,7 +223,7 @@ fn spawn(bin: &Path, args: &[String], envs: &[(&str, &str)]) -> Result<Child, St
     }
     #[cfg(unix)]
     cmd.process_group(0);
-    cmd.spawn().map_err(|e| format!("could not start {}: {e}", bin.display()))
+    spawn_cmd(&mut cmd).map_err(|e| format!("could not start {}: {e}", bin.display()))
 }
 
 /// Keep the last stderr lines; send the first DevTools URL seen.
@@ -295,7 +314,7 @@ pub fn chrome_piped(bin: &Path, no_sandbox: bool) -> Result<(Launched, std::sync
             Ok(())
         });
     }
-    let mut child = cmd.spawn().map_err(|e| format!("could not start {}: {e}", bin.display()))?;
+    let mut child = spawn_cmd(&mut cmd).map_err(|e| format!("could not start {}: {e}", bin.display()))?;
     // The child has its copies: ours of its ends must go, or the pipes never report its exit.
     drop(child_reads);
     drop(child_writes);
