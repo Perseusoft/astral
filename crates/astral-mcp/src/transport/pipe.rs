@@ -16,9 +16,10 @@ use windows_sys::Win32::Security::Authorization::{
     SDDL_REVISION_1, SE_FILE_OBJECT,
 };
 use windows_sys::Win32::Security::{
-    CheckTokenMembership, CreateWellKnownSid, WinBuiltinAdministratorsSid, SECURITY_MAX_SID_SIZE, EqualSid, GetLengthSid, GetSecurityDescriptorDacl, GetTokenInformation, IsValidSid, TokenUser, ACL,
-    DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
-    SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
+    CheckTokenMembership, CreateWellKnownSid, EqualSid, GetLengthSid, GetSecurityDescriptorDacl, GetSidSubAuthority, GetSidSubAuthorityCount,
+    GetTokenInformation, IsValidSid, TokenIntegrityLevel, TokenUser, WinBuiltinAdministratorsSid, ACL, DACL_SECURITY_INFORMATION,
+    OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, SECURITY_MAX_SID_SIZE,
+    TOKEN_MANDATORY_LABEL, TOKEN_QUERY, TOKEN_USER,
 };
 use windows_sys::Win32::System::Pipes::{GetNamedPipeClientProcessId, GetNamedPipeServerProcessId};
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION};
@@ -174,16 +175,112 @@ fn runs_as_enabled_administrator() -> io::Result<bool> {
     Ok(member != 0)
 }
 
-/// May `owner` own our dev directory? Our own user, always. An elevated
-/// administrator's new objects are owned by `BUILTIN\Administrators` instead
-/// of the user (Windows' default owner for an elevated token), so that group
-/// is accepted too, but only while this very process holds it enabled. Any
-/// other owner is refused.
-fn owner_is_trusted(owner: &Sid, me: &Sid) -> io::Result<bool> {
+/// May a directory owned by the SID described by these facts be used? Our own
+/// user, always. `BUILTIN\Administrators` only when this very call created the
+/// directory (Windows gives an elevated administrator's new objects that owner
+/// instead of the user) and this process holds the group enabled. A directory
+/// that already existed and is owned by the group is never accepted: its owner
+/// could be a system folder that `ASTRAL_DEV_DIR` was pointed at, and its
+/// DACL is about to be replaced. Any other owner is refused.
+fn owner_rule(owner_is_me: bool, owner_is_administrators: bool, created_here: bool, elevated: bool) -> bool {
+    owner_is_me || (owner_is_administrators && created_here && elevated)
+}
+
+fn owner_is_trusted(owner: &Sid, me: &Sid, created_here: bool) -> io::Result<bool> {
     if owner.equals(me) {
         return Ok(true);
     }
-    Ok(owner.equals(&administrators_sid()?) && runs_as_enabled_administrator()?)
+    // Only a directory created here can qualify: skip the token queries otherwise.
+    if !created_here {
+        return Ok(false);
+    }
+    Ok(owner_rule(false, owner.equals(&administrators_sid()?), created_here, runs_as_enabled_administrator()?))
+}
+
+/// The owner SID of the file-system object at `path`.
+fn owner_of(path: &std::path::Path) -> io::Result<Sid> {
+    let name = wide_os(path.as_os_str());
+    let mut owner: PSID = std::ptr::null_mut();
+    let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+    // SAFETY: a NUL-terminated path; `owner` points into `sd`, which the guard
+    // frees after the copy.
+    let rc = unsafe {
+        GetNamedSecurityInfoW(
+            name.as_ptr(),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            &raw mut owner,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &raw mut sd,
+        )
+    };
+    if rc != 0 {
+        return Err(io::Error::from_raw_os_error(rc.cast_signed()));
+    }
+    let _sd = Local(sd);
+    // SAFETY: `owner` points into the live descriptor `_sd`.
+    unsafe { Sid::copy_from(owner) }
+}
+
+/// The mandatory integrity RID of a token (`SECURITY_MANDATORY_*_RID`: 0x1000
+/// low, 0x2000 medium, 0x3000 high, 0x4000 system).
+fn token_integrity_rid(token: &OwnedHandle) -> io::Result<u32> {
+    let mut needed = 0u32;
+    // SAFETY: a size query (null buffer, length 0); fails with
+    // ERROR_INSUFFICIENT_BUFFER and sets `needed`.
+    unsafe { GetTokenInformation(token.0, TokenIntegrityLevel, std::ptr::null_mut(), 0, &raw mut needed) };
+    if needed == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // u64 elements: TOKEN_MANDATORY_LABEL holds a pointer (pointer-aligned buffer).
+    let mut buf = vec![0u64; (needed as usize).div_ceil(8)];
+    // SAFETY: `buf` is at least `needed` bytes and aligned for the struct.
+    if unsafe { GetTokenInformation(token.0, TokenIntegrityLevel, buf.as_mut_ptr().cast(), needed, &raw mut needed) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: filled by the call above with a TOKEN_MANDATORY_LABEL whose SID
+    // points into `buf`, alive for the reads; the SID is validated first, and
+    // its sub-authority count is read before indexing the last one.
+    unsafe {
+        let label = &*buf.as_ptr().cast::<TOKEN_MANDATORY_LABEL>();
+        let sid = label.Label.Sid;
+        if sid.is_null() || IsValidSid(sid) == 0 {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "not a valid integrity SID"));
+        }
+        let count = *GetSidSubAuthorityCount(sid);
+        if count == 0 {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "an integrity SID without a level"));
+        }
+        Ok(*GetSidSubAuthority(sid, u32::from(count) - 1))
+    }
+}
+
+/// The integrity RID of this process.
+fn current_integrity_rid() -> io::Result<u32> {
+    let mut token: HANDLE = std::ptr::null_mut();
+    // SAFETY: the pseudo-handle of the current process needs no closing; the
+    // token handle goes into a guard.
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    token_integrity_rid(&OwnedHandle(token))
+}
+
+/// The integrity RID of process `pid`.
+fn process_integrity_rid(pid: u32) -> io::Result<u32> {
+    // SAFETY: plain Win32 calls; both handles go into guards.
+    let process = OwnedHandle(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) });
+    if process.0.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    let mut token: HANDLE = std::ptr::null_mut();
+    // SAFETY: a live process handle (checked); the token goes into a guard.
+    if unsafe { OpenProcessToken(process.0, TOKEN_QUERY, &raw mut token) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    token_integrity_rid(&OwnedHandle(token))
 }
 
 /// The user SID process `pid` runs as.
@@ -203,6 +300,11 @@ fn process_user(pid: u32) -> io::Result<Sid> {
 
 /// Does the process at the other end of `pipe` run as our user?
 fn peer_is_us(pipe: HANDLE, server_side: bool) -> io::Result<bool> {
+    Ok(process_user(peer_pid(pipe, server_side)?)?.equals(&current_user()?))
+}
+
+/// The process id at the other end of `pipe`.
+fn peer_pid(pipe: HANDLE, server_side: bool) -> io::Result<u32> {
     let mut pid = 0u32;
     // SAFETY: a live pipe handle owned by the caller; `pid` outlives the call.
     let ok = unsafe {
@@ -215,7 +317,14 @@ fn peer_is_us(pipe: HANDLE, server_side: bool) -> io::Result<bool> {
     if ok == 0 {
         return Err(io::Error::last_os_error());
     }
-    Ok(process_user(pid)?.equals(&current_user()?))
+    Ok(pid)
+}
+
+/// May the client at the other end of the server's `pipe` drive us? Its
+/// integrity level must not be lower than ours: a non-elevated process of the
+/// same user cannot drive an elevated Astral. Any API error is a refusal.
+fn client_integrity_ok(pipe: HANDLE) -> io::Result<bool> {
+    Ok(process_integrity_rid(peer_pid(pipe, true)?)? >= current_integrity_rid()?)
 }
 
 /// A security descriptor parsed from SDDL.
@@ -260,11 +369,11 @@ pub fn prepare_dir(paths: &DevPaths) -> Result<(), TransportError> {
     if let Some(parent) = paths.dir.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    match std::fs::create_dir(&paths.dir) {
-        Ok(()) => {}
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+    let created = match std::fs::create_dir(&paths.dir) {
+        Ok(()) => true,
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => false,
         Err(e) => return Err(e.into()),
-    }
+    };
     // `is_symlink` is true for every name-surrogate reparse point on Windows
     // (symbolic links and junctions alike).
     let meta = std::fs::symlink_metadata(&paths.dir)?;
@@ -273,30 +382,8 @@ pub fn prepare_dir(paths: &DevPaths) -> Result<(), TransportError> {
     }
     let me = current_user()?;
     let name = wide_os(paths.dir.as_os_str());
-    let mut owner: PSID = std::ptr::null_mut();
-    let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
-    // SAFETY: a NUL-terminated path; `owner` points into `sd`, which the guard
-    // frees after the comparison.
-    let rc = unsafe {
-        GetNamedSecurityInfoW(
-            name.as_ptr(),
-            SE_FILE_OBJECT,
-            OWNER_SECURITY_INFORMATION,
-            &raw mut owner,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            &raw mut sd,
-        )
-    };
-    if rc != 0 {
-        return Err(io::Error::from_raw_os_error(rc.cast_signed()).into());
-    }
-    let sd = Local(sd);
-    // SAFETY: `owner` points into the live descriptor `sd`.
-    let owner = unsafe { Sid::copy_from(owner) }?;
-    drop(sd);
-    if !owner_is_trusted(&owner, &me)? {
+    let owner = owner_of(&paths.dir)?;
+    if !owner_is_trusted(&owner, &me, created)? {
         return Err(insecure(format!("{} is owned by another user", paths.dir.display())));
     }
     let desc = Descriptor::from_sddl(&dir_sddl(&me.to_string_sid()?))?;
@@ -315,6 +402,20 @@ pub fn prepare_dir(paths: &DevPaths) -> Result<(), TransportError> {
     };
     if rc != 0 {
         return Err(io::Error::from_raw_os_error(rc.cast_signed()).into());
+    }
+    if !owner.equals(&me) {
+        // Created by an elevated administrator (owner: the group). Hand the
+        // directory to the user so every later run, elevated or not, passes
+        // the plain owner check. The new DACL gave the user full control, which
+        // includes WRITE_OWNER. Failing here is a refusal, never a fallback.
+        // SAFETY: a NUL-terminated path and a SID buffer (`me`) that outlives
+        // the call; only the owner is set.
+        let rc = unsafe {
+            SetNamedSecurityInfoW(name.as_ptr(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, me.as_psid(), std::ptr::null_mut(), std::ptr::null(), std::ptr::null())
+        };
+        if rc != 0 {
+            return Err(insecure(format!("{} could not be handed to the current user ({})", paths.dir.display(), io::Error::from_raw_os_error(rc.cast_signed()))));
+        }
     }
     Ok(())
 }
@@ -386,8 +487,13 @@ impl PipeListener {
         // The next instance exists before this one is handed out or dropped.
         self.waiting = Some(self.create(false)?);
         connected?;
-        Ok(match peer_is_us(server.as_raw_handle(), true) {
-            Ok(true) => Accepted::Peer(server),
+        let raw = server.as_raw_handle();
+        Ok(match peer_is_us(raw, true) {
+            Ok(true) => match client_integrity_ok(raw) {
+                Ok(true) => Accepted::Peer(server),
+                Ok(false) => Accepted::Refused("a process with a lower integrity level than Astral's".into()),
+                Err(e) => Accepted::Refused(format!("could not read the client process's integrity level: {e}")),
+            },
             Ok(false) => Accepted::Refused("a process of another user".into()),
             Err(e) => Accepted::Refused(format!("could not identify the client process: {e}")),
         })
@@ -446,5 +552,57 @@ pub async fn connect_pipe(paths: &DevPaths) -> Result<Result<NamedPipeClient, Pi
         Ok(true) => Ok(Ok(client)),
         Ok(false) => Err(insecure(format!("{name} is served by a process of another user; not sending the token"))),
         Err(e) => Err(insecure(format!("could not identify the process serving {name} ({e}); not sending the token"))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_owner_rule_accepts_the_group_only_for_a_directory_created_here_by_an_elevated_process() {
+        // (is me, is Administrators, created here, elevated)
+        assert!(owner_rule(true, false, false, false), "our own user always");
+        assert!(owner_rule(true, false, true, true));
+        assert!(!owner_rule(false, true, false, true), "an existing Administrators-owned directory is never accepted");
+        assert!(!owner_rule(false, true, true, false), "created here but not elevated");
+        assert!(owner_rule(false, true, true, true), "created here by an elevated administrator");
+        assert!(!owner_rule(false, false, true, true), "any other owner");
+    }
+
+    #[test]
+    fn a_directory_created_here_ends_up_owned_by_the_user() {
+        let t = tempfile::tempdir().unwrap();
+        let paths = DevPaths::in_dir(t.path().join("dev"));
+        prepare_dir(&paths).unwrap();
+        assert!(owner_of(&paths.dir).unwrap().equals(&current_user().unwrap()));
+        // A second run (the plain owner == me path) passes too.
+        prepare_dir(&paths).unwrap();
+    }
+
+    /// Only where the process is an elevated administrator and may give an
+    /// object that owner; elsewhere there is nothing to set up, and it returns.
+    #[test]
+    fn an_existing_directory_owned_by_administrators_is_refused() {
+        if !runs_as_enabled_administrator().unwrap_or(false) {
+            return;
+        }
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join("dev");
+        std::fs::create_dir(&dir).unwrap();
+        let admins = administrators_sid().unwrap();
+        let name = wide_os(dir.as_os_str());
+        // SAFETY: a NUL-terminated path and a SID buffer that outlives the call.
+        let rc = unsafe { SetNamedSecurityInfoW(name.as_ptr(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, admins.as_psid(), std::ptr::null_mut(), std::ptr::null(), std::ptr::null()) };
+        if rc != 0 || !owner_of(&dir).unwrap().equals(&admins) {
+            return; // this token may not assign that owner: nothing to test
+        }
+        assert!(matches!(prepare_dir(&DevPaths::in_dir(&dir)), Err(TransportError::Insecure(_))));
+    }
+
+    #[test]
+    fn our_own_process_is_at_least_as_trusted_as_itself() {
+        let rid = current_integrity_rid().unwrap();
+        assert!(rid >= 0x1000, "{rid:#x}");
     }
 }
