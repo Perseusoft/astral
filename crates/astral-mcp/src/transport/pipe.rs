@@ -182,6 +182,9 @@ fn runs_as_enabled_administrator() -> io::Result<bool> {
 /// that already existed and is owned by the group is never accepted: its owner
 /// could be a system folder that `ASTRAL_DEV_DIR` was pointed at, and its
 /// DACL is about to be replaced. Any other owner is refused.
+// A pure truth table over four independent facts; named bools read clearer
+// here than a one-use struct.
+#[allow(clippy::fn_params_excessive_bools)]
 fn owner_rule(owner_is_me: bool, owner_is_administrators: bool, created_here: bool, elevated: bool) -> bool {
     owner_is_me || (owner_is_administrators && created_here && elevated)
 }
