@@ -446,7 +446,12 @@ mod tests {
             l.local_addr().unwrap().port()
         };
         let p = probe_port(port, &addrs(), None).await;
-        assert_eq!(p.error.as_deref(), Some("connect"));
+        // Windows retries the SYN to a closed loopback port for about 2 s before
+        // reporting a refusal, which is past the probe's 1.5 s timeout. Only
+        // ports the OS lists as listening are probed, so a closed one is a race
+        // (the service just exited), and either word says "not answering".
+        let want: &[&str] = if cfg!(windows) { &["connect", "timeout"] } else { &["connect"] };
+        assert!(want.contains(&p.error.as_deref().unwrap_or("")), "{:?}", p.error);
     }
 
     #[tokio::test]

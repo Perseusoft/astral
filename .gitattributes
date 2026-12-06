@@ -5,3 +5,5 @@ apps/landing/src/data/mcp-tools.json text eol=lf
 # Embedded into the binaries (include_str!) and written to disk byte for byte:
 # a CRLF checkout would break the frontmatter marker and the up-to-date check.
 integrations/**/*.md text eol=lf
+# Some tests read Rust sources with include_str! and search for "\n}\n".
+*.rs text eol=lf
