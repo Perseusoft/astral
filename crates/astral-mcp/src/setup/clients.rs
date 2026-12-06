@@ -259,13 +259,33 @@ fn indent(s: &str, n: usize) -> String {
     s.lines().map(|l| format!("{pad}{l}")).collect::<Vec<_>>().join("\n")
 }
 
-/// Quote for a POSIX shell when needed.
+/// Quote a path for the shell the user pastes the line into: POSIX quoting
+/// everywhere except Windows, where `cmd` and PowerShell both take double
+/// quotes (POSIX single quotes only work in PowerShell). Not verified on Windows.
 #[must_use]
 pub fn shell_quote(s: &str) -> String {
+    if cfg!(windows) { quote_windows(s) } else { quote_posix(s) }
+}
+
+/// Quote for a POSIX shell when needed.
+#[must_use]
+pub(crate) fn quote_posix(s: &str) -> String {
     if !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._-+:@".contains(&b)) {
         s.to_owned()
     } else {
         format!("'{}'", s.replace('\'', r"'\''"))
+    }
+}
+
+/// Quote for `cmd` / PowerShell: bare when only safe characters (a backslash
+/// and a drive colon are safe), else in double quotes. A Windows path cannot
+/// contain `"`, so no escaping is needed for paths.
+#[must_use]
+pub(crate) fn quote_windows(s: &str) -> String {
+    if !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"/\\._-+:@~".contains(&b)) {
+        s.to_owned()
+    } else {
+        format!("\"{s}\"")
     }
 }
 
@@ -288,8 +308,21 @@ mod tests {
 
     #[test]
     fn quoting() {
-        assert_eq!(shell_quote("/Applications/Astral.app/Contents/MacOS/astral-mcp"), "/Applications/Astral.app/Contents/MacOS/astral-mcp");
-        assert_eq!(shell_quote("/Users/a b/astral-mcp"), "'/Users/a b/astral-mcp'");
-        assert_eq!(shell_quote("it's"), r"'it'\''s'");
+        assert_eq!(quote_posix("/Applications/Astral.app/Contents/MacOS/astral-mcp"), "/Applications/Astral.app/Contents/MacOS/astral-mcp");
+        assert_eq!(quote_posix("/Users/a b/astral-mcp"), "'/Users/a b/astral-mcp'");
+        assert_eq!(quote_posix("it's"), r"'it'\''s'");
+    }
+
+    #[test]
+    fn posix_quoting_is_platform_independent() {
+        assert_eq!(quote_posix(r"C:\Users\a\astral-mcp.exe"), r"'C:\Users\a\astral-mcp.exe'");
+        assert_eq!(quote_posix(""), "''");
+    }
+
+    #[test]
+    fn windows_quoting_is_platform_independent() {
+        assert_eq!(quote_windows(r"C:\Users\RUNNER~1\astral-mcp.exe"), r"C:\Users\RUNNER~1\astral-mcp.exe");
+        assert_eq!(quote_windows(r"C:\Program Files\Astral\astral-mcp.exe"), r#""C:\Program Files\Astral\astral-mcp.exe""#);
+        assert_eq!(quote_windows(""), "\"\"");
     }
 }
