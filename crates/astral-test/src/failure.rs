@@ -252,7 +252,7 @@ mod tests {
         assert_eq!(f.target.as_deref(), Some("button \"Sign in\""));
         assert_eq!(f.failing_requests[0].status, Some(401));
         assert_eq!(f.console[0].text, "Login failed");
-        assert_eq!(f.screenshot.as_deref(), Some("/out/login/03-step2-failure.png"));
+        assert_eq!(f.screenshot.as_deref(), Some(Path::new("/out/login").join("03-step2-failure.png").to_str().unwrap()));
         assert_eq!(steps_of(&r)[1].status, StepStatus::Failed);
     }
 
@@ -267,7 +267,7 @@ mod tests {
         let f = of_report(&r, Path::new("/o")).unwrap();
         assert_eq!(f.kind, FailureKind::Action);
         assert_eq!(f.target.as_deref(), Some("button \"Pay\""));
-        assert_eq!(f.dom_snapshot.as_deref(), Some("/o/02-step1-failure.dom.txt"));
+        assert_eq!(f.dom_snapshot.as_deref(), Some(Path::new("/o").join("02-step1-failure.dom.txt").to_str().unwrap()));
         assert!(f.screenshot.is_none() && f.expected.is_none());
     }
 
