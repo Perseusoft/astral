@@ -200,7 +200,9 @@ pub fn chrome_needs_no_sandbox(env: crate::engine::discover::Env) -> bool {
 /// (ETXTBSY). That happens when the binary was written an instant ago and a
 /// `fork` in another thread still holds the write descriptor until its own
 /// `exec` closes it (a freshly written browser stub, an installer finishing).
-/// Bounded: 5 tries, 20 ms apart; every other error returns at once.
+/// Bounded: 5 tries, 20 ms apart; every other error returns at once. The callers
+/// are synchronous (`Command::spawn` is not async), so the wait is a plain
+/// thread sleep of at most 100 ms, only on this rare race.
 fn spawn_cmd(cmd: &mut Command) -> std::io::Result<Child> {
     let mut tries = 0;
     loop {

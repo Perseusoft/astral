@@ -58,6 +58,14 @@ cuelga, se desconecta a ese cliente o cierra el socket) y el token no cambió,
 - Verificado con tests de `crates/astral-mcp` (`bridge_reconnect`, `session`)
   contra una app falsa sobre un socket Unix real. Windows (tubería con nombre):
   compila y se prueba en CI; no verificado en Windows.
+- En Windows el modo Desarrollador (MCP) no arranca si Astral se ejecuta como
+  administrador: un proceso elevado que resuelve la carpeta `dev` por nombre podría
+  ser dirigido por otro proceso del mismo usuario a reescribir los permisos de una
+  carpeta del sistema. Ajustes → Desarrollador muestra «Developer mode (MCP) does
+  not run while Astral runs as administrator. Restart Astral without 'Run as
+  administrator'.» (el error de arranque del socket). Solo las compilaciones de
+  depuración con `ASTRAL_DEV_ALLOW_ELEVATED=1` (tests y CI) lo permiten. No
+  verificado en Windows.
 
 ### El puente nunca falla y abre Astral (#159)
 
