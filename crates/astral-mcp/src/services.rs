@@ -299,6 +299,8 @@ fn tilde(path: &str, home: Option<&Path>) -> String {
     if let Some(h) = home {
         if let Ok(rest) = Path::new(path).strip_prefix(h) {
             let r = rest.display().to_string();
+            // The shown form is always `~/a/b`, whatever the host separator.
+            let r = if cfg!(windows) { r.replace('\\', "/") } else { r };
             return if r.is_empty() { "~".to_owned() } else { format!("~/{r}") };
         }
     }
@@ -586,7 +588,7 @@ mod tests {
         let mut c = compose("/x", "shop");
         c.port = Some(5433);
         c.container = Some(ContainerInfo { name: "shop-db-1".into(), image: "postgres:16".into(), state: "running".into(), status: "Up About an hour".into(), compose_project: Some("shop".into()), ..ContainerInfo::default() });
-        let out = compact_lines(&snap(vec![n, c]), Some(Path::new("/home/u")), false);
+        let out = compact_lines(&snap(vec![n, c]), Some(Path::new(&abs("/home/u"))), false);
         let l: Vec<&str> = out.lines().collect();
         assert_eq!(l[0], ":4561 node ~/dev/astral 200 \"DevLab 'Test'\" agent=claude-code");
         assert_eq!(l[1], ":5433 docker shop-db-1 postgres:16 compose=shop running 1h -");
