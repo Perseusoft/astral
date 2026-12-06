@@ -16,7 +16,7 @@ use windows_sys::Win32::Security::Authorization::{
     SDDL_REVISION_1, SE_FILE_OBJECT,
 };
 use windows_sys::Win32::Security::{
-    EqualSid, GetLengthSid, GetSecurityDescriptorDacl, GetTokenInformation, IsValidSid, TokenUser, ACL,
+    CheckTokenMembership, CreateWellKnownSid, WinBuiltinAdministratorsSid, SECURITY_MAX_SID_SIZE, EqualSid, GetLengthSid, GetSecurityDescriptorDacl, GetTokenInformation, IsValidSid, TokenUser, ACL,
     DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
     SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
 };
@@ -147,6 +147,45 @@ pub(super) fn current_user() -> io::Result<Sid> {
     token_user(&OwnedHandle(token))
 }
 
+/// `BUILTIN\Administrators` (S-1-5-32-544).
+fn administrators_sid() -> io::Result<Sid> {
+    let mut buf = vec![0u8; SECURITY_MAX_SID_SIZE as usize];
+    let mut len = SECURITY_MAX_SID_SIZE;
+    // SAFETY: a well-known SID type, no domain SID, and a buffer of the
+    // documented maximum SID size whose length is passed in `len`.
+    if unsafe { CreateWellKnownSid(WinBuiltinAdministratorsSid, std::ptr::null_mut(), buf.as_mut_ptr().cast(), &raw mut len) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    buf.truncate(len as usize);
+    Ok(Sid(buf))
+}
+
+/// Is `BUILTIN\Administrators` an enabled group of this process's token? True
+/// only for an elevated administrator: in a filtered (non-elevated) token the
+/// group is deny-only, which `CheckTokenMembership` reports as not a member.
+fn runs_as_enabled_administrator() -> io::Result<bool> {
+    let admins = administrators_sid()?;
+    let mut member = 0;
+    // SAFETY: a null token means the calling thread's effective token; the SID
+    // buffer is valid and outlives the call.
+    if unsafe { CheckTokenMembership(std::ptr::null_mut(), admins.as_psid(), &raw mut member) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(member != 0)
+}
+
+/// May `owner` own our dev directory? Our own user, always. An elevated
+/// administrator's new objects are owned by `BUILTIN\Administrators` instead
+/// of the user (Windows' default owner for an elevated token), so that group
+/// is accepted too, but only while this very process holds it enabled. Any
+/// other owner is refused.
+fn owner_is_trusted(owner: &Sid, me: &Sid) -> io::Result<bool> {
+    if owner.equals(me) {
+        return Ok(true);
+    }
+    Ok(owner.equals(&administrators_sid()?) && runs_as_enabled_administrator()?)
+}
+
 /// The user SID process `pid` runs as.
 fn process_user(pid: u32) -> io::Result<Sid> {
     // SAFETY: plain Win32 calls; both handles go into guards.
@@ -257,7 +296,7 @@ pub fn prepare_dir(paths: &DevPaths) -> Result<(), TransportError> {
     // SAFETY: `owner` points into the live descriptor `sd`.
     let owner = unsafe { Sid::copy_from(owner) }?;
     drop(sd);
-    if !owner.equals(&me) {
+    if !owner_is_trusted(&owner, &me)? {
         return Err(insecure(format!("{} is owned by another user", paths.dir.display())));
     }
     let desc = Descriptor::from_sddl(&dir_sddl(&me.to_string_sid()?))?;
