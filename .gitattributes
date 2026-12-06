@@ -2,3 +2,6 @@
 # bash, keep LF on Windows runners (core.autocrlf=true there checks out CRLF).
 apps/landing/src/data/mcp-tools.json text eol=lf
 *.sh text eol=lf
+# Embedded into the binaries (include_str!) and written to disk byte for byte:
+# a CRLF checkout would break the frontmatter marker and the up-to-date check.
+integrations/**/*.md text eol=lf
