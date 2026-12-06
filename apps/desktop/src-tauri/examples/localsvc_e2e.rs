@@ -213,6 +213,8 @@ async fn scenario(app: tauri::AppHandle, seen: Arc<Mutex<Vec<String>>>) {
 /// The fake Docker is a Unix socket, so there is nothing to run on Windows.
 #[cfg(not(unix))]
 fn main() {
+    // Every main starts with the guard (tests/shipped_config.rs), even one that only skips.
+    astral_desktop::gateway_auth::keep_examples_offline();
     println!("SKIP localsvc_e2e: needs a Unix socket (not verified on Windows)");
 }
 
