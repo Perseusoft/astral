@@ -320,6 +320,16 @@ fn copilot_jetbrains_creates_the_file_dry_run_writes_nothing_and_is_detected() {
     assert_eq!(json(&super::clients::copilot_jetbrains_dir(&f.ctx).join("mcp.json"))["servers"]["astral"]["command"], f.bin());
 }
 
+/// Pins the documented location outside Windows: the test context injects its
+/// variables, so the real environment is not read.
+#[cfg(not(windows))]
+#[test]
+fn copilot_jetbrains_lives_under_dot_config_without_xdg_config_home() {
+    let f = Fixture::new();
+    assert!(!f.ctx.vars.contains_key("XDG_CONFIG_HOME"));
+    assert_eq!(super::clients::copilot_jetbrains_dir(&f.ctx), f.ctx.home.join(".config/github-copilot/intellij"));
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn copilot_jetbrains_honours_xdg_config_home() {
