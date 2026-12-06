@@ -366,6 +366,44 @@ fn insecure(msg: String) -> TransportError {
 /// When the directory cannot be created, or exists in a state we will not
 /// trust (a symlink or junction, or owned by someone else).
 pub fn prepare_dir(paths: &DevPaths) -> Result<(), TransportError> {
+    prepare_dir_with(paths, elevated_override())
+}
+
+/// The highest integrity RID Developer mode runs at: Medium, what a normal
+/// user session has (`SECURITY_MANDATORY_MEDIUM_RID`).
+const MEDIUM_RID: u32 = 0x2000;
+
+/// Debug builds only (tests, CI, examples): `ASTRAL_DEV_ALLOW_ELEVATED=1` lets
+/// Developer mode run elevated, because the GitHub Windows runner is. The
+/// lookup is compiled out of release builds, which never read the variable.
+#[cfg(debug_assertions)]
+fn elevated_override() -> bool {
+    std::env::var("ASTRAL_DEV_ALLOW_ELEVATED").as_deref() == Ok("1")
+}
+
+#[cfg(not(debug_assertions))]
+fn elevated_override() -> bool {
+    false
+}
+
+/// Developer mode does not run above Medium integrity (Astral run as
+/// administrator). Resolving the directory by name while elevated would let a
+/// same-user process steer an elevated rewrite of a system folder's DACL and
+/// owner, so the process refuses instead of trying to make that safe.
+fn integrity_allowed(rid: u32, allow_elevated: bool) -> Result<(), TransportError> {
+    if rid > MEDIUM_RID && !allow_elevated {
+        return Err(insecure(
+            "Developer mode (MCP) does not run while Astral runs as administrator. Restart Astral without 'Run as administrator'.".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// [`prepare_dir`] with the elevation decision passed in (tests choose it
+/// without touching the process environment).
+fn prepare_dir_with(paths: &DevPaths, allow_elevated: bool) -> Result<(), TransportError> {
+    // Fail closed: an unreadable level is a refusal (the `?`).
+    integrity_allowed(current_integrity_rid()?, allow_elevated)?;
     if let Some(parent) = paths.dir.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -571,13 +609,55 @@ mod tests {
     }
 
     #[test]
+    fn only_medium_or_lower_runs_unless_the_override_allows_it() {
+        for rid in [0x1000, 0x2000] {
+            assert!(integrity_allowed(rid, false).is_ok(), "{rid:#x}");
+        }
+        for rid in [0x2100, 0x3000, 0x4000] {
+            let e = integrity_allowed(rid, false).unwrap_err().to_string();
+            assert!(e.contains("does not run while Astral runs as administrator"), "{e}");
+            assert!(integrity_allowed(rid, true).is_ok(), "{rid:#x} with the override");
+        }
+    }
+
+    /// Meaningful only on an elevated runner (GitHub's is): there the real
+    /// call must refuse without the override and must not have created anything.
+    #[test]
+    fn prepare_dir_refuses_an_elevated_process_without_the_override() {
+        if current_integrity_rid().unwrap() <= MEDIUM_RID {
+            return;
+        }
+        let t = tempfile::tempdir().unwrap();
+        let paths = DevPaths::in_dir(t.path().join("dev"));
+        assert!(matches!(prepare_dir_with(&paths, false), Err(TransportError::Insecure(_))));
+        assert!(!paths.dir.exists());
+        assert!(prepare_dir_with(&paths, true).is_ok());
+    }
+
+    #[test]
+    fn a_process_reads_the_same_integrity_level_by_pid_and_by_its_own_token() {
+        assert_eq!(process_integrity_rid(std::process::id()).unwrap(), current_integrity_rid().unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_pipe_client_of_the_same_process_is_accepted() {
+        let t = tempfile::tempdir().unwrap();
+        let paths = DevPaths::in_dir(t.path().join("dev"));
+        let mut listener = bind(&paths).unwrap();
+        let server = tokio::spawn(async move { listener.accept().await });
+        let client = connect_pipe(&paths).await.unwrap();
+        assert!(client.is_ok(), "the bridge side reaches the pipe");
+        assert!(matches!(server.await.unwrap().unwrap(), Accepted::Peer(_)));
+    }
+
+    #[test]
     fn a_directory_created_here_ends_up_owned_by_the_user() {
         let t = tempfile::tempdir().unwrap();
         let paths = DevPaths::in_dir(t.path().join("dev"));
-        prepare_dir(&paths).unwrap();
+        prepare_dir_with(&paths, true).unwrap();
         assert!(owner_of(&paths.dir).unwrap().equals(&current_user().unwrap()));
         // A second run (the plain owner == me path) passes too.
-        prepare_dir(&paths).unwrap();
+        prepare_dir_with(&paths, true).unwrap();
     }
 
     /// Only where the process is an elevated administrator and may give an
@@ -597,7 +677,7 @@ mod tests {
         if rc != 0 || !owner_of(&dir).unwrap().equals(&admins) {
             return; // this token may not assign that owner: nothing to test
         }
-        assert!(matches!(prepare_dir(&DevPaths::in_dir(&dir)), Err(TransportError::Insecure(_))));
+        assert!(matches!(prepare_dir_with(&DevPaths::in_dir(&dir), true), Err(TransportError::Insecure(_))));
     }
 
     #[test]
