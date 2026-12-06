@@ -744,10 +744,10 @@ mod tests {
         Spec { binary: PathBuf::from("/Applications/Astral.app/Contents/MacOS/astrald"), dev_dir: PathBuf::from("/Users/a b/Library/Application Support/astral/dev") }
     }
 
-    /// The socket path as the generators print it: `PathBuf::join` uses the
-    /// host separator, so the expectation is built the same way.
+    /// The socket as the generators print it: `socket_path` is a pipe name on
+    /// Windows and `<dir>/astrald.sock` elsewhere (host separator).
     fn sock_path() -> String {
-        spec().dev_dir.join("astrald.sock").to_string_lossy().into_owned()
+        crate::daemon::socket_path(&spec().dev_dir).to_string_lossy().into_owned()
     }
 
     #[test]
