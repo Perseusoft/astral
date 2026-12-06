@@ -115,7 +115,8 @@ pub async fn run(args: RunArgs) -> Exit {
     let t0 = Instant::now();
     let out = absolute(&args.out);
     let emitter = Arc::new(Emitter::new(report::build(&args.reporters(), &out)));
-    match run_inner(&args, &emitter, &out, t0, &discover::process_env).await {
+    // Boxed: the future is over clippy's large_futures limit on Windows (#34).
+    match Box::pin(run_inner(&args, &emitter, &out, t0, &discover::process_env)).await {
         Ok(exit) => exit,
         Err(f) => {
             emit_fatal(&emitter, &f, t0, Totals::default(), None);
