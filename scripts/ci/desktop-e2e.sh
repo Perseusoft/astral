@@ -83,6 +83,9 @@ if [[ $OS == windows ]]; then
   # MSYS form so bash's PATH conversion keeps them.
   DEBUG_DIR="$(cygpath -u "$ROOT/target/debug")"
   export PATH="$DEBUG_DIR:$DEBUG_DIR/deps:$PATH"
+  # The runner is elevated and Developer mode refuses that in release builds;
+  # this debug example build honours the variable (#34).
+  export ASTRAL_DEV_ALLOW_ELEVATED=1
   # A loader DLL a build script produced is copied beside the example (a no-op
   # when the loader is linked statically).
   while IFS= read -r dll; do
