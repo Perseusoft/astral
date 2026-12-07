@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   ARRANGEMENTS,
   MOVE_RESIZE_TARGETS,
+  CORNER_REACH,
   SNAP_EDGE,
   SNAP_FRACTIONS,
   TOUCH_SNAP_EDGE,
@@ -284,9 +285,27 @@ describe('snapTargetAt', () => {
     // Coming down the left edge...
     expect(snapTargetAt({ x: 4, y: 40 }, WIDE)).toBe('top-left');
     // ...and across the top edge. Both have to work or the corner feels broken.
-    expect(snapTargetAt({ x: 60, y: 4 }, WIDE)).toBe('top-left');
+    expect(snapTargetAt({ x: 40, y: 4 }, WIDE)).toBe('top-left');
     expect(snapTargetAt({ x: WIDE.width - 4, y: WIDE.height - 40 }, WIDE)).toBe('bottom-right');
-    expect(snapTargetAt({ x: WIDE.width - 60, y: WIDE.height - 4 }, WIDE)).toBe('bottom-right');
+    expect(snapTargetAt({ x: WIDE.width - 40, y: WIDE.height - 4 }, WIDE)).toBe('bottom-right');
+  });
+
+  it('offers the half, not a quarter, along the side edges away from the corner', () => {
+    const BIG: Size = { width: 1400, height: 900 };
+    // The reported case: a header grab point is near the top of the canvas.
+    expect(snapTargetAt({ x: 5, y: 60 }, BIG)).toBe('left');
+    expect(snapTargetAt({ x: 5, y: 800 }, BIG)).toBe('left');
+    expect(snapTargetAt({ x: 1395, y: 450 }, BIG)).toBe('right');
+    expect(snapTargetAt({ x: 5, y: 20 }, BIG)).toBe('top-left');
+    expect(snapTargetAt({ x: 5, y: 880 }, BIG)).toBe('bottom-left');
+    expect(snapTargetAt({ x: 700, y: 5 }, BIG)).toBe('fill');
+  });
+
+  it('switches from half to quarter exactly at the corner reach', () => {
+    expect(snapTargetAt({ x: 5, y: CORNER_REACH }, WIDE)).toBe('top-left');
+    expect(snapTargetAt({ x: 5, y: CORNER_REACH + 1 }, WIDE)).toBe('left');
+    // Touch doubles the reach together with the hit zone.
+    expect(snapTargetAt({ x: 5, y: CORNER_REACH + 1 }, WIDE, { edge: TOUCH_SNAP_EDGE })).toBe('top-left');
   });
 
   it('stops exactly at the hit zone', () => {
