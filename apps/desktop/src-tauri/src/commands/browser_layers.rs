@@ -34,9 +34,15 @@
 //!   before. AppKit only sends `hitTest:` down a tree whose classes it saw
 //!   override it when it first met them, and wry's class was met long before
 //!   the method is added, so the window's content view is also moved onto a
-//!   fresh subclass whose `hitTest:` is its own class's (`route_hit_test`).
-//!   Without that the mask was only visual: a front panel's header over a
-//!   page behind sent every click to that page (macOS 27).
+//!   fresh subclass with a `hitTest:` of its own (`route_hit_test`). That
+//!   `hitTest:` decides the masks itself (#182): it walks the panel webviews
+//!   front to back, steps past one whose mask hides the point, and asks the
+//!   first other view; anywhere no mask is involved it gives the original
+//!   class's answer. So a click under a mask no longer depends on AppKit
+//!   sending `hitTest:` to wry's class at all. Without the routing the mask
+//!   was only visual: a front panel's header over a page behind sent every
+//!   click to that page (macOS 27). When the content view cannot be routed
+//!   (it is observed through KVO), `probe` reports it in `route_error`.
 //!
 //! # Coordinates
 //!
@@ -458,6 +464,18 @@ pub struct Probe {
     /// probe's own `hitTest:` calls follow the masks while real clicks do not.
     pub hit_test_routed: bool,
     pub view_class: Option<String>,
+    /// The class of the window's content view (a routing subclass when routed).
+    pub content_class: String,
+    /// Why hit testing could not be routed (the content view is observed
+    /// through KVO, or the runtime refused the subclass): clicks then do not
+    /// follow the masks. `None` when it is routed or was never tried.
+    pub route_error: Option<String>,
+    /// `hitTest:` calls the routing subclass has answered since launch. Real
+    /// events raise it only when AppKit really asks the content view.
+    pub routed_hit_tests: u64,
+    /// Times a hit test stepped past a panel webview because its mask hides
+    /// the point.
+    pub masked_skips: u64,
 }
 
 /// Read back the stacking, the masks and hit testing of the main window's panel
@@ -490,6 +508,7 @@ mod mac {
     use std::collections::HashMap;
     use std::ffi::{c_void, CStr, CString};
     use std::ptr::NonNull;
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::OnceLock;
 
     use objc2::rc::Retained;
@@ -509,7 +528,15 @@ mod mac {
         /// What was last applied to each label's view: its frame and its local
         /// holes. Main thread only (every caller runs in a `with_webview`).
         static APPLIED: RefCell<HashMap<String, (LayerRect, Vec<LayerRect>)>> = RefCell::new(HashMap::new());
+        /// Why [`route_hit_test`] left the content view alone, for [`probe`].
+        /// Main thread only.
+        static ROUTE_ERROR: RefCell<Option<String>> = const { RefCell::new(None) };
     }
+
+    /// `hitTest:` calls the routing subclass answered (see [`Probe`]).
+    static ROUTED_HIT_TESTS: AtomicU64 = AtomicU64::new(0);
+    /// Hit tests that stepped past a panel webview its mask hides there.
+    static MASKED_SKIPS: AtomicU64 = AtomicU64::new(0);
 
     pub(super) fn tag(view: *mut c_void, label: &str) {
         if view.is_null() || MainThreadMarker::new().is_none() {
@@ -726,6 +753,7 @@ mod mac {
         // SAFETY: AppKit calls `hitTest:` on the main thread on a live view.
         let local = this.convertPoint_fromView(point, unsafe { this.superview() }.as_deref());
         if masked_out(this, local) {
+            MASKED_SKIPS.fetch_add(1, Ordering::Relaxed);
             return std::ptr::null_mut();
         }
         let Some(Some(cls)) = HIT_CLASS.get() else { return std::ptr::null_mut() };
@@ -782,13 +810,74 @@ mod mac {
         }
     }
 
-    /// `hitTest:` of a routing subclass: exactly the original class's answer.
-    /// Having it at all is the point (see [`route_hit_test`]).
+    /// `hitTest:` of a routing subclass (the window's content view): the
+    /// masks are decided here, then the original class answers the rest.
+    ///
+    /// Having the method at all makes AppKit ask the content view (see
+    /// [`route_hit_test`]). Deciding the masks here, rather than leaving it to
+    /// `-[NSView hitTest:]` to ask each subview, means a click under a mask
+    /// does not depend on AppKit sending `hitTest:` to wry's class, to which
+    /// [`install_hit_test`] adds it long after AppKit met it (#182).
     unsafe extern "C-unwind" fn routed_hit_test(this: &AnyObject, _cmd: Sel, point: NSPoint) -> *mut AnyObject {
+        ROUTED_HIT_TESTS.fetch_add(1, Ordering::Relaxed);
         let Some(sup) = route_super(this.class()) else { return std::ptr::null_mut() };
+        // SAFETY: only a window's content view is moved onto a routing
+        // subclass (`route_hit_test`), and that subclass derives from the
+        // view's own class, so `this` is a live `NSView`. AppKit hit tests on
+        // the main thread.
+        let view: &NSView = unsafe { &*std::ptr::from_ref(this).cast::<NSView>() };
+        if let Some(hit) = hit_past_masks(view, point) {
+            return hit.cast();
+        }
         // SAFETY: `sup` is the content view's original class, an `NSView`
         // subclass, which answers `hitTest:` with an unretained view or nil.
         unsafe { msg_send![super(this, sup), hitTest: point] }
+    }
+
+    /// Is `p` inside `r` (both in the same coordinates)?
+    fn contains(r: CGRect, p: NSPoint) -> bool {
+        p.x >= r.origin.x && p.x < r.origin.x + r.size.width && p.y >= r.origin.y && p.y < r.origin.y + r.size.height
+    }
+
+    /// The view a click at `point` (in `content`'s superview's coordinates)
+    /// reaches when the masks are honoured, or `None` to keep the original
+    /// answer: wherever no masked-out panel webview is the front view under
+    /// the point, `-[NSView hitTest:]` already answers right.
+    ///
+    /// Walks `content`'s subviews front to back. A panel webview whose own
+    /// mask hides the point is stepped past; the first other view under the
+    /// point is asked with `hitTest:`, as `-[NSView hitTest:]` would. When
+    /// nothing below takes it, `content` itself does (the point is inside it).
+    fn hit_past_masks(content: &NSView, point: NSPoint) -> Option<*mut NSView> {
+        // SAFETY: main thread (callers are `hitTest:` implementations, which
+        // AppKit calls there); reads of a live view's superview.
+        let local = content.convertPoint_fromView(point, unsafe { content.superview() }.as_deref());
+        if !contains(content.bounds(), local) {
+            return None;
+        }
+        let mut skipped = false;
+        for sub in content.subviews().to_vec().iter().rev() {
+            if sub.isHidden() || !contains(sub.frame(), local) {
+                continue;
+            }
+            let masked = sub.layer().is_some_and(|l| l.mask().is_some());
+            if masked && identifier(sub).is_some_and(|id| id.starts_with(TAB_PREFIX)) && masked_out(sub, sub.convertPoint_fromView(local, Some(content))) {
+                skipped = true;
+                MASKED_SKIPS.fetch_add(1, Ordering::Relaxed);
+                continue;
+            }
+            if !skipped {
+                return None;
+            }
+            // SAFETY: `sub` is a live subview of `content`, so `local` is in
+            // its superview's coordinates as `hitTest:` expects; it answers
+            // with an unretained view or nil, valid for this event.
+            let hit: *mut NSView = unsafe { msg_send![&**sub, hitTest: local] };
+            if !hit.is_null() {
+                return Some(hit);
+            }
+        }
+        skipped.then(|| std::ptr::from_ref(content).cast_mut())
     }
 
     /// A subclass of `cur` that implements `sel` with `imp` (`types` its
@@ -847,16 +936,23 @@ mod mac {
             return;
         }
         let cur = content.class();
+        let class = cur.name().to_string_lossy().into_owned();
+        let failed = |reason: String| ROUTE_ERROR.with(|e| *e.borrow_mut() = Some(reason));
         match route_decision(cur) {
-            RouteDecision::AlreadyRouted => return,
+            RouteDecision::AlreadyRouted => {
+                ROUTE_ERROR.with(|e| *e.borrow_mut() = None);
+                return;
+            }
             RouteDecision::SkipKvo => {
-                KVO_WARNED.get_or_init(|| tracing::warn!(class = %cur.name().to_string_lossy(), "browser layers: the content view is observed (KVO); hit testing is not routed and clicks are not masked"));
+                KVO_WARNED.get_or_init(|| tracing::warn!(class = %class, "browser layers: the content view is observed (KVO); hit testing is not routed and clicks are not masked"));
+                failed(format!("the content view ({class}) is observed through KVO; hit testing is not routed and clicks under a mask reach the page"));
                 return;
             }
             RouteDecision::Route => {}
         }
         let Some(routed) = routed_hit_test_imp().and_then(|(imp, types)| routed_class(cur, sel!(hitTest:), imp, &types)) else {
             WARNED.get_or_init(|| tracing::warn!("browser layers: could not route hit testing; clicks are not masked"));
+            failed(format!("the runtime refused a routing subclass of {class}; clicks under a mask reach the page"));
             return;
         };
         // SAFETY: main thread (callers run in `with_webview`); `content` is a
@@ -866,6 +962,7 @@ mod mac {
         // `routed_class`) that adds one method and no instance variables, so
         // the object's layout is the same.
         unsafe { objc2::ffi::object_setClass(std::ptr::from_ref::<NSView>(content).cast_mut().cast(), routed) };
+        ROUTE_ERROR.with(|e| *e.borrow_mut() = None);
     }
 
     /// What [`route_hit_test`] does with a view of class `cls`.
@@ -976,6 +1073,9 @@ mod mac {
         let window: &NSWindow = unsafe { &*ns_window.cast::<NSWindow>() };
         let main: &NSView = unsafe { &*main_view.cast::<NSView>() };
         let content = window.contentView().ok_or("no content view")?;
+        // Read before this probe's own `hitTest:` calls below add to them.
+        let routed_hit_tests = ROUTED_HIT_TESTS.load(Ordering::Relaxed);
+        let masked_skips = MASKED_SKIPS.load(Ordering::Relaxed);
         let to_content = |x: f64, y: f64| -> NSPoint {
             if content.isFlipped() {
                 NSPoint::new(x, y)
@@ -1027,7 +1127,18 @@ mod mac {
             .collect();
         let view_class = panel_views(&content).values().next().map(|v| v.class().name().to_string_lossy().into_owned());
         let hit_test_routed = is_routed(content.class());
-        Ok(Probe { views, hits, hit_test_masked: matches!(HIT_CLASS.get(), Some(Some(_))), hit_test_routed, view_class })
+        let route_error = ROUTE_ERROR.with(|e| e.borrow().clone());
+        Ok(Probe {
+            views,
+            hits,
+            hit_test_masked: matches!(HIT_CLASS.get(), Some(Some(_))),
+            hit_test_routed,
+            view_class,
+            content_class: content.class().name().to_string_lossy().into_owned(),
+            route_error,
+            routed_hit_tests,
+            masked_skips,
+        })
     }
 }
 
