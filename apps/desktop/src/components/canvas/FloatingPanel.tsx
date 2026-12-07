@@ -1,3 +1,4 @@
+import { focusPanel, clearPanelFocus, isPanelFocused } from '../../store/panel-focus';
 import { type Component, type JSX, Show, For, Suspense, lazy, createSignal, createMemo, createEffect, createUniqueId, onCleanup, onMount } from 'solid-js';
 import { Dynamic } from 'solid-js/web';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
@@ -174,6 +175,9 @@ const FloatingPanel: Component<Props> = (props) => {
   /** "How is this rendered?" — the UADP inspector overlay for this panel. */
   const [inspectorOpen, setInspectorOpen] = createSignal(false);
   const [exitAnim, setExitAnim] = createSignal<'none' | 'minimize' | 'hide'>('none');
+  const focused = () => isPanelFocused(props.panel.id) && !props.panel.minimized;
+  createEffect(() => { if (props.panel.minimized || props.panel.hidden) clearPanelFocus(props.panel.id); });
+  onCleanup(() => clearPanelFocus(props.panel.id));
   const [entered, setEntered] = createSignal(false);
   /** Drop-target highlight: shown when another panel is dragged over this one. */
   const [isDropTarget, setIsDropTarget] = createSignal(false);
@@ -859,10 +863,14 @@ const FloatingPanel: Component<Props> = (props) => {
       background: 'var(--panel-bg)',
       "backdrop-filter": 'var(--panel-blur)',
       "-webkit-backdrop-filter": 'var(--panel-blur)',
-      border: `1px solid ${maximized() ? color() + '40' : 'var(--border-default)'}`,
+      border: `1px solid ${focused() ? 'var(--panel-focus-ring)' : maximized() ? color() + '40' : 'var(--border-default)'}`,
       "border-radius": maximized() ? '0' : '10px',
       overflow: 'hidden', display: isDetached(props.panel.id) ? 'none' : 'flex', "flex-direction": 'column',
-      "box-shadow": maximized() ? 'none' : '0 8px 32px rgba(0,0,0,0.5)',
+      // The ring is border-colour plus a box-shadow glow: width never changes,
+      // so the native webview bounds do not move.
+      "box-shadow": maximized()
+        ? (focused() ? 'inset 0 0 0 2px var(--panel-focus-glow)' : 'none')
+        : `${focused() ? '0 0 0 3px var(--panel-focus-glow), ' : ''}0 8px 32px rgba(0,0,0,0.5)`,
       "transform-origin": exitAnim() === 'hide' ? 'top left' : 'center center',
       // During entrance animation (!hasMounted), suppress inline transform so CSS
       // .panel-entering animation runs unimpeded. Exit animations always override.
@@ -880,6 +888,11 @@ const FloatingPanel: Component<Props> = (props) => {
       // Busy, not empty: everything inside is still readable and still true —
       // it is the previous answer, while a newer one is being asked for.
       aria-busy={refreshing() ? 'true' : undefined}
+      ref={(el) => {
+        // Capture phase: inner handlers that stop propagation must not skip it.
+        el.addEventListener('pointerdown', () => focusPanel(props.panel.id), true);
+      }}
+      onFocusIn={() => focusPanel(props.panel.id)}
       onMouseDown={() => dataStore.bringToFront(props.panel.id)}
       onMouseEnter={() => {
         // Show drop-to-merge affordance when another panel is being dragged over this one

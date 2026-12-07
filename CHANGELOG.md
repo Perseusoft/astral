@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The panel you are working in has an accent outline, so it is clear which one has the focus (#186).
 - Internal admin panel (Vue + PrimeVue) for downloads, error reports, installs and service health (#176). It is served at admin.astrallab.dev by the downloads Worker behind Cloudflare Access, which also proxies the gateway's operator routes with a server-side token.
 - Gateway: operator-only admin endpoints for grouped error reports and active installs per version and OS (#176).
 - Error reports from installs open GitHub issues automatically, one per fingerprint (#176).
