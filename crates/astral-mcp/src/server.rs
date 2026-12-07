@@ -868,6 +868,24 @@ pub(crate) struct Shared<H: Host> {
     pub(crate) last_before: Mutex<HashMap<String, Before>>,
     /// Who opened each agent tab (`ownership.rs`, #165).
     pub(crate) owners: crate::ownership::Owners,
+    /// The runtime the server listens on, so the sync `notify_*` methods can
+    /// spawn from threads that are not on it (the app's main thread).
+    runtime: Option<tokio::runtime::Handle>,
+}
+
+impl<H: Host> Shared<H> {
+    /// Spawn a detached task from any thread. Uses the server's runtime, then
+    /// the current one; with neither the task is dropped. Never panics (#184).
+    pub(crate) fn spawn_detached<F>(&self, fut: F)
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        if let Some(handle) = self.runtime.clone().or_else(|| tokio::runtime::Handle::try_current().ok()) {
+            handle.spawn(fut);
+        } else {
+            tracing::debug!("devmcp: no Tokio runtime, notification dropped");
+        }
+    }
 }
 
 tokio::task_local! {
@@ -975,7 +993,7 @@ impl<H: Host> Shared<H> {
         let peers: Vec<Peer<RoleServer>> = self.sessions.lock().values().filter(|s| s.subscriptions.contains(uri)).filter_map(|s| s.peer.clone()).collect();
         for peer in peers {
             let uri = uri.to_owned();
-            tokio::spawn(async move {
+            self.spawn_detached(async move {
                 let _ = peer.notify_resource_updated(ResourceUpdatedNotificationParam::new(uri)).await;
             });
         }
@@ -1016,7 +1034,7 @@ impl<H: Host> McpServer<H> {
         transport::prepare_dir(&paths)?;
         let token = transport::load_credentials(&paths)?;
         let listener = transport::bind(&paths)?;
-        let shared = Arc::new(Shared { host, controls: Mutex::new(HashMap::new()), sessions: Sessions::default(), token: RwLock::new(token), paths, audit, last_before: Mutex::new(HashMap::new()), owners: crate::ownership::Owners::default() });
+        let shared = Arc::new(Shared { host, controls: Mutex::new(HashMap::new()), sessions: Sessions::default(), token: RwLock::new(token), paths, audit, last_before: Mutex::new(HashMap::new()), owners: crate::ownership::Owners::default(), runtime: tokio::runtime::Handle::try_current().ok() });
         let ct = CancellationToken::new();
         tokio::spawn(accept_loop(listener, Arc::clone(&shared), ct.clone()));
         tracing::info!(socket = %shared.paths.socket.display(), "devmcp: MCP socket listening");
@@ -1053,7 +1071,7 @@ impl<H: Host> McpServer<H> {
     pub fn notify_tools_changed(&self) {
         let peers: Vec<Peer<RoleServer>> = self.shared.sessions.lock().values().filter_map(|s| s.peer.clone()).collect();
         for peer in peers {
-            tokio::spawn(async move {
+            self.shared.spawn_detached(async move {
                 let _ = peer.notify_tool_list_changed().await;
             });
         }
@@ -1073,7 +1091,7 @@ impl<H: Host> McpServer<H> {
             self.shared.sessions.lock().values().filter(|s| s.subscriptions.contains(&uri)).filter_map(|s| s.peer.clone()).collect();
         for peer in peers {
             let uri = uri.clone();
-            tokio::spawn(async move {
+            self.shared.spawn_detached(async move {
                 let _ = peer.notify_resource_updated(ResourceUpdatedNotificationParam::new(uri)).await;
             });
         }
@@ -1084,7 +1102,7 @@ impl<H: Host> McpServer<H> {
     pub fn notify_resources_changed(&self) {
         let peers: Vec<Peer<RoleServer>> = self.shared.sessions.lock().values().filter_map(|s| s.peer.clone()).collect();
         for peer in peers {
-            tokio::spawn(async move {
+            self.shared.spawn_detached(async move {
                 let _ = peer.notify_resource_list_changed().await;
             });
         }
@@ -1824,6 +1842,7 @@ impl<H: Host> Shared<H> {
             audit,
             last_before: Mutex::new(HashMap::new()),
             owners: crate::ownership::Owners::default(),
+            runtime: tokio::runtime::Handle::try_current().ok(),
         }
     }
 

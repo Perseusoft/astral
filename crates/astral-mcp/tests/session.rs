@@ -624,3 +624,39 @@ async fn the_instructions_carry_whats_new_and_the_outdated_hint_only_when_it_app
     assert!(!init["result"]["instructions"].as_str().unwrap().contains("out of date"));
     server.stop();
 }
+
+/// #184: the app calls the `notify_*` methods from its main thread, which is
+/// not on a Tokio runtime. They used to panic ("there is no reactor running")
+/// as soon as a session with a peer existed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn notify_methods_do_not_panic_off_the_runtime() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = DevPaths::in_dir(dir.path().join("dev"));
+    let host = Arc::new(Fake::default());
+    *host.settings.lock().unwrap() = Settings { enabled: true, ..Settings::default() };
+    let server = Arc::new(McpServer::start(Arc::clone(&host), paths.clone(), None).unwrap());
+    let (mut c, _task) = start_bridge(paths);
+    let (init, _) = c
+        .request("initialize", json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}))
+        .await;
+    assert!(init.get("error").is_none(), "{init}");
+    c.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).await;
+    let (list, _) = c.request("tools/list", json!({})).await;
+    assert!(list.get("error").is_none(), "{list}");
+
+    let s = Arc::clone(&server);
+    let joined = std::thread::spawn(move || {
+        s.notify_resources_changed();
+        s.notify_tools_changed();
+        s.notify_errors("panel-1", TabFacts { kind: TabKind::Browser, shared: true }, &[]);
+    })
+    .join();
+    assert!(joined.is_ok(), "a notify method panicked off the runtime");
+
+    let mut methods = Vec::new();
+    while methods.len() < 2 {
+        methods.push(c.recv().await["method"].as_str().unwrap_or_default().to_owned());
+    }
+    assert!(methods.contains(&"notifications/resources/list_changed".to_owned()), "{methods:?}");
+    assert!(methods.contains(&"notifications/tools/list_changed".to_owned()), "{methods:?}");
+}
