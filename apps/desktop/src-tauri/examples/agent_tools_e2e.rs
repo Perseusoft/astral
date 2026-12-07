@@ -1029,7 +1029,7 @@ async fn real_drag(mcp: &mut Mcp, app: &tauri::AppHandle, main_wv: &tauri::Webvi
             let x = s.frame.x + (m.x as f64 - start.0);
             if (x - at.x).abs() > f64::EPSILON {
                 at = LayerRect::new(x, s.frame.y, s.frame.w, s.frame.h);
-                let moved = browser_tab_set_bounds(app.clone(), s.front.to_owned(), at.x, at.y, at.w, at.h).await;
+                let moved = browser_tab_set_bounds(app.clone(), s.front.to_owned(), at.x, at.y, at.w, at.h, None).await;
                 let synced = sync_pair(app, main_wv, s, at).await;
                 posted = posted.and(moved).and(synced);
             }
@@ -1062,7 +1062,7 @@ async fn real_drag(mcp: &mut Mcp, app: &tauri::AppHandle, main_wv: &tauri::Webvi
         check("#182 real events reached the routed hitTest: and it stepped past the masked back page", routed1.0 > routed0.0 && routed1.1 > routed0.1, &format!("calls {}->{} skips {}->{}", routed0.0, routed1.0, routed0.1, routed1.1));
     }
     // Back where it was, for the checks that follow.
-    let _ = browser_tab_set_bounds(app.clone(), s.front.to_owned(), s.frame.x, s.frame.y, s.frame.w, s.frame.h).await;
+    let _ = browser_tab_set_bounds(app.clone(), s.front.to_owned(), s.frame.x, s.frame.y, s.frame.w, s.frame.h, None).await;
     let _ = sync_pair(app, main_wv, s, s.frame).await;
 }
 
@@ -1272,7 +1272,7 @@ async fn live_layers(mcp: &mut Mcp, app: &tauri::AppHandle, base: &str) {
     }
 
     // A move re-derives the mask from the new frame: the menu hole stays where the menu is.
-    browser_tab_set_bounds(app.clone(), back.clone(), 20.0, 40.0, 700.0, 500.0).await.expect("move");
+    browser_tab_set_bounds(app.clone(), back.clone(), 20.0, 40.0, 700.0, 500.0, None).await.expect("move");
     // A stale mask would sit 20 px to the right: (215, 140) cut, (50, 140) painted.
     let pr = probe(app, vec![p_menu, (215.0, 140.0), (50.0, 140.0)]).await.expect("probe");
     let b = view(&pr, &back).expect("back view");
@@ -1510,7 +1510,7 @@ async fn tab_windows(mcp: &mut Mcp, app: &tauri::AppHandle, base: &str, bridge: 
     // The canvas does not move a tab that is in a window.
     astral_desktop::commands::browser::browser_tab_hide(app.clone(), tab.to_owned()).await.unwrap();
     astral_desktop::commands::browser::browser_tabs_hide_all(app.clone()).await.unwrap();
-    astral_desktop::commands::browser::browser_tab_set_bounds(app.clone(), tab.to_owned(), 5.0, 5.0, 300.0, 300.0).await.unwrap();
+    astral_desktop::commands::browser::browser_tab_set_bounds(app.clone(), tab.to_owned(), 5.0, 5.0, 300.0, 300.0, None).await.unwrap();
     let still = mcp.eval(tab, "String(performance.timeOrigin) + '|' + (innerWidth > 400)").await;
     check("#165 hide, hide_all and set_bounds from the canvas leave a detached page alone", still.contains(&origin) && still.contains("true"), &still);
     let r = mcp.call("activate_tab", json!({"tabId": tab})).await;
@@ -2028,7 +2028,7 @@ fn main() {
                     for (label, _) in h.webviews() {
                         let Some(id) = label.strip_prefix("astral-tab-").map(str::to_owned) else { continue };
                         if id == tab {
-                            let _ = astral_desktop::commands::browser::browser_tab_set_bounds(h.clone(), id, 0.0, 40.0, 1000.0, 760.0).await;
+                            let _ = astral_desktop::commands::browser::browser_tab_set_bounds(h.clone(), id, 0.0, 40.0, 1000.0, 760.0, None).await;
                         } else {
                             let _ = astral_desktop::commands::browser::browser_tab_hide(h.clone(), id).await;
                         }

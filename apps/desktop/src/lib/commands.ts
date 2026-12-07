@@ -201,7 +201,15 @@ export const browserTabClearSiteData = (
 /** Reload bypassing the cache. */
 export const browserTabHardReload = (tabId: string): Promise<void> => invoke('browser_tab_hard_reload', { tabId });
 
-export async function browserTabSetBounds(args: { tabId: string; x: number; y: number; w: number; h: number }): Promise<void> {
+/** `holes`: what Astral's HTML must show through at this frame (#185); Rust applies them together with the move. */
+export async function browserTabSetBounds(args: {
+  tabId: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  holes?: { x: number; y: number; w: number; h: number }[];
+}): Promise<void> {
   await invoke('browser_tab_set_bounds', args);
 }
 

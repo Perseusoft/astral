@@ -209,7 +209,7 @@ export const browserStore = {
   },
 
   /** Move/show the tab. Skipped when Rust already has exactly this frame. */
-  async setBounds(panelId: string, bounds: Bounds) {
+  async setBounds(panelId: string, bounds: Bounds, holes?: Bounds[]) {
     if (!state.panels[panelId]) return;
     // The page lives in its own window (#165): the canvas does not place it.
     if (isDetached(panelId)) return;
@@ -217,7 +217,7 @@ export const browserStore = {
     if (last && sameBounds(last, bounds) && !hiddenTabs.has(panelId)) return;
     lastBounds.set(panelId, bounds);
     hiddenTabs.delete(panelId);
-    await browserTabSetBounds({ tabId: panelId, ...bounds }).catch((e) => {
+    await browserTabSetBounds({ tabId: panelId, ...bounds, ...(holes ? { holes } : {}) }).catch((e) => {
       // Forget it so the next sync sends the frame again.
       lastBounds.delete(panelId);
       console.warn('[browser] set bounds failed:', e);

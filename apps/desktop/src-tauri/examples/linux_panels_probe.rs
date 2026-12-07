@@ -121,7 +121,7 @@ mod probe {
         check(&app, "1 opened", "probe-b", B0).await;
         shot("1-opened");
 
-        browser::browser_tab_set_bounds(app.clone(), "probe-a".into(), A1.0, A1.1, A1.2, A1.3).await.expect("bounds");
+        browser::browser_tab_set_bounds(app.clone(), "probe-a".into(), A1.0, A1.1, A1.2, A1.3, None).await.expect("bounds");
         settle().await;
         check(&app, "2 A moved and resized", "probe-a", A1).await;
         check(&app, "2 A moved and resized", "probe-b", B0).await;
@@ -166,7 +166,7 @@ mod probe {
             println!("      (xdotool not available: no click-through check)");
         }
 
-        browser::browser_tab_set_bounds(app.clone(), "probe-b".into(), B0.0, B0.1, B0.2, B0.3).await.expect("show");
+        browser::browser_tab_set_bounds(app.clone(), "probe-b".into(), B0.0, B0.1, B0.2, B0.3, None).await.expect("show");
         settle().await;
         check(&app, "5 B shown again", "probe-b", B0).await;
         check(&app, "5 B shown again", "probe-a", A1).await;

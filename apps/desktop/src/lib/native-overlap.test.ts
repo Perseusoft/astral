@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { clipRect, computeLayers, intersects, placePopup, type LayerPanel, type Rect } from './native-overlap';
+import { capHoles, clipRect, computeLayers, MAX_HOLES_PER_TAB, intersects, placePopup, type LayerPanel, type Rect } from './native-overlap';
 
 describe('intersects', () => {
   it('is true for shared area and false for touching edges or empty rects', () => {
@@ -168,5 +168,37 @@ describe('computeLayers: shell surfaces and the canvas edge (#185)', () => {
   it('leaves the output unchanged without overlays or a canvas', () => {
     const a = panel('a', 1, { x: 0, y: 0, w: 300, h: 300 }, { x: 0, y: 40, w: 300, h: 260 });
     expect(computeLayers([a], [])).toEqual({ order: ['a'], masks: { a: [] } });
+  });
+});
+
+describe('capHoles (#185)', () => {
+  const sq = (x: number, y = 0): Rect => ({ x, y, w: 1, h: 1 });
+
+  it('leaves a short list alone', () => {
+    const l = [sq(0), sq(5)];
+    expect(capHoles(l)).toEqual(l);
+  });
+
+  it('merges overlapping holes into their bounding box when over the limit', () => {
+    const l = Array.from({ length: 70 }, (_, i) => ({ x: i, y: 0, w: 2, h: 1 }));
+    const out = capHoles(l);
+    expect(out.length).toBeLessThanOrEqual(MAX_HOLES_PER_TAB);
+    expect(Math.min(...out.map((o) => o.x))).toBe(0);
+    expect(Math.max(...out.map((o) => o.x + o.w))).toBe(71);
+  });
+
+  it('falls back to the bounding box of the extras and still covers every hole', () => {
+    const l = Array.from({ length: 100 }, (_, i) => sq(i * 3, i * 3));
+    const out = capHoles(l);
+    expect(out).toHaveLength(MAX_HOLES_PER_TAB);
+    for (const h of l) {
+      expect(out.some((o) => o.x <= h.x && o.y <= h.y && o.x + o.w >= h.x + h.w && o.y + o.h >= h.y + h.h)).toBe(true);
+    }
+  });
+
+  it('computeLayers never sends more than the limit for one tab', () => {
+    const front = Array.from({ length: 80 }, (_, i) => ({ id: `f${i}`, z: 2 + i, rect: sq(i * 3, i * 3), surface: null }));
+    const back = { id: 'b', z: 1, rect: { x: 0, y: 0, w: 400, h: 400 }, surface: { x: 0, y: 0, w: 400, h: 400 } };
+    expect(computeLayers([back, ...front], []).masks.b!.length).toBeLessThanOrEqual(MAX_HOLES_PER_TAB);
   });
 });

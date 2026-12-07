@@ -115,7 +115,7 @@ async fn browser_tab_open(
 #[tauri::command]
 async fn browser_tab_set_bounds(app: tauri::AppHandle, tab_id: String, x: f64, y: f64, w: f64, h: f64) -> Result<(), String> {
     let d = density();
-    astral_desktop::commands::browser::browser_tab_set_bounds(app, tab_id, x * d, y * d, w * d, h * d).await
+    astral_desktop::commands::browser::browser_tab_set_bounds(app, tab_id, x * d, y * d, w * d, h * d, None).await
 }
 
 #[tauri::command]

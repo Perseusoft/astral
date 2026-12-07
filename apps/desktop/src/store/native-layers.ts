@@ -172,11 +172,32 @@ let stopShellWatch: (() => void) | undefined;
 function watchShell(): void {
   if (typeof document === 'undefined') return;
   const observed = new Set<Element>();
-  const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => changed()) : undefined;
-  const attrs = typeof MutationObserver !== 'undefined' ? new MutationObserver(() => changed()) : undefined;
-  function changed(): void {
-    setCanvasRect(measureCanvas());
-    schedule();
+  const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => request(false)) : undefined;
+  const attrs = typeof MutationObserver !== 'undefined' ? new MutationObserver(() => request(false)) : undefined;
+  let queued = false;
+  let wantRescan = false;
+  let raf: number | undefined;
+  let stopped = false;
+  /**
+   * One pass per animation frame however many DOM batches arrive (a streamed
+   * chat reply mutates the tree constantly): the marked elements are looked up
+   * again only when the tree changed, the canvas is measured once.
+   */
+  function request(tree: boolean): void {
+    if (tree) wantRescan = true;
+    if (queued || stopped) return;
+    queued = true;
+    raf = requestAnimationFrame(() => {
+      queued = false;
+      raf = undefined;
+      if (stopped) return;
+      if (wantRescan) {
+        wantRescan = false;
+        rescan();
+      }
+      setCanvasRect(measureCanvas());
+      schedule();
+    });
   }
   function rescan(): void {
     const now = new Set<Element>(document.querySelectorAll(SHELL_SELECTOR));
@@ -194,24 +215,41 @@ function watchShell(): void {
         ro?.unobserve(el);
       }
     }
-    changed();
   }
-  const tree = typeof MutationObserver !== 'undefined' ? new MutationObserver(rescan) : undefined;
+  // Shell nodes appear and go with the tree: childList only, no attributes, no
+  // text. A batch that adds or removes nothing marked (or inside a marked
+  // subtree) costs one filter and no layout.
+  const tree =
+    typeof MutationObserver !== 'undefined'
+      ? new MutationObserver((records) => {
+          for (const r of records) {
+            for (const n of [...r.addedNodes, ...r.removedNodes]) {
+              if (n instanceof Element && (n.matches(SHELL_SELECTOR) || n.matches(CANVAS_SELECTOR) || n.querySelector(`${SHELL_SELECTOR},${CANVAS_SELECTOR}`))) {
+                request(true);
+                return;
+              }
+            }
+          }
+        })
+      : undefined;
   tree?.observe(document.body, { childList: true, subtree: true });
   const onEnd = (e: Event) => {
-    if (e.target instanceof Element && (e.target.matches(SHELL_SELECTOR) || e.target.matches(CANVAS_SELECTOR))) changed();
+    if (e.target instanceof Element && (e.target.matches(SHELL_SELECTOR) || e.target.matches(CANVAS_SELECTOR))) request(false);
   };
+  const onResize = () => request(false);
   document.addEventListener('animationend', onEnd, true);
   document.addEventListener('transitionend', onEnd, true);
-  window.addEventListener('resize', changed);
-  rescan();
+  window.addEventListener('resize', onResize);
+  request(true);
   stopShellWatch = () => {
+    stopped = true;
+    if (raf !== undefined) cancelAnimationFrame(raf);
     ro?.disconnect();
     attrs?.disconnect();
     tree?.disconnect();
     document.removeEventListener('animationend', onEnd, true);
     document.removeEventListener('transitionend', onEnd, true);
-    window.removeEventListener('resize', changed);
+    window.removeEventListener('resize', onResize);
   };
 }
 
@@ -219,9 +257,13 @@ function start(): void {
   if (started) return;
   started = true;
   askCaps();
-  watchShell();
   createRoot((dispose) => {
     disposeRoot = dispose;
+    // Watching the shell costs a rescan and a layout read per frame of DOM
+    // activity: only where the platform masks, and only once it said so.
+    createEffect(() => {
+      if (masks() && !stopShellWatch) watchShell();
+    });
     createEffect(() => {
       if (!masks()) return;
       void surfaces();
@@ -265,6 +307,18 @@ export const nativeLayers = {
       next.set(panelId, rect);
       return next;
     });
+  },
+
+  /**
+   * What must show through a webview placed at `bounds` for this panel, measured
+   * now: sent with `browser_tab_set_bounds` so the move and its holes land in one
+   * native update. `undefined` where the platform does not mask.
+   */
+  holesFor(panelId: string, bounds: Rect): Rect[] | undefined {
+    if (!masks()) return undefined;
+    const panels = snapshot().map((p) => (p.id === panelId ? { ...p, surface: bounds } : p));
+    if (!panels.some((p) => p.id === panelId)) return undefined;
+    return computeLayers(panels, [...nativeOcclusion.popupRects(), ...measureShell()], measureCanvas()).masks[panelId];
   },
 
   /** Send now, outside the frame loop. Test seam. */

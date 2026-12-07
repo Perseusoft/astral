@@ -195,6 +195,47 @@ export function outsideCanvas(surface: Rect, canvas: Rect): Rect[] {
   return out;
 }
 
+/** Holes per webview Rust accepts without degrading (`MAX_RECTS` in `commands/browser_layers.rs`). */
+export const MAX_HOLES_PER_TAB = 64;
+
+function boundingBox(rects: readonly Rect[]): Rect {
+  const x0 = Math.min(...rects.map((r) => r.x));
+  const y0 = Math.min(...rects.map((r) => r.y));
+  const x1 = Math.max(...rects.map((r) => r.x + r.w));
+  const y1 = Math.max(...rects.map((r) => r.y + r.h));
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+
+/**
+ * At most `max` holes covering everything `holes` covers. Short lists are
+ * returned as they are. Otherwise: holes inside another one go, then holes that
+ * overlap or touch are merged into their bounding box, and if that is still too
+ * many the last ones are replaced by their joint bounding box. A merged hole is
+ * only ever larger, so no page pixel is left over Astral's own UI.
+ */
+export function capHoles(holes: readonly Rect[], max: number = MAX_HOLES_PER_TAB): Rect[] {
+  if (holes.length <= max) return [...holes];
+  let rects = holes.filter((h, i) => !holes.some((o, j) => j !== i && contains(o, h) && (!contains(h, o) || j < i)));
+  for (let merged = rects.length > max; merged; ) {
+    merged = false;
+    outer: for (let i = 0; i < rects.length; i++) {
+      for (let j = i + 1; j < rects.length; j++) {
+        const a = rects[i]!;
+        const b = rects[j]!;
+        if (a.x <= b.x + b.w && b.x <= a.x + a.w && a.y <= b.y + b.h && b.y <= a.y + a.h) {
+          rects = rects.filter((_, k) => k !== i && k !== j);
+          rects.push(boundingBox([a, b]));
+          merged = true;
+          break outer;
+        }
+      }
+    }
+    if (rects.length <= max) break;
+  }
+  if (rects.length <= max) return rects;
+  return [...rects.slice(0, max - 1), boundingBox(rects.slice(max - 1))];
+}
+
 function contains(outer: Rect, inner: Rect): boolean {
   return inner.x >= outer.x && inner.y >= outer.y && inner.x + inner.w <= outer.x + outer.w && inner.y + inner.h <= outer.y + outer.h;
 }
@@ -233,7 +274,7 @@ export function computeLayers(panels: readonly LayerPanel[], overlays: readonly 
       const c = clipRect(ov, surface);
       if (c && !outside.some((o) => contains(o, c))) holes.push(c);
     }
-    masks[p.id] = holes;
+    masks[p.id] = capHoles(holes);
   });
   return { order, masks };
 }

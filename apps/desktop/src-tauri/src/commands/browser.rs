@@ -903,6 +903,8 @@ pub(crate) fn set_viewport_override(app: &AppHandle, tab_id: &str, size: Option<
 /// Resize / reposition the active tab to new bounds.
 ///
 /// Called on window resize or layout changes (e.g. sidebar open/close).
+/// `holes` (viewport CSS px, optional, macOS) are what Astral's HTML must show
+/// through at the new frame; applied together with it.
 #[tauri::command]
 pub async fn browser_tab_set_bounds(
     app: AppHandle,
@@ -911,6 +913,7 @@ pub async fn browser_tab_set_bounds(
     y: f64,
     w: f64,
     h: f64,
+    holes: Option<Vec<super::browser_layers::LayerRect>>,
 ) -> Result<(), String> {
     let label = label_for(&tab_id);
     // The canvas does not place a tab that lives in a window of its own (#165).
@@ -933,8 +936,9 @@ pub async fn browser_tab_set_bounds(
         #[cfg(target_os = "linux")]
         crate::linux_panels::set_bounds(&webview, x, y, w.max(1.0), h.max(1.0));
         unpark_webview(&webview);
-        // A masked panel (#166): cut its holes again at the new frame.
-        super::browser_layers::follow_frame(&webview);
+        // A masked panel (#166): cut its holes again at the new frame, with the
+        // ones the canvas computed for it when it sent them (#185).
+        super::browser_layers::follow_frame_with(&webview, holes);
     }
     Ok(())
 }

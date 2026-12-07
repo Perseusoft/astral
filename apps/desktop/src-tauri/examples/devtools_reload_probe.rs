@@ -51,12 +51,12 @@ async fn scenario(app: tauri::AppHandle) {
     browser_site_data::browser_tab_hard_reload(app.clone(), TAB.into()).await.expect("hard reload");
     tokio::time::sleep(Duration::from_secs(3)).await;
     check(&app, "after hard reload", Some((x, y)));
-    browser::browser_tab_set_bounds(app.clone(), TAB.into(), x + 10.0, y, w, h).await.expect("bounds");
+    browser::browser_tab_set_bounds(app.clone(), TAB.into(), x + 10.0, y, w, h, None).await.expect("bounds");
     tokio::time::sleep(Duration::from_secs(1)).await;
     check(&app, "after a move", Some((x + 10.0, y)));
     browser::browser_tab_hide(app.clone(), TAB.into()).await.expect("hide");
     tokio::time::sleep(Duration::from_secs(1)).await;
-    browser::browser_tab_set_bounds(app.clone(), TAB.into(), x, y, w, h).await.expect("show");
+    browser::browser_tab_set_bounds(app.clone(), TAB.into(), x, y, w, h, None).await.expect("show");
     tokio::time::sleep(Duration::from_secs(1)).await;
     check(&app, "after hide and show", Some((x, y)));
     std::process::exit(0);

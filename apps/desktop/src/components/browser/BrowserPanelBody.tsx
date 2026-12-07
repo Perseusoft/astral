@@ -247,7 +247,9 @@ export const BrowserPanelBody: Component<Props> = (props) => {
       if (browserStore.isOpen(props.panelId)) browserStore.setBounds(props.panelId, bounds);
       else browserStore.mount(props.panelId, props.initialUrl, bounds, props.profile);
     } else {
-      browserStore.setBounds(props.panelId, bounds);
+      // With the holes this frame needs, so the page is never placed over the
+      // top bar or a sidebar for the round trip before the next layer sync.
+      browserStore.setBounds(props.panelId, bounds, live ? nativeLayers.holesFor(props.panelId, bounds) : undefined);
     }
   }
 

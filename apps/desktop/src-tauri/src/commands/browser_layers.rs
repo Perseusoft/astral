@@ -137,8 +137,28 @@ pub struct LayerCaps {
 
 /// More panels than this in one call is not a canvas; refused.
 pub const MAX_TABS: usize = 64;
-/// Holes per panel: the panels in front plus open popups. Refused beyond.
+/// Holes per panel: the panels in front plus open popups. Beyond this a tab's
+/// list is degraded by [`cap_rects`], never refused.
 pub const MAX_RECTS: usize = 64;
+
+/// At most [`MAX_RECTS`] rectangles that cover everything `rects` covers: the
+/// first `MAX_RECTS - 1` kept as they are, the rest replaced by their bounding
+/// box (a larger hole, never a smaller one, so nothing of Astral's HTML is
+/// painted over). Unchanged when it is short enough.
+#[must_use]
+pub fn cap_rects(rects: Vec<LayerRect>) -> Vec<LayerRect> {
+    if rects.len() <= MAX_RECTS {
+        return rects;
+    }
+    let (keep, extra) = rects.split_at(MAX_RECTS - 1);
+    let mut out = keep.to_vec();
+    let x0 = extra.iter().map(|r| r.x).fold(f64::INFINITY, f64::min);
+    let y0 = extra.iter().map(|r| r.y).fold(f64::INFINITY, f64::min);
+    let x1 = extra.iter().map(LayerRect::right).fold(f64::NEG_INFINITY, f64::max);
+    let y1 = extra.iter().map(LayerRect::bottom).fold(f64::NEG_INFINITY, f64::max);
+    out.push(LayerRect::new(x0, y0, x1 - x0, y1 - y0));
+    out
+}
 
 /// One validated request, by webview label.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -158,7 +178,7 @@ fn finite(r: &LayerRect) -> bool {
 ///
 /// # Errors
 ///
-/// Too many tabs or rectangles, a duplicate tab in `order`, an empty tab id, or
+/// Too many tabs, a duplicate tab in `order`, an empty tab id, or
 /// a rectangle with a non-finite number.
 pub fn plan(order: &[String], masks: &HashMap<String, Vec<LayerRect>>, in_own_window: impl Fn(&str) -> bool) -> Result<LayerPlan, String> {
     if order.len() > MAX_TABS || masks.len() > MAX_TABS {
@@ -178,16 +198,13 @@ pub fn plan(order: &[String], masks: &HashMap<String, Vec<LayerRect>>, in_own_wi
         }
     }
     for (id, rects) in masks {
-        if rects.len() > MAX_RECTS {
-            return Err(format!("browser_layer_sync: at most {MAX_RECTS} rectangles per tab"));
-        }
         if rects.iter().any(|r| !finite(r)) {
             return Err("browser_layer_sync: a rectangle is not finite".into());
         }
         if id.is_empty() || in_own_window(id) {
             continue;
         }
-        let kept: Vec<LayerRect> = rects.iter().copied().filter(|r| !r.is_empty()).collect();
+        let kept = cap_rects(rects.iter().copied().filter(|r| !r.is_empty()).collect());
         if !kept.is_empty() {
             out.masks.insert(label_for(id), kept);
         }
@@ -443,10 +460,35 @@ pub fn tag(webview: &tauri::Webview<tauri::Wry>) {
 /// After `browser_tab_set_bounds` moved `webview`: re-derive its mask from the
 /// new frame, when it has one.
 pub fn follow_frame(webview: &tauri::Webview<tauri::Wry>) {
+    follow_frame_with(webview, None);
+}
+
+/// Record `holes` as the label's holes in the last plan (so a later move and
+/// the next identical sync agree with them), merged down to [`MAX_RECTS`].
+fn record_holes(label: &str, holes: Vec<LayerRect>) -> Vec<LayerRect> {
+    let holes = cap_rects(holes.into_iter().filter(|r| finite(r) && !r.is_empty()).collect());
+    let mut last = last_plan().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let plan = last.get_or_insert_with(LayerPlan::default);
+    if holes.is_empty() {
+        plan.masks.remove(label);
+    } else {
+        plan.masks.insert(label.to_owned(), holes.clone());
+    }
+    holes
+}
+
+/// Like [`follow_frame`], with the holes the new frame needs when the caller
+/// already knows them. Applied in the same main-thread job as the mask, so the
+/// page is never shown over Astral's UI at a frame whose holes are not in place.
+pub fn follow_frame_with(webview: &tauri::Webview<tauri::Wry>, new_holes: Option<Vec<LayerRect>>) {
     #[cfg(target_os = "macos")]
     {
-        let holes = holes_of(webview.label());
-        if holes.is_empty() {
+        let given = new_holes.is_some();
+        let holes = match new_holes {
+            Some(h) => record_holes(webview.label(), h),
+            None => holes_of(webview.label()),
+        };
+        if holes.is_empty() && !given {
             return;
         }
         let label = webview.label().to_owned();
@@ -455,7 +497,7 @@ pub fn follow_frame(webview: &tauri::Webview<tauri::Wry>) {
         }
     }
     #[cfg(not(target_os = "macos"))]
-    let _ = webview;
+    let _ = (webview, new_holes);
 }
 
 /// One panel webview as the window has it now (`probe`).
@@ -551,7 +593,7 @@ mod mac {
 
     use super::{flip_y, local_holes, LayerPlan, LayerRect, Probe, ProbeView, OUTER_MARGIN};
 
-    const TAB_PREFIX: &str = "astral-tab-";
+    use super::super::browser::TAB_PREFIX;
 
     thread_local! {
         /// What was last applied to each label's view: its frame and its local
@@ -882,15 +924,20 @@ mod mac {
             return;
         }
         let stamp = event.timestamp().to_bits();
-        if LAST_DOWN.swap(stamp, Ordering::Relaxed) == stamp {
-            return;
-        }
         // SAFETY: `hit` is the unretained, non-null view `hitTest:` just
         // answered, valid for this event; a hit view is an `NSView`.
         let mut view: Option<Retained<NSView>> = Some(unsafe { &*hit.cast::<NSView>() }.retain());
         while let Some(v) = view {
             if let Some(id) = identifier(&v).filter(|i| i.starts_with(TAB_PREFIX)) {
-                super::emit_focused(&id);
+                // Mark the event consumed only once it resolved to a tab: an
+                // earlier `hitTest:` of the same event may have answered a view
+                // outside any tab.
+                if LAST_DOWN.swap(stamp, Ordering::Relaxed) != stamp {
+                    // Not from inside `hitTest:`: emitting re-enters WebKit
+                    // while AppKit is hit testing. A worker thread posts it
+                    // after this call has returned.
+                    std::thread::spawn(move || super::emit_focused(&id));
+                }
                 return;
             }
             // SAFETY: reading the superview of a live view on the main thread.
@@ -1392,8 +1439,35 @@ mod tests {
         assert!(plan(&too_many, &none, |_| false).is_err(), "too many tabs");
         let nan = HashMap::from([("a".to_owned(), vec![r(f64::NAN, 0.0, 1.0, 1.0)])]);
         assert!(plan(&[], &nan, |_| false).is_err(), "not finite");
-        let many = HashMap::from([("a".to_owned(), vec![r(0.0, 0.0, 1.0, 1.0); MAX_RECTS + 1])]);
-        assert!(plan(&[], &many, |_| false).is_err(), "too many rects");
+    }
+
+    #[test]
+    fn plan_degrades_an_over_limit_tab_without_refusing_the_others() {
+        let many: Vec<LayerRect> = (0..MAX_RECTS + 10).map(|i| r(i as f64 * 2.0, 0.0, 1.0, 1.0)).collect();
+        let masks = HashMap::from([("a".to_owned(), many), ("b".to_owned(), vec![r(0.0, 0.0, 5.0, 5.0)])]);
+        let p = plan(&[], &masks, |_| false).expect("plan");
+        let a = &p.masks[&label_for("a")];
+        assert_eq!(a.len(), MAX_RECTS);
+        assert_eq!(p.masks[&label_for("b")].len(), 1, "the other tab is untouched");
+        // The merged last hole covers every rectangle that was folded into it.
+        let last = a[MAX_RECTS - 1];
+        assert_eq!(last.x, (MAX_RECTS - 1) as f64 * 2.0);
+        assert_eq!(last.right(), (MAX_RECTS + 9) as f64 * 2.0 + 1.0);
+    }
+
+    #[test]
+    fn record_holes_replaces_one_label_and_drops_junk() {
+        let kept = record_holes("astral-tab-rh", vec![r(0.0, 0.0, 4.0, 4.0), r(1.0, 1.0, 0.0, 3.0), r(f64::NAN, 0.0, 1.0, 1.0)]);
+        assert_eq!(kept, vec![r(0.0, 0.0, 4.0, 4.0)]);
+        assert_eq!(holes_of("astral-tab-rh"), kept);
+        assert!(record_holes("astral-tab-rh", vec![]).is_empty());
+        assert!(holes_of("astral-tab-rh").is_empty());
+    }
+
+    #[test]
+    fn cap_rects_keeps_short_lists_as_they_are() {
+        let v = vec![r(0.0, 0.0, 1.0, 1.0); MAX_RECTS];
+        assert_eq!(cap_rects(v.clone()), v);
     }
 
     #[test]
