@@ -237,7 +237,7 @@ for an issue that gives a curl command, a JSON body or an endpoint, not a page.
   writes guide-mode runs as an Azure DevOps Wiki folder, one Word document or
   one self-contained HTML page. It never overwrites unless `overwrite: true`
   and is a tool only (not callable from `run_script`). The `write-guide` MCP
-  prompt walks through guide mode.
+  prompt walks through guide mode; see "Document a flow (guide mode)" below.
 - `envs.<name>.protected: true` marks a production-like env: only tests whose
   header has `readOnly: true` and that a person approved in Astral run there.
   The approval is kept outside the project and is lost when the test is
@@ -261,3 +261,30 @@ for an issue that gives a curl command, a JSON body or an endpoint, not a page.
 - To find and fix a layout bug: `layout_check({tabId, viewport?})` returns
   findings (rule, selector, rect, suggested CSS); fix the CSS and call it
   again. `status: skipped` is not a pass.
+
+## Document a flow (guide mode)
+
+Documenting a flow is also a review of it. Report the problems you notice; do
+not work around them in silence or leave them out without saying so.
+
+- What to look for while you run and read the guide:
+  - error: a failed step, a console or network error, a broken flow. Give the
+    step and the run id; `test_run_get` lists the failing requests, console
+    errors and screenshots per step.
+  - visual: overlapping, clipped or misaligned elements, broken images, text
+    with too little contrast. Read the screenshots to find them.
+  - language: typos, untranslated or mixed-language strings, terms that differ
+    from one page to the next, in the guide's language.
+  - responsive: call `layout_check({tabId, viewport: "mobile"})` and
+    `viewport: "tablet"` on each documented page. `status: skipped` is not a
+    pass; say it was not checked.
+- Put them in a "Findings" list in your final answer, after the guide's files.
+  One line each: page or step, kind (error, visual, language or responsive),
+  what you saw, the evidence path (screenshot or report), and a fix if it is
+  obvious. Write findings in English; quote page text as it appears.
+- Keep findings out of the guide text itself: the guide is for its readers.
+- With a task session, also record them: `task_get` first, then
+  `task_update({id, notes, linkRuns: [runId]})`. `notes` replaces the old
+  notes and holds at most 4 KiB, so keep the old text and add a short summary.
+- A run that failed still yields no publishable guide: report the failure as a
+  finding and fix the flow or ask the user.

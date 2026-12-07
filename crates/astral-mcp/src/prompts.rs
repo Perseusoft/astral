@@ -85,7 +85,8 @@ fn write_guide(arg: &dyn Fn(&str) -> Option<String>) -> Result<GetPromptResult, 
 2. Run it once with run_script and timeoutMs 120000: return await astral.test('<name>', async () => {{ await astral.step('<user-facing step name in {lang}>', async () => {{ … }}); … }}, {{record: 'video', guide: {{lang: '{lang}', title: '<guide title in {lang}>', intro: '<one or two sentences in {lang}: who the guide is for and what it achieves>'}}}}). Write the step names, the title and the intro in {lang}. Astral writes each action's instruction and screenshot, and the captions drawn on the page, in that language.\n\
 3. Check the result: if status is 'failed' the guide carries a warning, so fix the flow and run again; never hand over a guide with that warning. Read guide.md in the run folder (the result's dir) and check the screenshots show what the text says (read a few of them).\n\
 4. Improve the prose if it helps: you may edit the copy of guide.md you give me (clearer wording, a short note before a tricky step), but never add a step or an action the run did not do, and keep the image links. guide.html is the same guide as a self-contained page; tell me if you edited only the Markdown.\n\
-5. Report the files: guide.md, guide.html, report.html and the recording (recording.mp4 where Astral could encode one, otherwise recording.png), all in the run folder, with their absolute paths."
+5. Report the files: guide.md, guide.html, report.html and the recording (recording.mp4 where Astral could encode one, otherwise recording.png), all in the run folder, with their absolute paths.\n\
+6. Documenting is also a review: report the problems you noticed, even ones you worked around. Look for errors (a failed step, console or network errors from test_run_get, a broken flow), visual defects in the screenshots (overlapping, clipped or misaligned elements, broken images, low contrast), language problems in {lang} (typos, untranslated or mixed-language strings, inconsistent terms) and responsive problems (call layout_check with viewport 'mobile' and 'tablet' on each page of the guide; status skipped is not a pass). After the files, give a Findings list, one line each: page or step, kind (error, visual, language or responsive), what you saw, the evidence path, and a fix if it is obvious. Write findings in English and quote page text as it is. Keep findings out of the guide itself. If this work has a task session, also add a short summary to its notes: read them with task_get, then task_update with the old notes plus the summary (notes replaces the old text)."
     );
     Ok(GetPromptResult::new(vec![PromptMessage::new_text(Role::User, text)]).with_description(format!("User guide: {task}")))
 }
@@ -121,6 +122,7 @@ mod tests {
         a.insert("lang".into(), Value::String("es".into()));
         let v = serde_json::to_value(get(WRITE_GUIDE, Some(&a)).unwrap()).unwrap().to_string();
         assert!(v.contains("guide: {lang: 'es'") && v.contains("record: 'video'") && v.contains("guide.md") && v.contains("never add a step"), "{v}");
+        assert!(v.contains("Findings") && v.contains("layout_check") && v.contains("Keep findings out of the guide"), "{v}");
         assert!(get(WRITE_GUIDE, None).is_err());
         assert!(v.contains("Audience: end users") && !v.contains("Audience: the internal team"), "{v}");
         a.insert("audience".into(), Value::String("Internal".into()));
