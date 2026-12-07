@@ -18,6 +18,15 @@
  * after the last change catches CSS transitions (maximize, snap) whose
  * end state the store already holds but the DOM has not reached.
  *
+ * Astral's own shell (#185) is cut out the same way. Elements marked
+ * `data-native-shell` (the top bar, both sidebars, the input bar and what rises
+ * from it, the chat button, the Mini TV) are measured from the DOM at each
+ * frame and sent as holes, and so is everything outside `.astral-canvas-wrap`:
+ * the page keeps its full size and stays live under them, instead of being
+ * hidden when a sidebar or a notice covers part of it. They are a separate
+ * mark from `data-native-occluder` on purpose: that one hides the webview on
+ * platforms without masks, and a sidebar must not do that on them.
+ *
  * Where `masks` is `false` (Linux, Windows, or before the answer arrives) this
  * module sends nothing and `BrowserPanelBody` keeps its hide-and-placeholder
  * path.
@@ -32,6 +41,15 @@ import { nativeOcclusion } from './native-occlusion';
 
 const [masks, setMasks] = createSignal(false);
 const [surfaces, setSurfaces] = createSignal<ReadonlyMap<string, Rect>>(new Map());
+
+/** What the shell surfaces are marked with (see the module note). */
+export const SHELL_SELECTOR = '[data-native-shell]';
+const CANVAS_SELECTOR = '.astral-canvas-wrap';
+
+/** The canvas area on screen, or `null` before it is laid out. Reactive; used by the panel bodies. */
+const [canvasRect, setCanvasRect] = createSignal<Rect | null>(null, {
+  equals: (a, b) => (a === null || b === null ? a === b : sameRect(a, b)),
+});
 
 let capsAsked = false;
 let started = false;
@@ -57,6 +75,25 @@ function askCaps(): void {
 
 function sameRect(a: Rect | undefined, b: Rect): boolean {
   return !!a && a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
+}
+
+function measureCanvas(): Rect | null {
+  if (typeof document === 'undefined') return null;
+  const el = document.querySelector(CANVAS_SELECTOR);
+  if (!el) return null;
+  const r = toRect(el.getBoundingClientRect());
+  return r.w > 0 && r.h > 0 ? r : null;
+}
+
+/** The shell surfaces as they are on screen now. */
+function measureShell(): Rect[] {
+  if (typeof document === 'undefined') return [];
+  const out: Rect[] = [];
+  for (const el of document.querySelectorAll(SHELL_SELECTOR)) {
+    const r = toRect(el.getBoundingClientRect());
+    if (r.w > 0 && r.h > 0) out.push(r);
+  }
+  return out;
 }
 
 /** The panels as they are on screen now. */
@@ -85,7 +122,7 @@ function flush(): void {
     again = true;
     return;
   }
-  const payload: LayerSync = computeLayers(snapshot(), nativeOcclusion.popupRects());
+  const payload: LayerSync = computeLayers(snapshot(), [...nativeOcclusion.popupRects(), ...measureShell()], measureCanvas());
   const key = JSON.stringify(payload);
   if (key === lastSent) return;
   lastSent = key;
@@ -123,10 +160,66 @@ function schedule(): void {
   }, 250);
 }
 
+let stopShellWatch: (() => void) | undefined;
+
+/**
+ * Re-send when the shell moves. The rects are read from the DOM at flush, so
+ * this only has to notice: marked elements and the canvas resizing, a marked
+ * element's `style`/`class` changing (the Mini TV is dragged, the sidebar
+ * toggles), one entering or leaving the tree, an animation ending, the window
+ * resizing.
+ */
+function watchShell(): void {
+  if (typeof document === 'undefined') return;
+  const observed = new Set<Element>();
+  const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => changed()) : undefined;
+  const attrs = typeof MutationObserver !== 'undefined' ? new MutationObserver(() => changed()) : undefined;
+  function changed(): void {
+    setCanvasRect(measureCanvas());
+    schedule();
+  }
+  function rescan(): void {
+    const now = new Set<Element>(document.querySelectorAll(SHELL_SELECTOR));
+    const canvas = document.querySelector(CANVAS_SELECTOR);
+    if (canvas) now.add(canvas);
+    for (const el of now) {
+      if (observed.has(el)) continue;
+      observed.add(el);
+      ro?.observe(el);
+      attrs?.observe(el, { attributes: true, attributeFilter: ['style', 'class'] });
+    }
+    for (const el of [...observed]) {
+      if (!now.has(el)) {
+        observed.delete(el);
+        ro?.unobserve(el);
+      }
+    }
+    changed();
+  }
+  const tree = typeof MutationObserver !== 'undefined' ? new MutationObserver(rescan) : undefined;
+  tree?.observe(document.body, { childList: true, subtree: true });
+  const onEnd = (e: Event) => {
+    if (e.target instanceof Element && (e.target.matches(SHELL_SELECTOR) || e.target.matches(CANVAS_SELECTOR))) changed();
+  };
+  document.addEventListener('animationend', onEnd, true);
+  document.addEventListener('transitionend', onEnd, true);
+  window.addEventListener('resize', changed);
+  rescan();
+  stopShellWatch = () => {
+    ro?.disconnect();
+    attrs?.disconnect();
+    tree?.disconnect();
+    document.removeEventListener('animationend', onEnd, true);
+    document.removeEventListener('transitionend', onEnd, true);
+    window.removeEventListener('resize', changed);
+  };
+}
+
 function start(): void {
   if (started) return;
   started = true;
   askCaps();
+  watchShell();
   createRoot((dispose) => {
     disposeRoot = dispose;
     createEffect(() => {
@@ -149,6 +242,12 @@ export const nativeLayers = {
   masks(): boolean {
     start();
     return masks();
+  },
+
+  /** The canvas area on screen (viewport CSS px), `null` until laid out. Reactive. */
+  canvas(): Rect | null {
+    start();
+    return canvasRect();
   },
 
   /** Where this panel's webview is on screen (viewport CSS px), or `null` when it is not. */
@@ -184,6 +283,9 @@ export const nativeLayers = {
   resetForTests(): void {
     disposeRoot?.();
     disposeRoot = undefined;
+    stopShellWatch?.();
+    stopShellWatch = undefined;
+    setCanvasRect(null);
     started = false;
     capsAsked = false;
     frameQueued = false;

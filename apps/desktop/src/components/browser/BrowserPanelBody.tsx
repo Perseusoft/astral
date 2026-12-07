@@ -172,8 +172,15 @@ export const BrowserPanelBody: Component<Props> = (props) => {
       hideWebview('sibling', 'panel');
       return;
     }
-    // Clip the webview's frame to the canvas area, but treat the two axes
-    // differently:
+    // Where the platform masks webviews (#185), the page keeps the placeholder's
+    // full rect on both axes: nothing narrows, so nothing reflows, and what
+    // the sidebars, the top bar, the input bar, a notice or a popup cover is cut
+    // out of it instead (`store/native-layers.ts`: the shell surfaces and
+    // everything outside the canvas become holes). Only a panel with nothing of
+    // it left over the canvas is parked.
+    //
+    // Elsewhere, clip the webview's frame to the canvas area, treating the two
+    // axes differently:
     //   • HORIZONTAL clip (left/right, i.e. a sidebar covering it) — narrowing
     //     a native webview reflows the embedded page to a squished layout,
     //     which looks broken. So if a sidebar would eat into its width, hide
@@ -188,15 +195,23 @@ export const BrowserPanelBody: Component<Props> = (props) => {
     let top = phRect.top;
     let bottom = phRect.bottom;
     if (cv) {
-      const clipsLeft = cv.left - phRect.left > CLIP_TOLERANCE_PX;
-      const clipsRight = phRect.right - cv.right > CLIP_TOLERANCE_PX;
-      if (clipsLeft || clipsRight) {
-        hideWebview('sidebar');
-        return;
+      if (live) {
+        const inside = phRect.left < cv.right && phRect.right > cv.left && phRect.top < cv.bottom && phRect.bottom > cv.top;
+        if (!inside) {
+          hideWebview('offcanvas');
+          return;
+        }
+      } else {
+        const clipsLeft = cv.left - phRect.left > CLIP_TOLERANCE_PX;
+        const clipsRight = phRect.right - cv.right > CLIP_TOLERANCE_PX;
+        if (clipsLeft || clipsRight) {
+          hideWebview('sidebar');
+          return;
+        }
+        // Clamp vertical extent to the canvas — natural cropping, no reflow.
+        top = Math.max(top, cv.top);
+        bottom = Math.min(bottom, cv.bottom);
       }
-      // Clamp vertical extent to the canvas — natural cropping, no reflow.
-      top = Math.max(top, cv.top);
-      bottom = Math.min(bottom, cv.bottom);
     }
     const left = phRect.left;
     const right = phRect.right;
@@ -280,6 +295,8 @@ export const BrowserPanelBody: Component<Props> = (props) => {
     // and so does the platform's answer about masks (#166).
     void nativeOcclusion.popupRects();
     void nativeLayers.masks();
+    // The canvas narrowing (a sidebar opens) can leave a panel off it (#185).
+    void nativeLayers.canvas();
     const shouldHide = props.minimized || browserOverlays.isBlocked();
     if (shouldHide) {
       hideWebview(props.minimized ? 'minimized' : 'global');

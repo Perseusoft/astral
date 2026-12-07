@@ -106,7 +106,7 @@ const NoteAssistant: Component = () => {
 
   return (
     <Show when={data()}>
-      <div style={{
+      <div data-native-shell style={{
         position: 'relative',
         "margin-bottom": '-1px',
         display: 'flex', "flex-direction": 'column',

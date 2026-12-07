@@ -589,6 +589,7 @@ const App: Component = () => {
       <Show when={chatMode() === 'hidden'}>
         <button
           class="astral-chat-fab"
+          data-native-shell
           onClick={() => setChatMode('sidebar')}
           aria-label={t('chat.open')}
           title={t('chat.open')}

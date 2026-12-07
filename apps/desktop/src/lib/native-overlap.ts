@@ -171,6 +171,34 @@ export function clipRect(a: Rect, b: Rect): Rect | null {
   return x1 > x0 && y1 > y0 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : null;
 }
 
+/** Larger than any window; the strips of {@link outsideCanvas} are cut from it. */
+const FAR = 1_000_000;
+
+/**
+ * The parts of `surface` that lie outside `canvas`, as up to four disjoint
+ * rects (left, right, above, below). A webview kept at its full size over a
+ * canvas that is narrower than the window would paint over the sidebars, the
+ * top bar and the input bar; masking these parts hides it there.
+ */
+export function outsideCanvas(surface: Rect, canvas: Rect): Rect[] {
+  const strips: Rect[] = [
+    { x: -FAR, y: -FAR, w: canvas.x + FAR, h: 2 * FAR },
+    { x: canvas.x + canvas.w, y: -FAR, w: FAR, h: 2 * FAR },
+    { x: canvas.x, y: -FAR, w: canvas.w, h: canvas.y + FAR },
+    { x: canvas.x, y: canvas.y + canvas.h, w: canvas.w, h: FAR },
+  ];
+  const out: Rect[] = [];
+  for (const s of strips) {
+    const c = clipRect(surface, s);
+    if (c) out.push(c);
+  }
+  return out;
+}
+
+function contains(outer: Rect, inner: Rect): boolean {
+  return inner.x >= outer.x && inner.y >= outer.y && inner.x + inner.w <= outer.x + outer.w && inner.y + inner.h <= outer.y + outer.h;
+}
+
 /**
  * Native order and masks for the canvas's browser webviews.
  *
@@ -179,8 +207,14 @@ export function clipRect(a: Rect, b: Rect): Rect | null {
  * are HTML that must show, and the part over its own webview is covered by
  * that webview anyway, which is stacked above — and by every open popup that
  * crosses it. Holes are clipped to the webview.
+ *
+ * `overlays` is every other piece of Astral's HTML that sits above the canvas:
+ * the open popups and the shell surfaces (chat sidebar, input bar, ...). When
+ * `canvas` is given, whatever part of a webview lies outside it is masked too,
+ * so a webview kept at its full size cannot paint over the window's own chrome
+ * even where no overlay is registered.
  */
-export function computeLayers(panels: readonly LayerPanel[], popups: readonly Rect[]): LayerSync {
+export function computeLayers(panels: readonly LayerPanel[], overlays: readonly Rect[], canvas: Rect | null = null): LayerSync {
   const sorted = panels.map((p, i) => ({ p, i })).sort((a, b) => a.p.z - b.p.z || a.i - b.i).map((e) => e.p);
   const order: string[] = [];
   const masks: Record<string, Rect[]> = {};
@@ -193,9 +227,11 @@ export function computeLayers(panels: readonly LayerPanel[], popups: readonly Re
       const c = clipRect(front.rect, surface);
       if (c) holes.push(c);
     }
-    for (const pop of popups) {
-      const c = clipRect(pop, surface);
-      if (c) holes.push(c);
+    const outside = canvas ? outsideCanvas(surface, canvas) : [];
+    holes.push(...outside);
+    for (const ov of overlays) {
+      const c = clipRect(ov, surface);
+      if (c && !outside.some((o) => contains(o, c))) holes.push(c);
     }
     masks[p.id] = holes;
   });

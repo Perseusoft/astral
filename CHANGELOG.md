@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- macOS: a browser panel under the chat, the sidebars or a notice stays live; only the covered part is cut out instead of the whole page pausing (#185). Windows and Linux are unchanged.
 - Astral no longer crashes when a tab is opened, closed or shared while an AI agent is connected over MCP (#184): the server's change notifications were started from a thread without an async runtime.
 - Dragging a panel to the left or right edge of the canvas offers the half again (#183). The quarter is offered only near a real corner; before, the top and bottom 30% of each side edge counted as a corner, so a drag by the header almost always proposed a quarter. Not verified on Windows.
 - macOS: a panel can be dragged over a browser panel behind it without the click going to the page behind (#182). Astral now decides which view gets a click under a mask itself, instead of relying on macOS asking the page's view. Checked with real mouse events in the end-to-end example; the original report has not been reproduced there, so it still needs confirming in the app. Windows and Linux are unchanged.

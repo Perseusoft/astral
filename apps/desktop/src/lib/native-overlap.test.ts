@@ -125,3 +125,48 @@ describe('computeLayers (#166)', () => {
     expect(clipRect({ x: 0, y: 0, w: 10, h: 10 }, { x: 10, y: 0, w: 10, h: 10 })).toBeNull();
   });
 });
+
+describe('computeLayers: shell surfaces and the canvas edge (#185)', () => {
+  const panel = (id: string, z: number, rect: Rect, surface: Rect | null): LayerPanel => ({ id, z, rect, surface });
+  // A 1200x800 window: 260px workspace sidebar is not open, chat sidebar at x 900, top bar 40px.
+  const canvas = { x: 0, y: 40, w: 900, h: 700 };
+
+  it('turns a shell surface over the right side of a webview into a hole clipped to it', () => {
+    const a = panel('a', 1, { x: 600, y: 100, w: 500, h: 400 }, { x: 600, y: 140, w: 500, h: 360 });
+    const chat = { x: 900, y: 40, w: 300, h: 760 };
+    expect(computeLayers([a], [chat]).masks.a).toEqual([{ x: 900, y: 140, w: 200, h: 360 }]);
+  });
+
+  it('masks the part of a webview that extends beyond the canvas, on every side', () => {
+    const a = panel('a', 1, { x: -50, y: 0, w: 1000, h: 800 }, { x: -50, y: 20, w: 1000, h: 760 });
+    const holes = computeLayers([a], [], canvas).masks.a;
+    expect(holes).toContainEqual({ x: -50, y: 20, w: 50, h: 760 }); // left of the canvas
+    expect(holes).toContainEqual({ x: 900, y: 20, w: 50, h: 760 }); // right of it
+    expect(holes).toContainEqual({ x: 0, y: 20, w: 900, h: 20 }); // under the top bar
+    expect(holes).toContainEqual({ x: 0, y: 740, w: 900, h: 40 }); // under the input bar
+    expect(holes).toHaveLength(4);
+  });
+
+  it('adds no hole for a webview that sits inside the canvas', () => {
+    const a = panel('a', 1, { x: 100, y: 100, w: 300, h: 300 }, { x: 100, y: 140, w: 300, h: 260 });
+    expect(computeLayers([a], [], canvas).masks.a).toEqual([]);
+  });
+
+  it('does not repeat an overlay that lies wholly inside the outside part', () => {
+    const a = panel('a', 1, { x: 700, y: 100, w: 400, h: 400 }, { x: 700, y: 140, w: 400, h: 360 });
+    const chat = { x: 900, y: 40, w: 300, h: 760 };
+    const holes = computeLayers([a], [chat], canvas).masks.a;
+    expect(holes).toEqual([{ x: 900, y: 140, w: 200, h: 360 }]);
+  });
+
+  it('keeps an overlay inside the canvas (a notice) as its own hole', () => {
+    const a = panel('a', 1, { x: 100, y: 100, w: 600, h: 500 }, { x: 100, y: 140, w: 600, h: 460 });
+    const notice = { x: 500, y: 500, w: 360, h: 120 };
+    expect(computeLayers([a], [notice], canvas).masks.a).toEqual([{ x: 500, y: 500, w: 200, h: 100 }]);
+  });
+
+  it('leaves the output unchanged without overlays or a canvas', () => {
+    const a = panel('a', 1, { x: 0, y: 0, w: 300, h: 300 }, { x: 0, y: 40, w: 300, h: 260 });
+    expect(computeLayers([a], [])).toEqual({ order: ['a'], masks: { a: [] } });
+  });
+});

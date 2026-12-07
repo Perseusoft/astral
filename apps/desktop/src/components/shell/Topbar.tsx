@@ -225,6 +225,7 @@ const Topbar: Component<Props> = (props) => {
     <>
     <div
       data-tauri-drag-region
+      data-native-shell
       class="astral-topbar"
       style={{
         height: '40px', "flex-shrink": '0',

@@ -533,7 +533,7 @@ const ChatPanel: Component<Props> = (props) => {
   const drop = createTextDropTarget(setDropOver);
 
   return (
-    <div class="astral-chat-panel" data-tour="chat"
+    <div class="astral-chat-panel" data-tour="chat" data-native-shell
       onDragEnter={drop.onDragEnter}
       onDragOver={drop.onDragOver}
       onDragLeave={drop.onDragLeave}
