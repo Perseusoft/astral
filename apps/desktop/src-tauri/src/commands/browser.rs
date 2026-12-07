@@ -35,7 +35,7 @@ const FALLBACK_SAFARI_VERSION: &str = "17.6";
 
 /// The window every tab webview is a child of.
 pub(crate) const MAIN_WINDOW: &str = "main";
-const TAB_PREFIX: &str = "astral-tab-";
+pub(crate) const TAB_PREFIX: &str = "astral-tab-";
 const HIDDEN_X: f64 = -100_000.0;
 const HIDDEN_Y: f64 = -100_000.0;
 

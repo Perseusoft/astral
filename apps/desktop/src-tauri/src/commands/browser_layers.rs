@@ -304,6 +304,34 @@ pub fn holes_of(label: &str) -> Vec<LayerRect> {
         .unwrap_or_default()
 }
 
+/// The app, for the `browser:focused` event a native mouse-down raises (macOS).
+/// Set by the first `browser_layer_sync`, which is also what installs the hit
+/// routing that reports the mouse-down.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+static FOCUS_APP: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
+
+/// Payload of `browser:focused`: the page of this tab took a mouse-down.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct FocusedPayload {
+    pub tab_id: String,
+}
+
+/// The tab id behind a panel webview's label (`astral-tab-<id>`).
+#[must_use]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn tab_id_of_label(label: &str) -> Option<&str> {
+    label.strip_prefix(super::browser::TAB_PREFIX).filter(|id| !id.is_empty())
+}
+
+/// Tell the main window a tab's page took a mouse-down, so the canvas can focus
+/// and raise that panel. A native signal: the page cannot raise itself.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn emit_focused(label: &str) {
+    use tauri::Emitter as _;
+    let (Some(app), Some(id)) = (FOCUS_APP.get(), tab_id_of_label(label)) else { return };
+    let _ = app.emit_to(tauri::EventTarget::webview(super::browser::MAIN_WINDOW), "browser:focused", FocusedPayload { tab_id: id.to_owned() });
+}
+
 /// Whether overlapping panels can stay live on this platform.
 ///
 /// # Errors
@@ -334,6 +362,7 @@ fn caps() -> LayerCaps {
 pub async fn browser_layer_sync(webview: tauri::Webview, app: AppHandle, order: Vec<String>, masks: HashMap<String, Vec<LayerRect>>) -> Result<(), String> {
     crate::devmcp::main_only(&webview)?;
     let plan = plan(&order, &masks, crate::tabwin::in_own_window)?;
+    let _ = FOCUS_APP.set(app.clone());
     // Recording the plan and numbering it happen together, so the number says
     // which plan is newer however the main-thread jobs end up ordered.
     let seq = {
@@ -514,7 +543,7 @@ mod mac {
     use objc2::rc::Retained;
     use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
     use objc2::{msg_send, sel, ClassType as _, MainThreadMarker, Message as _};
-    use objc2_app_kit::{NSUserInterfaceItemIdentification as _, NSView, NSWindow};
+    use objc2_app_kit::{NSApplication, NSEventType, NSUserInterfaceItemIdentification as _, NSView, NSWindow};
     use objc2_core_foundation::{CGPoint, CGRect, CGSize};
     use objc2_core_graphics::{CGMutablePath, CGPath};
     use objc2_foundation::{NSComparisonResult, NSPoint, NSString};
@@ -826,12 +855,47 @@ mod mac {
         // view's own class, so `this` is a live `NSView`. AppKit hit tests on
         // the main thread.
         let view: &NSView = unsafe { &*std::ptr::from_ref(this).cast::<NSView>() };
-        if let Some(hit) = hit_past_masks(view, point) {
-            return hit.cast();
+        let hit: *mut AnyObject = if let Some(hit) = hit_past_masks(view, point) {
+            hit.cast()
+        } else {
+            // SAFETY: `sup` is the content view's original class, an `NSView`
+            // subclass, which answers `hitTest:` with an unretained view or nil.
+            unsafe { msg_send![super(this, sup), hitTest: point] }
+        };
+        note_mouse_down(hit);
+        hit
+    }
+
+    /// Bit pattern of the timestamp of the last mouse-down reported, so the
+    /// many `hitTest:` calls one event causes emit once.
+    static LAST_DOWN: AtomicU64 = AtomicU64::new(0);
+
+    /// When the event being handled is a mouse-down and `hit` is a panel
+    /// webview (or a view inside one), emit `browser:focused` for its tab.
+    fn note_mouse_down(hit: *mut AnyObject) {
+        if hit.is_null() {
+            return;
         }
-        // SAFETY: `sup` is the content view's original class, an `NSView`
-        // subclass, which answers `hitTest:` with an unretained view or nil.
-        unsafe { msg_send![super(this, sup), hitTest: point] }
+        let Some(mtm) = MainThreadMarker::new() else { return };
+        let Some(event) = NSApplication::sharedApplication(mtm).currentEvent() else { return };
+        if !matches!(event.r#type(), NSEventType::LeftMouseDown | NSEventType::RightMouseDown | NSEventType::OtherMouseDown) {
+            return;
+        }
+        let stamp = event.timestamp().to_bits();
+        if LAST_DOWN.swap(stamp, Ordering::Relaxed) == stamp {
+            return;
+        }
+        // SAFETY: `hit` is the unretained, non-null view `hitTest:` just
+        // answered, valid for this event; a hit view is an `NSView`.
+        let mut view: Option<Retained<NSView>> = Some(unsafe { &*hit.cast::<NSView>() }.retain());
+        while let Some(v) = view {
+            if let Some(id) = identifier(&v).filter(|i| i.starts_with(TAB_PREFIX)) {
+                super::emit_focused(&id);
+                return;
+            }
+            // SAFETY: reading the superview of a live view on the main thread.
+            view = unsafe { v.superview() };
+        }
     }
 
     /// Is `p` inside `r` (both in the same coordinates)?
@@ -1144,6 +1208,13 @@ mod mac {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn tab_id_comes_from_the_webview_label() {
+        assert_eq!(super::tab_id_of_label("astral-tab-abc-1"), Some("abc-1"));
+        assert_eq!(super::tab_id_of_label("astral-tab-"), None);
+        assert_eq!(super::tab_id_of_label("main"), None);
+    }
+
     use super::*;
 
     /// The routing subclass AppKit is made to honour (#166, clicks under a

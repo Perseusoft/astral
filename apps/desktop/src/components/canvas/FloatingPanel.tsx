@@ -1,4 +1,5 @@
 import { focusPanel, clearPanelFocus, isPanelFocused } from '../../store/panel-focus';
+import '../../store/page-focus';
 import { type Component, type JSX, Show, For, Suspense, lazy, createSignal, createMemo, createEffect, createUniqueId, onCleanup, onMount } from 'solid-js';
 import { Dynamic } from 'solid-js/web';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';

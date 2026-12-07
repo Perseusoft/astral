@@ -806,6 +806,11 @@ async fn post_button(_app: &tauri::AppHandle, _x: f64, _y: f64, _step: MouseStep
     Err("real mouse events are posted on macOS only".into())
 }
 
+/// Post through the application's event queue (`-[NSApplication postEvent:atStart:]`)
+/// instead of straight to the window, so `NSApp.currentEvent` is the click (#186).
+#[cfg(target_os = "macos")]
+static QUEUED_CLICKS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 #[cfg(target_os = "macos")]
 async fn post_mouse(app: &tauri::AppHandle, x: f64, y: f64, ty: objc2_app_kit::NSEventType, pressure: f32) -> Result<(), String> {
     use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSWindow};
@@ -828,7 +833,12 @@ async fn post_mouse(app: &tauri::AppHandle, x: f64, y: f64, ty: objc2_app_kit::N
                 ty, in_window, NSEventModifierFlags::empty(), NSProcessInfo::processInfo().systemUptime(), win.windowNumber(), None, number, 1, pressure,
             )
             .ok_or("AppKit refused to build a mouse event")?;
-            win.sendEvent(&ev);
+            if QUEUED_CLICKS.load(Ordering::SeqCst) {
+                let mtm = objc2_foundation::MainThreadMarker::new().ok_or("not on the main thread")?;
+                objc2_app_kit::NSApplication::sharedApplication(mtm).postEvent_atStart(&ev, false);
+            } else {
+                win.sendEvent(&ev);
+            }
             Ok(())
         })();
         let _ = tx.send(r);
@@ -1087,6 +1097,18 @@ async fn real_clicks(mcp: &mut Mcp, app: &tauri::AppHandle, s: &DragSetup<'_>, o
     tokio::time::sleep(Duration::from_millis(300)).await;
     let armed = main_wv.url().map(|u| u.to_string()).unwrap_or_default();
     check("#166 the main webview's click counter is armed", armed.ends_with("#e2e-down-0-move-0-up-0-x-0"), &armed);
+    // #186: the native `browser:focused` event a mouse-down in a page raises.
+    let focused: Arc<Mutex<Vec<String>>> = Arc::default();
+    let focus_listener = {
+        let sink = Arc::clone(&focused);
+        app.listen_any("browser:focused", move |e| {
+            if let Ok(v) = serde_json::from_str::<Value>(e.payload()) {
+                if let Some(id) = v.get("tab_id").and_then(Value::as_str) {
+                    sink.lock().unwrap().push(id.to_owned());
+                }
+            }
+        })
+    };
     let posted = post_click(app, on_header.0, on_header.1).await;
     check("#166 a real mouse-down/up can be posted to the main window", posted.is_ok(), &format!("{posted:?}"));
     let (b, f, m) = counts_when(mcp, &main_wv, back, front, (0, 0, 1)).await;
@@ -1098,6 +1120,19 @@ async fn real_clicks(mcp: &mut Mcp, app: &tauri::AppHandle, s: &DragSetup<'_>, o
     let (b2, f2, m2) = counts_when(mcp, &main_wv, back, front, (b + 1, f, m)).await;
     println!("      real click on the visible back page {on_back:?}: back page {b2}, front page {f2}, main webview {m2}");
     check("#166 a real click on the visible part of the back page still reaches it", b2 == b + 1 && f2 == f && m2 == m, &format!("back {b}->{b2} front {f}->{f2} main {m}->{m2}"));
+
+    // #186: the event comes from `NSApp.currentEvent`, which only events that
+    // went through the application's queue set (a real click does; a bare
+    // `-[NSWindow sendEvent:]` does not), so these two clicks are queued.
+    focused.lock().unwrap().clear();
+    QUEUED_CLICKS.store(true, std::sync::atomic::Ordering::SeqCst);
+    let (h, b3) = (post_click(app, on_header.0, on_header.1).await, post_click(app, on_back.0, on_back.1).await);
+    QUEUED_CLICKS.store(false, std::sync::atomic::Ordering::SeqCst);
+    check("#186 queued mouse-down/up pairs can be posted", h.is_ok() && b3.is_ok(), &format!("{h:?} {b3:?}"));
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let got = focused.lock().unwrap().clone();
+    check("#186 a real mouse-down on the back page emits browser:focused once, for that tab; the one on the header (main webview) emits none", got == [back.to_owned()], &format!("{got:?}"));
+    app.unlisten(focus_listener);
 
     real_drag(mcp, app, &main_wv, s, on_header).await;
     if let Some(url) = original {
