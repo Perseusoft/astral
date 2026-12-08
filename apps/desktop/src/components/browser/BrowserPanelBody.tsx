@@ -13,6 +13,7 @@ import { DevtoolsButton } from '../dev/DevtoolsButton';
 import { drawerHeight, forgetTab, isDrawerOpen } from '../../store/devtools-activity';
 import { BookmarkStar } from '../bookmarks/BookmarkStar';
 import { ZoomDial } from './ZoomDial';
+import { AdblockShield } from './AdblockShield';
 import { FindStrip } from './FindStrip';
 import { FindRail, FIND_RAIL_WIDTH } from './FindRail';
 import { forgetTabFind, isFindOpen } from '../../store/browser-find';
@@ -593,6 +594,10 @@ export const BrowserPanelBody: Component<Props> = (props) => {
           <Show when={panelState()}>
             <ZoomDial panelId={props.panelId} />
           </Show>
+
+          {/* Ad blocking (#19): shield and per-site switch; renders nothing for
+              pages that are not on the web. */}
+          <AdblockShield panelId={props.panelId} url={panelState()?.history[panelState()!.current] ?? props.initialUrl} disabled={!panelState()} />
 
           {/* Reader (#119): only when the loaded page looks like an article. */}
           <Show when={readable() || readerOpen()}>
