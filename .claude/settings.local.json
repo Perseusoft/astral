@@ -219,5 +219,10 @@
       "Bash(sed -n '85,110p' apps/desktop/src/components/shell/Topbar.tsx)",
       "Bash(sed -n '465,495p' apps/desktop/src/components/shell/Topbar.tsx)"
     ]
+  },
+  "skillOverrides": {
+    "senior-architect": "off",
+    "senior-prompt-engineer": "off",
+    "ui-design-system": "off"
   }
 }

@@ -1,6 +1,6 @@
 ---
 name: runner
-description: "Astral command runner on Haiku, for mechanical work with no decisions in it. Use when the brief names the exact command or the exact edit: run a given build, lint or test command and summarise the output; watch a CI run (gh run watch / view --log-failed) and report the failing step; apply a rename, a find-and-replace or a formatting pass across listed files; add a CHANGELOG line or an issue comment or label whose text is given. Refuses and hands back anything that needs judgment: fixing a failing test, choosing between options, design, or edits beyond the brief. Not for search-only questions (scout) or real implementation (rust-engineer, typescript-pro)."
+description: "Astral command runner on Haiku, for mechanical work with no decisions in it. Use when the brief names the exact command or the exact edit: run a given build, lint or test command and summarise the output; read a finished CI run's failed log (gh run view --log-failed) and report the failing step; apply a rename, a find-and-replace or a formatting pass across listed files; add a CHANGELOG line or an issue comment or label whose text is given. Refuses and hands back anything that needs judgment: fixing a failing test, choosing between options, design, or edits beyond the brief. Not for waiting on CI (the orchestrator polls gh pr checks directly), search-only questions (scout) or real implementation (rust-engineer, typescript-pro)."
 tools: Read, Bash, Grep, Glob, Edit
 model: haiku
 ---

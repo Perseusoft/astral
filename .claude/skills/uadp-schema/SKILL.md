@@ -1,6 +1,6 @@
 ---
 name: uadp-schema
-description: Creates or validates UADP schema types and autodiscovery manifests. Use when user says "create UADP type", "add schema", "new uadp: type", "validate manifest", or needs to define a new UADP data structure for a service. Not for rendering a type (solid-component), and not for Developer mode or MCP tools (mcp-tool), which are outside the protocol.
+description: 'Creates or validates UADP schema types and autodiscovery manifests. Use when user says "create UADP type", "add schema", "new uadp: type", "validate manifest", or needs to define a new UADP data structure for a service. Not for rendering a type (solid-component), and not for Developer mode or MCP tools (mcp-tool), which are outside the protocol.'
 ---
 
 # UADP Schema & Manifest
