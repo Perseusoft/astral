@@ -371,6 +371,23 @@ jobs:
             echo "ok: $b has no in-memory secret store switch"
           done
 
+      - name: Fail if the built app contains the ad blocker's debug-only hooks
+        # #19: the ad blocker can load local list files in debug builds only
+        # (#[cfg(debug_assertions)] in src/adblock). These literals exist only
+        # inside that code, so a release binary that contains one shipped it.
+        shell: bash
+        run: |
+          bins=$(find target -type f \( -name astral-desktop -o -name astral-desktop.exe \) -path '*/release/*' -not -path '*/deps/*' -not -path '*/examples/*')
+          if [ -z "$bins" ]; then echo "::error::no release astral-desktop binary found"; exit 1; fi
+          for b in $bins; do
+            for lit in "adblock: local lists" "Local list "; do
+              if grep -qa "$lit" "$b"; then
+                echo "::error::$b contains the debug-only ad blocker string '$lit'"; exit 1
+              fi
+            done
+            echo "ok: $b has no ad blocker debug hooks"
+          done
+
       - name: Remove the generated app-key source from the build tree
         # `if: always()`: also when the build failed half way. See the cache
         # step above. Nothing uploaded below is taken from these directories
