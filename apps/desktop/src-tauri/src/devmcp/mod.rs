@@ -660,7 +660,7 @@ impl DevMcp {
             return;
         }
         let Ok(wv) = self.webview(tab_id) else { return };
-        let Ok(url) = wv.url() else { return };
+        let Some(url) = crate::webview_url::current_url(&wv) else { return };
         if !self.auto_share.read().unwrap_or_else(std::sync::PoisonError::into_inner).matches(&url) {
             return;
         }
@@ -1065,7 +1065,7 @@ impl Host for DevMcp {
         let tabs = self.tab_webviews();
         let mut out = Vec::with_capacity(tabs.len());
         for (id, kind, wv) in tabs {
-            let url = wv.url().map(|u| u.to_string()).unwrap_or_default();
+            let url = crate::webview_url::current_url_string(&wv);
             let title = engine::title(&wv).await.unwrap_or_default();
             let active = if id.starts_with(WINDOW_PREFIX) {
                 true
@@ -2136,7 +2136,7 @@ pub fn devtools_watch(webview: tauri::Webview, tab_id: String, on: bool) -> Resu
         st.drain_wake.notify_one();
         // The document already showing never reported its navigation to the
         // feed (an errors-only tab's marks are kept, so usually it did).
-        if let Some(url) = st.app.get_webview(&label).and_then(|wv| wv.url().ok()) {
+        if let Some(url) = st.app.get_webview(&label).and_then(|wv| crate::webview_url::current_url(&wv)) {
             if let Some(mark) = st.hub.feed.ensure_nav(&tab_id, url.as_str(), server::now_ms()) {
                 st.emit(EVENT_DEVTOOLS_ACTIVITY, ActivityEvent {
                     tab_id: tab_id.clone(),

@@ -298,7 +298,7 @@ async fn window_state(app: &AppHandle, label: &str) -> Option<WindowState> {
     let mut tabs = Vec::with_capacity(ids.len());
     for id in ids {
         let Some(wv) = app.get_webview(&label_for(&id)) else { continue };
-        let url = wv.url().map(|u| u.to_string()).unwrap_or_default();
+        let url = crate::webview_url::current_url_string(&wv);
         let title = crate::devmcp::engine::title(&wv).await.unwrap_or_default();
         tabs.push(TabEntry {
             active: rec.active.as_deref() == Some(id.as_str()),
@@ -623,7 +623,7 @@ pub async fn detach(app: &AppHandle, tab_id: &str) -> Result<String, String> {
     let title = {
         let t = crate::devmcp::engine::title(&wv).await.unwrap_or_default();
         let t = model::clean_name(&t);
-        if t.is_empty() { wv.url().ok().and_then(|u| u.host_str().map(str::to_owned)).unwrap_or_else(|| "Astral".to_owned()) } else { t }
+        if t.is_empty() { crate::webview_url::current_url(&wv).and_then(|u| u.host_str().map(str::to_owned)).unwrap_or_else(|| "Astral".to_owned()) } else { t }
     };
     let label = alloc_detached_label();
     let nth = lock(registry()).windows().count();

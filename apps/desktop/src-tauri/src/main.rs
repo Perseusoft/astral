@@ -26,6 +26,7 @@ mod pip;
 mod reports;
 mod sentinel;
 mod tabwin;
+mod webview_url;
 mod zoom_menu;
 
 use agent_runtime::commands::{

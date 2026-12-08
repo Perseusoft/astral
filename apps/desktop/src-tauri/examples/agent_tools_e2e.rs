@@ -909,7 +909,7 @@ fn parse_main_counts(fragment: &str) -> Option<MainCounts> {
 }
 
 fn main_counts(main_wv: &tauri::Webview) -> MainCounts {
-    main_wv.url().ok().and_then(|u| u.fragment().and_then(parse_main_counts)).unwrap_or_default()
+    astral_desktop::webview_url::current_url(main_wv).and_then(|u| u.fragment().and_then(parse_main_counts)).unwrap_or_default()
 }
 
 /// The main webview's counter: every mouse-down, every move between a
@@ -1090,12 +1090,12 @@ async fn real_clicks(mcp: &mut Mcp, app: &tauri::AppHandle, s: &DragSetup<'_>, o
         release_focus(app);
         return;
     }
-    let original = main_wv.url().ok();
+    let original = astral_desktop::webview_url::current_url(&main_wv);
     let _ = main_wv.navigate("about:blank".parse().expect("url"));
     tokio::time::sleep(Duration::from_millis(500)).await;
     let _ = main_wv.eval(MAIN_COUNTER);
     tokio::time::sleep(Duration::from_millis(300)).await;
-    let armed = main_wv.url().map(|u| u.to_string()).unwrap_or_default();
+    let armed = astral_desktop::webview_url::current_url_string(&main_wv);
     check("#166 the main webview's click counter is armed", armed.ends_with("#e2e-down-0-move-0-up-0-x-0"), &armed);
     // #186: the native `browser:focused` event a mouse-down in a page raises.
     let focused: Arc<Mutex<Vec<String>>> = Arc::default();

@@ -22,3 +22,4 @@ pub mod pip;
 pub mod reports;
 pub mod sentinel;
 pub mod tabwin;
+pub mod webview_url;
