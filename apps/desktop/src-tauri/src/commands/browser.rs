@@ -510,6 +510,7 @@ pub(crate) async fn browser_tab_open_in(
     let (x, y, w, h) = bounds;
     let app = app.clone();
     let target_url = normalize_url(url.as_deref().unwrap_or(""))?;
+    let opened_with = target_url.clone();
     let label = label_for(&tab_id);
     let (profile, profile_label) = match &profile {
         Some(p) => {
@@ -704,7 +705,7 @@ pub(crate) async fn browser_tab_open_in(
 
     // Developer mode: resolve an agent's pending open_tab, and install the
     // capture if this tab is one an agent may reach.
-    crate::devmcp::tab_created(&tab_id);
+    crate::devmcp::tab_created(&tab_id, Some(&opened_with));
 
     // Password manager: the capture of submitted logins (macOS), for a tab
     // that can ever be eligible; eligibility is checked again at capture time.

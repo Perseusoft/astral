@@ -821,7 +821,7 @@ pub async fn streaming_app_mount(
     // the per-id commands work, and the registry entry is what adds this surface
     // to `browser_tabs_hide_all`'s sweep.
     super::browser::remember_tab(tab_id.clone(), label.clone());
-    crate::devmcp::tab_created(&tab_id);
+    crate::devmcp::tab_created(&tab_id, None);
 
     tracing::info!(
         service = service.id,
@@ -967,7 +967,7 @@ fn build_app_window(app: &AppHandle, service: &StreamingApp) -> Result<(), Strin
         .map_err(|e| format!("could not open the {} window: {e}", service.name))?;
 
     verify_window_knobs(&window, &label);
-    crate::devmcp::tab_created(&label);
+    crate::devmcp::tab_created(&label, None);
 
     // Closing the window releases the service, so it can be opened again. The
     // label itself is released by Tauri on `Destroyed`; this hook only drops

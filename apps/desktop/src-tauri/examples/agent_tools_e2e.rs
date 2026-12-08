@@ -6,6 +6,8 @@
 //!   the right name, size and SHA-256 (the page hashes the bytes it received);
 //!   a hidden file, a file outside the project root and the group being off
 //!   are refused; the `devmcp:upload` notice and the audit line exist;
+//! * #188 a tab opened on an unreachable host does not crash the app: `list_tabs`
+//!   right after answers and lists it;
 //! * #143 `type` without a target writes into the focused field;
 //! * #144 a `{css}` locator clicks and types;
 //! * #145 `find` returns `obscuredBy` for a covered element and
@@ -338,6 +340,17 @@ async fn scenario(app: tauri::AppHandle, home: PathBuf) {
         streams(&mut mcp, &app, &base, &root).await;
         std::process::exit(0);
     }
+
+    // ── #188 a tab on an unreachable host: no crash reading its address ──
+    // Nothing listens on port 9, so the navigation fails and WebKit has no URL
+    // for a moment; list_tabs right away must still answer and show the tab.
+    let r = mcp.call("open_tab", json!({"url": "http://127.0.0.1:9/"})).await;
+    let dead = text(&r).split('"').find(|s| s.starts_with("panel-mcp-")).unwrap_or_default().to_owned();
+    let listed = text(&mcp.call("list_tabs", json!({})).await);
+    check("#188 list_tabs right after opening an unreachable host answers and lists the tab", !dead.is_empty() && listed.contains(&dead), &listed);
+    let again = text(&mcp.call("list_tabs", json!({})).await);
+    check("#188 …and the app is still alive for a second call", again.contains(&dead), &again);
+    let _ = mcp.call("close_tab", json!({"tabId": dead, "force": true})).await;
 
     // ── #151 upload ──
     let r = mcp.call("open_tab", json!({"url": format!("{base}/upload")})).await;
