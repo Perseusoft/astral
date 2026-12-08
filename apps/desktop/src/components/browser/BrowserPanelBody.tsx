@@ -251,7 +251,15 @@ export const BrowserPanelBody: Component<Props> = (props) => {
       // could not be shown — `browserStore.mountHidden`): move it, do not
       // load the page a second time.
       if (browserStore.isOpen(props.panelId)) browserStore.setBounds(props.panelId, bounds);
-      else browserStore.mount(props.panelId, props.initialUrl, bounds, props.profile);
+      else {
+        void browserStore.mount(props.panelId, props.initialUrl, bounds, props.profile).then(() => {
+          // Defensive: the window or the layout may have moved while the webview
+          // was being created, and a sync during that wait is skipped as "same
+          // frame". Send the current frame once the page exists.
+          browserStore.forgetBounds(props.panelId);
+          requestAnimationFrame(() => syncBounds());
+        });
+      }
     } else {
       // With the holes this frame needs, so the page is never placed over the
       // top bar or a sidebar for the round trip before the next layer sync.

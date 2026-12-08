@@ -25,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- After a relaunch, a restored browser panel's page appeared too large and offset until you moved the panel. The page is now placed inside its panel from the first frame, and a window resize no longer rescales it behind the panel's back.
+- The error report preview has a Copy button and live pages no longer draw over it.
 - Astral no longer crashes when it reads the address of a browser page that has none yet, for example right after an agent opens a tab (#188). The webview library is updated (wry 0.57.4) so a navigation with no address cannot panic on the page-load path either, and a fresh agent tab is still shared automatically by an origin rule.
 - A browser page now disappears as soon as its panel starts to close, minimize or go to the sidebar, instead of staying on screen at its old position until the animation ends.
 - On macOS, the URL suggestions and other small popovers (model picker, UADP inspector) over a browser panel cut a hole in the live page instead of pausing every browser panel with "Preview paused" (#185). Not verified on Windows or Linux, where they still pause the panels.

@@ -561,6 +561,7 @@ pub(crate) async fn browser_tab_open_in(
     let main_window: Window<tauri::Wry> = app
         .get_window(parent)
         .ok_or_else(|| format!("Window {parent} not found"))?;
+    #[cfg(target_os = "linux")]
     let in_main = parent == MAIN_WINDOW;
 
     let tab_id_for_handler = tab_id.clone();
@@ -571,10 +572,13 @@ pub(crate) async fn browser_tab_open_in(
     let label_for_knobs = label.clone();
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(target_url))
         .user_agent(browser_ua());
-    // Only the main window lets a child grow with it: the canvas sets every
-    // panel's bounds itself, and a tabwin window lays its own tab out below
-    // its chrome bar, which a proportional resize would fight.
-    let builder = if in_main { builder.auto_resize() } else { builder };
+    // No `auto_resize`, in any window. Tauri's auto-resize keeps the child's rect
+    // as fractions of the window and rescales it on every window resize, without
+    // the canvas knowing; the canvas only sends a frame when its own rect changes,
+    // so a window that resized after creation (a restored size, a maximize, right
+    // after a relaunch) left the page too big and offset until the panel was
+    // dragged. The canvas sets every panel's bounds itself, and a tabwin window
+    // lays its own tab out below its chrome bar.
     let builder = builder
         // Without this, "Sign in with Google"/"Sign in with Apple" open nothing
         // at all. See `decide_new_window` for why `Allow` and not the reference

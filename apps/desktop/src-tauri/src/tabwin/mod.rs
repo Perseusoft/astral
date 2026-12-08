@@ -677,7 +677,8 @@ pub async fn attach(app: &AppHandle, tab_id: &str) -> Result<(), String> {
     let wv = app.get_webview(&label_for(tab_id)).ok_or_else(|| format!("Tab {tab_id} not found"))?;
     let main = app.get_window(MAIN_WINDOW).ok_or("Main window not found")?;
     wv.reparent(&main).map_err(|e| format!("could not move the page back: {e}"))?;
-    let _ = wv.set_auto_resize(true);
+    // The canvas places it, as for every panel (`commands/browser.rs`): no auto-resize.
+    let _ = wv.set_auto_resize(false);
     // Out of sight until the canvas lays it out again (`browser:attached`).
     park_webview(&wv)?;
     {
