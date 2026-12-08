@@ -6,7 +6,8 @@
 //! not `Send`, so they live in a main-thread `thread_local`; only plain data
 //! crosses to this module and back.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
@@ -22,67 +23,32 @@ use tauri::AppHandle;
 pub const ID_PREFIX: &str = "astral-";
 
 thread_local! {
+    /// The lists tabs get.
     static LISTS: RefCell<Vec<Retained<WKContentRuleList>>> = const { RefCell::new(Vec::new()) };
+    /// Lists compiled (or looked up) for a set that is not committed yet.
+    static STAGED: RefCell<HashMap<String, Retained<WKContentRuleList>>> = RefCell::new(HashMap::new());
 }
 
-type Done = Rc<RefCell<Option<tokio::sync::oneshot::Sender<Result<(), String>>>>>;
+type Reply = tokio::sync::oneshot::Sender<Result<(), String>>;
 
-/// Gathers the per-chunk answers (they arrive as completion handlers on the main
-/// thread) and finishes once, with the first error or with all lists in place.
-struct Gather {
-    store: Retained<WKContentRuleListStore>,
-    keep: Vec<String>,
-    slots: RefCell<Vec<Option<Retained<WKContentRuleList>>>>,
-    pending: Cell<usize>,
-    error: RefCell<Option<String>>,
-    done: Done,
-}
-
-impl Gather {
-    fn settle(&self, index: usize, result: Result<Retained<WKContentRuleList>, String>) {
-        match result {
-            Ok(list) => self.slots.borrow_mut()[index] = Some(list),
-            Err(e) => {
-                self.error.borrow_mut().get_or_insert(e);
+/// Delete compiled lists of earlier sets (their identifiers carry another hash).
+/// Only called with the pipeline lock held, so no set is being staged meanwhile.
+fn remove_stale(store: &Retained<WKContentRuleListStore>, keep: Vec<String>) {
+    let remover = store.clone();
+    let handler = RcBlock::new(move |ids: *mut NSArray<NSString>| {
+        // SAFETY: WebKit hands a live array (or null) for the duration of the call.
+        let Some(ids) = (unsafe { ids.as_ref() }) else { return };
+        for id in ids.iter() {
+            let name = id.to_string();
+            if name.starts_with(ID_PREFIX) && !keep.contains(&name) {
+                let ignore = RcBlock::new(|_: *mut NSError| {});
+                // SAFETY: main thread; `id` is a live NSString.
+                unsafe { remover.removeContentRuleListForIdentifier_completionHandler(Some(&id), Some(&ignore)) };
             }
         }
-        self.pending.set(self.pending.get() - 1);
-        if self.pending.get() > 0 {
-            return;
-        }
-        let outcome = match self.error.borrow_mut().take() {
-            Some(e) => Err(e),
-            None => {
-                let all: Vec<_> = self.slots.borrow_mut().drain(..).flatten().collect();
-                LISTS.with(|l| *l.borrow_mut() = all);
-                self.remove_stale();
-                Ok(())
-            }
-        };
-        if let Some(tx) = self.done.borrow_mut().take() {
-            let _ = tx.send(outcome);
-        }
-    }
-
-    /// Delete compiled lists of earlier sets (their identifiers carry another hash).
-    fn remove_stale(&self) {
-        let store = self.store.clone();
-        let keep = self.keep.clone();
-        let handler = RcBlock::new(move |ids: *mut NSArray<NSString>| {
-            // SAFETY: WebKit hands a live array (or null) for the duration of the call.
-            let Some(ids) = (unsafe { ids.as_ref() }) else { return };
-            for id in ids.iter() {
-                let name = id.to_string();
-                if name.starts_with(ID_PREFIX) && !keep.contains(&name) {
-                    let ignore = RcBlock::new(|_: *mut NSError| {});
-                    // SAFETY: main thread; `id` is a live NSString.
-                    unsafe { store.removeContentRuleListForIdentifier_completionHandler(Some(&id), Some(&ignore)) };
-                }
-            }
-        });
-        // SAFETY: main thread (this runs inside a completion handler delivered there).
-        unsafe { self.store.getAvailableContentRuleListIdentifiers(Some(&handler)) };
-    }
+    });
+    // SAFETY: main thread (callers run there or inside a completion handler delivered there).
+    unsafe { store.getAvailableContentRuleListIdentifiers(Some(&handler)) };
 }
 
 fn describe(err: *mut NSError) -> String {
@@ -93,77 +59,113 @@ fn describe(err: *mut NSError) -> String {
     }
 }
 
-/// Make each `(id, rules)` the compiled list named `id` (looked up first: an earlier
-/// run may have compiled it), then make exactly those lists the ones tabs get.
-/// With `None` for the rules the list must already be compiled, else this fails:
-/// that is how a start-up skips converting the lists again. Completes on the main
-/// thread's own time; the caller just awaits.
-pub async fn compile(app: &AppHandle, store_dir: PathBuf, lists: Vec<(String, Option<String>)>) -> Result<(), String> {
+/// Make the rule list named `id` ready and keep it aside (staged) for [`commit`]. The
+/// list is looked up first (an earlier run may have compiled it); with `None` for the
+/// rules it must already be compiled, else this fails: that is how a start-up skips
+/// converting the lists again. With `Some(json)` exactly one WebKit compile runs and
+/// the JSON is dropped as soon as it finishes, so the caller can feed the chunks one
+/// at a time. Completes on the main thread's own time; the caller just awaits.
+pub async fn stage(app: &AppHandle, store_dir: PathBuf, id: String, json: Option<String>) -> Result<(), String> {
     let (tx, rx) = tokio::sync::oneshot::channel();
-    app.run_on_main_thread(move || start(&store_dir, lists, tx)).map_err(|e| format!("could not reach the main thread: {e}"))?;
+    app.run_on_main_thread(move || stage_on_main(&store_dir, id, json, tx)).map_err(|e| format!("could not reach the main thread: {e}"))?;
     match tokio::time::timeout(Duration::from_secs(300), rx).await {
         Ok(Ok(r)) => r,
         Ok(Err(_)) => Err("WebKit dropped the compile request".into()),
-        Err(_) => Err("WebKit took more than 5 minutes to compile the lists".into()),
+        Err(_) => Err("WebKit took more than 5 minutes to compile a rule list".into()),
     }
 }
 
-fn start(store_dir: &std::path::Path, lists: Vec<(String, Option<String>)>, tx: tokio::sync::oneshot::Sender<Result<(), String>>) {
+/// Make the staged lists named in `keep` (in that order) the ones tabs get, and delete
+/// every other compiled list of ours from the store. `keep` empty clears the lists.
+pub async fn commit(app: &AppHandle, store_dir: PathBuf, keep: Vec<String>) -> Result<(), String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.run_on_main_thread(move || {
+        let result = (|| {
+            let mtm = MainThreadMarker::new().ok_or("not on the main thread")?;
+            let store = open_store(&store_dir, mtm)?;
+            let all: Result<Vec<_>, String> = STAGED.with(|s| {
+                let staged = s.borrow();
+                keep.iter().map(|id| staged.get(id).cloned().ok_or_else(|| format!("rule list {id} was not compiled"))).collect()
+            });
+            let all = all?;
+            LISTS.with(|l| *l.borrow_mut() = all);
+            STAGED.with(|s| s.borrow_mut().clear());
+            remove_stale(&store, keep);
+            Ok(())
+        })();
+        let _ = tx.send(result);
+    })
+    .map_err(|e| format!("could not reach the main thread: {e}"))?;
+    rx.await.map_err(|_| "the main thread dropped the commit".to_owned())?
+}
+
+/// Forget what a failed or abandoned compile staged.
+pub fn discard(app: &AppHandle) {
+    let _ = app.run_on_main_thread(|| STAGED.with(|s| s.borrow_mut().clear()));
+}
+
+fn open_store(store_dir: &std::path::Path, mtm: MainThreadMarker) -> Result<Retained<WKContentRuleListStore>, String> {
+    std::fs::create_dir_all(store_dir).map_err(|e| format!("could not create the rule list store: {e}"))?;
+    let url = NSURL::fileURLWithPath_isDirectory(&NSString::from_str(&store_dir.to_string_lossy()), true);
+    // SAFETY: main thread (the marker proves it); `url` is a live file URL.
+    unsafe { WKContentRuleListStore::storeWithURL(Some(&url), mtm) }.ok_or_else(|| "WebKit would not open the rule list store".to_owned())
+}
+
+fn stage_on_main(store_dir: &std::path::Path, id: String, json: Option<String>, tx: Reply) {
     let Some(mtm) = MainThreadMarker::new() else {
         let _ = tx.send(Err("not on the main thread".into()));
         return;
     };
-    if let Err(e) = std::fs::create_dir_all(store_dir) {
-        let _ = tx.send(Err(format!("could not create the rule list store: {e}")));
-        return;
-    }
-    let url = NSURL::fileURLWithPath_isDirectory(&NSString::from_str(&store_dir.to_string_lossy()), true);
-    // SAFETY: main thread (checked); `url` is a live file URL.
-    let Some(store) = (unsafe { WKContentRuleListStore::storeWithURL(Some(&url), mtm) }) else {
-        let _ = tx.send(Err("WebKit would not open the rule list store".into()));
-        return;
+    let store = match open_store(store_dir, mtm) {
+        Ok(s) => s,
+        Err(e) => {
+            let _ = tx.send(Err(e));
+            return;
+        }
     };
-    if lists.is_empty() {
-        LISTS.with(|l| l.borrow_mut().clear());
-        let _ = tx.send(Ok(()));
-        return;
-    }
-    let gather = Rc::new(Gather {
-        store: store.clone(),
-        keep: lists.iter().map(|(id, _)| id.clone()).collect(),
-        slots: RefCell::new(vec![None; lists.len()]),
-        pending: Cell::new(lists.len()),
-        error: RefCell::new(None),
-        done: Rc::new(RefCell::new(Some(tx))),
-    });
-    for (index, (id, json)) in lists.into_iter().enumerate() {
-        let id_ns = NSString::from_str(&id);
-        let json_ns = json.map(|j| NSString::from_str(&j));
-        let (g, st, id_for_compile) = (Rc::clone(&gather), store.clone(), id_ns.clone());
-        let after_lookup = RcBlock::new(move |found: *mut WKContentRuleList, _not_found: *mut NSError| {
-            // SAFETY: a non-null pointer is a live list owned by the store; retain it.
-            if let Some(list) = unsafe { Retained::retain(found) } {
-                g.settle(index, Ok(list));
-                return;
+    let tx = Rc::new(RefCell::new(Some(tx)));
+    let finish = {
+        let (tx, id) = (Rc::clone(&tx), id.clone());
+        move |result: Result<Retained<WKContentRuleList>, String>| {
+            let outcome = result.map(|list| STAGED.with(|s| drop(s.borrow_mut().insert(id.clone(), list))));
+            if let Some(tx) = tx.borrow_mut().take() {
+                let _ = tx.send(outcome);
             }
-            let Some(json_ns) = json_ns.as_ref() else {
-                g.settle(index, Err("a rule list that should be compiled is missing".into()));
-                return;
-            };
-            let g2 = Rc::clone(&g);
-            let after_compile = RcBlock::new(move |list: *mut WKContentRuleList, err: *mut NSError| {
-                // SAFETY: as above.
-                match unsafe { Retained::retain(list) } {
-                    Some(list) => g2.settle(index, Ok(list)),
-                    None => g2.settle(index, Err(describe(err))),
-                }
-            });
-            // SAFETY: main thread (completion handlers are delivered there); arguments are live.
-            unsafe { st.compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler(Some(&id_for_compile), Some(json_ns), Some(&after_compile)) };
+        }
+    };
+    let finish = Rc::new(finish);
+    let id_ns = NSString::from_str(&id);
+    // The JSON becomes an NSString only if the lookup misses, and is released the moment
+    // the compile answers.
+    let json = Rc::new(RefCell::new(json));
+    let (st, id_for_compile) = (store.clone(), id_ns.clone());
+    let after_lookup = RcBlock::new(move |found: *mut WKContentRuleList, _not_found: *mut NSError| {
+        // SAFETY: a non-null pointer is a live list owned by the store; retain it.
+        if let Some(list) = unsafe { Retained::retain(found) } {
+            finish(Ok(list));
+            return;
+        }
+        let Some(json) = json.borrow_mut().take() else {
+            finish(Err("a rule list that should be compiled is missing".into()));
+            return;
+        };
+        let json_ns = NSString::from_str(&json);
+        drop(json);
+        let done = Rc::clone(&finish);
+        let keep_alive = RefCell::new(Some(json_ns.clone()));
+        let after_compile = RcBlock::new(move |list: *mut WKContentRuleList, err: *mut NSError| {
+            keep_alive.borrow_mut().take();
+            // SAFETY: as above.
+            match unsafe { Retained::retain(list) } {
+                Some(list) => done(Ok(list)),
+                None => done(Err(describe(err))),
+            }
         });
-        // SAFETY: main thread; `id_ns` is live.
-        unsafe { store.lookUpContentRuleListForIdentifier_completionHandler(Some(&id_ns), Some(&after_lookup)) };
-    }
+        // SAFETY: main thread (completion handlers are delivered there); arguments are live.
+        unsafe { st.compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler(Some(&id_for_compile), Some(&json_ns), Some(&after_compile)) };
+    });
+    // SAFETY: main thread; `id_ns` is live.
+    unsafe { store.lookUpContentRuleListForIdentifier_completionHandler(Some(&id_ns), Some(&after_lookup)) };
 }
 
 /// Put the compiled lists on `webview` (or take every list off it). Takes effect

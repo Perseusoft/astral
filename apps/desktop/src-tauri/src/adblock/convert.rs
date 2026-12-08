@@ -1,7 +1,7 @@
 //! EasyList syntax in, WebKit content rules out, through Brave's `adblock` crate
 //! (MPL-2.0, used unmodified). macOS only in P1.
 
-use adblock::content_blocking::CbType;
+use adblock::content_blocking::{CbRule, CbType};
 use adblock::lists::{parse_filters, read_list_metadata, ExpiresInterval, ParseOptions};
 use adblock::FilterSet;
 
@@ -27,18 +27,22 @@ pub fn expires_hours(text: &str) -> Option<u64> {
     })
 }
 
-/// The lists combined and converted: one JSON array of content rules per chunk.
-/// Takes the texts by value so they are freed as soon as they are parsed.
-pub fn to_chunks(texts: Vec<String>) -> Result<Vec<String>, String> {
+/// The lists combined and converted, cut into chunks of rules. Takes the texts by
+/// value so they are freed as soon as they are parsed. The chunks stay as rules:
+/// [`chunk_json`] turns one into JSON just before it is compiled, so only one JSON
+/// string is ever alive.
+pub fn to_chunks(texts: Vec<String>) -> Result<Vec<Vec<CbRule>>, String> {
     let mut set = FilterSet::new(true);
     for text in texts {
         set.add_filter_list(text, ParseOptions::default());
     }
     let (rules, _used) = set.into_content_blocking().map_err(|()| "the lists could not be converted to content rules".to_owned())?;
-    chunk_rules(rules, |r| matches!(r.action.typ, CbType::IgnorePreviousRules), CHUNK_RULES)
-        .iter()
-        .map(|chunk| serde_json::to_string(chunk).map_err(|e| e.to_string()))
-        .collect()
+    Ok(chunk_rules(rules, |r| matches!(r.action.typ, CbType::IgnorePreviousRules), CHUNK_RULES))
+}
+
+/// One chunk as the JSON array WebKit compiles.
+pub fn chunk_json(chunk: &[CbRule]) -> Result<String, String> {
+    serde_json::to_string(chunk).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -52,7 +56,7 @@ mod tests {
         assert_eq!(expires_hours(text), Some(48));
         let chunks = to_chunks(vec![text.to_owned()]).unwrap();
         assert_eq!(chunks.len(), 1);
-        let json: serde_json::Value = serde_json::from_str(&chunks[0]).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&chunk_json(&chunks[0]).unwrap()).unwrap();
         let kinds: Vec<&str> = json.as_array().unwrap().iter().filter_map(|r| r["action"]["type"].as_str()).collect();
         assert!(kinds.contains(&"block"), "{kinds:?}");
         assert!(kinds.contains(&"css-display-none"), "{kinds:?}");

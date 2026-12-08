@@ -99,15 +99,20 @@ impl Settings {
 pub struct Store {
     path: Option<PathBuf>,
     settings: Mutex<Settings>,
+    /// Held from the change to the end of the rename, so two updates reach the disk
+    /// in the order they reached memory and never share a temp file.
+    write: Mutex<()>,
 }
 
 impl Store {
-    /// Open `path`: a missing or unreadable file means the defaults. `None` keeps
-    /// the settings in memory only (no data directory).
+    /// Open `path`: a missing file means the defaults. A file that exists but does not
+    /// parse also gives the defaults, after a copy of it is kept next to it as
+    /// `<name>.corrupt` and a warning is logged, so a bad file is never silently lost
+    /// by the next write. `None` keeps the settings in memory only (no data directory).
     #[must_use]
     pub fn open(path: Option<PathBuf>) -> Self {
-        let settings = path.as_deref().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or_default();
-        Self { path, settings: Mutex::new(settings) }
+        let settings = path.as_deref().map(load).unwrap_or_default();
+        Self { path, settings: Mutex::new(settings), write: Mutex::new(()) }
     }
 
     fn lock(&self) -> MutexGuard<'_, Settings> {
@@ -122,6 +127,7 @@ impl Store {
     /// Change the settings and write them out. The change is kept in memory even
     /// when the write fails, and the failure is returned.
     pub fn update(&self, change: impl FnOnce(&mut Settings)) -> Result<(), String> {
+        let _writing = self.write.lock().unwrap_or_else(PoisonError::into_inner);
         let json = {
             let mut s = self.lock();
             change(&mut s);
@@ -134,15 +140,55 @@ impl Store {
     }
 }
 
-/// Write `bytes` to `path` through a sibling temp file, so a crash leaves the old
-/// file or the new one, never half of one.
+fn load(path: &Path) -> Settings {
+    let raw = match std::fs::read_to_string(path) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Settings::default(),
+        Err(e) => {
+            tracing::warn!("adblock: could not read {}: {e}; using the defaults", path.display());
+            return Settings::default();
+        }
+    };
+    match serde_json::from_str(&raw) {
+        Ok(settings) => settings,
+        Err(e) => {
+            let mut kept = path.as_os_str().to_owned();
+            kept.push(".corrupt");
+            let kept = PathBuf::from(kept);
+            match std::fs::write(&kept, &raw) {
+                Ok(()) => tracing::warn!("adblock: {} is not valid ({e}); a copy is at {}, using the defaults", path.display(), kept.display()),
+                Err(copy_err) => tracing::warn!("adblock: {} is not valid ({e}) and could not be copied aside ({copy_err}); using the defaults", path.display()),
+            }
+            Settings::default()
+        }
+    }
+}
+
+/// Write `bytes` to `path` through a uniquely named sibling temp file that is
+/// flushed to disk before the rename, so a crash leaves the old file or the new
+/// one, never half of one, and two writers never share a temp file.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, bytes)?;
-    std::fs::rename(&tmp, path)
+    let mut name = path.file_name().map(std::ffi::OsStr::to_owned).unwrap_or_default();
+    name.push(format!(".{}-{}.tmp", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
+    let tmp = path.with_file_name(name);
+    let result = (|| {
+        let mut file = std::fs::File::create(&tmp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
 }
 
 #[cfg(test)]
@@ -239,5 +285,41 @@ mod tests {
         let store = Store::open(Some(blocker.join("settings.json")));
         assert!(store.update(|s| s.enabled = false).is_err());
         assert!(!store.snapshot().enabled);
+    }
+
+    #[test]
+    fn a_corrupt_file_is_kept_aside_and_the_defaults_load() {
+        let (_dir, file) = temp_file();
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "{ not json").unwrap();
+        let store = Store::open(Some(file.clone()));
+        assert_eq!(store.snapshot(), Settings::default());
+        let kept = PathBuf::from(format!("{}.corrupt", file.display()));
+        assert_eq!(std::fs::read_to_string(kept).unwrap(), "{ not json");
+        store.update(|s| s.enabled = false).unwrap();
+        assert!(!Store::open(Some(file)).snapshot().enabled);
+    }
+
+    #[test]
+    fn concurrent_updates_all_land_and_leave_no_temp_files() {
+        let (_dir, file) = temp_file();
+        let store = std::sync::Arc::new(Store::open(Some(file.clone())));
+        let threads: Vec<_> = (0..8)
+            .map(|t| {
+                let store = std::sync::Arc::clone(&store);
+                std::thread::spawn(move || {
+                    for i in 0..10 {
+                        store.update(|s| s.set_site(&format!("site{t}-{i}.example"), Level::Off)).unwrap();
+                    }
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap();
+        }
+        assert_eq!(store.snapshot().sites.len(), 80);
+        assert_eq!(Store::open(Some(file.clone())).snapshot(), store.snapshot(), "the file holds the last state");
+        let leftovers: Vec<_> = std::fs::read_dir(file.parent().unwrap()).unwrap().flatten().map(|e| e.file_name()).filter(|n| n.to_string_lossy().ends_with(".tmp")).collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
     }
 }

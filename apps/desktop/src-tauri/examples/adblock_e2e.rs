@@ -5,6 +5,11 @@
 //!   it) and the static `.devlab-ad` element is hidden by the cosmetic rule;
 //! * turning the site off reloads the tab and the ad runs; turning it back on
 //!   blocks again; `adblock:state` carries each change;
+//! * a new tab is blocked from its very first request, on every one of several fresh
+//!   tabs, and the blank page it starts on leaves no history entry;
+//! * a cross-site hop changes the tab's state at commit: into a blocked site the lists
+//!   are put on without a reload (and the next document is blocked), out to an unblocked
+//!   site the tab reloads once, never inside 10 s of a reload and never on a one-shot URL;
 //! * the global switch applies to the next page;
 //! * the settings survive reopening the store.
 //!
@@ -56,7 +61,7 @@ async fn eval(app: &tauri::AppHandle, tab: &str, js: &str) -> Option<Value> {
     }
 }
 
-const PROBE: &str = "JSON.stringify({ href: location.href, ready: document.readyState, ran: typeof window.__adRan, dyn: document.querySelectorAll('div.devlab-ad:not(#static-ad)').length, staticDisplay: (document.getElementById('static-ad') ? getComputedStyle(document.getElementById('static-ad')).display : null) })";
+const PROBE: &str = "JSON.stringify({ href: location.href, nav: (performance.getEntriesByType('navigation')[0] || {}).type, histLen: history.length, ready: document.readyState, ran: typeof window.__adRan, dyn: document.querySelectorAll('div.devlab-ad:not(#static-ad)').length, staticDisplay: (document.getElementById('static-ad') ? getComputedStyle(document.getElementById('static-ad')).display : null) })";
 
 /// Poll the tab until `done` accepts the probe (or fail after 20 s).
 async fn wait_for(app: &tauri::AppHandle, tab: &str, what: &str, done: impl Fn(&Value) -> bool) -> Value {
@@ -120,10 +125,21 @@ async fn scenario(app: tauri::AppHandle) {
     check("a refresh with a local list downloads nothing and succeeds", adblock_refresh_lists(app.clone()).await.is_ok(), "");
 
     // ── First load: blocked from the first request ──
-    // DevLab keeps its counter between runs: count from here.
+    // DevLab keeps its counter between runs: count from here. A fresh tab each time, so
+    // every round is a first load; the lists must already be on the webview at its first request.
     let served0 = ad_js_served(&base).await;
-    open(&app, tab, &page).await;
-    let v = wait_for(&app, tab, "the fixture page loads", |_| true).await;
+    let mut v = Value::Null;
+    for round in 0..6 {
+        if round > 0 {
+            astral_desktop::commands::browser::browser_tab_close(app.clone(), tab.to_owned()).await.expect("browser_tab_close");
+        }
+        open(&app, tab, &page).await;
+        v = wait_for(&app, tab, "the fixture page loads", |_| true).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        v = eval(&app, tab, PROBE).await.unwrap_or(v);
+        check(&format!("fresh tab {round}: ad.js is blocked from the first request (nothing ran, nothing served)"), v["ran"] == "undefined" && v["dyn"] == 0 && ad_js_served(&base).await == served0, &v.to_string());
+        check(&format!("fresh tab {round}: the blank start page left no history entry"), v["histLen"] == 1, &v.to_string());
+    }
     check("ad.js is blocked: window.__adRan is undefined and no ad was inserted", v["ran"] == "undefined" && v["dyn"] == 0, &v.to_string());
     check("the cosmetic rule hides the static .devlab-ad element", v["staticDisplay"] == "none", &v.to_string());
     check("the server never served ad.js (the request did not leave)", ad_js_served(&base).await == served0, "");
@@ -150,6 +166,61 @@ async fn scenario(app: tauri::AppHandle) {
         seen.contains(&json!({"tabId": tab, "enabled": false})) && seen.contains(&json!({"tabId": tab, "enabled": true})),
         &format!("{seen:?}"),
     );
+
+    // ── Cross-site hops: the state changes when the page commits ──
+    // 127.0.0.1 is turned off and `localhost` (the same server, another site) stays on, so
+    // each hop between them flips the tab's state at commit, as a hop between an exempt
+    // site and a blocked one does in the product. WebKit does not apply a list change to
+    // the document already loading, so: into a blocked site nothing reloads (that first
+    // page is not blocked, the next one is); out to an unblocked site the tab reloads once.
+    let other = page.replace("127.0.0.1", "localhost");
+    let one_shot = format!("{page}?code=single-use");
+    adblock_set_site(app.clone(), "127.0.0.1".into(), "off".into()).await.unwrap();
+    wait_for(&app, tab, "the tab reloads with 127.0.0.1 off", |v| v["ran"] == "boolean").await;
+    let hop = |url: String, host: &'static str| {
+        let app = app.clone();
+        async move {
+            eval(&app, tab, &format!("(location.href = {url:?}, 'ok')")).await;
+            let v = wait_for(&app, tab, "the hop loads", |v| v["href"].as_str().is_some_and(|h| h.contains(host))).await;
+            // Let a late reload (if any) settle before judging.
+            tokio::time::sleep(Duration::from_millis(1800)).await;
+            eval(&app, tab, PROBE).await.unwrap_or(v)
+        }
+    };
+
+    let s0 = ad_js_served(&base).await;
+    let v = hop(other.clone(), "//localhost:").await;
+    println!("      hop into the blocked site: {v}");
+    check("hop into a blocked site: no reload at commit (a normal navigation)", v["nav"] == "navigate", &v.to_string());
+    check("hop into a blocked site: its first page is the documented gap, loaded once", ad_js_served(&base).await == s0 + 1, &v.to_string());
+    eval(&app, tab, "(location.reload(), 'ok')").await;
+    let v = wait_for(&app, tab, "the blocked site reloads", |v| v["href"].as_str().is_some_and(|h| h.contains("//localhost:")) && v["nav"] == "reload").await;
+    check("hop into a blocked site: the next document of the tab is blocked", v["ran"] == "undefined" && v["dyn"] == 0 && ad_js_served(&base).await == s0 + 1, &v.to_string());
+
+    let v = hop(page.clone(), "//127.0.0.1:").await;
+    println!("      hop out to the unblocked site: {v}");
+    check("hop out to an unblocked site: the tab reloaded once, so the ad runs", v["nav"] == "reload" && v["ran"] == "boolean" && v["dyn"] == 1, &v.to_string());
+    check("hop out to an unblocked site: the blocked first load never reached the server", ad_js_served(&base).await == s0 + 2, "");
+
+    // Straight back in and out again, inside 10 s of that reload: no second reload.
+    hop(other.clone(), "//localhost:").await;
+    let v = hop(page.clone(), "//127.0.0.1:").await;
+    println!("      second hop out inside 10 s: {v}");
+    check("a second hop out within 10 s of a reload does not reload again", v["nav"] == "navigate" && v["ran"] == "undefined", &v.to_string());
+
+    // After the rest, a one-shot URL (an OAuth callback) is never reloaded.
+    hop(other.clone(), "//localhost:").await;
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    let v = hop(one_shot.clone(), "//127.0.0.1:").await;
+    println!("      hop out to a one-shot URL: {v}");
+    check("a hop out to a URL with a one-use code is not reloaded", v["nav"] == "navigate" && v["href"].as_str().is_some_and(|h| h.contains("code=single-use")), &v.to_string());
+    adblock_set_site(app.clone(), "127.0.0.1".into(), "inherit".into()).await.unwrap();
+    // The site came back on while on a one-shot URL: no reload either, the next page is blocked.
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    let v = eval(&app, tab, PROBE).await.unwrap_or(Value::Null);
+    check("turning a site on while its page is a one-shot URL does not reload it", v["nav"] == "navigate", &v.to_string());
+    open(&app, tab, &page).await;
+    wait_for(&app, tab, "the tab settles after the hops", |v| v["ran"] == "undefined").await;
 
     // ── Global switch: applies to the next page ──
     let st = adblock_set_enabled(app.clone(), false).await.unwrap();

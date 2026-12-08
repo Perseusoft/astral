@@ -39,8 +39,11 @@ pub const MAX_BYTES: usize = 10 * 1024 * 1024;
 /// A download that parses to fewer rules is not a filter list (an error page, a
 /// truncated file) and is refused.
 pub const MIN_RULES: usize = 1000;
-/// How often the lists are checked, unless a list's `! Expires` asks for sooner.
+/// The shortest time between checks of a list, whatever its `! Expires` says; also the
+/// interval of a list that gives none.
 pub const REFRESH_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+/// The longest a list's own `! Expires` can stretch the check interval.
+pub const REFRESH_MAX: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 /// What is remembered about one list between runs.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -88,7 +91,7 @@ pub fn is_due(meta: &ListMeta, has_copy: bool, now: u64) -> bool {
     if !has_copy {
         return true;
     }
-    let every = meta.expires_hours.map_or(REFRESH_EVERY.as_secs(), |h| (h * 3600).min(REFRESH_EVERY.as_secs()));
+    let every = meta.expires_hours.map_or(REFRESH_EVERY.as_secs(), |h| h.saturating_mul(3600).clamp(REFRESH_EVERY.as_secs(), REFRESH_MAX.as_secs()));
     now.saturating_sub(checked) >= every
 }
 
@@ -136,8 +139,8 @@ pub async fn refresh_one<F: Fetcher>(
     def: &ListDef,
     meta: &mut ListMeta,
     now: u64,
-    count_rules: &(dyn Fn(&str) -> usize + Sync),
-    expires_hours: &(dyn Fn(&str) -> Option<u64> + Sync),
+    count_rules: fn(&str) -> usize,
+    expires_hours: fn(&str) -> Option<u64>,
 ) -> Outcome {
     let path = list_path(dir, def.id);
     // An ETag only means something while the copy it describes is still there.
@@ -155,7 +158,20 @@ pub async fn refresh_one<F: Fetcher>(
             meta.error = None;
             Outcome::Unchanged
         }
-        Fetched::Body { text, etag } => match validate(&text, count_rules) {
+        Fetched::Body { text, etag } => {
+            // Parsing a multi-megabyte list takes a moment: not on the async runtime's thread.
+            let judged = tokio::task::spawn_blocking(move || {
+                let verdict = validate(&text, &count_rules);
+                let expires = verdict.is_ok().then(|| expires_hours(&text)).flatten();
+                (text, verdict, expires)
+            })
+            .await;
+            let Ok((text, verdict, expires)) = judged else {
+                let why = "the list check was interrupted".to_owned();
+                meta.error = Some(why.clone());
+                return Outcome::Rejected(why);
+            };
+            match verdict {
             Err(why) => {
                 meta.error = Some(why.clone());
                 Outcome::Rejected(why)
@@ -170,12 +186,13 @@ pub async fn refresh_one<F: Fetcher>(
                     meta.etag = etag;
                     meta.updated_at = Some(now);
                     meta.rule_count = rules;
-                    meta.expires_hours = expires_hours(&text);
+                    meta.expires_hours = expires;
                     meta.error = None;
                     Outcome::Updated
                 }
             },
-        },
+            }
+        }
     }
 }
 
@@ -202,23 +219,31 @@ pub fn set_hash(texts: &[(&str, &str)]) -> String {
 /// WebKit applies `ignore-previous-rules` only within one list, so every
 /// exception (`is_exception`) is repeated at the end of every chunk, after the
 /// blocking rules it must override. If the exceptions alone would take more than
-/// half a chunk the surplus is dropped (a missed exception only blocks more).
+/// half a chunk the surplus is dropped (a missed exception only blocks more) and
+/// logged. The blocking rules are moved into their chunks, not copied; only the
+/// exceptions are cloned.
 #[must_use]
 pub fn chunk_rules<T: Clone>(rules: Vec<T>, is_exception: impl Fn(&T) -> bool, cap: usize) -> Vec<Vec<T>> {
     let (mut exceptions, blocking): (Vec<T>, Vec<T>) = rules.into_iter().partition(|r| is_exception(r));
-    exceptions.truncate(cap / 2);
+    if exceptions.len() > cap / 2 {
+        tracing::warn!("adblock: {} exception rule(s) dropped: more than half a chunk of {cap}", exceptions.len() - cap / 2);
+        exceptions.truncate(cap / 2);
+    }
     let room = cap - exceptions.len();
     if blocking.is_empty() {
         return if exceptions.is_empty() { Vec::new() } else { vec![exceptions] };
     }
-    blocking
-        .chunks(room)
-        .map(|part| {
-            let mut chunk = part.to_vec();
-            chunk.extend(exceptions.iter().cloned());
-            chunk
-        })
-        .collect()
+    let mut chunks = Vec::with_capacity(blocking.len().div_ceil(room));
+    let mut rest = blocking.into_iter();
+    loop {
+        let mut chunk: Vec<T> = rest.by_ref().take(room).collect();
+        if chunk.is_empty() {
+            break;
+        }
+        chunk.extend(exceptions.iter().cloned());
+        chunks.push(chunk);
+    }
+    chunks
 }
 
 /// The network. HTTPS only, redirects included.
@@ -322,7 +347,7 @@ mod tests {
     }
 
     fn refresh(f: &Scripted, dir: &Path, meta: &mut ListMeta, now: u64) -> Outcome {
-        run(refresh_one(f, dir, &DEF, meta, now, &count, &|_| Some(48)))
+        run(refresh_one(f, dir, &DEF, meta, now, count, |_| Some(48)))
     }
 
     #[test]
@@ -394,7 +419,7 @@ mod tests {
     }
 
     #[test]
-    fn a_list_is_due_after_a_day_or_its_own_expiry_if_sooner() {
+    fn a_list_is_due_by_its_own_expiry_within_a_day_and_a_week() {
         let day = REFRESH_EVERY.as_secs();
         let m = ListMeta { checked_at: Some(1000), ..ListMeta::default() };
         assert!(!is_due(&m, true, 1000 + day - 1));
@@ -402,9 +427,14 @@ mod tests {
         assert!(is_due(&m, false, 1001), "a missing copy is always due");
         assert!(is_due(&ListMeta::default(), true, 0), "never checked");
         let short = ListMeta { checked_at: Some(1000), expires_hours: Some(2), ..ListMeta::default() };
-        assert!(is_due(&short, true, 1000 + 2 * 3600));
-        let long = ListMeta { checked_at: Some(1000), expires_hours: Some(96), ..ListMeta::default() };
-        assert!(is_due(&long, true, 1000 + day), "never waits longer than a day");
+        assert!(!is_due(&short, true, 1000 + day - 1), "never checks more than once a day");
+        assert!(is_due(&short, true, 1000 + day));
+        let four_days = ListMeta { checked_at: Some(1000), expires_hours: Some(96), ..ListMeta::default() };
+        assert!(!is_due(&four_days, true, 1000 + day), "EasyList's own four days are respected");
+        assert!(is_due(&four_days, true, 1000 + 4 * day));
+        let huge = ListMeta { checked_at: Some(1000), expires_hours: Some(24 * 365), ..ListMeta::default() };
+        assert!(!is_due(&huge, true, 1000 + 7 * day - 1));
+        assert!(is_due(&huge, true, 1000 + 7 * day), "never waits longer than a week");
     }
 
     #[test]

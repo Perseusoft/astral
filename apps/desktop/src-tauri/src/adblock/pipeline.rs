@@ -12,12 +12,18 @@ fn now_secs() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
+/// How long after launch the first network refresh waits when the lists on disk are
+/// already in use: start-up is busy enough, and a refresh (download, convert, compile)
+/// peaks at several hundred MB.
+const FIRST_REFRESH_DELAY: Duration = Duration::from_secs(3 * 60);
+
 /// The app's lifetime task: compile what is on disk, then check for fresh lists
 /// when they are due.
 pub async fn run(app: AppHandle) {
     let Some(rt) = runtime() else { return };
     #[cfg(debug_assertions)]
     if let Some(paths) = super::local_lists() {
+        let _guard = rt.pipeline.lock().await;
         match load_local(&app, rt, paths).await {
             Ok(()) => {}
             Err(e) => {
@@ -29,6 +35,10 @@ pub async fn run(app: AppHandle) {
     }
     if let Err(e) = rebuild(&app, rt).await {
         tracing::warn!("adblock: {e}");
+    }
+    // With lists already on tabs, the first check waits; with none (first run) it is now.
+    if rt.ready.load(Ordering::SeqCst) {
+        tokio::time::sleep(FIRST_REFRESH_DELAY).await;
     }
     loop {
         if let Err(e) = refresh(&app, false).await {
@@ -52,7 +62,7 @@ pub async fn refresh(app: &AppHandle, force: bool) -> Result<(), String> {
     rt.updating.store(false, Ordering::SeqCst);
     let changed = result?;
     if changed || !rt.ready.load(Ordering::SeqCst) {
-        rebuild(app, rt).await?;
+        rebuild_locked(app, rt).await?;
     }
     Ok(())
 }
@@ -67,7 +77,7 @@ async fn download(rt: &Runtime, force: bool) -> Result<bool, String> {
         if !force && !is_due(&meta, has_copy, now) {
             continue;
         }
-        let outcome = refresh_one(&fetcher, &rt.dir, def, &mut meta, now, &convert::count_rules, &convert::expires_hours).await;
+        let outcome = refresh_one(&fetcher, &rt.dir, def, &mut meta, now, convert::count_rules, convert::expires_hours).await;
         if let Outcome::Rejected(why) = &outcome {
             tracing::warn!("adblock: {}: {why}", def.name);
         }
@@ -83,14 +93,48 @@ async fn download(rt: &Runtime, force: bool) -> Result<bool, String> {
 }
 
 /// Compile the lists on disk, unless that exact set is already the compiled one.
+/// Takes the pipeline lock, so it never overlaps a refresh or another compile.
 async fn rebuild(app: &AppHandle, rt: &Runtime) -> Result<(), String> {
-    let texts: Vec<(&str, String)> = CATALOGUE.iter().filter_map(|d| std::fs::read_to_string(list_path(&rt.dir, d.id)).ok().map(|t| (d.id, t))).collect();
+    let _guard = rt.pipeline.lock().await;
+    rebuild_locked(app, rt).await
+}
+
+/// [`rebuild`] for a caller that already holds the pipeline lock.
+async fn rebuild_locked(app: &AppHandle, rt: &Runtime) -> Result<(), String> {
+    let mut texts: Vec<(&str, String)> = Vec::new();
+    for def in &CATALOGUE {
+        let path = list_path(&rt.dir, def.id);
+        let Ok(bytes) = std::fs::read(&path) else { continue };
+        match String::from_utf8(bytes) {
+            Ok(text) => texts.push((def.id, text)),
+            Err(_) => reject_unreadable(rt, def.id, def.name, &path),
+        }
+    }
     install(app, rt, texts).await
+}
+
+/// A list file that is not UTF-8 text cannot be used: forget the copy so the status says
+/// `failed` (not `ready`) and the next refresh downloads it again.
+fn reject_unreadable(rt: &Runtime, id: &str, name: &str, path: &std::path::Path) {
+    tracing::warn!("adblock: {name} on disk is not UTF-8 text; it will be downloaded again");
+    let _ = std::fs::remove_file(path);
+    let snapshot = {
+        let mut all = lock(&rt.meta);
+        let entry = all.lists.entry(id.to_owned()).or_default();
+        entry.updated_at = None;
+        entry.etag = None;
+        entry.error = Some("the list on disk is not UTF-8 text".to_owned());
+        all.clone()
+    };
+    if let Err(e) = snapshot.save(&rt.dir) {
+        tracing::warn!("adblock: {e}");
+    }
 }
 
 #[cfg(debug_assertions)]
 async fn load_local(app: &AppHandle, rt: &Runtime, paths: &[std::path::PathBuf]) -> Result<(), String> {
-    let mut texts = Vec::new();
+    let mut ids = Vec::new();
+    let mut bodies = Vec::new();
     for (i, path) in paths.iter().enumerate() {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let id = format!("local-{i}");
@@ -98,12 +142,14 @@ async fn load_local(app: &AppHandle, rt: &Runtime, paths: &[std::path::PathBuf])
         let entry = meta.lists.entry(id.clone()).or_default();
         entry.updated_at = Some(now_secs());
         entry.rule_count = convert::count_rules(&text);
-        texts.push((id, text));
+        ids.push(id);
+        bodies.push(text);
     }
-    let texts: Vec<(&str, String)> = texts.iter().map(|(id, t)| (id.as_str(), t.clone())).collect();
+    let texts: Vec<(&str, String)> = ids.iter().map(String::as_str).zip(bodies).collect();
     install(app, rt, texts).await
 }
 
+/// Make `texts` the lists tabs get. The caller holds the pipeline lock.
 async fn install(app: &AppHandle, rt: &Runtime, texts: Vec<(&str, String)>) -> Result<(), String> {
     if texts.is_empty() {
         return Ok(());
@@ -120,44 +166,68 @@ async fn install(app: &AppHandle, rt: &Runtime, texts: Vec<(&str, String)>) -> R
     // The same set was compiled by an earlier run: take the lists from WebKit's store
     // without converting the text again.
     if let Some(n) = std::fs::read_to_string(&marker).ok().and_then(|t| t.trim().parse::<usize>().ok()) {
-        let lookup: Vec<(String, Option<String>)> = ids_for(n).into_iter().map(|id| (id, None)).collect();
-        if mac::compile(app, wk.clone(), lookup).await.is_ok() {
+        let ids = ids_for(n);
+        let mut found = true;
+        for id in &ids {
+            if mac::stage(app, wk.clone(), id.clone(), None).await.is_err() {
+                found = false;
+                break;
+            }
+        }
+        if found && mac::commit(app, wk.clone(), ids).await.is_ok() {
             tracing::info!("adblock: {n} rule list(s) taken from the store in {:?}", started.elapsed());
             return finish(app, rt, hash);
         }
+        mac::discard(app);
     }
 
+    // Convert once, then serialize and compile one chunk at a time: only one JSON string
+    // and one WebKit compile are alive at any moment, and each chunk's rules are freed as
+    // soon as they are serialized.
     let bodies: Vec<String> = texts.into_iter().map(|(_, t)| t).collect();
     let chunks = tokio::task::spawn_blocking(move || convert::to_chunks(bodies)).await.map_err(|e| e.to_string())??;
     let converted = started.elapsed();
     let count = chunks.len();
-    let named: Vec<(String, Option<String>)> = ids_for(count).into_iter().zip(chunks).map(|(id, json)| (id, Some(json))).collect();
-    match mac::compile(app, wk.clone(), named).await {
-        Ok(()) => {
-            tracing::info!("adblock: {count} rule list(s) compiled (convert {:?}, compile {:?})", converted, started.elapsed() - converted);
-            // Remember the chunk count for the next start; forget other sets'.
-            if let Ok(entries) = std::fs::read_dir(&wk) {
-                for entry in entries.flatten() {
-                    if entry.path().extension().is_some_and(|e| e == "chunks") {
-                        let _ = std::fs::remove_file(entry.path());
-                    }
-                }
-            }
-            let _ = std::fs::write(&marker, count.to_string());
-            finish(app, rt, hash)
+    let ids = ids_for(count);
+    for (id, chunk) in ids.iter().zip(chunks) {
+        let staged = async {
+            let json = tokio::task::spawn_blocking(move || convert::chunk_json(&chunk)).await.map_err(|e| e.to_string())??;
+            mac::stage(app, wk.clone(), id.clone(), Some(json)).await
         }
-        Err(e) => {
+        .await;
+        if let Err(e) = staged {
+            mac::discard(app);
             *lock(&rt.compile_error) = Some(e.clone());
-            Err(e)
+            return Err(e);
         }
     }
+    if let Err(e) = mac::commit(app, wk.clone(), ids).await {
+        mac::discard(app);
+        *lock(&rt.compile_error) = Some(e.clone());
+        return Err(e);
+    }
+    tracing::info!("adblock: {count} rule list(s) compiled (convert {:?}, compile {:?})", converted, started.elapsed() - converted);
+    // Remember the chunk count for the next start; forget other sets'. Safe: the caller
+    // holds the pipeline lock, so no other compile is writing a marker.
+    if let Ok(entries) = std::fs::read_dir(&wk) {
+        for entry in entries.flatten() {
+            if entry.path().extension().is_some_and(|e| e == "chunks") {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+    let _ = std::fs::write(&marker, count.to_string());
+    finish(app, rt, hash)
 }
 
 fn finish(app: &AppHandle, rt: &Runtime, hash: String) -> Result<(), String> {
     *lock(&rt.compiled) = Some(hash);
     *lock(&rt.compile_error) = None;
     rt.ready.store(true, Ordering::SeqCst);
-    sync_all(app, false);
+    // Tabs that already have lists keep the old ones until told: a new generation
+    // makes `sync_all` put the new lists on them (no reload).
+    rt.generation.fetch_add(1, Ordering::SeqCst);
+    sync_all(app);
     super::emit(app, None, rt.store.snapshot().enabled);
     Ok(())
 }

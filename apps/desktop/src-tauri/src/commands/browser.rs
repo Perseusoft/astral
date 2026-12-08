@@ -570,7 +570,14 @@ pub(crate) async fn browser_tab_open_in(
 
     let profile = profile.unwrap_or_default();
     let label_for_knobs = label.clone();
-    let builder = WebviewBuilder::new(&label, WebviewUrl::External(target_url))
+    // Ad blocking (#19): a tab whose first page will be blocked starts on about:blank so
+    // the lists are on its controller before the first request; it navigates right
+    // after (below). Its events for the blank page are not the tab's page.
+    let block_first = crate::adblock::will_block_first_load(target_url.as_str());
+    let holding_blank = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(block_first));
+    let holding_for_handler = std::sync::Arc::clone(&holding_blank);
+    let first_url = if block_first { url::Url::parse("about:blank").map_err(|e| e.to_string())? } else { target_url.clone() };
+    let builder = WebviewBuilder::new(&label, WebviewUrl::External(first_url))
         .user_agent(browser_ua());
     // No `auto_resize`, in any window. Tauri's auto-resize keeps the child's rect
     // as fractions of the window and rescales it on every window resize, without
@@ -594,6 +601,13 @@ pub(crate) async fn browser_tab_open_in(
         })
         .on_page_load(move |wv, payload| {
             use tauri::webview::PageLoadEvent;
+            if holding_for_handler.load(std::sync::atomic::Ordering::SeqCst) {
+                // The blank page a blocked tab starts on: not a page of the tab.
+                if payload.url().as_str() == "about:blank" {
+                    return;
+                }
+                holding_for_handler.store(false, std::sync::atomic::Ordering::SeqCst);
+            }
             if matches!(payload.event(), PageLoadEvent::Started) {
                 // Developer mode / DevTools drawer: drain the capture while
                 // the old document is still there.
@@ -651,6 +665,15 @@ pub(crate) async fn browser_tab_open_in(
     // So `browser_layer_sync` can find this view among the window's (#166).
     super::browser_layers::tag(&webview);
 
+    // Ad and tracker blocking (#19): only tabs built here are tracked, never a streaming
+    // webview. Done before the registry insert moves `label`. A tab that starts blank gets
+    // its lists queued here, waits for them to run, and only then loads its page.
+    crate::adblock::tab_created(&app, &tab_id, &label, opened_with.as_str());
+    if block_first {
+        crate::adblock::settled(&webview).await;
+        webview.navigate(target_url).map_err(|e| format!("navigate: {e}"))?;
+    }
+
     // Read the playback knobs back off the live webview and say what they are.
     // `with_webview` lives on the built `Webview`, not on the builder, so this
     // necessarily runs after creation — which is also the only place the
@@ -685,6 +708,7 @@ pub(crate) async fn browser_tab_open_in(
             } else {
                 tracing::error!(tab = %tab_id, ?profile, "browser: refusing the tab: {e}");
                 let _ = webview.close();
+                crate::adblock::tab_closed(&tab_id);
                 return Err(format!("Astral could not put this tab on the {profile:?} profile ({e}), so it was not opened"));
             }
         }
@@ -703,10 +727,6 @@ pub(crate) async fn browser_tab_open_in(
         super::browser_profile::note_project_opened(id, profile_label.as_deref());
     }
     super::browser_profile::remember(&tab_id, profile);
-
-    // Ad and tracker blocking (#19): only tabs built here are tracked, never a streaming
-    // webview. Done before the registry insert moves `label`.
-    crate::adblock::tab_created(&app, &tab_id, &label, opened_with.as_str());
 
     registry()
         .lock()
@@ -997,6 +1017,7 @@ pub async fn browser_tab_close(app: AppHandle, tab_id: String) -> Result<(), Str
     // An ephemeral tab's jar dies with its webview (and any popup it opened).
     super::browser_profile::forget(&tab_id);
     crate::devmcp::tab_closed(&tab_id);
+    crate::adblock::tab_closed(&tab_id);
     crate::passwords::tab_closed(&tab_id);
     super::history::tab_closed(&tab_id);
     super::browser_find::forget(&tab_id);
