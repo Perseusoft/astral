@@ -599,7 +599,7 @@ async fn the_instructions_carry_whats_new_and_the_outdated_hint_only_when_it_app
     let (mut c, _t) = start_bridge(paths.clone());
     let (init, _) = c.request("initialize", hello("claude-code")).await;
     let instructions = init["result"]["instructions"].as_str().unwrap().to_owned();
-    assert!(instructions.contains(&format!("New in {}", astral_mcp::whatsnew::version())) && instructions.contains("stream_send") && instructions.contains("astral://whats-new"), "{instructions}");
+    assert!(instructions.contains(&format!("New in {}", astral_mcp::whatsnew::version())) && instructions.contains("services_list") && instructions.contains("astral://whats-new"), "{instructions}");
     assert!(!instructions.contains("out of date"), "no hint while the files are current: {instructions}");
     assert_eq!(instructions, astral_mcp::server::instructions(false));
 
@@ -609,7 +609,7 @@ async fn the_instructions_carry_whats_new_and_the_outdated_hint_only_when_it_app
     assert!(list["result"]["resources"].as_array().unwrap().iter().any(|r| r["uri"] == "astral://whats-new"), "{list}");
     let (read, _) = c.request("resources/read", json!({"uri": "astral://whats-new"})).await;
     let body = read["result"]["contents"][0]["text"].as_str().unwrap();
-    assert!(body.starts_with("New in ") && body.contains("activate_tab") && body.len() <= 1200, "{read}");
+    assert!(body.starts_with("New in ") && body.contains("request_run") && body.len() <= 1200, "{read}");
     let (prompt, _) = c.request("prompts/get", json!({"name": "whats-new"})).await;
     assert!(prompt["result"]["messages"][0]["content"]["text"].as_str().unwrap().contains("New in "), "{prompt}");
 

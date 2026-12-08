@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.13] - 2026-12-08
+
 ### Added
 
 - Ad and tracker blocking in browser panels on macOS (#19): EasyList and EasyPrivacy are downloaded when Astral runs (over HTTPS straight from their own addresses, refreshed when each list says it expires (between 1 and 7 days), nothing is bundled), converted to WebKit content rules and compiled once. Blocking is on by default, with a global switch and per-site exceptions kept by registrable domain that apply live (a site change reloads its tabs; a global change applies to the next page). A new tab gets the rules before its first request. Moving from an unblocked site to a blocked one blocks from the next page on, and Astral never reloads a sign-in return page (`code=`, `state=`, `token=` and similar) to apply them. `localhost`, `127.0.0.1`, `::1` and `*.local` are never blocked, and streaming services are left alone. A shield in each browser panel's toolbar shows the state for the page and switches the site on or off, and a "Content blocking" card in Settings holds the global switch and the filter lists with "Update lists now"; Linux and Windows have no blocking yet (not verified on Windows).
@@ -500,7 +502,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - First public preview of Astral.
 
-[Unreleased]: https://github.com/Perseusoft/astral/compare/v0.2.12...HEAD
+[Unreleased]: https://github.com/Perseusoft/astral/compare/v0.2.13...HEAD
+[0.2.13]: https://github.com/Perseusoft/astral/compare/v0.2.12...v0.2.13
 [0.2.12]: https://github.com/Perseusoft/astral/compare/v0.2.11...v0.2.12
 [0.2.11]: https://github.com/Perseusoft/astral/compare/v0.2.10...v0.2.11
 [0.2.10]: https://github.com/Perseusoft/astral/compare/v0.2.9...v0.2.10

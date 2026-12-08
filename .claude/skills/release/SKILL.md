@@ -5,7 +5,7 @@ description: Cuts an Astral desktop release following RELEASE.md, from the CHANG
 
 # Astral Release
 
-> **Execution model**: follow `CLAUDE.md` → "Orchestration Model"; here the orchestrator asks for approvals, `rust-engineer` runs the bump and checks, `typescript-pro` the landing, and `runner` watches the CI run.
+> **Execution model**: follow `CLAUDE.md` → "Orchestration Model"; here the orchestrator asks for approvals, runs the bump, the checks and the CI watch itself (they are commands, not design), and delegates the landing change to `typescript-pro` and the agents' what's-new text to `prompt-engineer`.
 
 `RELEASE.md` is the source of truth. This skill is the order of operations and the stop points. Read `RELEASE.md` before starting; if it and this file disagree, `RELEASE.md` wins.
 

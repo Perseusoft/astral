@@ -1,9 +1,7 @@
-New in 0.2.12
-- Streams: streams_list, stream_messages and stream_wait read a page's WebSockets, SSE and streamed fetches; stream_send (group "Send to streams", off by default) sends on an open WebSocket.
-- Tabs: activate_tab brings your tab's window forward; close_tab closes tabs you opened (the user's own need "Manage tabs").
-- Each agent gets its own window and owns the tabs it opens; others cannot drive them, or read them unless shared. open_tab takes window (main|new|id) and profile: "ephemeral".
-- upload and astral.upload attach project files to an <input type=file>; you click the page's own button.
-- Locators accept {css}; find reports obscuredBy and hiddenByDialog; type with no ref types into the focused element.
-- The bridge answers before Astral runs and opens it on the first tool call; it reconnects if the link drops. With the background service on, tools work with the app closed.
-- services_list: local dev servers and Docker containers, with an optional HTTP check.
-- request_run, request_save, request_list: saved API requests with {{variables}}, secrets, assertions, timings and evidence (request_evidence); astral.request in scripts.
+New in 0.2.13
+- services_list: dev servers and Docker containers on this computer; probe=true adds an HTTP status and title per port.
+- Saved API requests: request_list, request_run, request_save, request_history, request_evidence (.astral/requests/, {{variables}}, assertions, timings); astral.request in scripts. Secrets are sent but never shown to you.
+- Fixed crashes: a tab opened, closed or shared while you are connected; list_tabs or reading a tab right after open_tab. A tab you open is still shared automatically.
+- The write-guide prompt now also asks for a Findings list (error, visual, language, responsive; layout_check on mobile and tablet), kept out of the guide.
+- macOS: ad and tracker blocking is on by default and covers your tabs. A request to an ad or tracker host may be blocked by the user's content blocking setting; nothing marks it as blocked. localhost, 127.0.0.1, ::1 and *.local are never blocked.
+- Windows: Developer mode does not start when Astral runs as administrator; if tools never connect, ask the user to start it normally.

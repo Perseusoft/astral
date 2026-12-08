@@ -18,7 +18,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.12"
+version = "0.2.13"
 edition = "2021"
 license = "MIT"
 authors = ["PerseuSoft <info@perseusoft.tech>"]
@@ -43,6 +43,16 @@ sqlx = { version = "0.8", features = ["runtime-tokio", "sqlite"] }
 # Release binaries: stripped, thin LTO, one codegen unit. Smaller installers and
 # sidecars; the cost is a slower release build. Debug and test profiles are
 # untouched.
+# Debug builds keep only line tables for our crates (enough for panic and
+# error-report backtraces with file:line) and no debug info for dependencies,
+# which nobody steps through. Full debug info made target/debug reach ~270 GB
+# within a week of e2e examples and dev builds (2026-12-08).
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 strip = true
 lto = "thin"
