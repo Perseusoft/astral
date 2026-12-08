@@ -863,9 +863,20 @@ struct UadpAuth {
     /// attempt is made, so a dead auth server costs one round trip per
     /// [`AUTH_NEGATIVE_CACHE`] instead of one per call.
     failed_at: Option<Instant>,
-    /// The host answered 404/405 to register: it has no auth routes at all, so
-    /// nothing is attempted again for the rest of the session (#189).
-    no_auth_route: bool,
+    /// The base URL that answered 404/405 to register, and when. Only that
+    /// base is skipped, and only for [`NO_AUTH_ROUTE_TTL`]; a different base
+    /// (discovery finished) or `force_reauth` clears it (#189).
+    no_auth_route: Option<(String, Instant)>,
+}
+
+/// How long a base URL that answered 404/405 to register is skipped.
+const NO_AUTH_ROUTE_TTL: Duration = Duration::from_secs(15 * 60);
+
+/// Whether registering against `base` is skipped because that same base
+/// recently answered "no auth route".
+fn no_auth_route_applies(mark: &Option<(String, Instant)>, base: &str, now: Instant) -> bool {
+    mark.as_ref()
+        .is_some_and(|(b, at)| b == base && now.saturating_duration_since(*at) < NO_AUTH_ROUTE_TTL)
 }
 
 /// Whether a register response status means "this host has no auth at all"
@@ -1504,13 +1515,14 @@ impl AstralMind {
         }
 
         let _flight = self.auth_flight.lock().await;
+        let base = self.auth_base_url().await;
         // Another caller may have finished while this one waited.
         let secret = {
             let auth = self.auth.read().await;
             if token_valid(&auth) {
                 return;
             }
-            if auth.no_auth_route {
+            if no_auth_route_applies(&auth.no_auth_route, &base, Instant::now()) {
                 return;
             }
             if auth.failed_at.is_some_and(|at| at.elapsed() < AUTH_NEGATIVE_CACHE) {
@@ -1521,7 +1533,6 @@ impl AstralMind {
 
         tracing::debug!("[auth] authenticating...");
         let email = self.resolve_auth_email().await;
-        let base = self.auth_base_url().await;
 
         // Step 1: Register (idempotent — server returns the shared secret,
         // wire-named "passkey", even if the email was already registered).
@@ -1552,7 +1563,7 @@ impl AstralMind {
         }
 
         if no_auth_route {
-            self.auth.write().await.no_auth_route = true;
+            self.auth.write().await.no_auth_route = Some((base.clone(), Instant::now()));
             return;
         }
 
@@ -1647,6 +1658,7 @@ impl AstralMind {
             auth.token.clear();
             auth.expires_at = 0;
             auth.failed_at = None;
+            auth.no_auth_route = None;
         }
         self.ensure_auth().await;
     }
@@ -5927,8 +5939,6 @@ mod discovery_tests {
         AstralMind::parse_manifest("svc", "https://svc.example", &manifest, ServiceSource::External)
     }
 
-    /// §19.3: the declared languages come off the manifest and are validated
-    /// with `uadp-client`'s own rules, not a second copy of them.
     #[test]
     fn register_404_and_405_mean_the_host_has_no_auth() {
         use reqwest::StatusCode;
@@ -5939,6 +5949,19 @@ mod discovery_tests {
         }
     }
 
+    #[test]
+    fn no_auth_back_off_is_scoped_to_the_base_and_expires() {
+        let t0 = Instant::now();
+        let mark = Some(("https://a.example".to_string(), t0));
+        assert!(no_auth_route_applies(&mark, "https://a.example", t0));
+        assert!(!no_auth_route_applies(&mark, "https://b.example", t0), "another base is not skipped");
+        assert!(!no_auth_route_applies(&None, "https://a.example", t0));
+        assert!(no_auth_route_applies(&mark, "https://a.example", t0 + NO_AUTH_ROUTE_TTL - Duration::from_secs(1)));
+        assert!(!no_auth_route_applies(&mark, "https://a.example", t0 + NO_AUTH_ROUTE_TTL));
+    }
+
+    /// §19.3: the declared languages come off the manifest and are validated
+    /// with `uadp-client`'s own rules, not a second copy of them.
     #[test]
     fn a_declared_languages_block_reaches_the_service_entry() {
         let entry = entry_with_languages(serde_json::json!({
