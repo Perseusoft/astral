@@ -821,7 +821,8 @@ async fn post_button(_app: &tauri::AppHandle, _x: f64, _y: f64, _step: MouseStep
 
 /// Post through the application's event queue (`-[NSApplication postEvent:atStart:]`)
 /// instead of straight to the window, so `NSApp.currentEvent` is the click (#186).
-#[cfg(target_os = "macos")]
+/// Defined on every platform: the test body sets it unconditionally; only macOS reads it.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 static QUEUED_CLICKS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[cfg(target_os = "macos")]
