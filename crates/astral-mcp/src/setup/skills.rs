@@ -45,6 +45,12 @@ const KEEP_BACKUPS: usize = 3;
 /// `(path under the .claude directory, embedded source)`.
 const FILES: [(&str, &str); 2] = [("skills/astral-testing/SKILL.md", SKILL), ("agents/astral-tester.md", AGENT)];
 
+/// `rel` (written with `/`) under `claude_dir`, one component at a time, so the
+/// path shown to the user has one separator style on every OS.
+fn file_path(claude_dir: &Path, rel: &str) -> PathBuf {
+    rel.split('/').fold(claude_dir.to_path_buf(), |p, part| p.join(part))
+}
+
 /// Where one scope keeps Claude Code's files.
 #[must_use]
 pub fn claude_dir(base: &Path) -> PathBuf {
@@ -124,7 +130,7 @@ pub fn status(claude_dir: &Path) -> Vec<FileState> {
     FILES
         .iter()
         .map(|(rel, src)| {
-            let path = claude_dir.join(rel);
+            let path = file_path(claude_dir, rel);
             let state = state_of(&fsops::probe(&path), &managed(src));
             FileState { path, state }
         })
@@ -217,7 +223,7 @@ fn prune(claude_dir: &Path, path: &Path) {
 /// case the files done before it stay done.
 pub fn install(claude_dir: &Path, dry_run: bool, stamp: &str) -> Result<Vec<Change>, SetupError> {
     // Probe everything first so a blocking conflict leaves the disk untouched.
-    let probed: Vec<_> = FILES.iter().map(|(rel, src)| (claude_dir.join(rel), managed(src), fsops::probe(&claude_dir.join(rel)))).collect();
+    let probed: Vec<_> = FILES.iter().map(|(rel, src)| (file_path(claude_dir, rel), managed(src), fsops::probe(&file_path(claude_dir, rel)))).collect();
     if let Some((path, new, p)) = probed.first() {
         if state_of(p, new) == State::Conflict {
             return Err(SetupError::Conflict { path: path.clone() });
@@ -256,7 +262,7 @@ pub fn install(claude_dir: &Path, dry_run: bool, stamp: &str) -> Result<Vec<Chan
 pub fn refresh(claude_dir: &Path, stamp: &str) -> (Vec<Change>, Vec<(PathBuf, String)>) {
     let (mut done, mut failed) = (Vec::new(), Vec::new());
     for (rel, src) in FILES {
-        let path = claude_dir.join(rel);
+        let path = file_path(claude_dir, rel);
         let new = managed(src);
         let p = fsops::probe(&path);
         if state_of(&p, &new) != State::Outdated {
@@ -289,7 +295,7 @@ pub fn refresh(claude_dir: &Path, stamp: &str) -> (Vec<Change>, Vec<(PathBuf, St
 pub fn uninstall(claude_dir: &Path, stamp: &str) -> Result<Vec<PathBuf>, SetupError> {
     let mut removed = Vec::new();
     for (rel, _) in FILES {
-        let path = claude_dir.join(rel);
+        let path = file_path(claude_dir, rel);
         let fsops::Probe::Text(text) = fsops::probe(&path) else { continue };
         if !is_managed(&text) {
             continue;
@@ -313,7 +319,7 @@ pub fn uninstall(claude_dir: &Path, stamp: &str) -> Result<Vec<PathBuf>, SetupEr
 /// The text for `--print`: each file's destination and content.
 #[must_use]
 pub fn print(claude_dir: &Path) -> String {
-    FILES.iter().map(|(rel, src)| format!("Write to {}:\n{}", claude_dir.join(rel).display(), managed(src))).collect::<Vec<_>>().join("\n")
+    FILES.iter().map(|(rel, src)| format!("Write to {}:\n{}", file_path(claude_dir, rel).display(), managed(src))).collect::<Vec<_>>().join("\n")
 }
 
 #[cfg(test)]

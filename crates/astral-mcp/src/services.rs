@@ -299,6 +299,8 @@ fn tilde(path: &str, home: Option<&Path>) -> String {
     if let Some(h) = home {
         if let Ok(rest) = Path::new(path).strip_prefix(h) {
             let r = rest.display().to_string();
+            // The shown form is always `~/a/b`, whatever the host separator.
+            let r = if cfg!(windows) { r.replace('\\', "/") } else { r };
             return if r.is_empty() { "~".to_owned() } else { format!("~/{r}") };
         }
     }
@@ -464,15 +466,21 @@ mod tests {
         assert!(o.exclude_self && !o.probe);
     }
 
+    /// A rooted path of the host: a drive is added on Windows, where a path
+    /// without one is not absolute.
+    fn abs(p: &str) -> String {
+        if cfg!(windows) { format!("C:{p}") } else { p.to_owned() }
+    }
+
     fn node(cwd: &str) -> LocalService {
-        LocalService { key: "p:1".into(), port: Some(1), process: Some(ProcessInfo { pid: 1, name: "node".into(), cwd: Some(cwd.into()), started_ts: None }), ..LocalService::default() }
+        LocalService { key: "p:1".into(), port: Some(1), process: Some(ProcessInfo { pid: 1, name: "node".into(), cwd: Some(abs(cwd)), started_ts: None }), ..LocalService::default() }
     }
 
     fn compose(dir: &str, project: &str) -> LocalService {
         LocalService {
             key: "c:abc".into(),
-            container: Some(ContainerInfo { compose_dir: Some(dir.into()), compose_project: Some(project.into()), ..ContainerInfo::default() }),
-            process: Some(ProcessInfo { pid: 2, name: "com.docker.backend".into(), cwd: Some("/work/Shop App/api".into()), started_ts: None }),
+            container: Some(ContainerInfo { compose_dir: Some(abs(dir)), compose_project: Some(project.into()), ..ContainerInfo::default() }),
+            process: Some(ProcessInfo { pid: 2, name: "com.docker.backend".into(), cwd: Some(abs("/work/Shop App/api")), started_ts: None }),
             ..LocalService::default()
         }
     }
@@ -483,7 +491,7 @@ mod tests {
 
     #[test]
     fn a_process_is_attributed_by_its_folder_and_never_without_roots() {
-        let roots = vec![("claude-code".to_owned(), PathBuf::from("/work/shop"))];
+        let roots = vec![("claude-code".to_owned(), PathBuf::from(abs("/work/shop")))];
         let mut s = snap(vec![node("/work/shop/api"), node("/work/shop-other"), node("/elsewhere")]);
         attribute(&mut s, &roots);
         let who: Vec<Option<&str>> = s.services.iter().map(|x| x.agent.as_deref()).collect();
@@ -494,18 +502,18 @@ mod tests {
 
     #[test]
     fn two_clients_on_one_folder_get_no_attribution() {
-        let roots = vec![("a".to_owned(), PathBuf::from("/work/shop")), ("b".to_owned(), PathBuf::from("/work/shop"))];
+        let roots = vec![("a".to_owned(), PathBuf::from(abs("/work/shop"))), ("b".to_owned(), PathBuf::from(abs("/work/shop")))];
         let mut s = snap(vec![node("/work/shop")]);
         attribute(&mut s, &roots);
         assert_eq!(s.services[0].agent, None);
-        let same = vec![("a".to_owned(), PathBuf::from("/work/shop")), ("a".to_owned(), PathBuf::from("/work/shop/sub"))];
+        let same = vec![("a".to_owned(), PathBuf::from(abs("/work/shop"))), ("a".to_owned(), PathBuf::from(abs("/work/shop/sub")))];
         attribute(&mut s, &same);
         assert_eq!(s.services[0].agent.as_deref(), Some("a"), "one client with two roots is one client");
     }
 
     #[test]
     fn a_container_needs_both_the_folder_and_the_matching_project_label() {
-        let roots = vec![("claude-code".to_owned(), PathBuf::from("/work/Shop App"))];
+        let roots = vec![("claude-code".to_owned(), PathBuf::from(abs("/work/Shop App")))];
         let mut s = snap(vec![compose("/work/Shop App/deploy", "shopapp"), compose("/work/Shop App/deploy", "evil"), compose("/other", "shopapp")]);
         attribute(&mut s, &roots);
         let who: Vec<Option<&str>> = s.services.iter().map(|x| x.agent.as_deref()).collect();
@@ -514,7 +522,7 @@ mod tests {
 
     #[test]
     fn a_container_is_not_attributed_through_its_owning_process() {
-        let roots = vec![("claude-code".to_owned(), PathBuf::from("/work/Shop App"))];
+        let roots = vec![("claude-code".to_owned(), PathBuf::from(abs("/work/Shop App")))];
         let mut c = compose("/x", "y");
         c.container.as_mut().unwrap().compose_dir = None;
         let mut s = snap(vec![c]);
@@ -524,7 +532,7 @@ mod tests {
 
     #[test]
     fn a_port_is_owned_only_by_a_relevant_service_running_from_a_root() {
-        let roots = vec![PathBuf::from("/work/shop")];
+        let roots = vec![PathBuf::from(abs("/work/shop"))];
         let mut dev = node("/work/shop/api");
         dev.port = Some(5173);
         dev.relevant = true;
@@ -580,7 +588,7 @@ mod tests {
         let mut c = compose("/x", "shop");
         c.port = Some(5433);
         c.container = Some(ContainerInfo { name: "shop-db-1".into(), image: "postgres:16".into(), state: "running".into(), status: "Up About an hour".into(), compose_project: Some("shop".into()), ..ContainerInfo::default() });
-        let out = compact_lines(&snap(vec![n, c]), Some(Path::new("/home/u")), false);
+        let out = compact_lines(&snap(vec![n, c]), Some(Path::new(&abs("/home/u"))), false);
         let l: Vec<&str> = out.lines().collect();
         assert_eq!(l[0], ":4561 node ~/dev/astral 200 \"DevLab 'Test'\" agent=claude-code");
         assert_eq!(l[1], ":5433 docker shop-db-1 postgres:16 compose=shop running 1h -");

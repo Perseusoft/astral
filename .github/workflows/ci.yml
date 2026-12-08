@@ -340,10 +340,17 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace -- -D warnings -A dead_code -A unused_imports -A clippy::enum_variant_names
 
+      # GitHub's Windows runner is elevated; debug builds (tests) honour this
+      # variable so Developer mode's directory setup runs there. Release builds
+      # ignore it (#34).
       - name: Tests (astral-mcp, astral-test, astrald)
+        env:
+          ASTRAL_DEV_ALLOW_ELEVATED: "1"
         run: cargo test -p astral-mcp -p astral-test -p astrald
 
       - name: Tests (astral-desktop)
+        env:
+          ASTRAL_DEV_ALLOW_ELEVATED: "1"
         run: cargo test -p astral-desktop
 
   test-ts:

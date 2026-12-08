@@ -459,7 +459,11 @@ fn open_one(req: &str, roots: &[Resolved], limits: Limits, places: &Places) -> R
         return Err(refuse("not a usable path"));
     }
     let given = Path::new(req);
-    if given.components().any(|c| matches!(c, Component::ParentDir)) {
+    // On Windows a verbatim path (`\\?\C:\...`) is not split at `/` or read for `..`
+    // by `components`, so look at the text as well. Unix keeps the check above only
+    // (a backslash is an ordinary file name character there).
+    let dotdot_in_text = cfg!(windows) && req.split(['/', '\\']).any(|c| c == "..");
+    if dotdot_in_text || given.components().any(|c| matches!(c, Component::ParentDir)) {
         return Err(refuse("a path with .. is never accepted: name the file under its folder"));
     }
     // Step 2: text only. Nothing below touches the file system until the path
@@ -1017,7 +1021,9 @@ mod tests {
         assert!(outside_exists.contains("not a file inside a folder allowed for uploads"), "{outside_exists}");
         assert!(err(&["/etc/hosts"], &r).contains("allowed for uploads"));
         // A folder is not a file either.
-        assert!(err(&["docs"], &r).contains("not a regular file"));
+        let e = err(&["docs"], &r);
+        // Windows cannot open a directory as a file, so it is refused one step earlier.
+        assert!(e.starts_with("refused") && (e.contains("not a regular file") || (cfg!(windows) && e.contains("could not open"))), "{e}");
     }
 
     #[test]
@@ -1512,8 +1518,8 @@ mod tests {
             }
             std::fs::set_permissions(p.join("docs/.gitignore"), std::fs::Permissions::from_mode(0o644)).unwrap();
         }
-        // A directory where the file should be.
-        std::fs::remove_file(p.join("docs/.gitignore")).unwrap();
+        // A directory where the file should be (already gone where the link cases did not run).
+        let _ = std::fs::remove_file(p.join("docs/.gitignore"));
         std::fs::create_dir(p.join("docs/.gitignore")).unwrap();
         assert!(err(&["docs/b.txt"], &r).contains("not a plain file"));
         std::fs::remove_dir(p.join("docs/.gitignore")).unwrap();

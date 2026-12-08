@@ -479,7 +479,10 @@ fn normalized_path_input(raw: &str, home: Option<&Path>) -> PathBuf {
     if s.get(..7).is_some_and(|scheme| scheme.eq_ignore_ascii_case("file://")) {
         // A URL that is not a local file path is left as typed and refused
         // below as not absolute.
-        if let Ok(path) = url::Url::parse(s).map_err(drop).and_then(|u| u.to_file_path()) {
+        // A URL naming another machine (`file://host/share`) is never a local
+        // folder: Windows would turn it into a network share (UNC) path.
+        let local = |u: &url::Url| u.host_str().is_none_or(|h| h.is_empty() || h.eq_ignore_ascii_case("localhost"));
+        if let Some(path) = url::Url::parse(s).ok().filter(local).and_then(|u| u.to_file_path().ok()) {
             return path;
         }
         return PathBuf::from(s);
@@ -926,7 +929,9 @@ mod tests {
     fn typed_project_paths_are_validated() {
         let dir = tempfile::tempdir().unwrap();
         assert!(validated_folder("relative/path").unwrap_err().contains("absolute"));
-        assert!(validated_folder("/definitely/not/here/123").unwrap_err().contains("does not exist"));
+        // Absolute on every host: a bare "/…" has no drive on Windows and is refused as not absolute.
+        let missing = if cfg!(windows) { r"C:\definitely\not\here\123" } else { "/definitely/not/here/123" };
+        assert!(validated_folder(missing).unwrap_err().contains("does not exist"));
         assert!(validated_folder("/").is_err());
         let f = dir.path().join("file.txt");
         std::fs::write(&f, "x").unwrap();

@@ -1,0 +1,8 @@
+# Text files keep LF on every checkout, Windows runners included (core.autocrlf=true
+# there checks out CRLF). Tests compare generated output byte for byte, search
+# sources and configs for "\n" (Info.plist, workflows, include_str! of Rust and
+# Markdown), and binaries embed integrations/**/*.md; a CRLF checkout breaks them.
+* text=auto eol=lf
+# Windows batch scripts are left exactly as committed.
+*.bat -text
+*.cmd -text

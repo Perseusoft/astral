@@ -105,6 +105,7 @@ impl Checks {
 }
 
 /// A Docker daemon that only knows `GET /containers/json`. Records each request line.
+#[cfg(unix)]
 fn fake_docker(sock: &Path, seen: Arc<Mutex<Vec<String>>>) {
     // Bound now (no runtime yet in `setup`), served once the runtime runs.
     let std_listener = std::os::unix::net::UnixListener::bind(sock).expect("bind the fake Docker socket");
@@ -209,6 +210,15 @@ async fn scenario(app: tauri::AppHandle, seen: Arc<Mutex<Vec<String>>>) {
     std::process::exit(i32::from(c.0 != 0));
 }
 
+/// The fake Docker is a Unix socket, so there is nothing to run on Windows.
+#[cfg(not(unix))]
+fn main() {
+    // Every main starts with the guard (tests/shipped_config.rs), even one that only skips.
+    astral_desktop::gateway_auth::keep_examples_offline();
+    println!("SKIP localsvc_e2e: needs a Unix socket (not verified on Windows)");
+}
+
+#[cfg(unix)]
 fn main() {
     // No gateway or Sentinel call of an example may leave this machine.
     astral_desktop::gateway_auth::keep_examples_offline();

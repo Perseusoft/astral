@@ -1063,8 +1063,9 @@ mod tests {
         assert!(state(&d).skills_conflicts.is_empty());
         // A user's own subagent: the skill state is unaffected, the path is listed,
         // and an install still succeeds with a note.
-        let agent = d.home.join(".claude/agents/astral-tester.md");
-        let skill = d.home.join(".claude/skills/astral-testing/SKILL.md");
+        // Joined one component at a time, as the product reports it (#34).
+        let agent = d.home.join(".claude").join("agents").join("astral-tester.md");
+        let skill = d.home.join(".claude").join("skills").join("astral-testing").join("SKILL.md");
         std::fs::write(&agent, "mine").unwrap();
         assert_eq!(state(&d).skills, SkillsState::Installed);
         assert_eq!(state(&d).skills_conflicts, vec![agent.display().to_string()]);
