@@ -527,7 +527,9 @@ const FloatingPanel: Component<Props> = (props) => {
 
   // Native browser webviews paint above all HTML — hide them while the
   // inspector is up, the same way every other overlay in the app does.
-  useBrowserBlocker(`inspector:${props.panel.id}`, inspectorVisible);
+  // It lives inside this panel, whose own rect is already a hole for the browser
+  // panels behind it where the platform masks (#185), so it need not block there.
+  useBrowserBlocker(`inspector:${props.panel.id}`, inspectorVisible, { maskable: true });
 
   // Filter items by search query
   const filteredItems = createMemo(() => {

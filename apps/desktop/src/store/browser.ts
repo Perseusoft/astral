@@ -18,6 +18,7 @@ import {
 import { recordSiteVisit } from './visited-sites';
 import { searchHome, searchUrlFor } from './search-engine';
 import { isDetached } from './tabwin-state';
+import { nativeLayers } from './native-layers';
 
 export interface BrowserPanelState {
   history: string[];
@@ -79,10 +80,17 @@ export const browserOverlays = {
 /**
  * Reactive helper: while `when()` is true, register `id` as a blocker so
  * browser panels hide their webviews. Auto-unblocks on cleanup.
+ *
+ * `maskable` is for a bounded popover or drawer (not a full-window sheet). Where
+ * the platform masks native webviews (`nativeLayers.masks()`, macOS today, #185)
+ * it does not block: the popover's root carries `data-native-shell`, so it is a
+ * hole cut in the live page instead of a "Preview paused" card on every browser
+ * panel. Where masks are off (Windows, Linux, or before Rust answers) it blocks
+ * exactly like any other blocker.
  */
-export function useBrowserBlocker(id: string, when: () => boolean) {
+export function useBrowserBlocker(id: string, when: () => boolean, opts?: { maskable?: boolean }) {
   createEffect(() => {
-    if (when()) browserOverlays.block(id);
+    if (when() && !(opts?.maskable && nativeLayers.masks())) browserOverlays.block(id);
     else browserOverlays.unblock(id);
   });
   onCleanup(() => browserOverlays.unblock(id));

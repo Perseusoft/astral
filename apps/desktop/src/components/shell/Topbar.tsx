@@ -100,7 +100,8 @@ const Topbar: Component<Props> = (props) => {
   const [settingsTab, setSettingsTab] = createSignal<SettingsTab>('general');
   // Hide native browser webviews while the settings sheet or model picker are open.
   useBrowserBlocker('settings', () => settingsOpen());
-  useBrowserBlocker('model-picker', () => pickerOpen());
+  // A small dropdown: a hole in the live page where the platform masks (#185).
+  useBrowserBlocker('model-picker', () => pickerOpen(), { maskable: true });
   /** Motion: true while agent:discovering is active — drives orb teal pulse. */
   const [isDiscovering, setIsDiscovering] = createSignal(false);
   const topbarUnlisteners: UnlistenFn[] = [];
@@ -595,6 +596,7 @@ const Topbar: Component<Props> = (props) => {
 
             <Show when={pickerOpen()}>
               <div
+                data-native-shell
                 style={{
                   position: 'absolute',
                   top: 'calc(100% + 6px)',
@@ -739,7 +741,9 @@ const UrlPill: Component = () => {
   createEffect(() => {
     if (profileChoice() === 'ephemeral') suggest.close();
   });
-  useBrowserBlocker('url-suggest', () => suggest.count() > 0);
+  // The list is a bounded popup marked `data-native-shell` (SearchSuggestList), so
+  // where the platform masks it is a hole in the live page, not a pause (#185).
+  useBrowserBlocker('url-suggest', () => suggest.count() > 0, { maskable: true });
   function openHistoryUrl(url: string) {
     suggest.close();
     dataStore.spawnBrowserPanel(url, { profile: chosenProfile() });
