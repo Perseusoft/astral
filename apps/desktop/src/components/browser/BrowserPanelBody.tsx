@@ -2,7 +2,7 @@ import { type Component, Show, Suspense, lazy, onMount, onCleanup, createEffect,
 import { t } from '../../i18n';
 import { browserStore, browserOverlays } from '../../store/browser';
 import { isDetached } from '../../store/tabwin-state';
-import { draggingPanelId, resizingPanelId } from '../../store/selection';
+import { draggingPanelId, isPanelExiting, resizingPanelId } from '../../store/selection';
 import { dataStore } from '../../store/data';
 import { nativeOcclusion } from '../../store/native-occlusion';
 import { nativeLayers } from '../../store/native-layers';
@@ -138,6 +138,12 @@ export const BrowserPanelBody: Component<Props> = (props) => {
         mounted = true;
         if (!browserStore.isOpen(props.panelId)) void browserStore.mountHidden(props.panelId, props.initialUrl, undefined, props.profile);
       }
+      return;
+    }
+    // The panel's exit animation (close to sidebar, minimize) has begun: a
+    // native webview cannot follow it, so the page goes now, not when it ends.
+    if (isPanelExiting(props.panelId)) {
+      hideWebview('closing');
       return;
     }
     // Minimized, or a full-screen sheet is up: stay hidden. Every caller —
@@ -299,9 +305,10 @@ export const BrowserPanelBody: Component<Props> = (props) => {
     void nativeLayers.masks();
     // The canvas narrowing (a sidebar opens) can leave a panel off it (#185).
     void nativeLayers.canvas();
-    const shouldHide = props.minimized || browserOverlays.isBlocked();
+    const exiting = isPanelExiting(props.panelId);
+    const shouldHide = exiting || props.minimized || browserOverlays.isBlocked();
     if (shouldHide) {
-      hideWebview(props.minimized ? 'minimized' : 'global');
+      hideWebview(exiting ? 'closing' : props.minimized ? 'minimized' : 'global');
     } else {
       requestAnimationFrame(() => syncBounds());
     }

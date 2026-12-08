@@ -7,7 +7,7 @@ import type { FloatingPanel as PanelType, DataItem } from '../../store/data';
 import { dataStore } from '../../store/data';
 import { searchHome } from '../../store/search-engine';
 import { cartStore } from '../../store/cart';
-import { selectionStore, draggingPanelId, setDraggingPanelId, setResizingPanelId } from '../../store/selection';
+import { selectionStore, draggingPanelId, setDraggingPanelId, setResizingPanelId, beginPanelExit, endPanelExit } from '../../store/selection';
 import { notesStore } from '../../store/notes';
 import { runAgentAction } from '../../lib/agent-action';
 import { setSnapPreview, snapArmed, snapPreview } from '../../store/arrangement';
@@ -176,6 +176,8 @@ const FloatingPanel: Component<Props> = (props) => {
   /** "How is this rendered?" — the UADP inspector overlay for this panel. */
   const [inspectorOpen, setInspectorOpen] = createSignal(false);
   const [exitAnim, setExitAnim] = createSignal<'none' | 'minimize' | 'hide'>('none');
+  // A panel unmounted mid-exit must not leave its id marked as exiting.
+  onCleanup(() => endPanelExit(props.panel.id));
   const focused = () => isPanelFocused(props.panel.id) && !props.panel.minimized;
   createEffect(() => { if (props.panel.minimized || props.panel.hidden) clearPanelFocus(props.panel.id); });
   onCleanup(() => clearPanelFocus(props.panel.id));
@@ -1121,6 +1123,7 @@ const FloatingPanel: Component<Props> = (props) => {
             } else {
               // Minimize — animate height first via the panel element, THEN toggle state
               setExitAnim('minimize');
+              beginPanelExit(props.panel.id);
               const el = document.querySelector(`[data-panel-id="${props.panel.id}"]`) as HTMLElement | null;
               if (el) {
                 el.style.height = '36px';
@@ -1129,6 +1132,7 @@ const FloatingPanel: Component<Props> = (props) => {
               setTimeout(() => {
                 setExitAnim('none');
                 dataStore.toggleMinimize(props.panel.id);
+                endPanelExit(props.panel.id);
                 if (el) { el.style.height = ''; el.style.overflow = ''; }
               }, 300);
             }
@@ -1169,9 +1173,11 @@ const FloatingPanel: Component<Props> = (props) => {
           </Show>
           <HdrBtn aria-label={t('panel.close_to_sidebar')} onClick={() => {
             setExitAnim('hide');
+            beginPanelExit(props.panel.id);
             setTimeout(() => {
               setExitAnim('none');
               dataStore.hidePanel(props.panel.id);
+              endPanelExit(props.panel.id);
               if (!workspaceOpen()) setWorkspaceOpen(true);
             }, 330);
           }}>

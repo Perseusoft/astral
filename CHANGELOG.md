@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A browser page now disappears as soon as its panel starts to close, minimize or go to the sidebar, instead of staying on screen at its old position until the animation ends.
 - On macOS, the URL suggestions and other small popovers (model picker, UADP inspector) over a browser panel cut a hole in the live page instead of pausing every browser panel with "Preview paused" (#185). Not verified on Windows or Linux, where they still pause the panels.
 - macOS: a browser panel under the chat, the sidebars or a notice stays live; only the covered part is cut out instead of the whole page pausing (#185). Windows and Linux are unchanged.
 - Astral no longer crashes when a tab is opened, closed or shared while an AI agent is connected over MCP (#184): the server's change notifications were started from a thread without an async runtime.

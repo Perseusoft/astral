@@ -9,7 +9,7 @@
  * resync, so the ring is not flooded by the per-frame sync.
  */
 
-export type HideReason = 'popup' | 'sibling' | 'sidebar' | 'global' | 'minimized' | 'offcanvas' | 'reader';
+export type HideReason = 'popup' | 'sibling' | 'sidebar' | 'global' | 'minimized' | 'offcanvas' | 'reader' | 'closing';
 
 export interface OcclusionEntry {
   ts: number;
