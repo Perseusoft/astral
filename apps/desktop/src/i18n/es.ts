@@ -1456,6 +1456,10 @@ export default {
   'update_notice.failed': 'No se pudo actualizar: {error}. Puedes seguir usando Astral e intentarlo de nuevo.',
   'error_reports.notice.close': 'Cerrar',
   'error_reports.notice.view_title': 'Exactamente lo que se enviaría',
+  'error_reports.notice.copy': 'Copiar',
+  'error_reports.notice.copy_aria': 'Copiar este informe como JSON',
+  'error_reports.notice.copied': 'Copiado',
+  'error_reports.notice.copy_failed': 'No se pudo copiar',
   'settings.link_open': 'Al hacer clic en un enlace',
   'settings.link_open.hint':
     'Astral es el explorador, así que los enlaces se quedan dentro. «Leerlo» convierte la página en un panel UADP; «Modo explorador» carga la página real en un panel explorador de Astral.',

@@ -149,6 +149,28 @@ describe('ErrorReportsNotice', () => {
     expect(viewer!.style.bottom).toBe(`${NOTICE_CORNER_BOTTOM_PX}px`);
   });
 
+  it('Copy writes the exact JSON of the report on screen and flashes Copied', async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    button('View')!.click();
+    await settle();
+    const viewer = document.querySelector<HTMLElement>('[data-testid="error-report-viewer"]')!;
+    const copy = viewer.querySelector<HTMLButtonElement>('[data-testid="error-report-copy"]')!;
+    expect(copy.getAttribute('aria-label')).toBe('Copy this report as JSON');
+    expect(copy.textContent?.trim()).toBe('Copy');
+    copy.click();
+    await settle();
+    expect(writeText).toHaveBeenCalledWith('{\n  "kind": "abnormal_exit"\n}');
+    expect(copy.textContent?.trim()).toBe('Copied');
+  });
+
+  it('marks the viewer data-native-shell so live pages are masked off it, with no blocker', async () => {
+    button('View')!.click();
+    await settle();
+    const viewer = document.querySelector<HTMLElement>('[data-testid="error-report-viewer"]')!;
+    expect(viewer.hasAttribute('data-native-shell')).toBe(true);
+  });
+
   it('is tracked as a native-webview occluder although the card itself is not position: fixed', async () => {
     const original = Element.prototype.getBoundingClientRect;
     Element.prototype.getBoundingClientRect = function (this: Element) {

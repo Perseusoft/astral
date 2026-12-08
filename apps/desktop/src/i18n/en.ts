@@ -1506,6 +1506,10 @@ export default {
   'update_notice.failed': 'Could not update: {error}. You can keep using Astral and try again.',
   'error_reports.notice.close': 'Close',
   'error_reports.notice.view_title': 'Exactly what would be sent',
+  'error_reports.notice.copy': 'Copy',
+  'error_reports.notice.copy_aria': 'Copy this report as JSON',
+  'error_reports.notice.copied': 'Copied',
+  'error_reports.notice.copy_failed': 'Could not copy',
   'settings.link_open': 'When you click a link',
   'settings.link_open.hint':
     'Astral is the browser, so links stay inside it. Read turns the page into a UADP panel; Browser mode loads the real page in an Astral browser panel.',
