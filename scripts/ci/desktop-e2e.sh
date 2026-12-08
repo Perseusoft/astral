@@ -75,6 +75,28 @@ BRIDGE="$ROOT/target/debug/astral-mcp${EXT}"
 EXAMPLE_BIN="$ROOT/target/debug/examples/${EXAMPLE}${EXT}"
 test -x "$BRIDGE"
 test -x "$EXAMPLE_BIN"
+if [[ $OS == windows ]]; then
+  # Build scripts drop DLLs (WebView2Loader.dll among them) next to the main
+  # binaries in target/debug, while an example lives in target/debug/examples.
+  # Windows looks for a DLL beside the exe and on PATH, so without this the
+  # example cannot start (bash reports exit 127). Both dirs are given in
+  # MSYS form so bash's PATH conversion keeps them.
+  DEBUG_DIR="$(cygpath -u "$ROOT/target/debug")"
+  export PATH="$DEBUG_DIR:$DEBUG_DIR/deps:$PATH"
+  # The runner is elevated and Developer mode refuses that in release builds;
+  # this debug example build honours the variable (#34).
+  export ASTRAL_DEV_ALLOW_ELEVATED=1
+  # A loader DLL a build script produced is copied beside the example (a no-op
+  # when the loader is linked statically).
+  while IFS= read -r dll; do
+    [[ -e "$DEBUG_DIR/examples/$(basename "$dll")" ]] || cp "$dll" "$DEBUG_DIR/examples/" || true
+  done < <(find "$DEBUG_DIR/build" -name 'WebView2Loader.dll' 2>/dev/null)
+  # Diagnostic: shows the real cause if the example still cannot start.
+  echo "Example binary:"; ls -la "$EXAMPLE_BIN" || true
+  echo "DLLs beside the binaries:"; ls "$DEBUG_DIR"/*.dll "$DEBUG_DIR"/examples/*.dll 2>/dev/null || echo "  (none)"
+  echo "Imports of $EXAMPLE_BIN:"
+  { cygcheck "$EXAMPLE_BIN" 2>&1 || ldd "$EXAMPLE_BIN" 2>&1; } | head -40 || true
+fi
 
 CLEAN_DIRS=()
 # E2E_HOME is the path bash uses; HOME_NATIVE the one handed to the app.
@@ -162,6 +184,17 @@ SAVED_TESTS_E2E_BRIDGE="$BRIDGE" \
   "$EXAMPLE_BIN" 2>&1 | tee "$OUT/$EXAMPLE.log"
 rc=${PIPESTATUS[0]}
 set -e
+
+# 126/127 and 128+ mean the example never ran to its own exit (it could not be
+# started, or the loader killed it), not that a check failed. Ask Windows for
+# the native code (-1073741515 = 0xC0000135 DLL not found, -1073741701 =
+# 0xC000007B bad image).
+if [[ $OS == windows && ( $rc -eq 126 || $rc -eq 127 || $rc -ge 128 ) ]]; then
+  echo "Native start check of $EXAMPLE_BIN (exit $rc under bash):"
+  # Same scratch HOME and dev dir as the real run, never the runner's own.
+  powershell -NoProfile -Command "\$env:HOME='$HOME_NATIVE'; \$env:ASTRAL_DEV_DIR='$DEV_DIR'; \$env:ASTRAL_E2E_ALLOW_REAL_HOME='1'; & '$(cygpath -w "$EXAMPLE_BIN")' 2>&1 | Select-Object -First 20; 'native exit code: ' + \$LASTEXITCODE" || true
+  echo "::error::$EXAMPLE exited with $rc before reporting a result: the binary could not start (a missing DLL, a crash at startup). See $OUT/$EXAMPLE.log."
+fi
 
 # The reports the run wrote (report.html per test, the collection report).
 for d in test-runs collection-runs; do

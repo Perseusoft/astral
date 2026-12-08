@@ -1710,7 +1710,14 @@ async fn tab_windows(mcp: &mut Mcp, app: &tauri::AppHandle, base: &str, bridge: 
     check("#165 every agent window is gone with its tabs", app.windows().keys().all(|l| !l.starts_with("astral-agentwin-")), &format!("{:?}", app.windows().keys().collect::<Vec<_>>()));
 }
 
+/// Windows has no Unix socket to proxy: the reconnect check is skipped there.
+#[cfg(not(unix))]
+async fn reconnect_check(_bridge: &str, _dev_dir: &Path, _base: &str) {
+    println!("SKIP reconnect check: needs a Unix socket (not verified on Windows)");
+}
+
 /// A proxy the example can cut stands between a second bridge and the app.
+#[cfg(unix)]
 async fn reconnect_check(bridge: &str, dev_dir: &Path, base: &str) {
     use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
     let proxy_dir = dev_dir.parent().expect("dev dir has a parent").join("px");

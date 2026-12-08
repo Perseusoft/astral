@@ -107,7 +107,7 @@ impl Client {
             // ~/.claude.json is Claude Code's own state file, rewritten by
             // every running session: use its CLI instead of editing it.
             (Self::ClaudeCode, Scope::Global) => Target::Print {
-                how: format!("Run (user scope, every project):\n  claude mcp add --scope user astral -- {}", shell_quote(&ctx.binary.to_string_lossy())),
+                how: claude_add_how(&ctx.binary.to_string_lossy(), cfg!(windows)),
             },
             (Self::Codex, Scope::Project(d)) => file(d.join(".codex").join("config.toml"), Format::Toml),
             (Self::Codex, Scope::Global) => file(ctx.var("CODEX_HOME").map_or_else(|| home.join(".codex"), PathBuf::from).join("config.toml"), Format::Toml),
@@ -224,7 +224,7 @@ impl Client {
 /// The folder of the Copilot plugin's user config: `$XDG_CONFIG_HOME/github-copilot/intellij`
 /// (Linux) or `~/.config/github-copilot/intellij` (macOS observed, Linux default).
 /// Windows is `%LOCALAPPDATA%\github-copilot\intellij`: NOT verified on Windows.
-fn copilot_jetbrains_dir(ctx: &Context) -> PathBuf {
+pub(crate) fn copilot_jetbrains_dir(ctx: &Context) -> PathBuf {
     let base = if cfg!(windows) {
         ctx.var("LOCALAPPDATA").map_or_else(|| ctx.home.join("AppData").join("Local"), PathBuf::from)
     } else if cfg!(target_os = "linux") {
@@ -259,13 +259,47 @@ fn indent(s: &str, n: usize) -> String {
     s.lines().map(|l| format!("{pad}{l}")).collect::<Vec<_>>().join("\n")
 }
 
-/// Quote for a POSIX shell when needed.
+/// The text that tells the user how to register Astral with the Claude CLI.
+/// On Windows a path with `%`, `$` or a backtick cannot be quoted safely for
+/// both cmd (which expands `%VAR%`) and PowerShell (`$name`, backtick) inside
+/// double quotes, so it is printed as is with a note instead of a line that
+/// would silently change the path.
+pub(crate) fn claude_add_how(binary: &str, windows: bool) -> String {
+    let head = "Run (user scope, every project):\n  claude mcp add --scope user astral -- ";
+    if windows && binary.contains(['%', '$', '`']) {
+        format!("{head}{binary}\n  The path contains %, $ or a backtick, which cmd and PowerShell expand even inside quotes: quote it yourself for your shell.")
+    } else {
+        format!("{head}{}", if windows { quote_windows(binary) } else { quote_posix(binary) })
+    }
+}
+
+/// Quote a path for the shell the user pastes the line into: POSIX quoting
+/// everywhere except Windows, where `cmd` and PowerShell both take double
+/// quotes (POSIX single quotes only work in PowerShell). Not verified on Windows.
 #[must_use]
 pub fn shell_quote(s: &str) -> String {
+    if cfg!(windows) { quote_windows(s) } else { quote_posix(s) }
+}
+
+/// Quote for a POSIX shell when needed.
+#[must_use]
+pub(crate) fn quote_posix(s: &str) -> String {
     if !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._-+:@".contains(&b)) {
         s.to_owned()
     } else {
         format!("'{}'", s.replace('\'', r"'\''"))
+    }
+}
+
+/// Quote for `cmd` / PowerShell: bare when only safe characters (a backslash
+/// and a drive colon are safe), else in double quotes. A Windows path cannot
+/// contain `"`, so no escaping is needed for paths.
+#[must_use]
+pub(crate) fn quote_windows(s: &str) -> String {
+    if !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"/\\._-+:@~".contains(&b)) {
+        s.to_owned()
+    } else {
+        format!("\"{s}\"")
     }
 }
 
@@ -288,8 +322,29 @@ mod tests {
 
     #[test]
     fn quoting() {
-        assert_eq!(shell_quote("/Applications/Astral.app/Contents/MacOS/astral-mcp"), "/Applications/Astral.app/Contents/MacOS/astral-mcp");
-        assert_eq!(shell_quote("/Users/a b/astral-mcp"), "'/Users/a b/astral-mcp'");
-        assert_eq!(shell_quote("it's"), r"'it'\''s'");
+        assert_eq!(quote_posix("/Applications/Astral.app/Contents/MacOS/astral-mcp"), "/Applications/Astral.app/Contents/MacOS/astral-mcp");
+        assert_eq!(quote_posix("/Users/a b/astral-mcp"), "'/Users/a b/astral-mcp'");
+        assert_eq!(quote_posix("it's"), r"'it'\''s'");
+    }
+
+    #[test]
+    fn posix_quoting_is_platform_independent() {
+        assert_eq!(quote_posix(r"C:\Users\a\astral-mcp.exe"), r"'C:\Users\a\astral-mcp.exe'");
+        assert_eq!(quote_posix(""), "''");
+    }
+
+    #[test]
+    fn a_windows_path_the_shell_would_expand_is_not_quoted_for_it() {
+        let how = claude_add_how(r"C:\Users\100%\astral-mcp.exe", true);
+        assert!(how.contains("-- C:\\Users\\100%\\astral-mcp.exe\n") && how.contains("quote it yourself"), "{how}");
+        assert!(claude_add_how(r"C:\Program Files\a\astral-mcp.exe", true).contains(r#"-- "C:\Program Files\a\astral-mcp.exe""#));
+        assert!(claude_add_how("/opt/100%/astral-mcp", false).contains("-- '/opt/100%/astral-mcp'"));
+    }
+
+    #[test]
+    fn windows_quoting_is_platform_independent() {
+        assert_eq!(quote_windows(r"C:\Users\RUNNER~1\astral-mcp.exe"), r"C:\Users\RUNNER~1\astral-mcp.exe");
+        assert_eq!(quote_windows(r"C:\Program Files\Astral\astral-mcp.exe"), r#""C:\Program Files\Astral\astral-mcp.exe""#);
+        assert_eq!(quote_windows(""), "\"\"");
     }
 }

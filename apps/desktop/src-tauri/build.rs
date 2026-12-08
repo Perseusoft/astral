@@ -17,8 +17,18 @@ fn main() {
         }
     }
 
+    // Windows: tauri-build embeds its Common-Controls v6 manifest only in the
+    // main binary, so the examples and tests of this crate link comctl32 v5 and
+    // fail to start (0xC0000139, "TaskDialogIndirect not found"). Skip its
+    // manifest and give every binary of the crate the same dependency through
+    // the linker. tauri-build's default manifest holds nothing else (checked
+    // in 2.7.4: only this dependency, no dpiAware or supportedOS).
+    embed_windows_common_controls_manifest();
+
     tauri_build::try_build(
-        tauri_build::Attributes::new().app_manifest(
+        tauri_build::Attributes::new()
+            .windows_attributes(windows_attributes())
+            .app_manifest(
             tauri_build::AppManifest::new().commands(&[
                 "ping",
                 // Default browser (#83): main window only, re-checked in Rust.
@@ -445,4 +455,29 @@ fn random_bytes(n: usize) -> Vec<u8> {
     }
     out.truncate(n);
     out
+}
+
+/// MSVC builds get the manifest from the linker flags above, so tauri-build's
+/// own is skipped; every other target keeps tauri-build's default (windows-gnu
+/// does not understand those flags).
+fn windows_attributes() -> tauri_build::WindowsAttributes {
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        tauri_build::WindowsAttributes::new_without_app_manifest()
+    } else {
+        tauri_build::WindowsAttributes::new()
+    }
+}
+
+/// MSVC only: the linker embeds a manifest that depends on Common-Controls v6
+/// in every binary of this crate (app, examples, tests). The GNU toolchain
+/// does not understand these flags and is left alone.
+fn embed_windows_common_controls_manifest() {
+    let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    let env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
+    if os == "windows" && env == "msvc" {
+        println!("cargo:rustc-link-arg=/MANIFEST:EMBED");
+        println!(
+            "cargo:rustc-link-arg=/MANIFESTDEPENDENCY:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'"
+        );
+    }
 }

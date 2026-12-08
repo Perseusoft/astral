@@ -137,6 +137,12 @@ fn malformed_files_are_reported_and_left_alone() {
     assert_eq!(fs::read_to_string(&toml).unwrap(), "[mcp_servers\n");
 }
 
+/// The JSON-escaped form of `s` (what a JSON diff prints), without the quotes.
+fn json_escaped(s: &str) -> String {
+    let q = serde_json::to_string(s).unwrap();
+    q[1..q.len() - 1].to_owned()
+}
+
 #[test]
 fn dry_run_and_print_write_nothing() {
     let f = Fixture::new();
@@ -147,7 +153,7 @@ fn dry_run_and_print_write_nothing() {
 
     let (ok, out) = f.run(&["--client", "gemini-cli", "--global", "--dry-run"]);
     assert!(ok, "{out}");
-    assert!(out.contains("dry run") && out.contains("+    \"astral\"") && out.contains(&f.bin()), "{out}");
+    assert!(out.contains("dry run") && out.contains("+    \"astral\"") && out.contains(&json_escaped(&f.bin())), "{out}");
     assert!(!out.contains("sk-abcdefghijklmnopqrstuvwx"), "{out}");
 
     let (ok, out) = f.run(&["--client", "gemini-cli", "--project", "--dry-run"]);
@@ -168,7 +174,7 @@ fn print_only_clients_never_touch_files() {
     assert!(ok, "{out}");
     assert!(out.contains("Settings | Tools | AI Assistant | Model Context Protocol (MCP)"), "{out}");
     assert!(out.contains("Settings → Integrations → MCP"), "{out}");
-    assert!(out.contains(&format!("claude mcp add --scope user astral -- {}", f.bin())), "{out}");
+    assert!(out.contains(&format!("claude mcp add --scope user astral -- {}", super::clients::shell_quote(&f.bin()))), "{out}");
     let (ok, out) = f.run(&["--client", "windsurf", "--project"]);
     assert!(ok && out.contains("use --global"), "{out}");
     assert_eq!(fs::read_dir(&f.ctx.home).unwrap().count(), 0);
@@ -277,7 +283,7 @@ fn skills_conflicts_follow_the_rules_in_the_cli() {
 #[test]
 fn copilot_jetbrains_keeps_the_ides_own_sse_entry_and_is_idempotent() {
     let f = Fixture::new();
-    let dir = f.ctx.home.join(".config/github-copilot/intellij");
+    let dir = super::clients::copilot_jetbrains_dir(&f.ctx);
     fs::create_dir_all(&dir).unwrap();
     let path = dir.join("mcp.json");
     let ide = serde_json::json!({"type": "sse", "url": "http://127.0.0.1:64402/sse", "x-metadata": {"ide": "datagrip", "version": "2026.2"}});
@@ -307,11 +313,21 @@ fn copilot_jetbrains_creates_the_file_dry_run_writes_nothing_and_is_detected() {
     assert_eq!(fs::read_dir(&f.ctx.home).unwrap().count(), 0);
 
     assert!(!Client::CopilotJetBrains.detect(&f.ctx));
-    fs::create_dir_all(f.ctx.home.join(".config/github-copilot/intellij")).unwrap();
+    fs::create_dir_all(super::clients::copilot_jetbrains_dir(&f.ctx)).unwrap();
     assert!(Client::CopilotJetBrains.detect(&f.ctx));
     let (ok, out) = f.run(&["--client", "copilot-jetbrains"]);
     assert!(ok, "{out}");
-    assert_eq!(json(&f.ctx.home.join(".config/github-copilot/intellij/mcp.json"))["servers"]["astral"]["command"], f.bin());
+    assert_eq!(json(&super::clients::copilot_jetbrains_dir(&f.ctx).join("mcp.json"))["servers"]["astral"]["command"], f.bin());
+}
+
+/// Pins the documented location outside Windows: the test context injects its
+/// variables, so the real environment is not read.
+#[cfg(not(windows))]
+#[test]
+fn copilot_jetbrains_lives_under_dot_config_without_xdg_config_home() {
+    let f = Fixture::new();
+    assert!(!f.ctx.vars.contains_key("XDG_CONFIG_HOME"));
+    assert_eq!(super::clients::copilot_jetbrains_dir(&f.ctx), f.ctx.home.join(".config/github-copilot/intellij"));
 }
 
 #[cfg(target_os = "linux")]

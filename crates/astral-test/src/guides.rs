@@ -308,7 +308,7 @@ mod tests {
         let (dirs, notes) = first_viewport(g.into_iter().next().unwrap().1);
         assert_eq!((dirs.len(), notes.len()), (2, 0));
         let o = opts(PathBuf::from("/wiki"), false).in_lang_folder("pl");
-        assert_eq!(o.dir, PathBuf::from("/wiki/pl"));
+        assert_eq!(o.dir, PathBuf::from("/wiki").join("pl"));
         assert!(o.wiki_path.as_deref() == Some("Guides") && !o.overwrite);
         assert_eq!(by_language(vec![r("a", None)]).len(), 1);
     }

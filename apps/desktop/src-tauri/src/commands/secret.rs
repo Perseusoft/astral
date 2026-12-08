@@ -445,7 +445,8 @@ mod tests {
         // The reports sender runs at every launch under `auto`: it takes the loader as a
         // parameter (behaviour tested in `reports`), and production passes `ensure_byok_literals`
         // from `send` only, never from inside `send_in` before the empty-list return.
-        let reports = include_str!("../reports/mod.rs");
+        // A CRLF checkout (Windows) must not hide the end of the function.
+        let reports = include_str!("../reports/mod.rs").replace("\r\n", "\n");
         let send_in = &reports[reports.find("pub async fn send_in").expect("send_in")..];
         assert!(!send_in[..send_in.find("\n}\n").expect("end of send_in")].contains("ensure_byok_literals"), "send_in must call its loader parameter, not the keychain read");
         assert!(reports.contains("send_in(&dir, ids, note, crate::commands::secret::ensure_byok_literals)"));

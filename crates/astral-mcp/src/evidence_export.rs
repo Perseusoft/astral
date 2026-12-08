@@ -308,7 +308,7 @@ mod tests {
         let proj = t.path().join("proj");
         std::fs::create_dir_all(&proj).unwrap();
         let out = export_evidence(ID, &d, &proj.join(".astral/exports"), &proj).unwrap();
-        assert!(out.dir.ends_with(&format!(".astral/exports/{ID}")), "{out:?}");
+        assert!(Path::new(&out.dir).ends_with(format!(".astral/exports/{ID}")), "{out:?}");
         assert_eq!(out.files, ["01-step1.png", "report.html"]);
         assert_eq!(std::fs::read(Path::new(&out.dir).join("01-step1.png")).unwrap(), [1, 2, 3]);
         assert!(!Path::new(&out.dir).join("report.json").exists());
