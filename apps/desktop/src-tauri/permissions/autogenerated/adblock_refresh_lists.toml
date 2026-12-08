@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-adblock-refresh-lists"
+description = "Enables the adblock_refresh_lists command without any pre-configured scope."
+commands.allow = ["adblock_refresh_lists"]
+
+[[permission]]
+identifier = "deny-adblock-refresh-lists"
+description = "Denies the adblock_refresh_lists command without any pre-configured scope."
+commands.deny = ["adblock_refresh_lists"]

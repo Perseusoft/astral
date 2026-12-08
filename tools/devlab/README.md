@@ -63,6 +63,7 @@ accounts» de la home. Todo vive en memoria: reiniciar el servidor o llamar a
 | `/account` | Protegida. Sin sesión → `302 /login?next=%2Faccount`. Con sesión → «Hi, <nombre>». |
 | `/logout` | `GET` o `POST` → borra la sesión y `303 /login?logged_out=1` («You have signed out.»). |
 | `/__devlab/mailbox` | Buzón falso (HTML). Filtro `?to=correo`. Botón «Empty mailbox». |
+| `/__devlab/ads/page.html` | Página para el bloqueador de anuncios (#19): carga `/__devlab/ads/ad.js`, que si se ejecuta pone `window.__adRan = true` y añade `<div class="devlab-ad">`. `/__devlab/ads/hits` cuenta cuántas veces el servidor sirvió `ad.js`. |
 
 ### Usuarios semilla
 

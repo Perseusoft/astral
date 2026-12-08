@@ -3,6 +3,7 @@
 //! Each submodule exposes `#[tauri::command]` functions that the
 //! frontend can call via `invoke()`.
 
+pub mod adblock;
 pub mod bookmarks;
 pub mod browser;
 pub mod browser_find;

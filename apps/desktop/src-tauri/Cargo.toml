@@ -46,6 +46,9 @@ regex = "1"
 indexmap = { version = "2", features = ["serde"] }
 urlencoding = "2"
 url = "2"
+# `adblock/domain.rs`: the registrable domain a site exception is keyed by.
+# Already in the lockfile through `astral-mcp`.
+psl = "2"
 tauri-plugin-opener = "2.5.3"
 # The native folder picker behind Settings → Developer → Projects → "Choose
 # folder…". Only `dialog:allow-open` is granted (capabilities/default.json),
@@ -89,6 +92,12 @@ zeroize = "1"
 # objc2-app-kit v0.3.2 arriving through tauri-runtime-wry — so naming it here
 # costs no build time and adds nothing to the supply chain. See `pip.rs`.
 [target.'cfg(target_os = "macos")'.dependencies]
+# Ad and tracker blocking (#19, `adblock/`): Brave's filter-list engine (MPL-2.0),
+# used only to turn EasyList-syntax text into WebKit content rules. No list ships
+# in the repo or the binary; they are downloaded at run time. No `single-thread`
+# feature, so an `Engine` (P2: cosmetic filters, popups) stays `Sync`. Linux joins
+# this table when its phase lands (`content-blocking` is already shared).
+adblock = { version = "=0.13.6", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling", "content-blocking"] }
 objc2 = "0.6"
 # `commands/resources.rs`: `proc_pid_rusage`, `proc_listallpids`,
 # `proc_pidpath`, `mach_timebase_info`, `dlsym`. Already in the graph (tokio,
@@ -156,6 +165,10 @@ objc2-web-kit = { version = "0.3", default-features = false, features = [
     "WKFrameInfo",
     "WKUserScript",
     "WKUserContentController",
+    # `adblock/mac.rs` (#19): compiled content rule lists, kept in a
+    # `WKContentRuleListStore` and added to / removed from each panel's controller.
+    "WKContentRuleList",
+    "WKContentRuleListStore",
     # `passwords/mac.rs`: the credential capture is a `WKScriptMessageHandler`
     # registered on its own content world, and it reads the sending frame's
     # security origin. All already compiled in by wry.

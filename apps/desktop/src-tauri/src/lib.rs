@@ -2,6 +2,7 @@
 //!
 //! Contains Tauri command modules exposed to the frontend via IPC.
 
+pub mod adblock;
 pub mod agent_runtime;
 pub mod apireq;
 pub mod bookmarks;

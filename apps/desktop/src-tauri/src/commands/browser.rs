@@ -599,6 +599,8 @@ pub(crate) async fn browser_tab_open_in(
                 // the old document is still there.
                 crate::devmcp::page_load_started(&tab_id_for_handler);
                 crate::devmcp::page_committed(&tab_id_for_handler, payload.url());
+                // Ad blocker: the tab may have moved to a site with another setting.
+                crate::adblock::page_committed(&app_for_handler, &tab_id_for_handler, payload.url().as_str());
                 // Lets the UI apply a site's zoom before the page paints.
                 let _ = app_for_handler.emit_to(
                     EventTarget::webview(MAIN_WINDOW),
@@ -701,6 +703,10 @@ pub(crate) async fn browser_tab_open_in(
         super::browser_profile::note_project_opened(id, profile_label.as_deref());
     }
     super::browser_profile::remember(&tab_id, profile);
+
+    // Ad and tracker blocking (#19): only tabs built here are tracked, never a streaming
+    // webview. Done before the registry insert moves `label`.
+    crate::adblock::tab_created(&app, &tab_id, &label, opened_with.as_str());
 
     registry()
         .lock()
