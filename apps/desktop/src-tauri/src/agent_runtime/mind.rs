@@ -863,6 +863,15 @@ struct UadpAuth {
     /// attempt is made, so a dead auth server costs one round trip per
     /// [`AUTH_NEGATIVE_CACHE`] instead of one per call.
     failed_at: Option<Instant>,
+    /// The host answered 404/405 to register: it has no auth routes at all, so
+    /// nothing is attempted again for the rest of the session (#189).
+    no_auth_route: bool,
+}
+
+/// Whether a register response status means "this host has no auth at all"
+/// (no such route) rather than a transient failure worth retrying.
+fn register_means_no_auth(status: reqwest::StatusCode) -> bool {
+    matches!(status.as_u16(), 404 | 405)
 }
 
 /// How long a failed authentication attempt is remembered before another one is
@@ -1501,6 +1510,9 @@ impl AstralMind {
             if token_valid(&auth) {
                 return;
             }
+            if auth.no_auth_route {
+                return;
+            }
             if auth.failed_at.is_some_and(|at| at.elapsed() < AUTH_NEGATIVE_CACHE) {
                 return;
             }
@@ -1514,6 +1526,7 @@ impl AstralMind {
         // Step 1: Register (idempotent — server returns the shared secret,
         // wire-named "passkey", even if the email was already registered).
         let mut session_secret = secret;
+        let mut no_auth_route = false;
         if session_secret.is_empty() {
             let reg_url = format!("{}/uadp/v1/auth/register", base);
             let body = serde_json::json!({ "email": email });
@@ -1526,9 +1539,21 @@ impl AstralMind {
                         }
                     }
                 }
+                Ok(resp) if register_means_no_auth(resp.status()) => {
+                    no_auth_route = true;
+                    tracing::info!(
+                        "[auth] {base} has no auth route (HTTP {}); continuing without a session token",
+                        resp.status()
+                    );
+                }
                 Ok(resp) => tracing::warn!("[auth] register failed: HTTP {}", resp.status()),
                 Err(e) => tracing::warn!("[auth] register failed: {e}"),
             }
+        }
+
+        if no_auth_route {
+            self.auth.write().await.no_auth_route = true;
+            return;
         }
 
         if session_secret.is_empty() {
@@ -5904,6 +5929,16 @@ mod discovery_tests {
 
     /// §19.3: the declared languages come off the manifest and are validated
     /// with `uadp-client`'s own rules, not a second copy of them.
+    #[test]
+    fn register_404_and_405_mean_the_host_has_no_auth() {
+        use reqwest::StatusCode;
+        assert!(register_means_no_auth(StatusCode::NOT_FOUND));
+        assert!(register_means_no_auth(StatusCode::METHOD_NOT_ALLOWED));
+        for s in [StatusCode::OK, StatusCode::UNAUTHORIZED, StatusCode::TOO_MANY_REQUESTS, StatusCode::INTERNAL_SERVER_ERROR, StatusCode::BAD_GATEWAY] {
+            assert!(!register_means_no_auth(s), "{s} must stay retryable");
+        }
+    }
+
     #[test]
     fn a_declared_languages_block_reaches_the_service_entry() {
         let entry = entry_with_languages(serde_json::json!({

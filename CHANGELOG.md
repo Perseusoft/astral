@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Astral stops asking the UADP host to register a session when it answers 404 or 405 (the host has no auth route), instead of retrying and logging a warning every 30 seconds (#189).
 - After a relaunch, a streaming panel's page no longer appears too large and offset: the window can no longer rescale it behind the panel's back (#190).
 - After a relaunch, a restored browser panel's page appeared too large and offset until you moved the panel. The page is now placed inside its panel from the first frame, and a window resize no longer rescales it behind the panel's back.
 - The error report preview has a Copy button and live pages no longer draw over it.
