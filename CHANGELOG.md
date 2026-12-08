@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Every button in a browser panel's toolbar (shield, bookmark star, saved passwords key, DevTools, zoom, reader, back, forward, reload) now shows its tooltip: it appears above the button, because the page's native view covers anything drawn below the bar. The find-match marks on the page edge have one too.
 - Astral stops asking the UADP host to register a session when it answers 404 or 405 (the host has no auth route), instead of retrying and logging a warning every 30 seconds (#189).
 - After a relaunch, a streaming panel's page no longer appears too large and offset: the window can no longer rescale it behind the panel's back (#190).
 - After a relaunch, a restored browser panel's page appeared too large and offset until you moved the panel. The page is now placed inside its panel from the first frame, and a window resize no longer rescales it behind the panel's back.

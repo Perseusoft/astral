@@ -965,7 +965,7 @@ const FloatingPanel: Component<Props> = (props) => {
       </Show>
 
       {/* Header */}
-      <div ref={headerRef} data-tour="panel-header" data-header-width={headerWidth()} onMouseDown={onDragStart} style={{
+      <div ref={headerRef} data-tour="panel-header" data-header-width={headerWidth()} data-tip-side={props.panel.kind === 'browser' || props.panel.kind === 'streaming' ? 'above' : undefined} onMouseDown={onDragStart} style={{
         height: '36px', "flex-shrink": '0', display: 'flex', "align-items": 'center', "justify-content": 'space-between',
         padding: '0 10px', background: 'var(--surface-1)',
         "border-bottom": props.panel.minimized ? 'none' : '1px solid var(--border-subtle)',

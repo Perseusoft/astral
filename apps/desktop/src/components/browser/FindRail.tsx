@@ -57,6 +57,7 @@ export const FindRail: Component<{ panelId: string }> = (props) => {
               data-merged={tick.size > 1 ? tick.size : undefined}
               data-current={tick.current ? '' : undefined}
               aria-label={t('browser.find.tick', { index: String(tick.index + 1) })}
+              title={t('browser.find.tick', { index: String(tick.index + 1) })}
               aria-current={tick.current ? 'true' : undefined}
               onClick={() => void findGo(props.panelId, tick.index)}
               style={{

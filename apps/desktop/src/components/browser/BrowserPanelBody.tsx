@@ -499,7 +499,9 @@ export const BrowserPanelBody: Component<Props> = (props) => {
     }}>
       {/* Address bar — only visible when panel is not minimized */}
       <Show when={!props.minimized}>
-        <div style={{
+        {/* data-tip-side: the page's native webview starts right under this
+            bar and paints over the DOM, so tooltips go above the buttons. */}
+        <div data-browser-toolbar={props.panelId} data-tip-side="above" style={{
           position: 'relative',
           display: 'flex',
           'align-items': 'center',
