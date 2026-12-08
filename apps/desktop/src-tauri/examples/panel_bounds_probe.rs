@@ -14,14 +14,18 @@
 
 use std::time::Duration;
 
-use astral_desktop::commands::browser;
+use astral_desktop::commands::{browser, streaming_app};
 use tauri::{LogicalSize, Manager};
 
 const WANT: (f64, f64, f64, f64) = (300.0, 120.0, 500.0, 400.0);
 const TOLERANCE: f64 = 2.0;
 
 fn check(app: &tauri::AppHandle, step: &str) {
-    let wv = app.get_webview("astral-tab-probe-restored").expect("panel webview");
+    check_label(app, "astral-tab-probe-restored", step);
+}
+
+fn check_label(app: &tauri::AppHandle, label: &str, step: &str) {
+    let wv = app.get_webview(label).expect("panel webview");
     let win = app.get_window("main").expect("main window");
     let scale = win.scale_factor().expect("scale");
     let b = wv.bounds().expect("bounds");
@@ -53,6 +57,37 @@ async fn scenario(app: tauri::AppHandle) {
     win.set_size(LogicalSize::new(1000.0, 700.0)).expect("shrink");
     tokio::time::sleep(Duration::from_millis(1200)).await;
     check(&app, "3 after the window shrank");
+
+    // A mounted streaming service (#190) follows the same rule.
+    let tab = streaming_app::streaming_app_mount(app.clone(), "netflix".into(), x + 40.0, y + 40.0, w, h)
+        .await
+        .expect("streaming mount");
+    let label = format!("astral-tab-{tab}");
+    let want_stream = (x + 40.0, y + 40.0, w, h);
+    let stream_check = |step: &str| {
+        let wv = app.get_webview(&label).expect("streaming webview");
+        let win = app.get_window("main").expect("main window");
+        let scale = win.scale_factor().expect("scale");
+        let b = wv.bounds().expect("bounds");
+        let p = b.position.to_logical::<f64>(scale);
+        let s = b.size.to_logical::<f64>(scale);
+        let got = (p.x, p.y, s.width, s.height);
+        let ok = (got.0 - want_stream.0).abs() <= TOLERANCE
+            && (got.1 - want_stream.1).abs() <= TOLERANCE
+            && (got.2 - want_stream.2).abs() <= TOLERANCE
+            && (got.3 - want_stream.3).abs() <= TOLERANCE;
+        println!("{} {step}: frame={got:?} want={want_stream:?} (+-{TOLERANCE})", if ok { "PASS" } else { "FAIL" });
+        if !ok {
+            std::process::exit(1);
+        }
+    };
+    stream_check("4 streaming, immediately after mount");
+    win.set_size(LogicalSize::new(1500.0, 950.0)).expect("grow");
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    stream_check("5 streaming, after the window grew");
+    win.set_size(LogicalSize::new(1000.0, 700.0)).expect("shrink");
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    stream_check("6 streaming, after the window shrank");
     std::process::exit(0);
 }
 

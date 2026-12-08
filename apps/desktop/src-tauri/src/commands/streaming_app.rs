@@ -92,8 +92,8 @@
 //! ## What the mounted surface is
 //!
 //! `WebviewBuilder` + `Window::add_child` on the main window — the same two
-//! calls `browser_tab_open` makes, with the same `user_agent`, the same
-//! `auto_resize`, the same `on_new_window`, and the same default data store.
+//! calls `browser_tab_open` makes, with the same `user_agent`, no
+//! `auto_resize` (the canvas places it), the same `on_new_window`, and the same default data store.
 //! What it adds is the host policy on `on_page_load` and the fact that its URL
 //! comes from [`STREAMING_APPS`] rather than from the caller. What it drops is
 //! the `browser:page-loaded` event: a mounted service has no URL bar and no
@@ -771,7 +771,10 @@ pub async fn streaming_app_mount(
         // a FairPlay-capable player on the strength of it; `commands/browser.rs`
         // owns the string and the reasoning.
         .user_agent(browser_ua())
-        .auto_resize()
+        // No `auto_resize`: Tauri rescales the child to window size x fraction on
+        // every window resize without the canvas knowing, so after a relaunch the
+        // page was too big and offset (#190). The canvas, the mini player and the
+        // now-playing popover all set explicit bounds.
         // "El logear se tiene que abrir internamente en Astral, no salir de
         // allí." Without this, `wry`'s WKUIDelegate returns nil and a
         // "Sign in with Google" popup opens *nothing at all*, silently.

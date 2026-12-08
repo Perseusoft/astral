@@ -246,7 +246,11 @@ export const StreamingPanelBody: Component<Props> = (props) => {
     setIsHidden(false);
     if (!mounted) {
       mounted = true;
-      void streamingStore.mount(props.panelId, props.serviceId, bounds);
+      void streamingStore.mount(props.panelId, props.serviceId, bounds).then(() => {
+        // Defensive: the window or layout may have moved while the webview was
+        // being created, and syncs during that wait have no tab id to address.
+        requestAnimationFrame(() => syncBounds());
+      });
     } else {
       void streamingStore.setBounds(props.panelId, bounds);
     }
