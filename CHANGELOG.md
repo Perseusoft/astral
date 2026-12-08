@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The landing site and docs are available in 12 locales (English, Spanish, Simplified Chinese, Hindi, Arabic, French, Brazilian Portuguese, Russian, Japanese, German, Polish, Italian) with typed catalogs, a language switcher, hreflang links and right-to-left layout for Arabic (#196).
+
 ## [0.2.13] - 2026-12-08
 
 ### Added

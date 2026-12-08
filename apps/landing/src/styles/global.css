@@ -64,6 +64,11 @@ html[dir="rtl"] * { letter-spacing: normal !important; }
 html[dir="rtl"] code, html[dir="rtl"] pre, html[dir="rtl"] kbd { direction: ltr; unicode-bidi: isolate; text-align: left; }
 /* Devanagari and CJK have no case: uppercase and wide tracking only make the text uneven. */
 html:lang(hi) *, html:lang(zh) *, html:lang(ja) * { letter-spacing: normal !important; }
+/* CJK has no spaces: break headings at phrase boundaries where supported, balance the lines, and keep the hero headline on a width a phone can hold. */
+html:lang(ja) :is(h1, h2, h3), html:lang(zh) :is(h1, h2, h3) { word-break: auto-phrase; text-wrap: balance; line-break: strict; }
+@media (max-width: 600px) {
+  html:lang(ja) .hero-copy h1, html:lang(zh) .hero-copy h1 { font-size: 34px; line-height: 1.2; }
+}
 /* Icons that point along the reading direction (arrows written with glyphs are translator-controlled). */
 html[dir="rtl"] .rtl-flip { transform: scaleX(-1); }
 
