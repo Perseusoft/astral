@@ -29,7 +29,43 @@ h1, h2, h3, h4, h5, h6 {
 code, pre {
   font-family: 'JetBrains Mono', monospace;
 }
+
+/*
+ * Scripts the Latin webfonts do not cover fall back to the system's own fonts, so
+ * no extra font file is downloaded. Each stack lists the usual face of macOS, iOS,
+ * Windows, Android and Linux; `system-ui` is the last resort.
+ */
+:lang(zh) body, body:lang(zh) {
+  font-family: 'Space Grotesk', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans SC', 'Noto Sans CJK SC', 'Source Han Sans SC', 'WenQuanYi Micro Hei', system-ui, sans-serif;
+}
+:lang(ja) body, body:lang(ja) {
+  font-family: 'Space Grotesk', 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Yu Gothic UI', 'Yu Gothic', 'Meiryo', 'Noto Sans JP', 'Noto Sans CJK JP', 'Source Han Sans JP', system-ui, sans-serif;
+}
+:lang(hi) body, body:lang(hi) {
+  font-family: 'Space Grotesk', 'Kohinoor Devanagari', 'Devanagari Sangam MN', 'Nirmala UI', 'Mangal', 'Noto Sans Devanagari', 'Lohit Devanagari', system-ui, sans-serif;
+}
+:lang(ar) body, body:lang(ar) {
+  font-family: 'Space Grotesk', 'Geeza Pro', 'SF Arabic', 'Segoe UI', 'Tahoma', 'Noto Sans Arabic', 'Noto Naskh Arabic', 'DejaVu Sans', system-ui, sans-serif;
+}
+/* Light weights are thin in CJK, Devanagari and Arabic faces; use the regular weight. */
+:lang(zh) body, :lang(ja) body, :lang(hi) body, :lang(ar) body { font-weight: 400; }
+/* Code stays monospace and left-to-right whatever the page direction. */
+:lang(zh) code, :lang(zh) pre, :lang(ja) code, :lang(ja) pre, :lang(hi) code, :lang(hi) pre, :lang(ar) code, :lang(ar) pre {
+  font-family: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+}
 } /* end @layer base */
+
+/*
+ * Right-to-left (Arabic). Letter-spacing breaks the joining of Arabic letters, so
+ * tracking and uppercase styling are switched off; code, commands and URLs keep
+ * their left-to-right order inside the right-to-left flow.
+ */
+html[dir="rtl"] * { letter-spacing: normal !important; }
+html[dir="rtl"] code, html[dir="rtl"] pre, html[dir="rtl"] kbd { direction: ltr; unicode-bidi: isolate; text-align: left; }
+/* Devanagari and CJK have no case: uppercase and wide tracking only make the text uneven. */
+html:lang(hi) *, html:lang(zh) *, html:lang(ja) * { letter-spacing: normal !important; }
+/* Icons that point along the reading direction (arrows written with glyphs are translator-controlled). */
+html[dir="rtl"] .rtl-flip { transform: scaleX(-1); }
 
 /* ─── Scroll reveal animations ─────────────────────────────────────── */
 .reveal {
@@ -125,7 +161,7 @@ code, pre {
   content: '█';
   animation: blink 1s step-end infinite;
   color: #FFB84D;
-  margin-left: 2px;
+  margin-inline-start: 2px;
 }
 
 @keyframes blink {
@@ -172,7 +208,7 @@ code, pre {
 html { scroll-behavior: smooth; scroll-padding-top: 6rem; }
 body { font-weight: 400; }
 :focus-visible { outline: 2px solid #4fd8e5; outline-offset: 5px; }
-.skip-link { position: fixed; top: -100px; left: 24px; z-index: 100; background: #ffb84d; color: #0a0a14; padding: 12px 20px; border-radius: 8px; }
+.skip-link { position: fixed; top: -100px; inset-inline-start: 24px; z-index: 100; background: #ffb84d; color: #0a0a14; padding: 12px 20px; border-radius: 8px; }
 .skip-link:focus { top: 16px; }
 .landing-page { --muted: #aeb3c3; }
 .landing-page .text-gray-500, .landing-page .text-gray-600 { color: #9ca3b5; }
@@ -192,7 +228,7 @@ body { font-weight: 400; }
 .release-note { color: var(--muted); font-size: 12px; line-height: 1.9; margin-top: 20px; }
 .product-preview { min-width: 0; border: 1px solid #ffffff25; background: #11131e; border-radius: 14px; box-shadow: 0 28px 80px #0006, 0 0 70px #00c9db08; overflow: hidden; }
 .preview-toolbar { display: flex; align-items: center; gap: 9px; padding: 17px; font-size: 13px; border-bottom: 1px solid #ffffff10; }
-.preview-status { margin-left: auto; color: #69d9c1; font-size: 11px; }
+.preview-status { margin-inline-start: auto; color: #69d9c1; font-size: 11px; }
 .preview-address { margin: 14px; padding: 10px 13px; border-radius: 6px; background: #090b12; color: #adb4c6; font: 11px 'JetBrains Mono', monospace; display: flex; justify-content: space-between; }
 .preview-content { display: grid; grid-template-columns: 1.1fr 1fr; padding: 0 14px 14px; gap: 12px; }
 .example-page { background: #f3f0e9; border-radius: 7px; color: #252731; padding: 22px 16px; }
@@ -205,19 +241,19 @@ body { font-weight: 400; }
 .order-art { width: 42px; height: 48px; display: grid; place-items: center; background: #d7ddd4; border-radius: 5px; font-size: 22px; font-weight: 600; }
 .order-line { display: flex; justify-content: space-between; font-size: 11px; padding: 9px 0; border-top: 1px solid #00000015; }
 .example-button { display: flex; justify-content: space-between; padding: 12px; border: 2px solid #169b88; outline: 3px solid #169b8825; border-radius: 5px; background: #242a2a; color: white; font-size: 11px; margin-top: 18px; }
-.agent-marker { color: #087362; font-size: 10px; text-align: right; margin-top: 10px; }
+.agent-marker { color: #087362; font-size: 10px; text-align: end; margin-top: 10px; }
 .example-agent { padding: 14px 8px; min-width: 0; }
 .example-agent .preview-label { color: #4fd8e5; }
 .example-prompt { font-size: 13px; line-height: 1.7; padding: 16px 0; color: #e2e6ee; }
 .example-agent ol { list-style: none; font-size: 11px; color: #b7bece; line-height: 1.6; }
 .example-agent li { margin: 15px 0; }
-.example-agent li::before { content: '✓'; color: #69d9c1; margin-right: 7px; }
+.example-agent li::before { content: '✓'; color: #69d9c1; margin-inline-end: 7px; }
 .saved-test { border: 1px solid #4fd8e52b; background: #4fd8e507; border-radius: 6px; padding: 12px 9px; margin-top: 22px; }
 .saved-test span, .saved-test code { display: block; font-size: 10px; overflow-wrap: anywhere; }
 .saved-test span { color: #69d9c1; margin-bottom: 6px; }
 .saved-test code { color: #b7bece; }
 .product-preview figcaption { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 13px; border-top: 1px solid #ffffff10; color: #adb4c6; font-size: 10px; }
-.product-preview figcaption > span:last-child { margin-left: auto; color: #adb4c6; font-size: 9px; }
+.product-preview figcaption > span:last-child { margin-inline-start: auto; color: #adb4c6; font-size: 9px; }
 .status-dot { width: 5px; height: 5px; border-radius: 50%; background: #69d9c1; }
 .compatibility-strip { max-width: 1152px; margin: 0 auto; padding: 25px 24px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 22px; border-block: 1px solid #ffffff12; font-size: 14px; color: #d0d4df; }
 .compatibility-strip > span { font-size: 10px; letter-spacing: .12em; color: var(--muted); }
@@ -242,7 +278,7 @@ body { font-weight: 400; }
 .detail-number { color: #4fd8e5; font: 12px 'JetBrains Mono', monospace; }
 .workflow-details summary strong { font-size: 17px; font-weight: 500; }
 .workflow-details summary small { display: block; margin-top: 7px; color: var(--muted); font-size: 13px; line-height: 1.6; }
-.detail-toggle { margin-left: auto; font-size: 24px; color: #ffb84d; flex-shrink: 0; }
+.detail-toggle { margin-inline-start: auto; font-size: 24px; color: #ffb84d; flex-shrink: 0; }
 .workflow-details details[open] > summary .detail-toggle { transform: rotate(45deg); }
 .workflow-details details[open] > summary { border-bottom: 1px solid #ffffff10; }
 .workflow-details details > section { padding-top: 40px; padding-bottom: 40px; }
@@ -270,7 +306,7 @@ body { font-weight: 400; }
   .hero-actions a { flex: 1; font-size: 13px; white-space: nowrap; gap: 10px; }
   .preview-content { grid-template-columns: 1fr; }
   .example-agent { display: none; }
-  .product-preview figcaption > span:last-child { width: 100%; margin-left: 11px; }
+  .product-preview figcaption > span:last-child { width: 100%; margin-inline-start: 11px; }
   .benefit-grid { grid-template-columns: 1fr; gap: 28px; }
   .overview-section, .workflow-section { padding: 52px 20px; }
   .workflow-details summary { gap: 13px; }

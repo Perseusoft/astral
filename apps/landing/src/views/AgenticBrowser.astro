@@ -1,0 +1,286 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import Navigation from "../components/Navigation.astro";
+import Footer from "../components/Footer.astro";
+import { useSite } from "../i18n/site";
+const { s: S, l: lnk, r: rich } = useSite(Astro);
+const tx = S.agenticBrowser;
+
+const faqItems = [
+  {
+    q: tx.faqItems[0].q,
+    a: tx.faqItems[0].a,
+  },
+  {
+    q: tx.faqItems[1].q,
+    a: tx.faqItems[1].a,
+  },
+  {
+    q: tx.faqItems[2].q,
+    a: tx.faqItems[2].a,
+  },
+  {
+    q: tx.faqItems[3].q,
+    a: tx.faqItems[3].a,
+  },
+  {
+    q: tx.faqItems[4].q,
+    a: tx.faqItems[4].a,
+  },
+  {
+    q: tx.faqItems[5].q,
+    a: tx.faqItems[5].a,
+  },
+];
+
+const faqJsonLd = {
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  mainEntity: faqItems.map((item) => ({
+    "@type": "Question",
+    name: item.q,
+    acceptedAnswer: {
+      "@type": "Answer",
+      text: item.a,
+    },
+  })),
+};
+---
+
+<BaseLayout
+  title={tx.t.whatIsAnAgenticBrowser}
+  description={tx.t.anAgenticBrowserReplacesTabs}
+  path={lnk("/agentic-browser")}
+  structuredData={faqJsonLd}
+>
+  <Navigation currentPage="agentic-browser" />
+
+  <main class="pt-20 bg-[#0a0a14] text-white">
+
+    <!-- Hero section with glow -->
+    <section class="relative overflow-hidden px-6 py-24 lg:px-8">
+      <!-- Background glows (smaller than homepage) -->
+      <div class="absolute inset-0 -z-10">
+        <div class="absolute top-1/4 left-1/2 -translate-x-1/2 h-[400px] w-[600px] rounded-full bg-[#FF7A3D]/15 blur-[140px]"></div>
+        <div class="absolute top-1/3 left-1/4 h-[300px] w-[400px] rounded-full bg-[#00C9DB]/10 blur-[120px]"></div>
+        <div class="absolute inset-0 hero-grid opacity-[0.03]"></div>
+      </div>
+
+      <div class="mx-auto max-w-4xl text-center">
+        <div class="inline-flex items-center gap-2 rounded-full border border-[#FF7A3D]/20 bg-[#FF7A3D]/5 px-4 py-1.5 text-sm text-[#FFB84D] mb-8">
+          <Fragment set:html={rich(tx.t.pillarGuideAgenticBrowsing)} />
+        </div>
+
+        <h1 class="text-4xl font-extrabold tracking-tight sm:text-6xl">
+          {tx.t.whatIsAn}{" "}
+          <span class="bg-gradient-to-r from-[#FFB84D] via-[#FF7A3D] to-[#00C9DB] bg-clip-text text-transparent">
+            {tx.t.agenticBrowser}
+          </span>
+        </h1>
+
+        <p class="mx-auto mt-8 max-w-2xl text-lg leading-relaxed text-gray-400">
+          {tx.t.aNewCategoryOfSoftware}
+        </p>
+      </div>
+    </section>
+
+    <!-- Section 1: Traditional browser is dead weight -->
+    <section class="py-20 px-6 lg:px-8">
+      <div class="mx-auto max-w-4xl">
+        <h2 class="text-3xl font-bold text-white mb-6">{tx.t.theTraditionalBrowserIsDead}</h2>
+        <div class="space-y-4 text-gray-400 leading-relaxed">
+          <p>
+            {tx.t.theWebBrowserWasDesigned}
+          </p>
+          <p>
+            {tx.t.whenAnAiAgentTries}
+          </p>
+          <p>
+            {tx.t.theFundamentalMismatchIsThis}
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 2: How agentic browser differs -->
+    <section class="py-20 px-6 lg:px-8 border-t border-white/[0.06]">
+      <div class="mx-auto max-w-4xl">
+        <h2 class="text-3xl font-bold text-white mb-6">{tx.t.howAnAgenticBrowserIs}</h2>
+        <p class="text-gray-400 leading-relaxed mb-10">
+          {tx.t.anAiAgentBrowserDoesn}
+        </p>
+
+        <div class="grid gap-6 sm:grid-cols-2">
+          <div class="rounded-2xl border border-white/[0.06] bg-white/[0.02] p-6">
+            <h3 class="text-base font-semibold text-gray-300 mb-3 flex items-center gap-2">
+              <Fragment set:html={rich(tx.t.traditionalBrowser)} />
+            </h3>
+            <ul class="space-y-2 text-sm text-gray-500">
+              <li>{tx.t.youNavigateToEachService}</li>
+              <li>{tx.t.youFillOutFormsClick}</li>
+              <li>{tx.t.dataIsLockedInsideRendered}</li>
+              <li>{tx.t.aiMustScrapeOrAutomate}</li>
+              <li>{tx.t.dozensOfTabsZeroMemory}</li>
+            </ul>
+          </div>
+          <div class="rounded-2xl border border-[#FF7A3D]/20 bg-[#FF7A3D]/5 p-6">
+            <h3 class="text-base font-semibold text-[#FFB84D] mb-3 flex items-center gap-2">
+              <Fragment set:html={rich(tx.t.agenticBrowserAstral)} />
+            </h3>
+            <ul class="space-y-2 text-sm text-gray-300">
+              <li>{tx.t.youTellTheAgentWhat}</li>
+              <li>{tx.t.agentFetchesFiltersAndActs}</li>
+              <li>{tx.t.dataArrivesAsTypedJson}</li>
+              <li>{tx.t.aiReadsStructuredObjectsNot}</li>
+              <li>{tx.t.oneInterfaceForEveryService}</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 3: How Astral works -->
+    <section class="py-20 px-6 lg:px-8 border-t border-white/[0.06]">
+      <div class="mx-auto max-w-4xl">
+        <h2 class="text-3xl font-bold text-white mb-6">{tx.t.howAstralWorks}</h2>
+        <p class="text-gray-400 leading-relaxed mb-10">
+          {tx.t.astralSArchitectureHasFour}
+        </p>
+
+        <div class="space-y-6">
+          {[
+            {
+              step: "01",
+              title: tx.data.list1[0].title,
+              body: tx.data.list1[0].body,
+              color: "#FFB84D",
+            },
+            {
+              step: "02",
+              title: tx.data.list1[1].title,
+              body: tx.data.list1[1].body,
+              color: "#FF7A3D",
+            },
+            {
+              step: "03",
+              title: tx.data.list1[2].title,
+              body: tx.data.list1[2].body,
+              color: "#00C9DB",
+            },
+            {
+              step: "04",
+              title: tx.data.list1[3].title,
+              body: tx.data.list1[3].body,
+              color: "#FFB84D",
+            },
+          ].map((item) => (
+            <div class="flex gap-5">
+              <div class="flex-shrink-0 flex items-start">
+                <span class="text-2xl font-black tabular-nums" style={`color: ${item.color}`}>{item.step}</span>
+              </div>
+              <div class="rounded-2xl border border-white/[0.06] bg-white/[0.02] p-5 flex-1">
+                <h3 class="font-semibold text-white mb-1">{item.title}</h3>
+                <p class="text-sm text-gray-400 leading-relaxed">{item.body}</p>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 4: Why UADP matters -->
+    <section class="py-20 px-6 lg:px-8 border-t border-white/[0.06]">
+      <div class="mx-auto max-w-4xl">
+        <h2 class="text-3xl font-bold text-white mb-6">{tx.t.whyUadpMatters}</h2>
+        <div class="space-y-4 text-gray-400 leading-relaxed">
+          <p>
+            <Fragment set:html={rich(tx.t.uadpUniversalAgenticDataProtocol)} />
+          </p>
+          <p>
+            {tx.t.uadpDefines52CanonicalSchema}
+          </p>
+          <p>
+            <Fragment set:html={rich(tx.t.servicesThatDonTYet)} />
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 5: Agentic browser vs AI chatbot -->
+    <section class="py-20 px-6 lg:px-8 border-t border-white/[0.06]">
+      <div class="mx-auto max-w-4xl">
+        <h2 class="text-3xl font-bold text-white mb-6">{tx.t.agenticBrowserVsAiChatbot}</h2>
+        <p class="text-gray-400 leading-relaxed mb-8">
+          {tx.t.thisDistinctionMattersAnAi}
+        </p>
+        <p class="text-gray-400 leading-relaxed mb-8">
+          {tx.t.anAiFirstBrowserLike}
+        </p>
+        <div class="rounded-2xl border border-[#00C9DB]/20 bg-[#00C9DB]/5 p-6">
+          <p class="text-sm text-[#00C9DB] font-medium">
+            {tx.t.theSimplestTestCanIt}
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 6: FAQ -->
+    <section class="py-20 px-6 lg:px-8 border-t border-white/[0.06]">
+      <div class="mx-auto max-w-4xl">
+        <h2 class="text-3xl font-bold text-white mb-10">{tx.t.frequentlyAskedQuestions}</h2>
+        <div class="space-y-6">
+          {faqItems.map((item) => (
+            <div class="rounded-2xl border border-white/[0.06] bg-white/[0.02] p-6">
+              <h3 class="font-semibold text-white mb-3">{item.q}</h3>
+              <p class="text-sm text-gray-400 leading-relaxed">{item.a}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+
+    <!-- Internal links / related pages -->
+    <section class="py-12 px-6 lg:px-8 border-t border-white/[0.06]">
+      <div class="mx-auto max-w-4xl">
+        <p class="text-sm text-gray-500 mb-4">{tx.t.keepExploring}</p>
+        <div class="flex flex-wrap gap-3">
+          {[
+            { href: "/uadp", label: tx.data.list2[0].label },
+            { href: "/vs/chrome", label: tx.data.list2[1].label },
+            { href: "/vs/arc", label: tx.data.list2[2].label },
+            { href: "/use-cases/email", label: tx.data.list2[3].label },
+          ].map((link) => (
+            <a
+              href={link.href}
+              class="rounded-lg border border-white/[0.06] bg-white/[0.02] px-4 py-2 text-sm text-gray-400 transition hover:border-[#FFB84D]/20 hover:text-[#FFB84D]"
+            >
+              {link.label}
+            </a>
+          ))}
+        </div>
+      </div>
+    </section>
+
+    <!-- CTA -->
+    <section class="py-24 px-6 lg:px-8">
+      <div class="mx-auto max-w-2xl text-center">
+        <h2 class="text-3xl font-bold text-white mb-4">{tx.t.seeAgentDrivenBrowsingIn}</h2>
+        <p class="text-gray-400 mb-8">
+          {tx.t.downloadAstralAndAskIts}
+        </p>
+        <a
+          href={lnk("/#download")}
+          class="group inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#FF7A3D] to-[#FFB84D] px-8 py-3.5 text-base font-semibold text-[#0a0a14] shadow-lg shadow-[#FF7A3D]/25 transition-all duration-300 hover:shadow-[#FF7A3D]/40 hover:scale-[1.03] hover:-translate-y-0.5"
+        >
+          {tx.t.downloadAstral}
+          <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 transition-transform group-hover:translate-x-1" viewBox="0 0 20 20" fill="currentColor">
+            <path fill-rule="evenodd" d="M10.293 3.293a1 1 0 011.414 0l6 6a1 1 0 010 1.414l-6 6a1 1 0 01-1.414-1.414L14.586 11H3a1 1 0 110-2h11.586l-4.293-4.293a1 1 0 010-1.414z" clip-rule="evenodd" />
+          </svg>
+        </a>
+      </div>
+    </section>
+
+  </main>
+
+  <Footer />
+</BaseLayout>

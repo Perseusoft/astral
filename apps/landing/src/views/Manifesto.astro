@@ -1,0 +1,191 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import Navigation from "../components/Navigation.astro";
+import Footer from "../components/Footer.astro";
+import { useSite } from "../i18n/site";
+const { s: S, l: lnk, r: rich } = useSite(Astro);
+const tx = S.manifesto;
+
+const theses = [
+  {
+    n: "I",
+    title: tx.theses[0].title,
+    body: tx.theses[0].body,
+  },
+  {
+    n: "II",
+    title: tx.theses[1].title,
+    body: tx.theses[1].body,
+  },
+  {
+    n: "III",
+    title: tx.theses[2].title,
+    body: tx.theses[2].body,
+  },
+  {
+    n: "IV",
+    title: tx.theses[3].title,
+    body: tx.theses[3].body,
+  },
+  {
+    n: "V",
+    title: tx.theses[4].title,
+    body: tx.theses[4].body,
+  },
+  {
+    n: "VI",
+    title: tx.theses[5].title,
+    body: tx.theses[5].body,
+  },
+  {
+    n: "VII",
+    title: tx.theses[6].title,
+    body: tx.theses[6].body,
+  },
+  {
+    n: "VIII",
+    title: tx.theses[7].title,
+    body: tx.theses[7].body,
+  },
+  {
+    n: "IX",
+    title: tx.theses[8].title,
+    body: tx.theses[8].body,
+  },
+];
+
+const articleJsonLd = {
+  "@context": "https://schema.org",
+  "@type": "Article",
+  headline: tx.articleJsonLd.headline,
+  description:
+    tx.articleJsonLd.description,
+  author: {
+    "@type": "Organization",
+    name: tx.articleJsonLd.author.name,
+    url: "https://perseusoft.tech",
+  },
+  publisher: {
+    "@type": "Organization",
+    name: tx.articleJsonLd.publisher.name,
+    url: "https://perseusoft.tech",
+  },
+  datePublished: "2026-04-17",
+  dateModified: "2026-04-17",
+  image: "https://astrallab.dev/og-image.png",
+  url: "https://astrallab.dev/manifesto",
+  mainEntityOfPage: {
+    "@type": "WebPage",
+    "@id": "https://astrallab.dev/manifesto",
+  },
+};
+---
+
+<BaseLayout
+  title={tx.t.theAgenticWebManifestoAstral}
+  description={tx.t.nineThesesOnWhyThe}
+  path={lnk("/manifesto")}
+  structuredData={articleJsonLd}
+>
+  <Navigation currentPage="manifesto" />
+
+  <main class="pt-20 bg-[#0a0a14] text-white">
+
+    <!-- Header -->
+    <section class="px-6 py-24 lg:px-8">
+      <div class="mx-auto max-w-4xl">
+        <div class="inline-flex items-center gap-2 rounded-full border border-[#FF7A3D]/20 bg-[#FF7A3D]/5 px-4 py-1.5 text-sm text-[#FFB84D] mb-8">
+          <Fragment set:html={rich(tx.t.published20260417Perseusoft)} />
+        </div>
+
+        <h1 class="text-4xl font-extrabold tracking-tight sm:text-6xl leading-tight mb-6">
+          {tx.t.the}{" "}
+          <Fragment set:html={rich(tx.t.agenticWebManifesto)} />
+        </h1>
+
+        <p class="text-xl text-gray-300 leading-relaxed max-w-2xl">
+          {tx.t.theWebWasDesignedFor}
+        </p>
+
+        <div class="mt-8 h-px w-full bg-gradient-to-r from-[#FF7A3D]/30 via-[#00C9DB]/20 to-transparent"></div>
+      </div>
+    </section>
+
+    <!-- Theses -->
+    <section class="px-6 pb-24 lg:px-8">
+      <div class="mx-auto max-w-4xl space-y-16">
+        {theses.map((thesis, i) => (
+          <article>
+            <div class="flex items-start gap-6">
+              <span
+                class="flex-shrink-0 font-black text-4xl sm:text-5xl tabular-nums leading-none"
+                style={`color: ${i % 3 === 0 ? "#FFB84D" : i % 3 === 1 ? "#FF7A3D" : "#00C9DB"}22`}
+                aria-hidden="true"
+              >
+                {thesis.n}
+              </span>
+              <div class="flex-1 pt-1">
+                <h2 class="text-xl sm:text-2xl font-bold text-white mb-4 leading-snug">
+                  {thesis.title}
+                </h2>
+                <p class="text-gray-400 leading-relaxed text-base sm:text-lg">
+                  {thesis.body}
+                </p>
+              </div>
+            </div>
+            {i < theses.length - 1 && (
+              <div class="mt-16 h-px bg-white/[0.04]"></div>
+            )}
+          </article>
+        ))}
+      </div>
+    </section>
+
+    <!-- Closing statement -->
+    <section class="py-20 px-6 lg:px-8 border-t border-white/[0.06]">
+      <div class="mx-auto max-w-4xl">
+        <div class="rounded-2xl border border-[#FF7A3D]/15 bg-gradient-to-br from-[#FF7A3D]/5 to-[#00C9DB]/5 p-8 sm:p-12">
+          <p class="text-lg sm:text-xl text-gray-300 leading-relaxed mb-6">
+            {tx.t.theseArenTPredictionsThey}
+          </p>
+          <p class="text-base text-gray-400 leading-relaxed">
+            <Fragment set:html={rich(tx.t.ifYouThinkTheseConstraints)} />
+          </p>
+          <p class="mt-6 text-sm text-gray-600 italic">
+            <Fragment set:html={rich(tx.t.perseusoftApril2026)} />
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- CTA -->
+    <section class="py-24 px-6 lg:px-8">
+      <div class="mx-auto max-w-2xl text-center">
+        <h2 class="text-3xl font-bold text-white mb-4">{tx.t.readyToBrowseDifferently}</h2>
+        <p class="text-gray-400 mb-8">
+          {tx.t.astralIsWhereTheManifesto}
+        </p>
+        <div class="flex flex-col sm:flex-row items-center justify-center gap-4">
+          <a
+            href={lnk("/#download")}
+            class="group inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#FF7A3D] to-[#FFB84D] px-8 py-3.5 text-base font-semibold text-[#0a0a14] shadow-lg shadow-[#FF7A3D]/25 transition-all duration-300 hover:shadow-[#FF7A3D]/40 hover:scale-[1.03] hover:-translate-y-0.5"
+          >
+            {tx.t.downloadAstral}
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 transition-transform group-hover:translate-x-1" viewBox="0 0 20 20" fill="currentColor">
+              <path fill-rule="evenodd" d="M10.293 3.293a1 1 0 011.414 0l6 6a1 1 0 010 1.414l-6 6a1 1 0 01-1.414-1.414L14.586 11H3a1 1 0 110-2h11.586l-4.293-4.293a1 1 0 010-1.414z" clip-rule="evenodd" />
+            </svg>
+          </a>
+          <a
+            href={lnk("/uadp")}
+            class="group inline-flex items-center gap-2 rounded-xl border border-[#00C9DB]/25 bg-[#00C9DB]/5 px-8 py-3.5 text-base font-semibold text-[#00C9DB] transition-all duration-300 hover:bg-[#00C9DB]/10 hover:border-[#00C9DB]/40 hover:scale-[1.03] hover:-translate-y-0.5"
+          >
+            {tx.t.readTheUadpSpec}
+          </a>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <Footer />
+</BaseLayout>

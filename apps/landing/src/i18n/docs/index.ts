@@ -5,10 +5,16 @@ import { pt } from "./pt";
 import { fr } from "./fr";
 import { de } from "./de";
 import { it } from "./it";
+import { zh } from "./zh";
+import { hi } from "./hi";
+import { ar } from "./ar";
+import { ru } from "./ru";
+import { ja } from "./ja";
+import { pl } from "./pl";
 
 export type { DocsDict };
 
-export const DOCS: Record<Locale, DocsDict> = { en, es, pt, fr, de, it };
+export const DOCS: Record<Locale, DocsDict> = { en, es, zh, hi, ar, fr, pt, ru, ja, de, pl, it };
 
 export function getDocs(locale: Locale): DocsDict {
   return DOCS[locale];

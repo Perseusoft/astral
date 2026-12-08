@@ -12,6 +12,10 @@ import {
   webInstallerUrl,
   type ReleaseAssetKey,
 } from "../data/downloads";
+import type { SiteStrings } from "../i18n/site";
+import { fmt } from "../i18n/locales";
+
+type DownloadStrings = SiteStrings["downloads"];
 
 const FALLBACK_VERSION = "v0.2.1";
 const MANIFEST_URL = DESKTOP_MANIFEST_URL;
@@ -27,6 +31,8 @@ interface Manifest {
 }
 
 interface Platform {
+  /** Id in `src/data/downloads.ts`, the key of its localized texts. */
+  id: string;
   key: ReleaseAssetKey;
   label: string;
   ext: string;
@@ -45,6 +51,7 @@ const PLATFORMS: Platform[] = desktopDownloads().flatMap((d) =>
   d.assetKey
     ? [
         {
+          id: d.id,
           key: d.assetKey,
           label: d.label,
           ext: d.format ?? "",
@@ -82,44 +89,41 @@ interface InstallNote {
   secondary?: { text: string; command: string };
 }
 
-// Both Macs get the same note: Gatekeeper does not care about the arch.
-const MACOS_NOTE: InstallNote = {
-  headline:
-    "macOS flags every download with com.apple.quarantine, so Gatekeeper will refuse the first open. The build is unsigned, not broken.",
-  commandLabel: "Run this before you open the .dmg",
-  command: "xattr -d com.apple.quarantine ~/Downloads/Astral_*.dmg",
-  secondary: {
-    text: "Already moved it to Applications?",
-    command: "sudo xattr -cr /Applications/Astral.app",
-  },
-};
+// Commands are verbatim and never translated; the sentences around them come from the catalog.
+const MACOS_COMMAND = "xattr -d com.apple.quarantine ~/Downloads/Astral_*.dmg";
+const MACOS_REPAIR_COMMAND = "sudo xattr -cr /Applications/Astral.app";
 
-const INSTALL_NOTES: Record<Os, InstallNote> = {
-  macos_arm: MACOS_NOTE,
-  macos_intel: MACOS_NOTE,
-  windows: {
-    headline:
-      "SmartScreen will say \u201cWindows protected your PC\u201d. The installer carries no Microsoft signature, so Windows has nothing to check it against.",
-    commandLabel: "On that dialog",
-    clickPath: "More info \u2192 Run anyway",
-  },
-  linux_appimage: {
-    headline: "No OS warning on Linux. The AppImage only needs its executable bit.",
-    commandLabel: "After downloading",
-    command: "chmod +x Astral_*.AppImage && ./Astral_*.AppImage",
-  },
-  linux_deb: {
-    headline: "No OS warning on Linux. Install the package with dpkg.",
-    commandLabel: "After downloading",
-    command: "sudo dpkg -i Astral_*.deb",
-  },
-  // Detection failed, so there is no primary button and every platform is a
-  // chip below this note. Point at one and the note becomes that platform's.
-  unknown: {
-    headline:
-      "Pre-alpha builds ship unsigned: macOS Gatekeeper and Windows SmartScreen will warn you the first time you open Astral. Pick a platform below and this note shows the exact command for it.",
-  },
-};
+function installNotes(ui: DownloadStrings["island"]): Record<Os, InstallNote> {
+  // Both Macs get the same note: Gatekeeper does not care about the arch.
+  const macos: InstallNote = {
+    headline: ui.notes.macos.headline,
+    commandLabel: ui.notes.macos.commandLabel,
+    command: MACOS_COMMAND,
+    secondary: { text: ui.notes.macos.secondary, command: MACOS_REPAIR_COMMAND },
+  };
+  return {
+    macos_arm: macos,
+    macos_intel: macos,
+    windows: {
+      headline: ui.notes.windows.headline,
+      commandLabel: ui.notes.windows.commandLabel,
+      clickPath: ui.notes.windows.clickPath,
+    },
+    linux_appimage: {
+      headline: ui.notes.linuxAppimage.headline,
+      commandLabel: ui.notes.linuxAppimage.commandLabel,
+      command: "chmod +x Astral_*.AppImage && ./Astral_*.AppImage",
+    },
+    linux_deb: {
+      headline: ui.notes.linuxDeb.headline,
+      commandLabel: ui.notes.linuxDeb.commandLabel,
+      command: "sudo dpkg -i Astral_*.deb",
+    },
+    // Detection failed, so there is no primary button and every platform is a
+    // chip below this note. Point at one and the note becomes that platform's.
+    unknown: { headline: ui.notes.unknown.headline },
+  };
+}
 
 function fallbackManifest(): Manifest {
   const v = FALLBACK_VERSION;
@@ -199,7 +203,7 @@ function copyText(text: string): Promise<void> {
   });
 }
 
-function CommandLine(props: { command: string; compact?: boolean }) {
+function CommandLine(props: { command: string; compact?: boolean; ui: DownloadStrings["island"] }) {
   const [copied, setCopied] = createSignal(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -231,8 +235,8 @@ function CommandLine(props: { command: string; compact?: boolean }) {
       <button
         type="button"
         onClick={copy}
-        class="flex flex-shrink-0 items-center gap-1.5 rounded-r-lg border-l border-white/[0.07] px-3 text-[11px] font-medium text-gray-400 transition-colors hover:bg-white/[0.04] hover:text-[#00C9DB] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#00C9DB]"
-        aria-label={copied() ? "Command copied" : `Copy command: ${props.command}`}
+        class="flex flex-shrink-0 items-center gap-1.5 rounded-e-lg border-s border-white/[0.07] px-3 text-[11px] font-medium text-gray-400 transition-colors hover:bg-white/[0.04] hover:text-[#00C9DB] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#00C9DB]"
+        aria-label={copied() ? props.ui.commandCopied : fmt(props.ui.copyCommand, { command: props.command })}
       >
         <Show
           when={copied()}
@@ -247,13 +251,17 @@ function CommandLine(props: { command: string; compact?: boolean }) {
             <polyline points="20 6 9 17 4 12" />
           </svg>
         </Show>
-        <span class="hidden sm:inline">{copied() ? "Copied" : "Copy"}</span>
+        <span class="hidden sm:inline">{copied() ? props.ui.copied : props.ui.copy}</span>
       </button>
     </div>
   );
 }
 
-export default function Download() {
+export default function Download(props: { strings: DownloadStrings; lang: string }) {
+  const ui = () => props.strings.island;
+  const labelOf = (p: Platform) => props.strings.items[p.id]?.label ?? p.label;
+  const noteOf = (p: Platform) => props.strings.items[p.id]?.note ?? p.note;
+  const installNote = createMemo(() => installNotes(ui()));
   const [manifest, setManifest] = createSignal<Manifest>(fallbackManifest());
   const [os, setOs] = createSignal<Os>("unknown");
   const [fetched, setFetched] = createSignal(false);
@@ -295,22 +303,24 @@ export default function Download() {
 
   /** Platform notes that say more than "unsigned", grouped so Linux appears once. */
   const platformNotes = createMemo<{ label: string; note: string }[]>(() => {
-    const byNote = new Map<string, string[]>();
+    // Grouped and filtered by the English text of the data file; shown in the page's language.
+    const byNote = new Map<string, { labels: string[]; shown: string }>();
     for (const p of PLATFORMS) {
       if (/^Unsigned pre-alpha build\.$/.test(p.note)) continue;
       const family = p.label.split(" · ")[0].replace(" 10/11", "");
-      const labels = byNote.get(p.note) ?? [];
-      if (!labels.includes(family)) labels.push(family);
-      byNote.set(p.note, labels);
+      const entry = byNote.get(p.note) ?? { labels: [], shown: noteOf(p) };
+      if (!entry.labels.includes(family)) entry.labels.push(family);
+      byNote.set(p.note, entry);
     }
-    return [...byNote].map(([note, labels]) => ({ label: labels.join(", "), note }));
+    return [...byNote.values()].map(({ labels, shown }) => ({ label: labels.join(", "), note: shown }));
   });
 
   const noteOs = createMemo<Os>(() => previewed() ?? os());
-  const note = createMemo<InstallNote>(() => INSTALL_NOTES[noteOs()]);
-  const noteLabel = createMemo<string>(
-    () => PLATFORMS.find((p) => p.key === noteOs())?.label ?? "every platform",
-  );
+  const note = createMemo<InstallNote>(() => installNote()[noteOs()]);
+  const noteLabel = createMemo<string>(() => {
+    const p = PLATFORMS.find((x) => x.key === noteOs());
+    return p ? labelOf(p) : ui().everyPlatform;
+  });
 
   /**
    * The filename to serve, plus where it came from. The provenance is reported
@@ -369,7 +379,7 @@ export default function Download() {
     if (!iso) return "";
     try {
       const d = new Date(iso);
-      return d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+      return d.toLocaleDateString(props.lang, { year: "numeric", month: "short", day: "numeric" });
     } catch {
       return "";
     }
@@ -393,7 +403,7 @@ export default function Download() {
               <polyline points="7 10 12 15 17 10" />
               <line x1="12" y1="15" x2="12" y2="3" />
             </svg>
-            <span>Download for {p().label}</span>
+            <span>{fmt(ui().downloadFor, { label: labelOf(p()) })}</span>
             <span class="rounded-md bg-[#0a0a14]/15 px-2 py-0.5 text-xs font-mono">.{p().ext}</span>
           </a>
         )}
@@ -401,7 +411,7 @@ export default function Download() {
 
       {/* Fallback: no detection — show all platforms equally */}
       <Show when={!primary()}>
-        <p class="text-sm text-gray-400">Pick your platform:</p>
+        <p class="text-sm text-gray-400">{ui().pickPlatform}</p>
       </Show>
 
       {/* First-open note. Lives between the big button and the platform chips
@@ -422,7 +432,7 @@ export default function Download() {
               <line x1="12" y1="16" x2="12" y2="12" />
               <line x1="12" y1="8" x2="12.01" y2="8" />
             </svg>
-            <span>First open on {noteLabel()}</span>
+            <span>{fmt(ui().firstOpenOn, { label: noteLabel() })}</span>
           </div>
 
           <p class="mt-2 text-[13px] leading-relaxed text-gray-400">{note().headline}</p>
@@ -434,7 +444,7 @@ export default function Download() {
               </p>
             )}
           </Show>
-          <Show when={note().command}>{(cmd) => <CommandLine command={cmd()} />}</Show>
+          <Show when={note().command}>{(cmd) => <CommandLine command={cmd()} ui={ui()} />}</Show>
           <Show when={note().clickPath}>
             {(path) => (
               <p class="mt-2 rounded-lg border border-white/[0.07] bg-[#0a0a14]/80 px-3 py-2 text-xs font-medium text-gray-200">
@@ -449,7 +459,7 @@ export default function Download() {
                 <p class="text-[11px] font-medium uppercase tracking-wider text-gray-500">
                   {sec().text}
                 </p>
-                <CommandLine command={sec().command} compact />
+                <CommandLine command={sec().command} compact ui={ui()} />
               </div>
             )}
           </Show>
@@ -458,7 +468,7 @@ export default function Download() {
             href="#install-notes"
             class="mt-3 inline-block text-[11px] font-medium text-gray-500 underline decoration-dotted underline-offset-2 transition-colors hover:text-[#FFB84D]"
           >
-            Why it is unsigned, and the notes for every platform&nbsp;&darr;
+            {ui().whyUnsigned}
           </a>
         </div>
       </div>
@@ -478,9 +488,9 @@ export default function Download() {
                   class="inline-flex cursor-not-allowed items-center gap-2 rounded-xl border border-dashed border-white/[0.08] px-5 py-2.5 text-sm font-medium text-gray-500"
                   aria-disabled="true"
                 >
-                  <span>{p.label}</span>
+                  <span>{labelOf(p)}</span>
                   <span class="rounded bg-white/[0.04] px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wider text-gray-500">
-                    Coming soon
+                    {ui().comingSoon}
                   </span>
                 </span>
               }
@@ -493,7 +503,7 @@ export default function Download() {
               onPointerEnter={() => setPreviewed(p.key)}
               onFocusIn={() => setPreviewed(p.key)}
             >
-              <span>{p.label}</span>
+              <span>{labelOf(p)}</span>
               <span class="rounded bg-white/[0.04] px-1.5 py-0.5 text-[10px] font-mono text-gray-500">.{p.ext}</span>
             </a>
             </Show>
@@ -517,11 +527,11 @@ export default function Download() {
         <span class="font-mono">{manifest().version}</span>
         <Show when={manifest().date}>
           <span class="h-1 w-1 rounded-full bg-gray-700"></span>
-          <span>Released {formatDate(manifest().date)}</span>
+          <span>{fmt(ui().released, { date: formatDate(manifest().date) })}</span>
         </Show>
         <Show when={!fetched()}>
           <span class="h-1 w-1 rounded-full bg-gray-700"></span>
-          <span class="italic text-gray-600">manifest not live yet</span>
+          <span class="italic text-gray-600">{ui().manifestNotLive}</span>
         </Show>
       </div>
     </div>

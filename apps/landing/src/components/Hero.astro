@@ -1,30 +1,35 @@
+---
+import { useSite } from "../i18n/site";
+const { s: S, r: rich } = useSite(Astro);
+const tx = S.hero;
+---
 <section class="landing-hero" aria-labelledby="hero-title">
   <div class="hero-copy">
-    <p class="eyebrow">ASTRAL / THE AGENTIC BROWSER</p>
-    <h1 id="hero-title">Your agent.<br />Your browser.<br /><span>The same tabs.</span></h1>
-    <p class="hero-description">Build, debug and test alongside your AI agent. Connect your coding tools to Astral, watch every action, and keep the tests worth running again.</p>
+    <p class="eyebrow">{tx.t.astralTheAgenticBrowser}</p>
+    <h1 id="hero-title"><Fragment set:html={rich(tx.t.yourAgentYourBrowserThe)} /></h1>
+    <p class="hero-description">{tx.t.buildDebugAndTestAlongside}</p>
     <div class="hero-actions">
-      <a class="primary-action" href="#download">Download Astral <span aria-hidden="true">↓</span></a>
-      <a class="secondary-action" href="#developers">See how it works <span aria-hidden="true">↗</span></a>
+      <a class="primary-action" href="#download"><Fragment set:html={rich(tx.t.downloadAstral)} /></a>
+      <a class="secondary-action" href="#developers"><Fragment set:html={rich(tx.t.seeHowItWorks)} /></a>
     </div>
-    <p class="release-note">Free · Pre-alpha · macOS, Windows & Linux<br />Developer tools are verified on macOS and Linux; Windows is not verified yet.</p>
+    <p class="release-note"><Fragment set:html={rich(tx.t.freePreAlphaMacosWindows)} /></p>
   </div>
-  <figure class="product-preview" aria-label="Illustrative workflow: an agent checks a local checkout page and saves a reusable test">
-    <div class="preview-toolbar"><img src="/logo-icon-flat.svg" width="20" height="20" alt="" /><span>Astral</span><span class="preview-status">Shared workspace</span></div>
-    <div class="preview-address">localhost:3000 / checkout <span aria-hidden="true">↗</span></div>
+  <figure class="product-preview" aria-label={tx.t.illustrativeWorkflowAnAgentChecks}>
+    <div class="preview-toolbar"><img src="/logo-icon-flat.svg" width="20" height="20" alt="" /><span>{tx.t.astral}</span><span class="preview-status">{tx.t.sharedWorkspace}</span></div>
+    <div class="preview-address"><Fragment set:html={rich(tx.t.localhost3000Checkout)} /></div>
     <div class="preview-content">
       <div class="example-page">
-        <p class="preview-label">YOUR LOCAL APP</p>
-        <h2>Almost yours.</h2>
-        <div class="example-order"><div class="order-art" aria-hidden="true">A</div><div><strong>Studio essentials</strong><span>Sample checkout</span></div></div>
-        <div class="order-line"><span>Subtotal</span><strong>$48.00</strong></div>
-        <div class="order-line"><span>Shipping</span><strong>Free</strong></div>
-        <div class="example-button">Place order <span aria-hidden="true">↗</span></div>
-        <p class="agent-marker">↖ Agent checks this step</p>
+        <p class="preview-label">{tx.t.yourLocalApp}</p>
+        <h2>{tx.t.almostYours}</h2>
+        <div class="example-order"><div class="order-art" aria-hidden="true">{tx.t.a}</div><div><strong>{tx.t.studioEssentials}</strong><span>{tx.t.sampleCheckout}</span></div></div>
+        <div class="order-line"><span>{tx.t.subtotal}</span><strong>$48.00</strong></div>
+        <div class="order-line"><span>{tx.t.shipping}</span><strong>{tx.t.free}</strong></div>
+        <div class="example-button"><Fragment set:html={rich(tx.t.placeOrder)} /></div>
+        <p class="agent-marker">{tx.t.agentChecksThisStep}</p>
       </div>
-      <div class="example-agent"><p class="preview-label">AGENT ACTIVITY</p><p class="example-prompt">“Check the checkout flow and save a test.”</p><ol><li>Open your local app</li><li>Inspect the checkout</li><li>Verify the confirmation</li></ol><div class="saved-test"><span>✓ Reusable test</span><code>checkout.test.ts</code></div></div>
+      <div class="example-agent"><p class="preview-label">{tx.t.agentActivity}</p><p class="example-prompt">{tx.t.checkTheCheckoutFlowAnd}</p><ol><li>{tx.t.openYourLocalApp}</li><li>{tx.t.inspectTheCheckout}</li><li>{tx.t.verifyTheConfirmation}</li></ol><div class="saved-test"><span>{tx.t.reusableTest}</span><code>{tx.t.checkoutTestTs}</code></div></div>
     </div>
-    <figcaption><span class="status-dot" aria-hidden="true"></span> You see the page. Your agent sees the context.<span>Illustrative workflow</span></figcaption>
+    <figcaption><Fragment set:html={rich(tx.t.youSeeThePageYour)} /></figcaption>
   </figure>
 </section>
-<div class="compatibility-strip" aria-label="MCP client compatibility"><span>BRING YOUR CODING AGENT</span><strong>Claude Code</strong><strong>Cursor</strong><strong>VS Code</strong><strong>Any MCP client</strong><a href="#integrations">Connection details ↗</a></div>
+<div class="compatibility-strip" aria-label={tx.t.mcpClientCompatibility}><span>{tx.t.bringYourCodingAgent}</span><strong>{tx.t.claudeCode}</strong><strong>{tx.t.cursor}</strong><strong>{tx.t.vsCode}</strong><strong>{tx.t.anyMcpClient}</strong><a href="#integrations">{tx.t.connectionDetails}</a></div>

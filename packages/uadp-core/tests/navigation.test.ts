@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { en as siteEn } from '../../../apps/landing/src/i18n/site/en';
 import {
   EndpointPathSchema,
   I18nOverlayLangSchema,
@@ -304,7 +305,11 @@ describe('Menu — reference manifest (§21)', () => {
   const siteMenu = (): { label: string; href: string }[] => {
     const astro = readFileSync(landing('../src/components/Navigation.astro'), 'utf8');
     const panel = astro.slice(astro.indexOf('id="mobile-menu"'));
-    return [...panel.matchAll(/<a href="([^"]+)"[^>]*>([^<]+)<\/a>/g)].map((m) => ({ href: m[1]!, label: m[2]!.trim() }));
+    // The words come from the English site catalog: the anchors read `{tx.t.<key>}`, links are `lnk("<English path>")`.
+    return [...panel.matchAll(/<a href=\{lnk\("([^"]+)"\)\}[^>]*>\s*\{tx\.t\.(\w+)\}\s*<\/a>/g)].map((m) => ({
+      href: m[1]!,
+      label: (siteEn.navigation.t as Record<string, string>)[m[2]!]!,
+    }));
   };
 
   /**
@@ -317,8 +322,8 @@ describe('Menu — reference manifest (§21)', () => {
   const siteShape = (): { label: string; button: boolean }[] => {
     const astro = readFileSync(landing('../src/components/Navigation.astro'), 'utf8');
     const bar = astro.slice(astro.indexOf('<!-- Desktop nav -->'), astro.indexOf('<!-- Mobile hamburger -->'));
-    return [...bar.matchAll(/<a\s+href="[^"]+"\s+class=(?:"([^"]*)"|\{`([^`]*)`\})\s*>\s*([^<]+?)\s*<\/a>/gs)].map((m) => ({
-      label: m[3]!,
+    return [...bar.matchAll(/<a\s+href=\{lnk\("[^"]+"\)\}\s+class=(?:"([^"]*)"|\{`([^`]*)`\})\s*>\s*\{tx\.t\.(\w+)\}\s*<\/a>/gs)].map((m) => ({
+      label: (siteEn.navigation.t as Record<string, string>)[m[3]!]!,
       button: /\brounded-lg\b/.test(m[1] ?? m[2] ?? '') && /\b(border|bg-\[)/.test(m[1] ?? m[2] ?? ''),
     }));
   };

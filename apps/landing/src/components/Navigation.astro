@@ -1,4 +1,8 @@
 ---
+import { useSite } from "../i18n/site";
+import LanguageMenu from "./LanguageMenu.astro";
+const { s: S, l: lnk } = useSite(Astro);
+const tx = S.navigation;
 interface Props {
   currentPage?: "home" | "agentic-browser" | "uadp" | "manifesto" | "comparisons" | "use-cases" | "docs";
 }
@@ -6,45 +10,48 @@ interface Props {
 const { currentPage = "home" } = Astro.props;
 ---
 
-<nav aria-label="Main navigation" class="fixed top-0 z-50 w-full border-b border-white/[0.04] bg-[#0a0a14]/80 backdrop-blur-xl">
+<nav aria-label={tx.t.mainNavigation} class="fixed top-0 z-50 w-full border-b border-white/[0.04] bg-[#0a0a14]/80 backdrop-blur-xl">
   <div class="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
-    <a href="/" class="flex items-center gap-2.5">
+    <a href={lnk("/")} class="flex items-center gap-2.5">
       <img src="/logo-icon-flat.svg" alt="" class="h-7 w-7" />
       <span class="text-xl font-bold tracking-wide bg-gradient-to-r from-[#FFB84D] via-[#FF7A3D] to-[#00C9DB] bg-clip-text text-transparent">
-        ASTRAL
+        {tx.t.astral}
       </span>
     </a>
 
     <!-- Desktop nav -->
     <div class="hidden lg:flex items-center gap-6 text-sm">
-      <a href="/#developers" class="text-gray-400 hover:text-[#FFB84D] transition">Developers</a>
-      <a href="/#features" class={`transition ${currentPage === "home" ? "text-[#FFB84D]" : "text-gray-400 hover:text-[#FFB84D]"}`}>Features</a>
+      <a href={lnk("/#developers")} class="text-gray-400 hover:text-[#FFB84D] transition">{tx.t.developers}</a>
+      <a href={lnk("/#features")} class={`transition ${currentPage === "home" ? "text-[#FFB84D]" : "text-gray-400 hover:text-[#FFB84D]"}`}>{tx.t.features}</a>
       <a
-        href="/agentic-browser"
+        href={lnk("/agentic-browser")}
         class={`transition ${currentPage === "agentic-browser" ? "text-[#FFB84D]" : "text-gray-400 hover:text-[#FFB84D]"}`}
       >
-        Why Astral
+        {tx.t.whyAstral}
       </a>
       <a
-        href="/uadp"
+        href={lnk("/uadp")}
         class={`transition ${currentPage === "uadp" ? "text-[#FFB84D]" : "text-gray-400 hover:text-[#FFB84D]"}`}
       >
-        UADP
+        {tx.t.uadp}
       </a>
       <a
-        href="/docs"
+        href={lnk("/docs")}
         class={`transition ${currentPage === "docs" ? "text-[#FFB84D]" : "text-gray-400 hover:text-[#FFB84D]"}`}
       >
-        Docs
+        {tx.t.docs}
       </a>
-      <a href="/#download" class="rounded-lg bg-[#FFB84D] px-4 py-2 font-semibold text-[#0a0a14] hover:bg-[#ffcb7c] transition">Downloads</a>
+      <a href={lnk("/#download")} class="rounded-lg bg-[#FFB84D] px-4 py-2 font-semibold text-[#0a0a14] hover:bg-[#ffcb7c] transition">{tx.t.downloads}</a>
+      <LanguageMenu />
     </div>
 
     <!-- Mobile hamburger -->
     <button
       id="mobile-menu-btn"
       class="lg:hidden p-2 text-gray-400 hover:text-[#FFB84D] transition"
-      aria-label="Open menu"
+      aria-label={tx.t.openMenu}
+      data-open-label={tx.t.openMenu}
+      data-close-label={tx.t.closeMenu}
       aria-expanded="false"
       aria-controls="mobile-menu"
     >
@@ -56,12 +63,13 @@ const { currentPage = "home" } = Astro.props;
 
   <!-- Mobile nav panel -->
   <div id="mobile-menu" class="hidden lg:hidden border-t border-white/[0.04] bg-[#0a0a14]/95 backdrop-blur-xl px-6 py-4 space-y-3">
-    <a href="/#developers" class="block text-sm text-gray-400 hover:text-[#FFB84D] transition py-1">Developers</a>
-    <a href="/#features" class="block text-sm text-gray-400 hover:text-[#FFB84D] transition py-1">Features</a>
-    <a href="/agentic-browser" class="block text-sm text-gray-400 hover:text-[#FFB84D] transition py-1">Why Astral</a>
-    <a href="/uadp" class="block text-sm text-gray-400 hover:text-[#FFB84D] transition py-1">UADP</a>
-    <a href="/docs" class="block text-sm text-gray-400 hover:text-[#FFB84D] transition py-1">Docs</a>
-    <a href="/#download" class="block text-sm text-gray-400 hover:text-[#FFB84D] transition py-1">Downloads</a>
+    <a href={lnk("/#developers")} class="block text-sm text-gray-400 hover:text-[#FFB84D] transition py-1">{tx.t.developers}</a>
+    <a href={lnk("/#features")} class="block text-sm text-gray-400 hover:text-[#FFB84D] transition py-1">{tx.t.features}</a>
+    <a href={lnk("/agentic-browser")} class="block text-sm text-gray-400 hover:text-[#FFB84D] transition py-1">{tx.t.whyAstral}</a>
+    <a href={lnk("/uadp")} class="block text-sm text-gray-400 hover:text-[#FFB84D] transition py-1">{tx.t.uadp}</a>
+    <a href={lnk("/docs")} class="block text-sm text-gray-400 hover:text-[#FFB84D] transition py-1">{tx.t.docs}</a>
+    <a href={lnk("/#download")} class="block text-sm text-gray-400 hover:text-[#FFB84D] transition py-1">{tx.t.downloads}</a>
+    <LanguageMenu inline />
   </div>
 </nav>
 
@@ -71,7 +79,7 @@ const { currentPage = "home" } = Astro.props;
   function setMenu(open: boolean) {
     menu?.classList.toggle("hidden", !open);
     btn?.setAttribute("aria-expanded", String(open));
-    btn?.setAttribute("aria-label", open ? "Close menu" : "Open menu");
+    btn?.setAttribute("aria-label", (open ? btn.dataset.closeLabel : btn.dataset.openLabel) ?? "");
   }
   btn?.addEventListener("click", () => setMenu(btn.getAttribute("aria-expanded") !== "true"));
   menu?.querySelectorAll("a").forEach((link) => link.addEventListener("click", () => setMenu(false)));

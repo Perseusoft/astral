@@ -8,24 +8,28 @@
  * availability comes from src/data/downloads.ts.
  */
 import ClientSwitcher from "./ClientSwitcher.tsx";
+import { getDocs } from "../i18n/docs";
 import { DOWNLOADS } from "../data/downloads";
+import { useSite } from "../i18n/site";
+const { s: S, r: rich, locale } = useSite(Astro);
+const tx = S.editorIntegrations;
 
 const isAvailable = (id: string) => DOWNLOADS.find((d) => d.id === id)?.available === true;
 const extensionAvailable = isAvailable("vscode-marketplace") || isAvailable("vscode-open-vsx");
 const pluginAvailable = isAvailable("claude-code-plugin");
 
 const setupFacts = [
-  "Merges into the existing file and keeps every other server and key",
-  "Backs the file up before changing it; running it twice changes nothing",
-  "Writes only the binary path: no tokens, no secrets",
-  "--dry-run shows the diff, --instructions adds Astral's section to AGENTS.md",
+  tx.setupFacts[0],
+  tx.setupFacts[1],
+  tx.setupFacts[2],
+  tx.setupFacts[3],
 ];
 
 const extensionPoints = [
-  "Saved tests and collections in the Test Explorer, run through astral-test",
-  "Failures land on the line of the step that failed, with expected and actual as a diff",
-  "▶ Run and ▶ Open in Astral above every test file",
-  "Never sends a non-readOnly test to a protected environment",
+  tx.extensionPoints[0],
+  tx.extensionPoints[1],
+  tx.extensionPoints[2],
+  tx.extensionPoints[3],
 ];
 ---
 
@@ -33,26 +37,24 @@ const extensionPoints = [
   <div class="mx-auto max-w-6xl">
     <div class="text-center mb-12 reveal">
       <div class="mx-auto flex w-fit items-center gap-2 rounded-full border border-[#C084FC]/20 bg-[#C084FC]/5 px-3.5 py-1 text-xs font-semibold uppercase tracking-widest text-[#C084FC] mb-5">
-        MCP · extensions · plugins
+        {tx.t.mcpExtensionsPlugins}
       </div>
       <h2 id="integrations-title" class="text-3xl font-bold sm:text-4xl bg-gradient-to-r from-[#FFB84D] to-[#00C9DB] bg-clip-text text-transparent inline-block">
-        Works with your editor and agent
+        {tx.t.worksWithYourEditorAnd}
       </h2>
       <p class="mt-4 text-lg text-gray-400 max-w-2xl mx-auto">
-        One command registers Astral's MCP server with the client you already use, and your agent gets a short
-        guide on how to test with it.
+        {tx.t.oneCommandRegistersAstralS}
       </p>
     </div>
 
     <div class="grid gap-8 lg:grid-cols-5">
       <div class="reveal lg:col-span-3 min-w-0">
         <h3 class="mb-4 text-xl font-semibold text-white">
-          <code class="text-[#00C9DB]">astral-mcp setup --client &lt;x&gt;</code>
+          <code class="text-[#00C9DB]"><Fragment set:html={rich(tx.t.astralMcpSetupClientX)} /></code>
         </h3>
-        <ClientSwitcher client:visible />
+        <ClientSwitcher client:visible labels={getDocs(locale).switcher} />
         <p class="mt-3 text-xs leading-relaxed text-gray-500">
-          <code class="text-gray-400">astral-mcp setup --list</code> shows every client and whether it is installed;
-          <code class="text-gray-400">--client all-detected</code> sets up all of them.
+          <Fragment set:html={rich(tx.t.astralMcpSetupListShows)} />
         </p>
       </div>
 
@@ -74,54 +76,51 @@ const extensionPoints = [
       <!-- VS Code / Open VSX -->
       <div class="reveal card-glow flex flex-col rounded-2xl border border-white/[0.06] bg-white/[0.02] p-6">
         <div class="flex items-center justify-between gap-3">
-          <h3 class="text-lg font-semibold text-white">VS Code extension</h3>
-          {!extensionAvailable && <span class="rounded bg-white/[0.06] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-gray-400">Coming soon</span>}
+          <h3 class="text-lg font-semibold text-white">{tx.t.vsCodeExtension}</h3>
+          {!extensionAvailable && <span class="rounded bg-white/[0.06] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-gray-400">{tx.t.comingSoon}</span>}
         </div>
-        <p class="mt-1 text-xs text-gray-500">Visual Studio Marketplace and Open VSX: Cursor, Windsurf, Antigravity, VSCodium</p>
+        <p class="mt-1 text-xs text-gray-500">{tx.t.visualStudioMarketplaceAndOpen}</p>
         <ul class="mt-4 flex-1 space-y-2 text-sm leading-relaxed text-gray-400" role="list">
-          {extensionPoints.map((p) => <li class="pl-3 border-l border-[#00C9DB]/30">{p}</li>)}
+          {extensionPoints.map((p) => <li class="ps-3 border-s border-[#00C9DB]/30">{p}</li>)}
         </ul>
         <p class="mt-4 text-xs leading-relaxed text-gray-500">
-          In VS Code 1.101 and later it also registers the Astral MCP server for you.
+          {tx.t.inVsCode1101}
         </p>
       </div>
 
       <!-- Claude Code plugin -->
       <div class="reveal reveal-delay-1 card-glow flex flex-col rounded-2xl border border-white/[0.06] bg-white/[0.02] p-6">
         <div class="flex items-center justify-between gap-3">
-          <h3 class="text-lg font-semibold text-white">Claude Code plugin</h3>
-          {!pluginAvailable && <span class="rounded bg-white/[0.06] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-gray-400">Coming soon</span>}
+          <h3 class="text-lg font-semibold text-white">{tx.t.claudeCodePlugin}</h3>
+          {!pluginAvailable && <span class="rounded bg-white/[0.06] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-gray-400">{tx.t.comingSoon}</span>}
         </div>
-        <p class="mt-1 text-xs text-gray-500">The astral-testing skill</p>
+        <p class="mt-1 text-xs text-gray-500">{tx.t.theAstralTestingSkill}</p>
         <p class="mt-4 text-sm leading-relaxed text-gray-400">
-          When to reach for Astral, how to save, run and read tests, and the credential rules: never ask for or print a
-          secret.
+          {tx.t.whenToReachForAstral}
         </p>
         {!pluginAvailable && (
-          <p class="mt-4 text-xs leading-relaxed text-gray-500">Not published yet. Once it is, two commands install it:</p>
+          <p class="mt-4 text-xs leading-relaxed text-gray-500">{tx.t.notPublishedYetOnceIt}</p>
         )}
         <pre class="mt-4 overflow-x-auto rounded-lg border border-white/[0.06] bg-[#0a0a14]/80 px-3 py-2 text-[11px] leading-relaxed text-gray-400"><code>/plugin marketplace add Perseusoft/astral
 /plugin install astral@astral</code></pre>
         <p class="mt-3 text-xs leading-relaxed text-gray-500">
-          The plugin brings the skill; <code class="text-gray-400">astral-mcp setup --client claude-code</code> connects the server.
+          <Fragment set:html={rich(tx.t.thePluginBringsTheSkill)} />
         </p>
       </div>
 
       <!-- AGENTS.md + JetBrains -->
       <div class="reveal reveal-delay-2 card-glow flex flex-col rounded-2xl border border-white/[0.06] bg-white/[0.02] p-6">
-        <h3 class="text-lg font-semibold text-white">Any agent that reads AGENTS.md</h3>
-        <p class="mt-1 text-xs text-gray-500">Codex, Cursor, Antigravity · GEMINI.md for Gemini CLI</p>
+        <h3 class="text-lg font-semibold text-white">{tx.t.anyAgentThatReadsAgents}</h3>
+        <p class="mt-1 text-xs text-gray-500">{tx.t.codexCursorAntigravityGeminiMd}</p>
         <p class="mt-4 flex-1 text-sm leading-relaxed text-gray-400">
-          <code class="text-gray-300">--instructions</code> adds the same guide, shorter, between
-          <code class="text-gray-300">astral:begin</code> and <code class="text-gray-300">astral:end</code> markers.
-          Running it again replaces the block instead of duplicating it.
+          <Fragment set:html={rich(tx.t.instructionsAddsTheSameGuide)} />
         </p>
         <div class="mt-5 rounded-xl border border-dashed border-white/[0.08] px-4 py-3">
           <p class="text-sm font-semibold text-gray-300">
-            JetBrains <span class="ml-1 rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-gray-400">plugin coming</span>
+            <Fragment set:html={rich(tx.t.jetbrainsPluginComing)} />
           </p>
           <p class="mt-1 text-xs leading-relaxed text-gray-500">
-            Today: <code class="text-gray-400">--client jetbrains --print</code> gives you the JSON for AI Assistant's MCP settings.
+            <Fragment set:html={rich(tx.t.todayClientJetbrainsPrintGives)} />
           </p>
         </div>
       </div>
