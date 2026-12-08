@@ -752,6 +752,7 @@ const MiniTv: Component = () => {
         {(video) => (
           <section
             class="astral-minitv"
+            data-native-shell
             role="region"
             aria-label={t('minitv.title')}
             style={frameStyle()}

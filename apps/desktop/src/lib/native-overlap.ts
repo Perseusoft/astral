@@ -171,6 +171,75 @@ export function clipRect(a: Rect, b: Rect): Rect | null {
   return x1 > x0 && y1 > y0 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : null;
 }
 
+/** Larger than any window; the strips of {@link outsideCanvas} are cut from it. */
+const FAR = 1_000_000;
+
+/**
+ * The parts of `surface` that lie outside `canvas`, as up to four disjoint
+ * rects (left, right, above, below). A webview kept at its full size over a
+ * canvas that is narrower than the window would paint over the sidebars, the
+ * top bar and the input bar; masking these parts hides it there.
+ */
+export function outsideCanvas(surface: Rect, canvas: Rect): Rect[] {
+  const strips: Rect[] = [
+    { x: -FAR, y: -FAR, w: canvas.x + FAR, h: 2 * FAR },
+    { x: canvas.x + canvas.w, y: -FAR, w: FAR, h: 2 * FAR },
+    { x: canvas.x, y: -FAR, w: canvas.w, h: canvas.y + FAR },
+    { x: canvas.x, y: canvas.y + canvas.h, w: canvas.w, h: FAR },
+  ];
+  const out: Rect[] = [];
+  for (const s of strips) {
+    const c = clipRect(surface, s);
+    if (c) out.push(c);
+  }
+  return out;
+}
+
+/** Holes per webview Rust accepts without degrading (`MAX_RECTS` in `commands/browser_layers.rs`). */
+export const MAX_HOLES_PER_TAB = 64;
+
+function boundingBox(rects: readonly Rect[]): Rect {
+  const x0 = Math.min(...rects.map((r) => r.x));
+  const y0 = Math.min(...rects.map((r) => r.y));
+  const x1 = Math.max(...rects.map((r) => r.x + r.w));
+  const y1 = Math.max(...rects.map((r) => r.y + r.h));
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+
+/**
+ * At most `max` holes covering everything `holes` covers. Short lists are
+ * returned as they are. Otherwise: holes inside another one go, then holes that
+ * overlap or touch are merged into their bounding box, and if that is still too
+ * many the last ones are replaced by their joint bounding box. A merged hole is
+ * only ever larger, so no page pixel is left over Astral's own UI.
+ */
+export function capHoles(holes: readonly Rect[], max: number = MAX_HOLES_PER_TAB): Rect[] {
+  if (holes.length <= max) return [...holes];
+  let rects = holes.filter((h, i) => !holes.some((o, j) => j !== i && contains(o, h) && (!contains(h, o) || j < i)));
+  for (let merged = rects.length > max; merged; ) {
+    merged = false;
+    outer: for (let i = 0; i < rects.length; i++) {
+      for (let j = i + 1; j < rects.length; j++) {
+        const a = rects[i]!;
+        const b = rects[j]!;
+        if (a.x <= b.x + b.w && b.x <= a.x + a.w && a.y <= b.y + b.h && b.y <= a.y + a.h) {
+          rects = rects.filter((_, k) => k !== i && k !== j);
+          rects.push(boundingBox([a, b]));
+          merged = true;
+          break outer;
+        }
+      }
+    }
+    if (rects.length <= max) break;
+  }
+  if (rects.length <= max) return rects;
+  return [...rects.slice(0, max - 1), boundingBox(rects.slice(max - 1))];
+}
+
+function contains(outer: Rect, inner: Rect): boolean {
+  return inner.x >= outer.x && inner.y >= outer.y && inner.x + inner.w <= outer.x + outer.w && inner.y + inner.h <= outer.y + outer.h;
+}
+
 /**
  * Native order and masks for the canvas's browser webviews.
  *
@@ -179,8 +248,14 @@ export function clipRect(a: Rect, b: Rect): Rect | null {
  * are HTML that must show, and the part over its own webview is covered by
  * that webview anyway, which is stacked above — and by every open popup that
  * crosses it. Holes are clipped to the webview.
+ *
+ * `overlays` is every other piece of Astral's HTML that sits above the canvas:
+ * the open popups and the shell surfaces (chat sidebar, input bar, ...). When
+ * `canvas` is given, whatever part of a webview lies outside it is masked too,
+ * so a webview kept at its full size cannot paint over the window's own chrome
+ * even where no overlay is registered.
  */
-export function computeLayers(panels: readonly LayerPanel[], popups: readonly Rect[]): LayerSync {
+export function computeLayers(panels: readonly LayerPanel[], overlays: readonly Rect[], canvas: Rect | null = null): LayerSync {
   const sorted = panels.map((p, i) => ({ p, i })).sort((a, b) => a.p.z - b.p.z || a.i - b.i).map((e) => e.p);
   const order: string[] = [];
   const masks: Record<string, Rect[]> = {};
@@ -193,11 +268,13 @@ export function computeLayers(panels: readonly LayerPanel[], popups: readonly Re
       const c = clipRect(front.rect, surface);
       if (c) holes.push(c);
     }
-    for (const pop of popups) {
-      const c = clipRect(pop, surface);
-      if (c) holes.push(c);
+    const outside = canvas ? outsideCanvas(surface, canvas) : [];
+    holes.push(...outside);
+    for (const ov of overlays) {
+      const c = clipRect(ov, surface);
+      if (c && !outside.some((o) => contains(o, c))) holes.push(c);
     }
-    masks[p.id] = holes;
+    masks[p.id] = capHoles(holes);
   });
   return { order, masks };
 }

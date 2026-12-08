@@ -18,6 +18,7 @@ import {
 import { recordSiteVisit } from './visited-sites';
 import { searchHome, searchUrlFor } from './search-engine';
 import { isDetached } from './tabwin-state';
+import { nativeLayers } from './native-layers';
 
 export interface BrowserPanelState {
   history: string[];
@@ -79,10 +80,17 @@ export const browserOverlays = {
 /**
  * Reactive helper: while `when()` is true, register `id` as a blocker so
  * browser panels hide their webviews. Auto-unblocks on cleanup.
+ *
+ * `maskable` is for a bounded popover or drawer (not a full-window sheet). Where
+ * the platform masks native webviews (`nativeLayers.masks()`, macOS today, #185)
+ * it does not block: the popover's root carries `data-native-shell`, so it is a
+ * hole cut in the live page instead of a "Preview paused" card on every browser
+ * panel. Where masks are off (Windows, Linux, or before Rust answers) it blocks
+ * exactly like any other blocker.
  */
-export function useBrowserBlocker(id: string, when: () => boolean) {
+export function useBrowserBlocker(id: string, when: () => boolean, opts?: { maskable?: boolean }) {
   createEffect(() => {
-    if (when()) browserOverlays.block(id);
+    if (when() && !(opts?.maskable && nativeLayers.masks())) browserOverlays.block(id);
     else browserOverlays.unblock(id);
   });
   onCleanup(() => browserOverlays.unblock(id));
@@ -209,7 +217,7 @@ export const browserStore = {
   },
 
   /** Move/show the tab. Skipped when Rust already has exactly this frame. */
-  async setBounds(panelId: string, bounds: Bounds) {
+  async setBounds(panelId: string, bounds: Bounds, holes?: Bounds[]) {
     if (!state.panels[panelId]) return;
     // The page lives in its own window (#165): the canvas does not place it.
     if (isDetached(panelId)) return;
@@ -217,7 +225,7 @@ export const browserStore = {
     if (last && sameBounds(last, bounds) && !hiddenTabs.has(panelId)) return;
     lastBounds.set(panelId, bounds);
     hiddenTabs.delete(panelId);
-    await browserTabSetBounds({ tabId: panelId, ...bounds }).catch((e) => {
+    await browserTabSetBounds({ tabId: panelId, ...bounds, ...(holes ? { holes } : {}) }).catch((e) => {
       // Forget it so the next sync sends the frame again.
       lastBounds.delete(panelId);
       console.warn('[browser] set bounds failed:', e);

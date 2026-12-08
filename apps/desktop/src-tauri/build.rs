@@ -45,6 +45,12 @@ fn main() {
                 // on-device refraction silently never ran.
                 "prism_refract",
                 "prism_shareable",
+                // Ad and tracker blocking (#19): the shield and the Settings card.
+                "adblock_status",
+                "adblock_set_enabled",
+                "adblock_site_state",
+                "adblock_set_site",
+                "adblock_refresh_lists",
                 "browser_tab_open",
                 "browser_tab_hide",
                 "browser_tabs_hide_all",

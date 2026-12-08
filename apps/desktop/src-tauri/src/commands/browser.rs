@@ -35,7 +35,7 @@ const FALLBACK_SAFARI_VERSION: &str = "17.6";
 
 /// The window every tab webview is a child of.
 pub(crate) const MAIN_WINDOW: &str = "main";
-const TAB_PREFIX: &str = "astral-tab-";
+pub(crate) const TAB_PREFIX: &str = "astral-tab-";
 const HIDDEN_X: f64 = -100_000.0;
 const HIDDEN_Y: f64 = -100_000.0;
 
@@ -510,6 +510,7 @@ pub(crate) async fn browser_tab_open_in(
     let (x, y, w, h) = bounds;
     let app = app.clone();
     let target_url = normalize_url(url.as_deref().unwrap_or(""))?;
+    let opened_with = target_url.clone();
     let label = label_for(&tab_id);
     let (profile, profile_label) = match &profile {
         Some(p) => {
@@ -560,6 +561,7 @@ pub(crate) async fn browser_tab_open_in(
     let main_window: Window<tauri::Wry> = app
         .get_window(parent)
         .ok_or_else(|| format!("Window {parent} not found"))?;
+    #[cfg(target_os = "linux")]
     let in_main = parent == MAIN_WINDOW;
 
     let tab_id_for_handler = tab_id.clone();
@@ -568,12 +570,22 @@ pub(crate) async fn browser_tab_open_in(
 
     let profile = profile.unwrap_or_default();
     let label_for_knobs = label.clone();
-    let builder = WebviewBuilder::new(&label, WebviewUrl::External(target_url))
+    // Ad blocking (#19): a tab whose first page will be blocked starts on about:blank so
+    // the lists are on its controller before the first request; it navigates right
+    // after (below). Its events for the blank page are not the tab's page.
+    let block_first = crate::adblock::will_block_first_load(target_url.as_str());
+    let holding_blank = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(block_first));
+    let holding_for_handler = std::sync::Arc::clone(&holding_blank);
+    let first_url = if block_first { url::Url::parse("about:blank").map_err(|e| e.to_string())? } else { target_url.clone() };
+    let builder = WebviewBuilder::new(&label, WebviewUrl::External(first_url))
         .user_agent(browser_ua());
-    // Only the main window lets a child grow with it: the canvas sets every
-    // panel's bounds itself, and a tabwin window lays its own tab out below
-    // its chrome bar, which a proportional resize would fight.
-    let builder = if in_main { builder.auto_resize() } else { builder };
+    // No `auto_resize`, in any window. Tauri's auto-resize keeps the child's rect
+    // as fractions of the window and rescales it on every window resize, without
+    // the canvas knowing; the canvas only sends a frame when its own rect changes,
+    // so a window that resized after creation (a restored size, a maximize, right
+    // after a relaunch) left the page too big and offset until the panel was
+    // dragged. The canvas sets every panel's bounds itself, and a tabwin window
+    // lays its own tab out below its chrome bar.
     let builder = builder
         // Without this, "Sign in with Google"/"Sign in with Apple" open nothing
         // at all. See `decide_new_window` for why `Allow` and not the reference
@@ -589,11 +601,20 @@ pub(crate) async fn browser_tab_open_in(
         })
         .on_page_load(move |wv, payload| {
             use tauri::webview::PageLoadEvent;
+            if holding_for_handler.load(std::sync::atomic::Ordering::SeqCst) {
+                // The blank page a blocked tab starts on: not a page of the tab.
+                if payload.url().as_str() == "about:blank" {
+                    return;
+                }
+                holding_for_handler.store(false, std::sync::atomic::Ordering::SeqCst);
+            }
             if matches!(payload.event(), PageLoadEvent::Started) {
                 // Developer mode / DevTools drawer: drain the capture while
                 // the old document is still there.
                 crate::devmcp::page_load_started(&tab_id_for_handler);
                 crate::devmcp::page_committed(&tab_id_for_handler, payload.url());
+                // Ad blocker: the tab may have moved to a site with another setting.
+                crate::adblock::page_committed(&app_for_handler, &tab_id_for_handler, payload.url().as_str());
                 // Lets the UI apply a site's zoom before the page paints.
                 let _ = app_for_handler.emit_to(
                     EventTarget::webview(MAIN_WINDOW),
@@ -644,6 +665,15 @@ pub(crate) async fn browser_tab_open_in(
     // So `browser_layer_sync` can find this view among the window's (#166).
     super::browser_layers::tag(&webview);
 
+    // Ad and tracker blocking (#19): only tabs built here are tracked, never a streaming
+    // webview. Done before the registry insert moves `label`. A tab that starts blank gets
+    // its lists queued here, waits for them to run, and only then loads its page.
+    crate::adblock::tab_created(&app, &tab_id, &label, opened_with.as_str());
+    if block_first {
+        crate::adblock::settled(&webview).await;
+        webview.navigate(target_url).map_err(|e| format!("navigate: {e}"))?;
+    }
+
     // Read the playback knobs back off the live webview and say what they are.
     // `with_webview` lives on the built `Webview`, not on the builder, so this
     // necessarily runs after creation — which is also the only place the
@@ -678,6 +708,7 @@ pub(crate) async fn browser_tab_open_in(
             } else {
                 tracing::error!(tab = %tab_id, ?profile, "browser: refusing the tab: {e}");
                 let _ = webview.close();
+                crate::adblock::tab_closed(&tab_id);
                 return Err(format!("Astral could not put this tab on the {profile:?} profile ({e}), so it was not opened"));
             }
         }
@@ -704,7 +735,7 @@ pub(crate) async fn browser_tab_open_in(
 
     // Developer mode: resolve an agent's pending open_tab, and install the
     // capture if this tab is one an agent may reach.
-    crate::devmcp::tab_created(&tab_id);
+    crate::devmcp::tab_created(&tab_id, Some(&opened_with));
 
     // Password manager: the capture of submitted logins (macOS), for a tab
     // that can ever be eligible; eligibility is checked again at capture time.
@@ -903,6 +934,8 @@ pub(crate) fn set_viewport_override(app: &AppHandle, tab_id: &str, size: Option<
 /// Resize / reposition the active tab to new bounds.
 ///
 /// Called on window resize or layout changes (e.g. sidebar open/close).
+/// `holes` (viewport CSS px, optional, macOS) are what Astral's HTML must show
+/// through at the new frame; applied together with it.
 #[tauri::command]
 pub async fn browser_tab_set_bounds(
     app: AppHandle,
@@ -911,6 +944,7 @@ pub async fn browser_tab_set_bounds(
     y: f64,
     w: f64,
     h: f64,
+    holes: Option<Vec<super::browser_layers::LayerRect>>,
 ) -> Result<(), String> {
     let label = label_for(&tab_id);
     // The canvas does not place a tab that lives in a window of its own (#165).
@@ -933,8 +967,9 @@ pub async fn browser_tab_set_bounds(
         #[cfg(target_os = "linux")]
         crate::linux_panels::set_bounds(&webview, x, y, w.max(1.0), h.max(1.0));
         unpark_webview(&webview);
-        // A masked panel (#166): cut its holes again at the new frame.
-        super::browser_layers::follow_frame(&webview);
+        // A masked panel (#166): cut its holes again at the new frame, with the
+        // ones the canvas computed for it when it sent them (#185).
+        super::browser_layers::follow_frame_with(&webview, holes);
     }
     Ok(())
 }
@@ -982,6 +1017,7 @@ pub async fn browser_tab_close(app: AppHandle, tab_id: String) -> Result<(), Str
     // An ephemeral tab's jar dies with its webview (and any popup it opened).
     super::browser_profile::forget(&tab_id);
     crate::devmcp::tab_closed(&tab_id);
+    crate::adblock::tab_closed(&tab_id);
     crate::passwords::tab_closed(&tab_id);
     super::history::tab_closed(&tab_id);
     super::browser_find::forget(&tab_id);

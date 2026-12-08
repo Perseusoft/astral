@@ -109,3 +109,17 @@ describe('tipTextFor — adopting a title without costing the control its name',
     expect(el.hasAttribute(TIP_ATTR)).toBe(false);
   });
 });
+
+describe('placeTooltip — preferring above (controls over a native webview)', () => {
+  it('goes above when asked and there is room', () => {
+    const p = placeTooltip({ x: 600, y: 100, width: 40, height: 22 }, TIP, VIEWPORT, 8, 8, 'above');
+    expect(p.above).toBe(true);
+    expect(p.y).toBe(100 - 8 - 40);
+  });
+
+  it('falls back to below when above does not fit', () => {
+    const p = placeTooltip({ x: 600, y: 10, width: 40, height: 22 }, TIP, VIEWPORT, 8, 8, 'above');
+    expect(p.above).toBe(false);
+    expect(p.y).toBe(10 + 22 + 8);
+  });
+});

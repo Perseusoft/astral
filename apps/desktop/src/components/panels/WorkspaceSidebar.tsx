@@ -635,6 +635,7 @@ const WorkspaceSidebar: Component<Props> = (props) => {
       <div
         class="animate-slide-right"
         data-workspace-sidebar
+        data-native-shell
         onKeyDown={onSidebarKeyDown}
         style={{
           width: '260px',

@@ -311,7 +311,7 @@ pub async fn browser_tab_clear_site_data(
 ) -> Result<ClearSiteDataResult, String> {
     main_only(&webview)?;
     let tab = tab_webview(&app, &tab_id)?;
-    let url = tab.url().map_err(|e| format!("could not read the tab's URL: {e}"))?;
+    let url = crate::webview_url::current_url(&tab).ok_or_else(|| "could not read the tab's URL".to_owned())?;
     let host = host_of(&url)?;
     let kinds = normalize_kinds(kinds);
     let cleared = clear_webview(&tab, host.clone(), kinds.clone()).await?;

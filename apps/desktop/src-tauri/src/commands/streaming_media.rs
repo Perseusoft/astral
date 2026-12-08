@@ -1062,7 +1062,7 @@ pub fn streaming_media_report(app: AppHandle, webview: tauri::Webview, report: V
         tracing::warn!(label = %label, "refused a media report from a webview that is not a streaming surface");
         "not a streaming surface".to_owned()
     })?;
-    let url = webview.url().map_err(|e| format!("no page url: {e}"))?;
+    let url = crate::webview_url::current_url(&webview).ok_or_else(|| "no page url".to_owned())?;
     if !page_is_on_service_host(service, &url) {
         tracing::debug!(service = service.id, host = url.host_str().unwrap_or("?"), "dropped a media report from off the service's own hosts");
         return Err("not on the service's own host".to_owned());

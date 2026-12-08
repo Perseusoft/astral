@@ -2,7 +2,7 @@ import { type Component, Show, Suspense, lazy, onMount, onCleanup, createEffect,
 import { t } from '../../i18n';
 import { browserStore, browserOverlays } from '../../store/browser';
 import { isDetached } from '../../store/tabwin-state';
-import { draggingPanelId, resizingPanelId } from '../../store/selection';
+import { draggingPanelId, isPanelExiting, resizingPanelId } from '../../store/selection';
 import { dataStore } from '../../store/data';
 import { nativeOcclusion } from '../../store/native-occlusion';
 import { nativeLayers } from '../../store/native-layers';
@@ -13,6 +13,7 @@ import { DevtoolsButton } from '../dev/DevtoolsButton';
 import { drawerHeight, forgetTab, isDrawerOpen } from '../../store/devtools-activity';
 import { BookmarkStar } from '../bookmarks/BookmarkStar';
 import { ZoomDial } from './ZoomDial';
+import { AdblockShield } from './AdblockShield';
 import { FindStrip } from './FindStrip';
 import { FindRail, FIND_RAIL_WIDTH } from './FindRail';
 import { forgetTabFind, isFindOpen } from '../../store/browser-find';
@@ -140,6 +141,12 @@ export const BrowserPanelBody: Component<Props> = (props) => {
       }
       return;
     }
+    // The panel's exit animation (close to sidebar, minimize) has begun: a
+    // native webview cannot follow it, so the page goes now, not when it ends.
+    if (isPanelExiting(props.panelId)) {
+      hideWebview('closing');
+      return;
+    }
     // Minimized, or a full-screen sheet is up: stay hidden. Every caller —
     // the ResizeObserver, the panels effect, the first frame — goes through
     // here, and without this a panel created while the Settings sheet was
@@ -172,8 +179,15 @@ export const BrowserPanelBody: Component<Props> = (props) => {
       hideWebview('sibling', 'panel');
       return;
     }
-    // Clip the webview's frame to the canvas area, but treat the two axes
-    // differently:
+    // Where the platform masks webviews (#185), the page keeps the placeholder's
+    // full rect on both axes: nothing narrows, so nothing reflows, and what
+    // the sidebars, the top bar, the input bar, a notice or a popup cover is cut
+    // out of it instead (`store/native-layers.ts`: the shell surfaces and
+    // everything outside the canvas become holes). Only a panel with nothing of
+    // it left over the canvas is parked.
+    //
+    // Elsewhere, clip the webview's frame to the canvas area, treating the two
+    // axes differently:
     //   • HORIZONTAL clip (left/right, i.e. a sidebar covering it) — narrowing
     //     a native webview reflows the embedded page to a squished layout,
     //     which looks broken. So if a sidebar would eat into its width, hide
@@ -188,15 +202,23 @@ export const BrowserPanelBody: Component<Props> = (props) => {
     let top = phRect.top;
     let bottom = phRect.bottom;
     if (cv) {
-      const clipsLeft = cv.left - phRect.left > CLIP_TOLERANCE_PX;
-      const clipsRight = phRect.right - cv.right > CLIP_TOLERANCE_PX;
-      if (clipsLeft || clipsRight) {
-        hideWebview('sidebar');
-        return;
+      if (live) {
+        const inside = phRect.left < cv.right && phRect.right > cv.left && phRect.top < cv.bottom && phRect.bottom > cv.top;
+        if (!inside) {
+          hideWebview('offcanvas');
+          return;
+        }
+      } else {
+        const clipsLeft = cv.left - phRect.left > CLIP_TOLERANCE_PX;
+        const clipsRight = phRect.right - cv.right > CLIP_TOLERANCE_PX;
+        if (clipsLeft || clipsRight) {
+          hideWebview('sidebar');
+          return;
+        }
+        // Clamp vertical extent to the canvas — natural cropping, no reflow.
+        top = Math.max(top, cv.top);
+        bottom = Math.min(bottom, cv.bottom);
       }
-      // Clamp vertical extent to the canvas — natural cropping, no reflow.
-      top = Math.max(top, cv.top);
-      bottom = Math.min(bottom, cv.bottom);
     }
     const left = phRect.left;
     const right = phRect.right;
@@ -230,9 +252,19 @@ export const BrowserPanelBody: Component<Props> = (props) => {
       // could not be shown — `browserStore.mountHidden`): move it, do not
       // load the page a second time.
       if (browserStore.isOpen(props.panelId)) browserStore.setBounds(props.panelId, bounds);
-      else browserStore.mount(props.panelId, props.initialUrl, bounds, props.profile);
+      else {
+        void browserStore.mount(props.panelId, props.initialUrl, bounds, props.profile).then(() => {
+          // Defensive: the window or the layout may have moved while the webview
+          // was being created, and a sync during that wait is skipped as "same
+          // frame". Send the current frame once the page exists.
+          browserStore.forgetBounds(props.panelId);
+          requestAnimationFrame(() => syncBounds());
+        });
+      }
     } else {
-      browserStore.setBounds(props.panelId, bounds);
+      // With the holes this frame needs, so the page is never placed over the
+      // top bar or a sidebar for the round trip before the next layer sync.
+      browserStore.setBounds(props.panelId, bounds, live ? nativeLayers.holesFor(props.panelId, bounds) : undefined);
     }
   }
 
@@ -280,9 +312,12 @@ export const BrowserPanelBody: Component<Props> = (props) => {
     // and so does the platform's answer about masks (#166).
     void nativeOcclusion.popupRects();
     void nativeLayers.masks();
-    const shouldHide = props.minimized || browserOverlays.isBlocked();
+    // The canvas narrowing (a sidebar opens) can leave a panel off it (#185).
+    void nativeLayers.canvas();
+    const exiting = isPanelExiting(props.panelId);
+    const shouldHide = exiting || props.minimized || browserOverlays.isBlocked();
     if (shouldHide) {
-      hideWebview(props.minimized ? 'minimized' : 'global');
+      hideWebview(exiting ? 'closing' : props.minimized ? 'minimized' : 'global');
     } else {
       requestAnimationFrame(() => syncBounds());
     }
@@ -464,7 +499,9 @@ export const BrowserPanelBody: Component<Props> = (props) => {
     }}>
       {/* Address bar — only visible when panel is not minimized */}
       <Show when={!props.minimized}>
-        <div style={{
+        {/* data-tip-side: the page's native webview starts right under this
+            bar and paints over the DOM, so tooltips go above the buttons. */}
+        <div data-browser-toolbar={props.panelId} data-tip-side="above" style={{
           position: 'relative',
           display: 'flex',
           'align-items': 'center',
@@ -559,6 +596,10 @@ export const BrowserPanelBody: Component<Props> = (props) => {
           <Show when={panelState()}>
             <ZoomDial panelId={props.panelId} />
           </Show>
+
+          {/* Ad blocking (#19): shield and per-site switch; renders nothing for
+              pages that are not on the web. */}
+          <AdblockShield panelId={props.panelId} url={panelState()?.history[panelState()!.current] ?? props.initialUrl} disabled={!panelState()} />
 
           {/* Reader (#119): only when the loaded page looks like an article. */}
           <Show when={readable() || readerOpen()}>

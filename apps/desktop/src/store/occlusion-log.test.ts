@@ -5,7 +5,7 @@ describe('occlusionLog', () => {
   beforeEach(() => occlusionLog.resetForTests());
 
   it('records every reason with its tab id', () => {
-    const reasons: HideReason[] = ['popup', 'sibling', 'sidebar', 'global', 'minimized', 'offcanvas', 'reader'];
+    const reasons: HideReason[] = ['popup', 'sibling', 'sidebar', 'global', 'minimized', 'offcanvas', 'reader', 'closing'];
     reasons.forEach((r, i) => occlusionLog.recordHide(`p${i}`, r));
     expect(occlusionLog.entries().map((e) => e.reason)).toEqual(reasons);
     expect(occlusionLog.reasonOf('p0')).toBe('popup');

@@ -18,6 +18,7 @@ import { agentErrorTone, parseAgentError, turnReachedTransport } from '../../lib
 import { InfoIcon } from '../../lib/icons';
 import { readUsagePayload } from '../../lib/usage-payload';
 import { createTextDropTarget } from '../../lib/text-drag';
+import { clearPanelFocus, focusPanel, isPanelFocused } from '../../store/panel-focus';
 
 interface Props {
   mode: 'sidebar' | 'bubble';
@@ -532,8 +533,18 @@ const ChatPanel: Component<Props> = (props) => {
   const [dropOver, setDropOver] = createSignal(false);
   const drop = createTextDropTarget(setDropOver);
 
+  // The same single focus signal the floating panels use: focusing the chat
+  // moves the ring off a canvas panel and the other way round.
+  const focused = () => isPanelFocused('chat');
+  onCleanup(() => clearPanelFocus('chat'));
+
   return (
-    <div class="astral-chat-panel" data-tour="chat"
+    <div class="astral-chat-panel" data-tour="chat" data-native-shell
+      ref={(el) => {
+        // Capture phase: inner handlers that stop propagation must not skip it.
+        el.addEventListener('pointerdown', () => focusPanel('chat'), true);
+      }}
+      onFocusIn={() => focusPanel('chat')}
       onDragEnter={drop.onDragEnter}
       onDragOver={drop.onDragOver}
       onDragLeave={drop.onDragLeave}
@@ -544,7 +555,9 @@ const ChatPanel: Component<Props> = (props) => {
       display: 'flex',
       "flex-direction": 'column',
       background: 'var(--bg)',
-      "border-left": '1px solid var(--border-subtle)',
+      // Ring = border colour + inset glow: the width never changes.
+      "border-left": `1px solid ${focused() ? 'var(--panel-focus-ring)' : 'var(--border-subtle)'}`,
+      "box-shadow": focused() ? 'inset 0 0 0 2px var(--panel-focus-glow)' : 'none',
       position: 'relative',
       // Stack above any FloatingPanel HTML that might escape the canvas
       // overflow (e.g. browser panels dragged across the edge). Native browser

@@ -20,6 +20,25 @@ export const [draggingPanelId, setDraggingPanelId] = createSignal<string | null>
 export const [resizingPanelId, setResizingPanelId] = createSignal<string | null>(null);
 
 /**
+ * Panels whose exit animation (close to sidebar, minimize) has started and
+ * not finished. A native webview cannot follow the panel's CSS motion, so
+ * BrowserPanelBody hides the page as soon as its panel is in here instead of
+ * leaving it at the last rect until the animation ends.
+ */
+const [exitingPanels, setExitingPanels] = createSignal<ReadonlySet<string>>(new Set());
+export const isPanelExiting = (id: string): boolean => exitingPanels().has(id);
+export function beginPanelExit(id: string): void {
+  if (exitingPanels().has(id)) return;
+  setExitingPanels(new Set([...exitingPanels(), id]));
+}
+export function endPanelExit(id: string): void {
+  if (!exitingPanels().has(id)) return;
+  const next = new Set(exitingPanels());
+  next.delete(id);
+  setExitingPanels(next);
+}
+
+/**
  * Global multi-panel selection. Users pick items across any open panel
  * (articles, videos, posts…) to feed agentic actions like summarize,
  * compare, join, or speech. Panels remain independent — selection is the

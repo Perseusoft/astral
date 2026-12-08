@@ -691,6 +691,7 @@ const InputBar: Component = () => {
   return (
     <div
       class="astral-input-row"
+      data-native-shell
       onClick={() => inputRef?.focus()}
       /* The second drop target for dragged text. The chat sidebar is the obvious
          one, but it can be closed (`chatMode` 'hidden' / 'bubble') and the input

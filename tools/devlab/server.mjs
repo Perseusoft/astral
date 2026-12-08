@@ -34,6 +34,8 @@ const PORT = parsePort(process.argv.slice(2));
 // ---------------------------------------------------------------------------
 
 const BOOT_ID = randomBytes(4).toString('hex');
+/** How many times /__devlab/ads/ad.js was served (ad-blocker fixture). */
+let adHits = 0;
 /** @type {Map<string, {user: string, createdAt: string, email?: string, remember?: boolean, via?: string}>} */
 const sessions = new Map();
 
@@ -912,6 +914,26 @@ const authRoutes = {
     const to = normEmail(url.searchParams.get('to'));
     const messages = to ? mailbox.filter((m) => m.to === to) : mailbox;
     sendJson(req, res, 200, { total: messages.length, messages });
+  },
+
+  // Ad-blocker fixture (#19): a page that loads a script the test list blocks.
+  // `/__devlab/ads/hits` counts how many times the server actually served ad.js,
+  // so a blocked request is visible as a count that did not move.
+  'GET /__devlab/ads/page.html': async (req, res) => {
+    const html = '<!doctype html><html><head><meta charset="utf-8"><title>DevLab ads</title></head><body><h1 id="ads-title">Ad fixture</h1><p>The ad script below is blocked when the ad blocker is on.</p><div class="devlab-ad" id="static-ad">Static advertisement</div><script src="/__devlab/ads/ad.js"></script></body></html>';
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': Buffer.byteLength(html), 'Cache-Control': 'no-store', 'X-Request-Id': req.devlabId });
+    res.end(html);
+  },
+
+  'GET /__devlab/ads/ad.js': async (req, res) => {
+    adHits++;
+    const js = "window.__adRan = true; var d = document.createElement('div'); d.className = 'devlab-ad'; d.textContent = 'Advertisement'; document.body.appendChild(d);";
+    res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Content-Length': Buffer.byteLength(js), 'Cache-Control': 'no-store', 'X-Request-Id': req.devlabId });
+    res.end(js);
+  },
+
+  'GET /__devlab/ads/hits': async (req, res) => {
+    sendJson(req, res, 200, { adJs: adHits });
   },
 
   'POST /__devlab/mailbox/clear': async (req, res) => {

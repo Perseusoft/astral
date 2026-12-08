@@ -371,12 +371,17 @@ export const SNAP_EDGE = 24;
 export const TOUCH_SNAP_EDGE = 48;
 
 /**
- * How far along an edge still counts as the corner rather than the middle.
+ * How far from the real corner (along the other edge) the pointer may be and
+ * still get a quarter, for a mouse (`SNAP_EDGE` hit zone). Scaled by
+ * `edge / SNAP_EDGE`, so touch (`TOUCH_SNAP_EDGE`) gets double.
  *
- * A fraction of the shorter side, so it scales with the window instead of being
- * a fixed band that is most of a small canvas and a sliver of a large one.
+ * It is a fixed reach, not a fraction of the canvas: a panel dragged by its
+ * header has the pointer near the top of the canvas, so a proportional band
+ * made every side drag a quarter. It must stay below where a header grab
+ * point sits (about 60px down), or the side half is unreachable. As on
+ * Windows and macOS, anywhere else along a side edge is the half.
  */
-const CORNER_FRACTION = 0.3;
+export const CORNER_REACH = 48;
 
 export interface SnapOptions {
   /** Hit-zone thickness at the canvas edges. Defaults to `SNAP_EDGE`. */
@@ -418,8 +423,9 @@ export function snapTargetAt(
   const nearBottom = point.y >= canvas.height - edge;
   if (!nearLeft && !nearRight && !nearTop && !nearBottom) return null;
 
-  const cornerX = canvas.width * CORNER_FRACTION;
-  const cornerY = canvas.height * CORNER_FRACTION;
+  const reach = Math.round((CORNER_REACH * edge) / SNAP_EDGE);
+  const cornerX = reach;
+  const cornerY = reach;
   const inTopBand = point.y <= cornerY;
   const inBottomBand = point.y >= canvas.height - cornerY;
   const inLeftBand = point.x <= cornerX;

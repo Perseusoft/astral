@@ -27,6 +27,7 @@ import UpdateRow from './UpdateRow';
 import DefaultBrowserRow from './DefaultBrowserRow';
 import SearchEngineRow from './SearchEngineRow';
 import HistoryCard from './HistoryCard';
+import AdblockCard from './AdblockCard';
 import ErrorReportsCard from './ErrorReportsCard';
 import { SettingsCallout, SettingsGroup, SettingsPage, SettingsRow } from './SettingsLayout';
 import { openBookmarksImportDialog } from '../../store/bookmarks';
@@ -202,6 +203,7 @@ const GeneralSettings: Component = () => {
       {/* Local history for the address-bar suggestions (#132). Desktop only. */}
       <Show when={isTauri()}>
         <HistoryCard />
+        <AdblockCard />
       </Show>
 
       <SettingsGroup label={t('settings.group.content_ai')}>

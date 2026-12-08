@@ -67,6 +67,18 @@ export interface TipBox {
   height: number;
 }
 
+/** Which side of its control the bubble prefers. */
+export type TipSide = 'below' | 'above';
+
+/**
+ * Marks a container whose controls sit directly over a native webview (a
+ * browser panel's toolbar sits right above the page). The page paints above
+ * every pixel of the main webview's DOM and tooltips are not masked out of it,
+ * so a bubble below such a control would be hidden behind the page. Controls
+ * inside the container get their bubble above instead. Value: `above`.
+ */
+export const TIP_SIDE_ATTR = 'data-tip-side';
+
 export interface TipPlacement {
   x: number;
   y: number;
@@ -93,12 +105,13 @@ export function placeTooltip(
   viewport: { width: number; height: number },
   gap = 8,
   margin = 8,
+  prefer: TipSide = 'below',
 ): TipPlacement {
   const below = anchor.y + anchor.height + gap;
   const above = anchor.y - gap - tip.height;
   const fitsBelow = below + tip.height <= viewport.height - margin;
   const fitsAbove = above >= margin;
-  const useAbove = !fitsBelow && fitsAbove;
+  const useAbove = prefer === 'above' ? fitsAbove || !fitsBelow : !fitsBelow && fitsAbove;
 
   const centred = anchor.x + anchor.width / 2 - tip.width / 2;
   const maxX = Math.max(margin, viewport.width - margin - tip.width);
@@ -156,6 +169,7 @@ export interface TooltipLayerProps {
 interface ShownTip {
   text: string;
   anchor: TipBox;
+  prefer: TipSide;
 }
 
 /**
@@ -186,7 +200,9 @@ export function TooltipLayer(props: TooltipLayerProps): JSX.Element {
     // hang an explanation from.
     if (r.width === 0 && r.height === 0) return;
     setPos(null);
-    setTip({ text, anchor: { x: r.x, y: r.y, width: r.width, height: r.height } });
+    const prefer: TipSide =
+      el.closest(`[${TIP_SIDE_ATTR}]`)?.getAttribute(TIP_SIDE_ATTR) === 'above' ? 'above' : 'below';
+    setTip({ text, anchor: { x: r.x, y: r.y, width: r.width, height: r.height }, prefer });
   };
 
   const consider = (target: EventTarget | null, immediate: boolean): void => {
@@ -280,6 +296,9 @@ export function TooltipLayer(props: TooltipLayerProps): JSX.Element {
           shown.anchor,
           { width: r.width, height: r.height },
           { width: window.innerWidth, height: window.innerHeight },
+          8,
+          8,
+          shown.prefer,
         ),
       );
     });

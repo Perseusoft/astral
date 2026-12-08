@@ -18,6 +18,15 @@
  * after the last change catches CSS transitions (maximize, snap) whose
  * end state the store already holds but the DOM has not reached.
  *
+ * Astral's own shell (#185) is cut out the same way. Elements marked
+ * `data-native-shell` (the top bar, both sidebars, the input bar and what rises
+ * from it, the chat button, the Mini TV) are measured from the DOM at each
+ * frame and sent as holes, and so is everything outside `.astral-canvas-wrap`:
+ * the page keeps its full size and stays live under them, instead of being
+ * hidden when a sidebar or a notice covers part of it. They are a separate
+ * mark from `data-native-occluder` on purpose: that one hides the webview on
+ * platforms without masks, and a sidebar must not do that on them.
+ *
  * Where `masks` is `false` (Linux, Windows, or before the answer arrives) this
  * module sends nothing and `BrowserPanelBody` keeps its hide-and-placeholder
  * path.
@@ -32,6 +41,15 @@ import { nativeOcclusion } from './native-occlusion';
 
 const [masks, setMasks] = createSignal(false);
 const [surfaces, setSurfaces] = createSignal<ReadonlyMap<string, Rect>>(new Map());
+
+/** What the shell surfaces are marked with (see the module note). */
+export const SHELL_SELECTOR = '[data-native-shell]';
+const CANVAS_SELECTOR = '.astral-canvas-wrap';
+
+/** The canvas area on screen, or `null` before it is laid out. Reactive; used by the panel bodies. */
+const [canvasRect, setCanvasRect] = createSignal<Rect | null>(null, {
+  equals: (a, b) => (a === null || b === null ? a === b : sameRect(a, b)),
+});
 
 let capsAsked = false;
 let started = false;
@@ -57,6 +75,25 @@ function askCaps(): void {
 
 function sameRect(a: Rect | undefined, b: Rect): boolean {
   return !!a && a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
+}
+
+function measureCanvas(): Rect | null {
+  if (typeof document === 'undefined') return null;
+  const el = document.querySelector(CANVAS_SELECTOR);
+  if (!el) return null;
+  const r = toRect(el.getBoundingClientRect());
+  return r.w > 0 && r.h > 0 ? r : null;
+}
+
+/** The shell surfaces as they are on screen now. */
+function measureShell(): Rect[] {
+  if (typeof document === 'undefined') return [];
+  const out: Rect[] = [];
+  for (const el of document.querySelectorAll(SHELL_SELECTOR)) {
+    const r = toRect(el.getBoundingClientRect());
+    if (r.w > 0 && r.h > 0) out.push(r);
+  }
+  return out;
 }
 
 /** The panels as they are on screen now. */
@@ -85,7 +122,7 @@ function flush(): void {
     again = true;
     return;
   }
-  const payload: LayerSync = computeLayers(snapshot(), nativeOcclusion.popupRects());
+  const payload: LayerSync = computeLayers(snapshot(), [...nativeOcclusion.popupRects(), ...measureShell()], measureCanvas());
   const key = JSON.stringify(payload);
   if (key === lastSent) return;
   lastSent = key;
@@ -123,12 +160,110 @@ function schedule(): void {
   }, 250);
 }
 
+let stopShellWatch: (() => void) | undefined;
+
+/**
+ * Re-send when the shell moves. The rects are read from the DOM at flush, so
+ * this only has to notice: marked elements and the canvas resizing, a marked
+ * element's `style`/`class` changing (the Mini TV is dragged, the sidebar
+ * toggles), one entering or leaving the tree, an animation ending, the window
+ * resizing.
+ */
+function watchShell(): void {
+  if (typeof document === 'undefined') return;
+  const observed = new Set<Element>();
+  const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => request(false)) : undefined;
+  const attrs = typeof MutationObserver !== 'undefined' ? new MutationObserver(() => request(false)) : undefined;
+  let queued = false;
+  let wantRescan = false;
+  let raf: number | undefined;
+  let stopped = false;
+  /**
+   * One pass per animation frame however many DOM batches arrive (a streamed
+   * chat reply mutates the tree constantly): the marked elements are looked up
+   * again only when the tree changed, the canvas is measured once.
+   */
+  function request(tree: boolean): void {
+    if (tree) wantRescan = true;
+    if (queued || stopped) return;
+    queued = true;
+    raf = requestAnimationFrame(() => {
+      queued = false;
+      raf = undefined;
+      if (stopped) return;
+      if (wantRescan) {
+        wantRescan = false;
+        rescan();
+      }
+      setCanvasRect(measureCanvas());
+      schedule();
+    });
+  }
+  function rescan(): void {
+    const now = new Set<Element>(document.querySelectorAll(SHELL_SELECTOR));
+    const canvas = document.querySelector(CANVAS_SELECTOR);
+    if (canvas) now.add(canvas);
+    for (const el of now) {
+      if (observed.has(el)) continue;
+      observed.add(el);
+      ro?.observe(el);
+      attrs?.observe(el, { attributes: true, attributeFilter: ['style', 'class'] });
+    }
+    for (const el of [...observed]) {
+      if (!now.has(el)) {
+        observed.delete(el);
+        ro?.unobserve(el);
+      }
+    }
+  }
+  // Shell nodes appear and go with the tree: childList only, no attributes, no
+  // text. A batch that adds or removes nothing marked (or inside a marked
+  // subtree) costs one filter and no layout.
+  const tree =
+    typeof MutationObserver !== 'undefined'
+      ? new MutationObserver((records) => {
+          for (const r of records) {
+            for (const n of [...r.addedNodes, ...r.removedNodes]) {
+              if (n instanceof Element && (n.matches(SHELL_SELECTOR) || n.matches(CANVAS_SELECTOR) || n.querySelector(`${SHELL_SELECTOR},${CANVAS_SELECTOR}`))) {
+                request(true);
+                return;
+              }
+            }
+          }
+        })
+      : undefined;
+  tree?.observe(document.body, { childList: true, subtree: true });
+  const onEnd = (e: Event) => {
+    if (e.target instanceof Element && (e.target.matches(SHELL_SELECTOR) || e.target.matches(CANVAS_SELECTOR))) request(false);
+  };
+  const onResize = () => request(false);
+  document.addEventListener('animationend', onEnd, true);
+  document.addEventListener('transitionend', onEnd, true);
+  window.addEventListener('resize', onResize);
+  request(true);
+  stopShellWatch = () => {
+    stopped = true;
+    if (raf !== undefined) cancelAnimationFrame(raf);
+    ro?.disconnect();
+    attrs?.disconnect();
+    tree?.disconnect();
+    document.removeEventListener('animationend', onEnd, true);
+    document.removeEventListener('transitionend', onEnd, true);
+    window.removeEventListener('resize', onResize);
+  };
+}
+
 function start(): void {
   if (started) return;
   started = true;
   askCaps();
   createRoot((dispose) => {
     disposeRoot = dispose;
+    // Watching the shell costs a rescan and a layout read per frame of DOM
+    // activity: only where the platform masks, and only once it said so.
+    createEffect(() => {
+      if (masks() && !stopShellWatch) watchShell();
+    });
     createEffect(() => {
       if (!masks()) return;
       void surfaces();
@@ -151,6 +286,12 @@ export const nativeLayers = {
     return masks();
   },
 
+  /** The canvas area on screen (viewport CSS px), `null` until laid out. Reactive. */
+  canvas(): Rect | null {
+    start();
+    return canvasRect();
+  },
+
   /** Where this panel's webview is on screen (viewport CSS px), or `null` when it is not. */
   report(panelId: string, rect: Rect | null): void {
     start();
@@ -166,6 +307,18 @@ export const nativeLayers = {
       next.set(panelId, rect);
       return next;
     });
+  },
+
+  /**
+   * What must show through a webview placed at `bounds` for this panel, measured
+   * now: sent with `browser_tab_set_bounds` so the move and its holes land in one
+   * native update. `undefined` where the platform does not mask.
+   */
+  holesFor(panelId: string, bounds: Rect): Rect[] | undefined {
+    if (!masks()) return undefined;
+    const panels = snapshot().map((p) => (p.id === panelId ? { ...p, surface: bounds } : p));
+    if (!panels.some((p) => p.id === panelId)) return undefined;
+    return computeLayers(panels, [...nativeOcclusion.popupRects(), ...measureShell()], measureCanvas()).masks[panelId];
   },
 
   /** Send now, outside the frame loop. Test seam. */
@@ -184,6 +337,9 @@ export const nativeLayers = {
   resetForTests(): void {
     disposeRoot?.();
     disposeRoot = undefined;
+    stopShellWatch?.();
+    stopShellWatch = undefined;
+    setCanvasRect(null);
     started = false;
     capsAsked = false;
     frameQueued = false;

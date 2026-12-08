@@ -6,6 +6,7 @@
 // Prevents additional console window on Windows in release.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod adblock;
 mod agent_runtime;
 mod apireq;
 mod bookmarks;
@@ -26,6 +27,7 @@ mod pip;
 mod reports;
 mod sentinel;
 mod tabwin;
+mod webview_url;
 mod zoom_menu;
 
 use agent_runtime::commands::{
@@ -322,6 +324,8 @@ fn main() {
         // top-level call because the main window does not exist until here.
         .setup(|app| {
             pip::init(app.handle());
+            // Ad and tracker blocking (#19): settings, lists and (macOS) the compiled rules.
+            adblock::init(app.handle());
             // Tab windows (#165): saved detached panels, and the main window's close hook.
             tabwin::init(app.handle());
             #[cfg(target_os = "macos")]
@@ -369,6 +373,11 @@ fn main() {
             commands::fetch_url::fetch_url,
             commands::prism::prism_refract,
             commands::prism::prism_shareable,
+            commands::adblock::adblock_status,
+            commands::adblock::adblock_set_enabled,
+            commands::adblock::adblock_site_state,
+            commands::adblock::adblock_set_site,
+            commands::adblock::adblock_refresh_lists,
             commands::browser::browser_tab_open,
             commands::browser::browser_tab_hide,
             commands::browser::browser_tabs_hide_all,

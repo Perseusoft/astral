@@ -1,3 +1,5 @@
+import { focusPanel, clearPanelFocus, isPanelFocused } from '../../store/panel-focus';
+import '../../store/page-focus';
 import { type Component, type JSX, Show, For, Suspense, lazy, createSignal, createMemo, createEffect, createUniqueId, onCleanup, onMount } from 'solid-js';
 import { Dynamic } from 'solid-js/web';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
@@ -5,7 +7,7 @@ import type { FloatingPanel as PanelType, DataItem } from '../../store/data';
 import { dataStore } from '../../store/data';
 import { searchHome } from '../../store/search-engine';
 import { cartStore } from '../../store/cart';
-import { selectionStore, draggingPanelId, setDraggingPanelId, setResizingPanelId } from '../../store/selection';
+import { selectionStore, draggingPanelId, setDraggingPanelId, setResizingPanelId, beginPanelExit, endPanelExit } from '../../store/selection';
 import { notesStore } from '../../store/notes';
 import { runAgentAction } from '../../lib/agent-action';
 import { setSnapPreview, snapArmed, snapPreview } from '../../store/arrangement';
@@ -174,6 +176,11 @@ const FloatingPanel: Component<Props> = (props) => {
   /** "How is this rendered?" — the UADP inspector overlay for this panel. */
   const [inspectorOpen, setInspectorOpen] = createSignal(false);
   const [exitAnim, setExitAnim] = createSignal<'none' | 'minimize' | 'hide'>('none');
+  // A panel unmounted mid-exit must not leave its id marked as exiting.
+  onCleanup(() => endPanelExit(props.panel.id));
+  const focused = () => isPanelFocused(props.panel.id) && !props.panel.minimized;
+  createEffect(() => { if (props.panel.minimized || props.panel.hidden) clearPanelFocus(props.panel.id); });
+  onCleanup(() => clearPanelFocus(props.panel.id));
   const [entered, setEntered] = createSignal(false);
   /** Drop-target highlight: shown when another panel is dragged over this one. */
   const [isDropTarget, setIsDropTarget] = createSignal(false);
@@ -522,7 +529,9 @@ const FloatingPanel: Component<Props> = (props) => {
 
   // Native browser webviews paint above all HTML — hide them while the
   // inspector is up, the same way every other overlay in the app does.
-  useBrowserBlocker(`inspector:${props.panel.id}`, inspectorVisible);
+  // It lives inside this panel, whose own rect is already a hole for the browser
+  // panels behind it where the platform masks (#185), so it need not block there.
+  useBrowserBlocker(`inspector:${props.panel.id}`, inspectorVisible, { maskable: true });
 
   // Filter items by search query
   const filteredItems = createMemo(() => {
@@ -859,10 +868,14 @@ const FloatingPanel: Component<Props> = (props) => {
       background: 'var(--panel-bg)',
       "backdrop-filter": 'var(--panel-blur)',
       "-webkit-backdrop-filter": 'var(--panel-blur)',
-      border: `1px solid ${maximized() ? color() + '40' : 'var(--border-default)'}`,
+      border: `1px solid ${focused() ? 'var(--panel-focus-ring)' : maximized() ? color() + '40' : 'var(--border-default)'}`,
       "border-radius": maximized() ? '0' : '10px',
       overflow: 'hidden', display: isDetached(props.panel.id) ? 'none' : 'flex', "flex-direction": 'column',
-      "box-shadow": maximized() ? 'none' : '0 8px 32px rgba(0,0,0,0.5)',
+      // The ring is border-colour plus a box-shadow glow: width never changes,
+      // so the native webview bounds do not move.
+      "box-shadow": maximized()
+        ? (focused() ? 'inset 0 0 0 2px var(--panel-focus-glow)' : 'none')
+        : `${focused() ? '0 0 0 3px var(--panel-focus-glow), ' : ''}0 8px 32px rgba(0,0,0,0.5)`,
       "transform-origin": exitAnim() === 'hide' ? 'top left' : 'center center',
       // During entrance animation (!hasMounted), suppress inline transform so CSS
       // .panel-entering animation runs unimpeded. Exit animations always override.
@@ -880,6 +893,11 @@ const FloatingPanel: Component<Props> = (props) => {
       // Busy, not empty: everything inside is still readable and still true —
       // it is the previous answer, while a newer one is being asked for.
       aria-busy={refreshing() ? 'true' : undefined}
+      ref={(el) => {
+        // Capture phase: inner handlers that stop propagation must not skip it.
+        el.addEventListener('pointerdown', () => focusPanel(props.panel.id), true);
+      }}
+      onFocusIn={() => focusPanel(props.panel.id)}
       onMouseDown={() => dataStore.bringToFront(props.panel.id)}
       onMouseEnter={() => {
         // Show drop-to-merge affordance when another panel is being dragged over this one
@@ -947,7 +965,7 @@ const FloatingPanel: Component<Props> = (props) => {
       </Show>
 
       {/* Header */}
-      <div ref={headerRef} data-tour="panel-header" data-header-width={headerWidth()} onMouseDown={onDragStart} style={{
+      <div ref={headerRef} data-tour="panel-header" data-header-width={headerWidth()} data-tip-side={props.panel.kind === 'browser' || props.panel.kind === 'streaming' ? 'above' : undefined} onMouseDown={onDragStart} style={{
         height: '36px', "flex-shrink": '0', display: 'flex', "align-items": 'center', "justify-content": 'space-between',
         padding: '0 10px', background: 'var(--surface-1)',
         "border-bottom": props.panel.minimized ? 'none' : '1px solid var(--border-subtle)',
@@ -1105,6 +1123,7 @@ const FloatingPanel: Component<Props> = (props) => {
             } else {
               // Minimize — animate height first via the panel element, THEN toggle state
               setExitAnim('minimize');
+              beginPanelExit(props.panel.id);
               const el = document.querySelector(`[data-panel-id="${props.panel.id}"]`) as HTMLElement | null;
               if (el) {
                 el.style.height = '36px';
@@ -1113,6 +1132,7 @@ const FloatingPanel: Component<Props> = (props) => {
               setTimeout(() => {
                 setExitAnim('none');
                 dataStore.toggleMinimize(props.panel.id);
+                endPanelExit(props.panel.id);
                 if (el) { el.style.height = ''; el.style.overflow = ''; }
               }, 300);
             }
@@ -1153,9 +1173,11 @@ const FloatingPanel: Component<Props> = (props) => {
           </Show>
           <HdrBtn aria-label={t('panel.close_to_sidebar')} onClick={() => {
             setExitAnim('hide');
+            beginPanelExit(props.panel.id);
             setTimeout(() => {
               setExitAnim('none');
               dataStore.hidePanel(props.panel.id);
+              endPanelExit(props.panel.id);
               if (!workspaceOpen()) setWorkspaceOpen(true);
             }, 330);
           }}>

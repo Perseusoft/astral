@@ -15,7 +15,7 @@ export const LAYER = {
   inputRow: 1002,
   /** The corner notice stack (error report, update): above the input row, below the modal dialogs (10000). */
   cornerNotices: 1100,
-  /** The "Exactly what would be sent" viewer, opened from the notice. */
+  /** The "Exactly what would be sent" viewer, opened from the notice (marked `data-native-shell`, so live pages are masked off it). */
   errorReportsViewer: 1101,
   /** Full-window modal dialogs and their backdrops start here. */
   modal: 10000,

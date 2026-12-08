@@ -484,7 +484,17 @@ secreto en Astral para permitirlo allí.
 Prompt MCP: `create-test-for-ticket` (`ticket`, `flow?`, `env?`). El prompt
 `write-guide` (`task`, `lang?`, `url?`, `audience?`) acepta `audience`:
 `end-user` (por defecto: lenguaje llano, sin jerga interna, selectores ni ids) o
-`internal` (puede nombrar componentes, entornos e ids de pruebas). Ayuda:
+`internal` (puede nombrar componentes, entornos e ids de pruebas). Documentar
+también es revisar: el prompt y la skill `astral-testing` ("Document a flow
+(guide mode)") piden al agente una lista "Findings" en su respuesta final, fuera
+del texto de la guía, con los problemas que encuentre por el camino: errores
+de la ejecución (paso, run id, errores de consola o red), defectos visuales
+(elementos solapados, cortados o desalineados, imágenes rotas, contraste),
+problemas de idioma (erratas, textos sin traducir o mezclados, términos
+incoherentes) y de diseño adaptable (`layout_check` con `mobile` y `tablet`).
+Cada hallazgo lleva página o paso, tipo, lo visto, la ruta de la evidencia y,
+si es obvio, el arreglo; se escribe en inglés y cita el texto de la página tal
+cual. Con una sesión de tarea, el agente añade un resumen a sus `notes`. Ayuda:
 `astral.help('tests')`. Las instrucciones del servidor piden a cualquier
 agente que ofrezca guardar el flujo como prueba ligada al ticket, use
 credenciales por nombre y ofrezca `test_open_in_astral`.

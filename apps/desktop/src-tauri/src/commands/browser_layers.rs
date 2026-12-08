@@ -34,9 +34,15 @@
 //!   before. AppKit only sends `hitTest:` down a tree whose classes it saw
 //!   override it when it first met them, and wry's class was met long before
 //!   the method is added, so the window's content view is also moved onto a
-//!   fresh subclass whose `hitTest:` is its own class's (`route_hit_test`).
-//!   Without that the mask was only visual: a front panel's header over a
-//!   page behind sent every click to that page (macOS 27).
+//!   fresh subclass with a `hitTest:` of its own (`route_hit_test`). That
+//!   `hitTest:` decides the masks itself (#182): it walks the panel webviews
+//!   front to back, steps past one whose mask hides the point, and asks the
+//!   first other view; anywhere no mask is involved it gives the original
+//!   class's answer. So a click under a mask no longer depends on AppKit
+//!   sending `hitTest:` to wry's class at all. Without the routing the mask
+//!   was only visual: a front panel's header over a page behind sent every
+//!   click to that page (macOS 27). When the content view cannot be routed
+//!   (it is observed through KVO), `probe` reports it in `route_error`.
 //!
 //! # Coordinates
 //!
@@ -131,8 +137,28 @@ pub struct LayerCaps {
 
 /// More panels than this in one call is not a canvas; refused.
 pub const MAX_TABS: usize = 64;
-/// Holes per panel: the panels in front plus open popups. Refused beyond.
+/// Holes per panel: the panels in front plus open popups. Beyond this a tab's
+/// list is degraded by [`cap_rects`], never refused.
 pub const MAX_RECTS: usize = 64;
+
+/// At most [`MAX_RECTS`] rectangles that cover everything `rects` covers: the
+/// first `MAX_RECTS - 1` kept as they are, the rest replaced by their bounding
+/// box (a larger hole, never a smaller one, so nothing of Astral's HTML is
+/// painted over). Unchanged when it is short enough.
+#[must_use]
+pub fn cap_rects(rects: Vec<LayerRect>) -> Vec<LayerRect> {
+    if rects.len() <= MAX_RECTS {
+        return rects;
+    }
+    let (keep, extra) = rects.split_at(MAX_RECTS - 1);
+    let mut out = keep.to_vec();
+    let x0 = extra.iter().map(|r| r.x).fold(f64::INFINITY, f64::min);
+    let y0 = extra.iter().map(|r| r.y).fold(f64::INFINITY, f64::min);
+    let x1 = extra.iter().map(LayerRect::right).fold(f64::NEG_INFINITY, f64::max);
+    let y1 = extra.iter().map(LayerRect::bottom).fold(f64::NEG_INFINITY, f64::max);
+    out.push(LayerRect::new(x0, y0, x1 - x0, y1 - y0));
+    out
+}
 
 /// One validated request, by webview label.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -152,7 +178,7 @@ fn finite(r: &LayerRect) -> bool {
 ///
 /// # Errors
 ///
-/// Too many tabs or rectangles, a duplicate tab in `order`, an empty tab id, or
+/// Too many tabs, a duplicate tab in `order`, an empty tab id, or
 /// a rectangle with a non-finite number.
 pub fn plan(order: &[String], masks: &HashMap<String, Vec<LayerRect>>, in_own_window: impl Fn(&str) -> bool) -> Result<LayerPlan, String> {
     if order.len() > MAX_TABS || masks.len() > MAX_TABS {
@@ -172,16 +198,13 @@ pub fn plan(order: &[String], masks: &HashMap<String, Vec<LayerRect>>, in_own_wi
         }
     }
     for (id, rects) in masks {
-        if rects.len() > MAX_RECTS {
-            return Err(format!("browser_layer_sync: at most {MAX_RECTS} rectangles per tab"));
-        }
         if rects.iter().any(|r| !finite(r)) {
             return Err("browser_layer_sync: a rectangle is not finite".into());
         }
         if id.is_empty() || in_own_window(id) {
             continue;
         }
-        let kept: Vec<LayerRect> = rects.iter().copied().filter(|r| !r.is_empty()).collect();
+        let kept = cap_rects(rects.iter().copied().filter(|r| !r.is_empty()).collect());
         if !kept.is_empty() {
             out.masks.insert(label_for(id), kept);
         }
@@ -298,6 +321,34 @@ pub fn holes_of(label: &str) -> Vec<LayerRect> {
         .unwrap_or_default()
 }
 
+/// The app, for the `browser:focused` event a native mouse-down raises (macOS).
+/// Set by the first `browser_layer_sync`, which is also what installs the hit
+/// routing that reports the mouse-down.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+static FOCUS_APP: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
+
+/// Payload of `browser:focused`: the page of this tab took a mouse-down.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct FocusedPayload {
+    pub tab_id: String,
+}
+
+/// The tab id behind a panel webview's label (`astral-tab-<id>`).
+#[must_use]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn tab_id_of_label(label: &str) -> Option<&str> {
+    label.strip_prefix(super::browser::TAB_PREFIX).filter(|id| !id.is_empty())
+}
+
+/// Tell the main window a tab's page took a mouse-down, so the canvas can focus
+/// and raise that panel. A native signal: the page cannot raise itself.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn emit_focused(label: &str) {
+    use tauri::Emitter as _;
+    let (Some(app), Some(id)) = (FOCUS_APP.get(), tab_id_of_label(label)) else { return };
+    let _ = app.emit_to(tauri::EventTarget::webview(super::browser::MAIN_WINDOW), "browser:focused", FocusedPayload { tab_id: id.to_owned() });
+}
+
 /// Whether overlapping panels can stay live on this platform.
 ///
 /// # Errors
@@ -328,6 +379,7 @@ fn caps() -> LayerCaps {
 pub async fn browser_layer_sync(webview: tauri::Webview, app: AppHandle, order: Vec<String>, masks: HashMap<String, Vec<LayerRect>>) -> Result<(), String> {
     crate::devmcp::main_only(&webview)?;
     let plan = plan(&order, &masks, crate::tabwin::in_own_window)?;
+    let _ = FOCUS_APP.set(app.clone());
     // Recording the plan and numbering it happen together, so the number says
     // which plan is newer however the main-thread jobs end up ordered.
     let seq = {
@@ -408,10 +460,35 @@ pub fn tag(webview: &tauri::Webview<tauri::Wry>) {
 /// After `browser_tab_set_bounds` moved `webview`: re-derive its mask from the
 /// new frame, when it has one.
 pub fn follow_frame(webview: &tauri::Webview<tauri::Wry>) {
+    follow_frame_with(webview, None);
+}
+
+/// Record `holes` as the label's holes in the last plan (so a later move and
+/// the next identical sync agree with them), merged down to [`MAX_RECTS`].
+fn record_holes(label: &str, holes: Vec<LayerRect>) -> Vec<LayerRect> {
+    let holes = cap_rects(holes.into_iter().filter(|r| finite(r) && !r.is_empty()).collect());
+    let mut last = last_plan().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let plan = last.get_or_insert_with(LayerPlan::default);
+    if holes.is_empty() {
+        plan.masks.remove(label);
+    } else {
+        plan.masks.insert(label.to_owned(), holes.clone());
+    }
+    holes
+}
+
+/// Like [`follow_frame`], with the holes the new frame needs when the caller
+/// already knows them. Applied in the same main-thread job as the mask, so the
+/// page is never shown over Astral's UI at a frame whose holes are not in place.
+pub fn follow_frame_with(webview: &tauri::Webview<tauri::Wry>, new_holes: Option<Vec<LayerRect>>) {
     #[cfg(target_os = "macos")]
     {
-        let holes = holes_of(webview.label());
-        if holes.is_empty() {
+        let given = new_holes.is_some();
+        let holes = match new_holes {
+            Some(h) => record_holes(webview.label(), h),
+            None => holes_of(webview.label()),
+        };
+        if holes.is_empty() && !given {
             return;
         }
         let label = webview.label().to_owned();
@@ -420,7 +497,7 @@ pub fn follow_frame(webview: &tauri::Webview<tauri::Wry>) {
         }
     }
     #[cfg(not(target_os = "macos"))]
-    let _ = webview;
+    let _ = (webview, new_holes);
 }
 
 /// One panel webview as the window has it now (`probe`).
@@ -458,6 +535,18 @@ pub struct Probe {
     /// probe's own `hitTest:` calls follow the masks while real clicks do not.
     pub hit_test_routed: bool,
     pub view_class: Option<String>,
+    /// The class of the window's content view (a routing subclass when routed).
+    pub content_class: String,
+    /// Why hit testing could not be routed (the content view is observed
+    /// through KVO, or the runtime refused the subclass): clicks then do not
+    /// follow the masks. `None` when it is routed or was never tried.
+    pub route_error: Option<String>,
+    /// `hitTest:` calls the routing subclass has answered since launch. Real
+    /// events raise it only when AppKit really asks the content view.
+    pub routed_hit_tests: u64,
+    /// Times a hit test stepped past a panel webview because its mask hides
+    /// the point.
+    pub masked_skips: u64,
 }
 
 /// Read back the stacking, the masks and hit testing of the main window's panel
@@ -490,12 +579,13 @@ mod mac {
     use std::collections::HashMap;
     use std::ffi::{c_void, CStr, CString};
     use std::ptr::NonNull;
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::OnceLock;
 
     use objc2::rc::Retained;
     use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
     use objc2::{msg_send, sel, ClassType as _, MainThreadMarker, Message as _};
-    use objc2_app_kit::{NSUserInterfaceItemIdentification as _, NSView, NSWindow};
+    use objc2_app_kit::{NSApplication, NSEventType, NSUserInterfaceItemIdentification as _, NSView, NSWindow};
     use objc2_core_foundation::{CGPoint, CGRect, CGSize};
     use objc2_core_graphics::{CGMutablePath, CGPath};
     use objc2_foundation::{NSComparisonResult, NSPoint, NSString};
@@ -503,13 +593,21 @@ mod mac {
 
     use super::{flip_y, local_holes, LayerPlan, LayerRect, Probe, ProbeView, OUTER_MARGIN};
 
-    const TAB_PREFIX: &str = "astral-tab-";
+    use super::super::browser::TAB_PREFIX;
 
     thread_local! {
         /// What was last applied to each label's view: its frame and its local
         /// holes. Main thread only (every caller runs in a `with_webview`).
         static APPLIED: RefCell<HashMap<String, (LayerRect, Vec<LayerRect>)>> = RefCell::new(HashMap::new());
+        /// Why [`route_hit_test`] left the content view alone, for [`probe`].
+        /// Main thread only.
+        static ROUTE_ERROR: RefCell<Option<String>> = const { RefCell::new(None) };
     }
+
+    /// `hitTest:` calls the routing subclass answered (see [`Probe`]).
+    static ROUTED_HIT_TESTS: AtomicU64 = AtomicU64::new(0);
+    /// Hit tests that stepped past a panel webview its mask hides there.
+    static MASKED_SKIPS: AtomicU64 = AtomicU64::new(0);
 
     pub(super) fn tag(view: *mut c_void, label: &str) {
         if view.is_null() || MainThreadMarker::new().is_none() {
@@ -726,6 +824,7 @@ mod mac {
         // SAFETY: AppKit calls `hitTest:` on the main thread on a live view.
         let local = this.convertPoint_fromView(point, unsafe { this.superview() }.as_deref());
         if masked_out(this, local) {
+            MASKED_SKIPS.fetch_add(1, Ordering::Relaxed);
             return std::ptr::null_mut();
         }
         let Some(Some(cls)) = HIT_CLASS.get() else { return std::ptr::null_mut() };
@@ -782,13 +881,114 @@ mod mac {
         }
     }
 
-    /// `hitTest:` of a routing subclass: exactly the original class's answer.
-    /// Having it at all is the point (see [`route_hit_test`]).
+    /// `hitTest:` of a routing subclass (the window's content view): the
+    /// masks are decided here, then the original class answers the rest.
+    ///
+    /// Having the method at all makes AppKit ask the content view (see
+    /// [`route_hit_test`]). Deciding the masks here, rather than leaving it to
+    /// `-[NSView hitTest:]` to ask each subview, means a click under a mask
+    /// does not depend on AppKit sending `hitTest:` to wry's class, to which
+    /// [`install_hit_test`] adds it long after AppKit met it (#182).
     unsafe extern "C-unwind" fn routed_hit_test(this: &AnyObject, _cmd: Sel, point: NSPoint) -> *mut AnyObject {
+        ROUTED_HIT_TESTS.fetch_add(1, Ordering::Relaxed);
         let Some(sup) = route_super(this.class()) else { return std::ptr::null_mut() };
-        // SAFETY: `sup` is the content view's original class, an `NSView`
-        // subclass, which answers `hitTest:` with an unretained view or nil.
-        unsafe { msg_send![super(this, sup), hitTest: point] }
+        // SAFETY: only a window's content view is moved onto a routing
+        // subclass (`route_hit_test`), and that subclass derives from the
+        // view's own class, so `this` is a live `NSView`. AppKit hit tests on
+        // the main thread.
+        let view: &NSView = unsafe { &*std::ptr::from_ref(this).cast::<NSView>() };
+        let hit: *mut AnyObject = if let Some(hit) = hit_past_masks(view, point) {
+            hit.cast()
+        } else {
+            // SAFETY: `sup` is the content view's original class, an `NSView`
+            // subclass, which answers `hitTest:` with an unretained view or nil.
+            unsafe { msg_send![super(this, sup), hitTest: point] }
+        };
+        note_mouse_down(hit);
+        hit
+    }
+
+    /// Bit pattern of the timestamp of the last mouse-down reported, so the
+    /// many `hitTest:` calls one event causes emit once.
+    static LAST_DOWN: AtomicU64 = AtomicU64::new(0);
+
+    /// When the event being handled is a mouse-down and `hit` is a panel
+    /// webview (or a view inside one), emit `browser:focused` for its tab.
+    fn note_mouse_down(hit: *mut AnyObject) {
+        if hit.is_null() {
+            return;
+        }
+        let Some(mtm) = MainThreadMarker::new() else { return };
+        let Some(event) = NSApplication::sharedApplication(mtm).currentEvent() else { return };
+        if !matches!(event.r#type(), NSEventType::LeftMouseDown | NSEventType::RightMouseDown | NSEventType::OtherMouseDown) {
+            return;
+        }
+        let stamp = event.timestamp().to_bits();
+        // SAFETY: `hit` is the unretained, non-null view `hitTest:` just
+        // answered, valid for this event; a hit view is an `NSView`.
+        let mut view: Option<Retained<NSView>> = Some(unsafe { &*hit.cast::<NSView>() }.retain());
+        while let Some(v) = view {
+            if let Some(id) = identifier(&v).filter(|i| i.starts_with(TAB_PREFIX)) {
+                // Mark the event consumed only once it resolved to a tab: an
+                // earlier `hitTest:` of the same event may have answered a view
+                // outside any tab.
+                if LAST_DOWN.swap(stamp, Ordering::Relaxed) != stamp {
+                    // Not from inside `hitTest:`: emitting re-enters WebKit
+                    // while AppKit is hit testing. A worker thread posts it
+                    // after this call has returned.
+                    std::thread::spawn(move || super::emit_focused(&id));
+                }
+                return;
+            }
+            // SAFETY: reading the superview of a live view on the main thread.
+            view = unsafe { v.superview() };
+        }
+    }
+
+    /// Is `p` inside `r` (both in the same coordinates)?
+    fn contains(r: CGRect, p: NSPoint) -> bool {
+        p.x >= r.origin.x && p.x < r.origin.x + r.size.width && p.y >= r.origin.y && p.y < r.origin.y + r.size.height
+    }
+
+    /// The view a click at `point` (in `content`'s superview's coordinates)
+    /// reaches when the masks are honoured, or `None` to keep the original
+    /// answer: wherever no masked-out panel webview is the front view under
+    /// the point, `-[NSView hitTest:]` already answers right.
+    ///
+    /// Walks `content`'s subviews front to back. A panel webview whose own
+    /// mask hides the point is stepped past; the first other view under the
+    /// point is asked with `hitTest:`, as `-[NSView hitTest:]` would. When
+    /// nothing below takes it, `content` itself does (the point is inside it).
+    fn hit_past_masks(content: &NSView, point: NSPoint) -> Option<*mut NSView> {
+        // SAFETY: main thread (callers are `hitTest:` implementations, which
+        // AppKit calls there); reads of a live view's superview.
+        let local = content.convertPoint_fromView(point, unsafe { content.superview() }.as_deref());
+        if !contains(content.bounds(), local) {
+            return None;
+        }
+        let mut skipped = false;
+        for sub in content.subviews().to_vec().iter().rev() {
+            if sub.isHidden() || !contains(sub.frame(), local) {
+                continue;
+            }
+            let masked = sub.layer().is_some_and(|l| l.mask().is_some());
+            if masked && identifier(sub).is_some_and(|id| id.starts_with(TAB_PREFIX)) && masked_out(sub, sub.convertPoint_fromView(local, Some(content))) {
+                skipped = true;
+                MASKED_SKIPS.fetch_add(1, Ordering::Relaxed);
+                continue;
+            }
+            if !skipped {
+                return None;
+            }
+            // SAFETY: `sub` is a live subview of `content`, so `local` is in
+            // its superview's coordinates as `hitTest:` expects; it answers
+            // with an unretained view or nil, valid for this event.
+            let hit: *mut NSView = unsafe { msg_send![&**sub, hitTest: local] };
+            if !hit.is_null() {
+                return Some(hit);
+            }
+        }
+        skipped.then(|| std::ptr::from_ref(content).cast_mut())
     }
 
     /// A subclass of `cur` that implements `sel` with `imp` (`types` its
@@ -847,16 +1047,23 @@ mod mac {
             return;
         }
         let cur = content.class();
+        let class = cur.name().to_string_lossy().into_owned();
+        let failed = |reason: String| ROUTE_ERROR.with(|e| *e.borrow_mut() = Some(reason));
         match route_decision(cur) {
-            RouteDecision::AlreadyRouted => return,
+            RouteDecision::AlreadyRouted => {
+                ROUTE_ERROR.with(|e| *e.borrow_mut() = None);
+                return;
+            }
             RouteDecision::SkipKvo => {
-                KVO_WARNED.get_or_init(|| tracing::warn!(class = %cur.name().to_string_lossy(), "browser layers: the content view is observed (KVO); hit testing is not routed and clicks are not masked"));
+                KVO_WARNED.get_or_init(|| tracing::warn!(class = %class, "browser layers: the content view is observed (KVO); hit testing is not routed and clicks are not masked"));
+                failed(format!("the content view ({class}) is observed through KVO; hit testing is not routed and clicks under a mask reach the page"));
                 return;
             }
             RouteDecision::Route => {}
         }
         let Some(routed) = routed_hit_test_imp().and_then(|(imp, types)| routed_class(cur, sel!(hitTest:), imp, &types)) else {
             WARNED.get_or_init(|| tracing::warn!("browser layers: could not route hit testing; clicks are not masked"));
+            failed(format!("the runtime refused a routing subclass of {class}; clicks under a mask reach the page"));
             return;
         };
         // SAFETY: main thread (callers run in `with_webview`); `content` is a
@@ -866,6 +1073,7 @@ mod mac {
         // `routed_class`) that adds one method and no instance variables, so
         // the object's layout is the same.
         unsafe { objc2::ffi::object_setClass(std::ptr::from_ref::<NSView>(content).cast_mut().cast(), routed) };
+        ROUTE_ERROR.with(|e| *e.borrow_mut() = None);
     }
 
     /// What [`route_hit_test`] does with a view of class `cls`.
@@ -976,6 +1184,9 @@ mod mac {
         let window: &NSWindow = unsafe { &*ns_window.cast::<NSWindow>() };
         let main: &NSView = unsafe { &*main_view.cast::<NSView>() };
         let content = window.contentView().ok_or("no content view")?;
+        // Read before this probe's own `hitTest:` calls below add to them.
+        let routed_hit_tests = ROUTED_HIT_TESTS.load(Ordering::Relaxed);
+        let masked_skips = MASKED_SKIPS.load(Ordering::Relaxed);
         let to_content = |x: f64, y: f64| -> NSPoint {
             if content.isFlipped() {
                 NSPoint::new(x, y)
@@ -1027,12 +1238,30 @@ mod mac {
             .collect();
         let view_class = panel_views(&content).values().next().map(|v| v.class().name().to_string_lossy().into_owned());
         let hit_test_routed = is_routed(content.class());
-        Ok(Probe { views, hits, hit_test_masked: matches!(HIT_CLASS.get(), Some(Some(_))), hit_test_routed, view_class })
+        let route_error = ROUTE_ERROR.with(|e| e.borrow().clone());
+        Ok(Probe {
+            views,
+            hits,
+            hit_test_masked: matches!(HIT_CLASS.get(), Some(Some(_))),
+            hit_test_routed,
+            view_class,
+            content_class: content.class().name().to_string_lossy().into_owned(),
+            route_error,
+            routed_hit_tests,
+            masked_skips,
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn tab_id_comes_from_the_webview_label() {
+        assert_eq!(super::tab_id_of_label("astral-tab-abc-1"), Some("abc-1"));
+        assert_eq!(super::tab_id_of_label("astral-tab-"), None);
+        assert_eq!(super::tab_id_of_label("main"), None);
+    }
+
     use super::*;
 
     /// The routing subclass AppKit is made to honour (#166, clicks under a
@@ -1210,8 +1439,35 @@ mod tests {
         assert!(plan(&too_many, &none, |_| false).is_err(), "too many tabs");
         let nan = HashMap::from([("a".to_owned(), vec![r(f64::NAN, 0.0, 1.0, 1.0)])]);
         assert!(plan(&[], &nan, |_| false).is_err(), "not finite");
-        let many = HashMap::from([("a".to_owned(), vec![r(0.0, 0.0, 1.0, 1.0); MAX_RECTS + 1])]);
-        assert!(plan(&[], &many, |_| false).is_err(), "too many rects");
+    }
+
+    #[test]
+    fn plan_degrades_an_over_limit_tab_without_refusing_the_others() {
+        let many: Vec<LayerRect> = (0..MAX_RECTS + 10).map(|i| r(i as f64 * 2.0, 0.0, 1.0, 1.0)).collect();
+        let masks = HashMap::from([("a".to_owned(), many), ("b".to_owned(), vec![r(0.0, 0.0, 5.0, 5.0)])]);
+        let p = plan(&[], &masks, |_| false).expect("plan");
+        let a = &p.masks[&label_for("a")];
+        assert_eq!(a.len(), MAX_RECTS);
+        assert_eq!(p.masks[&label_for("b")].len(), 1, "the other tab is untouched");
+        // The merged last hole covers every rectangle that was folded into it.
+        let last = a[MAX_RECTS - 1];
+        assert_eq!(last.x, (MAX_RECTS - 1) as f64 * 2.0);
+        assert_eq!(last.right(), (MAX_RECTS + 9) as f64 * 2.0 + 1.0);
+    }
+
+    #[test]
+    fn record_holes_replaces_one_label_and_drops_junk() {
+        let kept = record_holes("astral-tab-rh", vec![r(0.0, 0.0, 4.0, 4.0), r(1.0, 1.0, 0.0, 3.0), r(f64::NAN, 0.0, 1.0, 1.0)]);
+        assert_eq!(kept, vec![r(0.0, 0.0, 4.0, 4.0)]);
+        assert_eq!(holes_of("astral-tab-rh"), kept);
+        assert!(record_holes("astral-tab-rh", vec![]).is_empty());
+        assert!(holes_of("astral-tab-rh").is_empty());
+    }
+
+    #[test]
+    fn cap_rects_keeps_short_lists_as_they_are() {
+        let v = vec![r(0.0, 0.0, 1.0, 1.0); MAX_RECTS];
+        assert_eq!(cap_rects(v.clone()), v);
     }
 
     #[test]

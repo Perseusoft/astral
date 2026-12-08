@@ -133,3 +133,39 @@ describe('BrowserPanelBody records why its webview is hidden', () => {
     expect(JSON.stringify(occlusionLog.entries())).not.toMatch(/https?:|example\.test|secret/);
   });
 });
+
+describe('BrowserPanelBody hides its webview when the panel starts exiting', () => {
+  const hideCalls = () => invoke.mock.calls.filter((c) => c[0] === 'browser_tab_hide');
+
+  it('records "closing" and hides at exit start, then stays hidden', async () => {
+    const { beginPanelExit, endPanelExit } = await import('../../store/selection');
+    const id = mount();
+    await settle();
+    expect(occlusionLog.reasonOf(id)).toBeNull();
+    const before = hideCalls().length;
+    beginPanelExit(id);
+    // No animation frame has run: the hide is immediate, not deferred to the end of the motion.
+    expect(occlusionLog.reasonOf(id)).toBe('closing');
+    expect(hideCalls().length).toBeGreaterThan(before);
+    await settle();
+    expect(occlusionLog.reasonOf(id)).toBe('closing');
+    endPanelExit(id);
+  });
+
+  it('keeps holding bounds while an entrance transform runs (unchanged)', async () => {
+    const id = dataStore.spawnBrowserPanel('https://example.test/x');
+    const frame = document.createElement('div');
+    frame.className = 'astral-floating-panel';
+    host.appendChild(frame);
+    // A panel frame reporting a scaled box (entrance keyframes): no bounds, no hide.
+    Object.defineProperty(frame, 'offsetWidth', { value: 400 });
+    boxes.set(frame, { left: 0, top: 100, width: 376, height: 282 });
+    dispose = render(
+      () => <BrowserPanelBody panelId={id} initialUrl="https://example.test/x" minimized={false} onResizeStart={() => {}} />,
+      frame,
+    );
+    await settle();
+    expect(occlusionLog.reasonOf(id)).toBeNull();
+    expect(invoke.mock.calls.some((c) => c[0] === 'browser_tab_open' || c[0] === 'browser_tab_set_bounds')).toBe(false);
+  });
+});

@@ -60,6 +60,9 @@
   --panel-blur: blur(24px) saturate(140%);
   --border-subtle: rgba(255,255,255,0.06);
   --border-default: rgba(255,255,255,0.10);
+  /* Outline of the focused panel: lighter than the 2px drop-to-merge orange. */
+  --panel-focus-ring: rgba(255,122,61,0.70);
+  --panel-focus-glow: rgba(255,122,61,0.18);
   --text-primary: #F2F2F5;
   --text-secondary: #B4B4BE;
   --text-muted: #8C8C98;
@@ -156,6 +159,8 @@
   --panel-blur: blur(24px) saturate(140%);
   --border-subtle: rgba(0,0,0,0.06);
   --border-default: rgba(0,0,0,0.12);
+  --panel-focus-ring: rgba(224,90,24,0.75);
+  --panel-focus-glow: rgba(224,90,24,0.16);
   --text-primary: #1A1A1F;
   --text-secondary: #4A4A52;
   --text-muted: #66666F;

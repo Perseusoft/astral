@@ -654,13 +654,13 @@ impl DevMcp {
     /// Share a tab that opened on an origin the user listed (#162). Only an
     /// ordinary browser panel, only with Developer mode on, and never a tab
     /// Astral's chat opened (those belong to that chat).
-    fn auto_share_new_tab(&self, tab_id: &str) {
+    fn auto_share_new_tab(&self, tab_id: &str, opened_with: Option<&Url>) {
         let Some((_, TabKind::Browser)) = label_of_tab(tab_id).as_deref().and_then(tab_of_label) else { return };
         if tab_id.starts_with("panel-chat-") || self.is_shared(tab_id) || !self.settings.read().is_ok_and(|s| s.enabled) {
             return;
         }
         let Ok(wv) = self.webview(tab_id) else { return };
-        let Ok(url) = wv.url() else { return };
+        let Some(url) = url_to_check(crate::webview_url::current_url(&wv), opened_with) else { return };
         if !self.auto_share.read().unwrap_or_else(std::sync::PoisonError::into_inner).matches(&url) {
             return;
         }
@@ -1065,7 +1065,7 @@ impl Host for DevMcp {
         let tabs = self.tab_webviews();
         let mut out = Vec::with_capacity(tabs.len());
         for (id, kind, wv) in tabs {
-            let url = wv.url().map(|u| u.to_string()).unwrap_or_default();
+            let url = crate::webview_url::current_url_string(&wv);
             let title = engine::title(&wv).await.unwrap_or_default();
             let active = if id.starts_with(WINDOW_PREFIX) {
                 true
@@ -1612,10 +1612,17 @@ pub fn shutdown() {
     }
 }
 
+/// The address an auto-share rule is checked against for a new tab: what the
+/// webview reports, or, while WebKit has none yet (it is nil right after
+/// creation, #188), the address the tab was opened with.
+fn url_to_check(current: Option<Url>, opened_with: Option<&Url>) -> Option<Url> {
+    current.or_else(|| opened_with.cloned())
+}
+
 /// A tab webview was just created (`browser_tab_open`, `streaming_app_mount`,
 /// a streaming window). Resolves an agent's pending `open_tab` and installs
 /// the capture if the tab is reachable.
-pub fn tab_created(tab_id: &str) {
+pub fn tab_created(tab_id: &str, opened_with: Option<&Url>) {
     let Ok(st) = state() else { return };
     if let Some(tx) = lock(&st.pending_opens).remove(tab_id) {
         let _ = tx.send(());
@@ -1623,7 +1630,7 @@ pub fn tab_created(tab_id: &str) {
     if st.settings.read().is_ok_and(|s| s.enabled) || !lock(&st.watched).is_empty() {
         st.sync_capture();
     }
-    st.auto_share_new_tab(tab_id);
+    st.auto_share_new_tab(tab_id, opened_with);
 }
 
 /// A navigation of a browser tab committed (`PageLoadEvent::Started`, and
@@ -2136,7 +2143,7 @@ pub fn devtools_watch(webview: tauri::Webview, tab_id: String, on: bool) -> Resu
         st.drain_wake.notify_one();
         // The document already showing never reported its navigation to the
         // feed (an errors-only tab's marks are kept, so usually it did).
-        if let Some(url) = st.app.get_webview(&label).and_then(|wv| wv.url().ok()) {
+        if let Some(url) = st.app.get_webview(&label).and_then(|wv| crate::webview_url::current_url(&wv)) {
             if let Some(mark) = st.hub.feed.ensure_nav(&tab_id, url.as_str(), server::now_ms()) {
                 st.emit(EVENT_DEVTOOLS_ACTIVITY, ActivityEvent {
                     tab_id: tab_id.clone(),
@@ -2450,6 +2457,15 @@ where
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_fresh_tab_is_checked_against_the_address_it_was_opened_with() {
+        let opened = url::Url::parse("https://app.example.test/").unwrap();
+        let live = url::Url::parse("https://other.example.test/").unwrap();
+        assert_eq!(super::url_to_check(None, Some(&opened)), Some(opened.clone()));
+        assert_eq!(super::url_to_check(Some(live.clone()), Some(&opened)), Some(live));
+        assert_eq!(super::url_to_check(None, None), None);
+    }
+
     #[test]
     fn the_drawer_probe_answer_is_validated() {
         let ok = r#"{"ok":true,"x":10,"y":300.5,"w":900,"h":240,"view":"console"}"#;

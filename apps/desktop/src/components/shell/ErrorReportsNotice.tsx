@@ -1,4 +1,4 @@
-import { type Component, Show, createSignal } from 'solid-js';
+import { type Component, Show, createEffect, createSignal, on, onCleanup } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import { t } from '../../i18n';
 import {
@@ -25,6 +25,10 @@ const BUTTON = NOTICE_BUTTON;
  * itself is not `position: fixed` (the corner host is), so the explicit flag is
  * what gets it tracked. Nothing else on the page is blocked.
  *
+ * The viewer (no backdrop, closes only by its own button) is marked
+ * `data-native-shell` so live pages mask it out instead of painting over it
+ * (#185); it is not a blocker because nothing outside it is modal.
+ *
  * Mounted into the bottom-left corner stack (`lib/notice-corner.ts`), above
  * the input row and clear of it (`lib/layers.ts`): at z-index 1000, 16px from
  * the bottom, the transparent input row took every click on the buttons (#110).
@@ -36,6 +40,27 @@ const ErrorReportsNotice: Component = () => {
     setError(null);
     const failure = await sendPending(always);
     setError(failure === null ? null : t('error_reports.notice.send_failed', { error: failure }));
+  };
+
+  // Transient "Copied" feedback; reset whenever another report is shown.
+  const [copyState, setCopyState] = createSignal<'idle' | 'copied' | 'failed'>('idle');
+  let copyTimer: ReturnType<typeof setTimeout> | undefined;
+  const flashCopy = (state: 'copied' | 'failed') => {
+    setCopyState(state);
+    clearTimeout(copyTimer);
+    copyTimer = setTimeout(() => setCopyState('idle'), 1500);
+  };
+  createEffect(on(errorReportJson, () => { clearTimeout(copyTimer); setCopyState('idle'); }, { defer: true }));
+  onCleanup(() => clearTimeout(copyTimer));
+  const copyReport = async () => {
+    const text = errorReportJson();
+    if (text === null) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      flashCopy('copied');
+    } catch {
+      flashCopy('failed');
+    }
   };
 
   const dismiss = async () => {
@@ -82,6 +107,8 @@ const ErrorReportsNotice: Component = () => {
           role="dialog"
           aria-modal="false"
           aria-label={t('error_reports.notice.view_title')}
+          data-testid="error-report-viewer"
+          data-native-shell
           style={{
             position: 'fixed',
             left: '16px',
@@ -116,6 +143,18 @@ const ErrorReportsNotice: Component = () => {
               </span>
               <button style={BUTTON} onClick={() => void viewNext(1)}>{t('error_reports.notice.next')}</button>
             </Show>
+            <button
+              style={BUTTON}
+              aria-label={t('error_reports.notice.copy_aria')}
+              data-testid="error-report-copy"
+              onClick={() => void copyReport()}
+            >
+              {copyState() === 'copied'
+                ? t('error_reports.notice.copied')
+                : copyState() === 'failed'
+                  ? t('error_reports.notice.copy_failed')
+                  : t('error_reports.notice.copy')}
+            </button>
             <button style={BUTTON} onClick={closeReportView}>{t('error_reports.notice.close')}</button>
           </div>
         </div>

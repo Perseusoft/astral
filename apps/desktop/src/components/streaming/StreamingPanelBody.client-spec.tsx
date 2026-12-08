@@ -153,6 +153,40 @@ describe('mounting the service', () => {
     expect(JSON.stringify(call![1])).not.toContain('http');
   });
 
+  it('keeps the surface hidden when the panel is minimized while the mount is in flight', async () => {
+    const { createSignal } = await import('solid-js');
+    let resolveMount: (id: string) => void = () => {};
+    invoke.mockImplementation((command: string) => {
+      if (command === 'streaming_app_mount') return new Promise((r) => { resolveMount = r; });
+      return Promise.resolve(null);
+    });
+    const [minimized, setMinimized] = createSignal(false);
+    dispose = render(
+      () => (
+        <StreamingPanelBody
+          panelId="panel-1"
+          serviceId="netflix"
+          serviceName="Netflix"
+          minimized={minimized()}
+          onResizeStart={() => {}}
+        />
+      ),
+      host,
+    );
+    await settle();
+    expect(callsTo('streaming_app_mount')).toHaveLength(1);
+
+    setMinimized(true);
+    await settle();
+    resolveMount(RUST_TAB_ID);
+    await settle();
+
+    // The last thing sent for the surface is a hide, not a placement.
+    const surface = invoke.mock.calls.map((c) => String(c[0])).filter((c) => c === 'browser_tab_hide' || c === 'browser_tab_set_bounds');
+    expect(surface.at(-1)).toBe('browser_tab_hide');
+    expect(callsTo('browser_tab_hide').at(-1)?.[1]).toEqual({ tabId: RUST_TAB_ID });
+  });
+
   it('mounts once, not once per effect that fires', async () => {
     mockMount(RUST_TAB_ID);
     mount();

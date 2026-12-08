@@ -274,7 +274,7 @@ impl super::Engine for Cdp {
     }
 
     async fn clear_site_data(webview: &tauri::Webview, host: String, kinds: Vec<SiteDataKind>) -> Result<Vec<String>, String> {
-        let url = webview.url().map_err(|e| format!("could not read the tab's URL: {e}"))?;
+        let url = crate::webview_url::current_url(webview).ok_or_else(|| "could not read the tab's URL".to_owned())?;
         // The storage origin comes from the tab, so `host` must be the tab's
         // own: a mismatch would clear one site's storage and another's cookies.
         if !super::host_matches_tab(&host, url.host_str()) {

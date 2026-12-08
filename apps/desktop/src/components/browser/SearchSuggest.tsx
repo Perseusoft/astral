@@ -254,6 +254,9 @@ export const SearchSuggestList: Component<{
         role="listbox"
         aria-label={t('search.suggest.label')}
         data-search-suggest
+        // The popup floats over native webviews: a hole in the live page where
+        // the platform masks (#185). The strip sits in the panel's own layout.
+        data-native-shell={props.variant === 'popup' ? '' : undefined}
         style={{
           display: 'flex',
           'flex-direction': 'column',

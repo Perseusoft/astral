@@ -6,6 +6,8 @@
 //!   the right name, size and SHA-256 (the page hashes the bytes it received);
 //!   a hidden file, a file outside the project root and the group being off
 //!   are refused; the `devmcp:upload` notice and the audit line exist;
+//! * #188 a tab opened on an unreachable host does not crash the app: `list_tabs`
+//!   right after answers and lists it;
 //! * #143 `type` without a target writes into the focused field;
 //! * #144 a `{css}` locator clicks and types;
 //! * #145 `find` returns `obscuredBy` for a covered element and
@@ -45,11 +47,15 @@
 //!   CPU figure for four overlapping animated panels, live vs three parked.
 //!   A real mouse-down/up posted through `-[NSWindow sendEvent:]` on the front
 //!   panel's header over the back page reaches the main webview and not the
-//!   back page, and one on the visible back page reaches it
-//!   (`AGENT_E2E_REAL_CLICKS=1`, opt-in: it raises and focuses the window, and
-//!   its outcome also depends on the window being key and on whether macOS
-//!   met wry's view class before the first mask, so it is not yet a reliable
-//!   gate); `AGENT_E2E_NO_HIT_ROUTE=1` turns hit-test routing off to compare.
+//!   back page, and one on the visible back page reaches it; #182: real
+//!   clicks on both pages before the first mask (so AppKit meets the webview
+//!   class first, as in the running app), then a real drag by the front
+//!   header over the back page (mouse-down, six mouse-dragged, mouse-up, the
+//!   panel moved and the mask re-synced at each step like the canvas) reaches
+//!   only the main webview, moves the panel, and went through the routed
+//!   `hitTest:` (`AGENT_E2E_REAL_CLICKS=1`, opt-in: it raises and focuses the
+//!   window and needs it to be key, else it prints NOT RUN);
+//!   `AGENT_E2E_NO_HIT_ROUTE=1` turns hit-test routing off to compare.
 //!   `AGENT_E2E_CAPTURE=1` also captures the window (raises it; needs
 //!   screen-recording permission) and checks what is on screen;
 //!   `AGENT_E2E_ONLY=166` runs only this section.
@@ -334,6 +340,17 @@ async fn scenario(app: tauri::AppHandle, home: PathBuf) {
         streams(&mut mcp, &app, &base, &root).await;
         std::process::exit(0);
     }
+
+    // ── #188 a tab on an unreachable host: no crash reading its address ──
+    // Nothing listens on port 9, so the navigation fails and WebKit has no URL
+    // for a moment; list_tabs right away must still answer and show the tab.
+    let r = mcp.call("open_tab", json!({"url": "http://127.0.0.1:9/"})).await;
+    let dead = text(&r).split('"').find(|s| s.starts_with("panel-mcp-")).unwrap_or_default().to_owned();
+    let listed = text(&mcp.call("list_tabs", json!({})).await);
+    check("#188 list_tabs right after opening an unreachable host answers and lists the tab", !dead.is_empty() && listed.contains(&dead), &listed);
+    let again = text(&mcp.call("list_tabs", json!({})).await);
+    check("#188 …and the app is still alive for a second call", again.contains(&dead), &again);
+    let _ = mcp.call("close_tab", json!({"tabId": dead, "force": true})).await;
 
     // ── #151 upload ──
     let r = mcp.call("open_tab", json!({"url": format!("{base}/upload")})).await;
@@ -772,11 +789,41 @@ fn routing_disabled() -> bool {
 /// event number.
 #[cfg(target_os = "macos")]
 async fn post_click(app: &tauri::AppHandle, x: f64, y: f64) -> Result<(), String> {
-    use objc2_app_kit::NSEventType;
-    post_mouse(app, x, y, NSEventType::LeftMouseDown, 1.0).await?;
+    post_button(app, x, y, MouseStep::Down).await?;
     tokio::time::sleep(Duration::from_millis(80)).await;
-    post_mouse(app, x, y, NSEventType::LeftMouseUp, 0.0).await
+    post_button(app, x, y, MouseStep::Up).await
 }
+
+/// One step of a left-button gesture.
+#[derive(Clone, Copy)]
+enum MouseStep {
+    Down,
+    Drag,
+    Up,
+}
+
+/// Post one left-button event (down, dragged or up) at `(x, y)` (viewport).
+#[cfg(target_os = "macos")]
+async fn post_button(app: &tauri::AppHandle, x: f64, y: f64, step: MouseStep) -> Result<(), String> {
+    use objc2_app_kit::NSEventType;
+    let (ty, pressure) = match step {
+        MouseStep::Down => (NSEventType::LeftMouseDown, 1.0),
+        MouseStep::Drag => (NSEventType::LeftMouseDragged, 1.0),
+        MouseStep::Up => (NSEventType::LeftMouseUp, 0.0),
+    };
+    post_mouse(app, x, y, ty, pressure).await
+}
+
+#[cfg(not(target_os = "macos"))]
+async fn post_button(_app: &tauri::AppHandle, _x: f64, _y: f64, _step: MouseStep) -> Result<(), String> {
+    Err("real mouse events are posted on macOS only".into())
+}
+
+/// Post through the application's event queue (`-[NSApplication postEvent:atStart:]`)
+/// instead of straight to the window, so `NSApp.currentEvent` is the click (#186).
+/// Defined on every platform: the test body sets it unconditionally; only macOS reads it.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+static QUEUED_CLICKS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[cfg(target_os = "macos")]
 async fn post_mouse(app: &tauri::AppHandle, x: f64, y: f64, ty: objc2_app_kit::NSEventType, pressure: f32) -> Result<(), String> {
@@ -800,7 +847,12 @@ async fn post_mouse(app: &tauri::AppHandle, x: f64, y: f64, ty: objc2_app_kit::N
                 ty, in_window, NSEventModifierFlags::empty(), NSProcessInfo::processInfo().systemUptime(), win.windowNumber(), None, number, 1, pressure,
             )
             .ok_or("AppKit refused to build a mouse event")?;
-            win.sendEvent(&ev);
+            if QUEUED_CLICKS.load(Ordering::SeqCst) {
+                let mtm = objc2_foundation::MainThreadMarker::new().ok_or("not on the main thread")?;
+                objc2_app_kit::NSApplication::sharedApplication(mtm).postEvent_atStart(&ev, false);
+            } else {
+                win.sendEvent(&ev);
+            }
             Ok(())
         })();
         let _ = tx.send(r);
@@ -850,20 +902,191 @@ async fn counts_when(mcp: &mut Mcp, main_wv: &tauri::Webview, back: &str, front:
     got
 }
 
+/// What the main webview saw of the left button: mouse-downs, moves while
+/// it was down, mouse-ups, and the last `clientX`. Read from its URL
+/// fragment (`e2e-down-D-move-M-up-U-x-X`), where its counter writes it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct MainCounts {
+    down: u32,
+    moves: u32,
+    up: u32,
+    x: i64,
+}
+
+fn parse_main_counts(fragment: &str) -> Option<MainCounts> {
+    let rest = fragment.strip_prefix("e2e-down-")?;
+    let parts: Vec<&str> = rest.split('-').collect();
+    match parts.as_slice() {
+        [d, "move", m, "up", u, "x", x] => Some(MainCounts { down: d.parse().ok()?, moves: m.parse().ok()?, up: u.parse().ok()?, x: x.parse().ok()? }),
+        _ => None,
+    }
+}
+
+fn main_counts(main_wv: &tauri::Webview) -> MainCounts {
+    astral_desktop::webview_url::current_url(main_wv).and_then(|u| u.fragment().and_then(parse_main_counts)).unwrap_or_default()
+}
+
+/// The main webview's counter: every mouse-down, every move between a
+/// mouse-down and its mouse-up, every mouse-up, and the last `clientX`. It
+/// tracks the button itself: a posted event leaves the hardware button state
+/// (`MouseEvent.buttons`) at zero.
+const MAIN_COUNTER: &str = "(() => { let d = 0, m = 0, u = 0, x = 0, held = false; \
+    const put = () => { location.hash = `e2e-down-${d}-move-${m}-up-${u}-x-${Math.round(x)}`; }; \
+    addEventListener('mousedown', e => { d++; held = true; x = e.clientX; put(); }, true); \
+    addEventListener('mousemove', e => { if (held) { m++; x = e.clientX; put(); } }, true); \
+    addEventListener('mouseup', e => { u++; held = false; x = e.clientX; put(); }, true); \
+    put(); })();";
+
 /// Mouse-downs counted so far in the back page, the front page and the main webview.
 async fn click_counts(mcp: &mut Mcp, main_wv: &tauri::Webview, back: &str, front: &str) -> (u32, u32, u32) {
-    let n = |s: String| s.trim().trim_matches('"').parse::<u32>().unwrap_or(u32::MAX);
-    let back_n = n(mcp.eval(back, "String(window.__e2eDown)").await);
-    let front_n = n(mcp.eval(front, "String(window.__e2eDown)").await);
-    let main_n = main_wv.url().ok().and_then(|u| u.fragment().and_then(|f| f.strip_prefix("e2e-down-")).and_then(|v| v.parse::<u32>().ok())).unwrap_or(0);
-    (back_n, front_n, main_n)
+    let back_n = page_count(mcp, back, "__e2eDown").await;
+    let front_n = page_count(mcp, front, "__e2eDown").await;
+    (back_n, front_n, main_counts(main_wv).down)
+}
+
+/// A counter a page keeps in `window[name]`.
+async fn page_count(mcp: &mut Mcp, tab: &str, name: &str) -> u32 {
+    mcp.eval(tab, &format!("String(window.{name})")).await.trim().trim_matches('"').parse::<u32>().unwrap_or(u32::MAX)
+}
+
+/// Make the main window the active app's key window, where a real click
+/// lands (kept above others until [`release_focus`]). `false` when macOS let
+/// another app keep the focus (activation is cooperative): a window that is
+/// not key does not take a click like a real one.
+async fn focus_for_clicks(app: &tauri::AppHandle) -> bool {
+    use tauri::Manager as _;
+    if let Some(w) = app.get_window("main") {
+        let _ = w.set_always_on_top(true);
+        let _ = w.set_focus();
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    main_window_is_key(app).await
+}
+
+fn release_focus(app: &tauri::AppHandle) {
+    use tauri::Manager as _;
+    if let Some(w) = app.get_window("main") {
+        let _ = w.set_always_on_top(false);
+    }
+}
+
+/// #182: before any panel is masked, real clicks on both pages and on the
+/// main webview, as a person's are in the running app. AppKit then meets the
+/// webview class through real hit testing before `hitTest:` is added to it,
+/// which is the case the masks must survive (a fresh example run otherwise
+/// hits the class for the first time after the mask, and passed by luck).
+async fn warm_up_clicks(app: &tauri::AppHandle, points: &[(f64, f64)]) {
+    if !focus_for_clicks(app).await {
+        println!("NOTE #182 warm-up clicks NOT RUN: Astral's window is not the key window");
+        release_focus(app);
+        return;
+    }
+    for &(x, y) in points {
+        let posted = post_click(app, x, y).await;
+        check(&format!("#182 a warm-up click at ({x}, {y}) before the first mask can be posted"), posted.is_ok(), &format!("{posted:?}"));
+        tokio::time::sleep(Duration::from_millis(150)).await;
+    }
+    release_focus(app);
+}
+
+/// What the canvas would do while a panel is dragged, in viewport terms: the
+/// front panel's webview at `frame`, its header 40 px above it.
+struct DragSetup<'a> {
+    back: &'a str,
+    front: &'a str,
+    /// The front panel's webview before the drag.
+    frame: astral_desktop::commands::browser_layers::LayerRect,
+    /// The open menu over the back panel (kept in its mask).
+    menu: astral_desktop::commands::browser_layers::LayerRect,
+}
+
+/// The front panel's whole rect (header included) when its webview is at `frame`.
+fn panel_rect(frame: astral_desktop::commands::browser_layers::LayerRect) -> astral_desktop::commands::browser_layers::LayerRect {
+    astral_desktop::commands::browser_layers::LayerRect::new(frame.x, frame.y - 40.0, frame.w, frame.h + 40.0)
+}
+
+/// Stack `back` under `front` and mask the back page under the front panel and the menu.
+async fn sync_pair(app: &tauri::AppHandle, main_wv: &tauri::Webview, s: &DragSetup<'_>, frame: astral_desktop::commands::browser_layers::LayerRect) -> Result<(), String> {
+    use std::collections::HashMap;
+    let masks: HashMap<String, Vec<_>> = HashMap::from([(s.back.to_owned(), vec![panel_rect(frame), s.menu]), (s.front.to_owned(), vec![])]);
+    astral_desktop::commands::browser_layers::browser_layer_sync(main_wv.clone(), app.clone(), vec![s.back.to_owned(), s.front.to_owned()], masks).await
+}
+
+/// #182: a real mouse-down on the front panel's header over the back page,
+/// six mouse-dragged steps to the left and a mouse-up. Like the canvas, each
+/// step the main webview reports moves the front panel and re-syncs the back
+/// page's mask. The main webview must get the whole gesture and the pages none.
+#[allow(clippy::too_many_lines)] // one gesture, one check per line
+async fn real_drag(mcp: &mut Mcp, app: &tauri::AppHandle, main_wv: &tauri::Webview, s: &DragSetup<'_>, start: (f64, f64)) {
+    use astral_desktop::commands::browser::browser_tab_set_bounds;
+    use astral_desktop::commands::browser_layers::{probe, LayerRect};
+    let movers = "window.__e2eMove = 0; addEventListener('mousemove', () => { window.__e2eMove++; }, true); 'ok'";
+    for tab in [s.back, s.front] {
+        mcp.eval(tab, movers).await;
+    }
+    let (b0, f0, _) = click_counts(mcp, main_wv, s.back, s.front).await;
+    let m0 = main_counts(main_wv);
+    let routed0 = probe(app, vec![]).await.map(|p| (p.routed_hit_tests, p.masked_skips)).unwrap_or_default();
+    let (step, steps) = (40.0, 6_u32);
+    let mut posted = post_button(app, start.0, start.1, MouseStep::Down).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let mut at = s.frame;
+    let mut last = start;
+    for i in 1..=steps {
+        last = (start.0 - step * f64::from(i), start.1);
+        posted = posted.and(post_button(app, last.0, last.1, MouseStep::Drag).await);
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        // The canvas: follow the pointer the main webview reports.
+        let m = main_counts(main_wv);
+        if m.down > m0.down {
+            #[allow(clippy::cast_precision_loss)] // a viewport coordinate
+            let x = s.frame.x + (m.x as f64 - start.0);
+            if (x - at.x).abs() > f64::EPSILON {
+                at = LayerRect::new(x, s.frame.y, s.frame.w, s.frame.h);
+                let moved = browser_tab_set_bounds(app.clone(), s.front.to_owned(), at.x, at.y, at.w, at.h, None).await;
+                let synced = sync_pair(app, main_wv, s, at).await;
+                posted = posted.and(moved).and(synced);
+            }
+        }
+    }
+    posted = posted.and(post_button(app, last.0, last.1, MouseStep::Up).await);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    check("#182 a real mouse-down, six mouse-dragged and a mouse-up can be posted (and the panel moved with them)", posted.is_ok(), &format!("{posted:?}"));
+    let m1 = main_counts(main_wv);
+    let (b1, f1, _) = click_counts(mcp, main_wv, s.back, s.front).await;
+    let (back_moves, front_moves) = (page_count(mcp, s.back, "__e2eMove").await, page_count(mcp, s.front, "__e2eMove").await);
+    let pr = probe(app, vec![]).await.ok();
+    let front_x = pr.as_ref().and_then(|p| p.views.iter().find(|v| v.label == format!("astral-tab-{}", s.front)).map(|v| v.frame.x));
+    let routed1 = pr.as_ref().map(|p| (p.routed_hit_tests, p.masked_skips)).unwrap_or_default();
+    println!(
+        "      real drag from {start:?} to {last:?}: main webview down {}->{} moves {}->{} up {}->{} x {}; back page down {b0}->{b1} moves {back_moves}; front page down {f0}->{f1} moves {front_moves}; front panel x {front_x:?}; routed hitTest: calls {}->{} mask skips {}->{}",
+        m0.down, m1.down, m0.moves, m1.moves, m0.up, m1.up, m1.x, routed0.0, routed1.0, routed0.1, routed1.1
+    );
+    check("#182 the drag's mouse-down on the front header over the back page reaches the main webview", m1.down == m0.down + 1, &format!("main down {}->{}", m0.down, m1.down));
+    check("#182 …and the back page gets no mouse-down", b1 == b0, &format!("back {b0}->{b1}"));
+    check("#182 …nor does the front page", f1 == f0, &format!("front {f0}->{f1}"));
+    #[allow(clippy::cast_possible_truncation)] // a whole number of CSS pixels
+    let end_x = last.0 as i64;
+    check("#182 the main webview follows the drag to its end and gets the mouse-up", m1.moves >= m0.moves + 3 && m1.x == end_x && m1.up == m0.up + 1, &format!("moves {}->{} x {} (want {end_x}) up {}->{}", m0.moves, m1.moves, m1.x, m0.up, m1.up));
+    let want_x = s.frame.x - step * f64::from(steps);
+    check("#182 the front panel moved with the drag", front_x.is_some_and(|x| (x - want_x).abs() < 0.5), &format!("{front_x:?} (want {want_x})"));
+    if routing_disabled() {
+        println!("NOTE #182 AGENT_E2E_NO_HIT_ROUTE=1: hit-test routing is off on purpose; the checks above are expected to FAIL");
+    } else {
+        check("#182 real events reached the routed hitTest: and it stepped past the masked back page", routed1.0 > routed0.0 && routed1.1 > routed0.1, &format!("calls {}->{} skips {}->{}", routed0.0, routed1.0, routed0.1, routed1.1));
+    }
+    // Back where it was, for the checks that follow.
+    let _ = browser_tab_set_bounds(app.clone(), s.front.to_owned(), s.frame.x, s.frame.y, s.frame.w, s.frame.h, None).await;
+    let _ = sync_pair(app, main_wv, s, s.frame).await;
 }
 
 /// #166: a real click on the front panel's header, over the back page, goes
 /// to the main webview (Astral's HTML), not to the page behind; a real click
-/// where only the back page is still reaches it.
-async fn real_clicks(mcp: &mut Mcp, app: &tauri::AppHandle, back: &str, front: &str, on_header: (f64, f64), on_back: (f64, f64)) {
+/// where only the back page is still reaches it. #182: a real drag by that
+/// header moves the panel.
+async fn real_clicks(mcp: &mut Mcp, app: &tauri::AppHandle, s: &DragSetup<'_>, on_header: (f64, f64), on_back: (f64, f64)) {
     use tauri::Manager as _;
+    let (back, front) = (s.back, s.front);
     let counter = "window.__e2eDown = 0; addEventListener('mousedown', () => { window.__e2eDown++; }, true); 'ok'";
     for tab in [back, front] {
         mcp.eval(tab, counter).await;
@@ -876,31 +1099,30 @@ async fn real_clicks(mcp: &mut Mcp, app: &tauri::AppHandle, back: &str, front: &
     // fragment. It loads `devUrl`, which may be a running Astral UI whose own
     // code moves the URL, so it holds a blank page for these clicks and gets
     // its page back afterwards.
-    // A real click lands in the active app's key window: make it that (as
-    // the capture check does), and let it go again at the end.
-    let main_window = app.get_window("main");
-    if let Some(w) = &main_window {
-        let _ = w.set_always_on_top(true);
-        let _ = w.set_focus();
-    }
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    // macOS lets another app keep the focus (activation is cooperative), and
-    // a window that is not key does not take a click like a real one: then
-    // the check cannot say anything, and is reported as not run.
-    if !main_window_is_key(app).await {
+    if !focus_for_clicks(app).await {
         println!("NOTE #166 real-click checks NOT RUN: Astral's window is not the key window (another app kept the focus); run again without using the computer");
-        if let Some(w) = &main_window {
-            let _ = w.set_always_on_top(false);
-        }
+        release_focus(app);
         return;
     }
-    let original = main_wv.url().ok();
+    let original = astral_desktop::webview_url::current_url(&main_wv);
     let _ = main_wv.navigate("about:blank".parse().expect("url"));
     tokio::time::sleep(Duration::from_millis(500)).await;
-    let _ = main_wv.eval("window.__e2eDown = 0; addEventListener('mousedown', () => { window.__e2eDown++; location.hash = 'e2e-down-' + window.__e2eDown; }, true); location.hash = 'e2e-down-0';");
+    let _ = main_wv.eval(MAIN_COUNTER);
     tokio::time::sleep(Duration::from_millis(300)).await;
-    let armed = main_wv.url().map(|u| u.to_string()).unwrap_or_default();
-    check("#166 the main webview's click counter is armed", armed.ends_with("#e2e-down-0"), &armed);
+    let armed = astral_desktop::webview_url::current_url_string(&main_wv);
+    check("#166 the main webview's click counter is armed", armed.ends_with("#e2e-down-0-move-0-up-0-x-0"), &armed);
+    // #186: the native `browser:focused` event a mouse-down in a page raises.
+    let focused: Arc<Mutex<Vec<String>>> = Arc::default();
+    let focus_listener = {
+        let sink = Arc::clone(&focused);
+        app.listen_any("browser:focused", move |e| {
+            if let Ok(v) = serde_json::from_str::<Value>(e.payload()) {
+                if let Some(id) = v.get("tab_id").and_then(Value::as_str) {
+                    sink.lock().unwrap().push(id.to_owned());
+                }
+            }
+        })
+    };
     let posted = post_click(app, on_header.0, on_header.1).await;
     check("#166 a real mouse-down/up can be posted to the main window", posted.is_ok(), &format!("{posted:?}"));
     let (b, f, m) = counts_when(mcp, &main_wv, back, front, (0, 0, 1)).await;
@@ -912,12 +1134,25 @@ async fn real_clicks(mcp: &mut Mcp, app: &tauri::AppHandle, back: &str, front: &
     let (b2, f2, m2) = counts_when(mcp, &main_wv, back, front, (b + 1, f, m)).await;
     println!("      real click on the visible back page {on_back:?}: back page {b2}, front page {f2}, main webview {m2}");
     check("#166 a real click on the visible part of the back page still reaches it", b2 == b + 1 && f2 == f && m2 == m, &format!("back {b}->{b2} front {f}->{f2} main {m}->{m2}"));
+
+    // #186: the event comes from `NSApp.currentEvent`, which only events that
+    // went through the application's queue set (a real click does; a bare
+    // `-[NSWindow sendEvent:]` does not), so these two clicks are queued.
+    focused.lock().unwrap().clear();
+    QUEUED_CLICKS.store(true, std::sync::atomic::Ordering::SeqCst);
+    let (h, b3) = (post_click(app, on_header.0, on_header.1).await, post_click(app, on_back.0, on_back.1).await);
+    QUEUED_CLICKS.store(false, std::sync::atomic::Ordering::SeqCst);
+    check("#186 queued mouse-down/up pairs can be posted", h.is_ok() && b3.is_ok(), &format!("{h:?} {b3:?}"));
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let got = focused.lock().unwrap().clone();
+    check("#186 a real mouse-down on the back page emits browser:focused once, for that tab; the one on the header (main webview) emits none", got == [back.to_owned()], &format!("{got:?}"));
+    app.unlisten(focus_listener);
+
+    real_drag(mcp, app, &main_wv, s, on_header).await;
     if let Some(url) = original {
         let _ = main_wv.navigate(url);
     }
-    if let Some(w) = &main_window {
-        let _ = w.set_always_on_top(false);
-    }
+    release_focus(app);
 }
 
 /// #166: two overlapping browser panels stay live; native order and masks.
@@ -951,6 +1186,11 @@ async fn live_layers(mcp: &mut Mcp, app: &tauri::AppHandle, base: &str) {
     // its webview) and an open menu over the back panel.
     let front_panel = LayerRect::new(300.0, 160.0, 700.0, 540.0);
     let menu = LayerRect::new(40.0, 80.0, 160.0, 120.0);
+    let real = std::env::var("AGENT_E2E_REAL_CLICKS").is_ok_and(|v| v == "1");
+    if real {
+        // Where both pages are, where only the back one is, and the main webview.
+        warm_up_clicks(app, &[(500.0, 300.0), (100.0, 400.0), (1100.0, 100.0)]).await;
+    }
     let sync = |order: Vec<&String>, masks: Vec<(&String, Vec<LayerRect>)>| {
         let order: Vec<String> = order.into_iter().cloned().collect();
         let masks: HashMap<String, Vec<LayerRect>> = masks.into_iter().map(|(k, v)| (k.clone(), v)).collect();
@@ -982,17 +1222,18 @@ async fn live_layers(mcp: &mut Mcp, app: &tauri::AppHandle, base: &str) {
         println!("NOTE #166 AGENT_E2E_NO_HIT_ROUTE=1: hit-test routing is off on purpose (routed: {}); the real-click check below is expected to FAIL", pr.hit_test_routed);
     } else {
         check("#166 AppKit is made to hit-test through the masks (content view routed, page class has hitTest:)", pr.hit_test_routed && pr.hit_test_masked, &format!("routed {} masked {}", pr.hit_test_routed, pr.hit_test_masked));
+        check("#182 the probe reports no routing error (a KVO-observed content view would be one)", pr.route_error.is_none(), &format!("{:?} (content view {})", pr.route_error, pr.content_class));
     }
     check("#166 a click where both overlap reaches the front page, and the back page where only it is", pr.hits[2].as_deref() == Some(&*format!("astral-tab-{front}")) && pr.hits[3].as_deref() == Some(&*format!("astral-tab-{back}")), &format!("{:?}", pr.hits));
 
     // Real clicks, through -[NSWindow sendEvent:] like the window server's:
     // the probe above calls hitTest: itself, which AppKit does not do for a
     // tree of classes that never overrode it, so it cannot tell the two apart.
-    // Opt-in (`AGENT_E2E_REAL_CLICKS=1`): the result depends on the window
-    // being key and on whether macOS met wry's class before the first mask,
-    // neither of which this run controls, so it is not a default gate.
-    if std::env::var("AGENT_E2E_REAL_CLICKS").is_ok_and(|v| v == "1") {
-        real_clicks(mcp, app, &back, &front, p_header, p_back).await;
+    // Opt-in (`AGENT_E2E_REAL_CLICKS=1`): it raises and focuses the window,
+    // and needs it to be the key window, which this run does not control.
+    if real {
+        let setup = DragSetup { back: &back, front: &front, frame: LayerRect::new(300.0, 200.0, 700.0, 500.0), menu };
+        real_clicks(mcp, app, &setup, p_header, p_back).await;
     } else {
         println!("NOTE #166 real-click checks NOT RUN: set AGENT_E2E_REAL_CLICKS=1 (raises and focuses the window)");
     }
@@ -1045,7 +1286,7 @@ async fn live_layers(mcp: &mut Mcp, app: &tauri::AppHandle, base: &str) {
     }
 
     // A move re-derives the mask from the new frame: the menu hole stays where the menu is.
-    browser_tab_set_bounds(app.clone(), back.clone(), 20.0, 40.0, 700.0, 500.0).await.expect("move");
+    browser_tab_set_bounds(app.clone(), back.clone(), 20.0, 40.0, 700.0, 500.0, None).await.expect("move");
     // A stale mask would sit 20 px to the right: (215, 140) cut, (50, 140) painted.
     let pr = probe(app, vec![p_menu, (215.0, 140.0), (50.0, 140.0)]).await.expect("probe");
     let b = view(&pr, &back).expect("back view");
@@ -1283,7 +1524,7 @@ async fn tab_windows(mcp: &mut Mcp, app: &tauri::AppHandle, base: &str, bridge: 
     // The canvas does not move a tab that is in a window.
     astral_desktop::commands::browser::browser_tab_hide(app.clone(), tab.to_owned()).await.unwrap();
     astral_desktop::commands::browser::browser_tabs_hide_all(app.clone()).await.unwrap();
-    astral_desktop::commands::browser::browser_tab_set_bounds(app.clone(), tab.to_owned(), 5.0, 5.0, 300.0, 300.0).await.unwrap();
+    astral_desktop::commands::browser::browser_tab_set_bounds(app.clone(), tab.to_owned(), 5.0, 5.0, 300.0, 300.0, None).await.unwrap();
     let still = mcp.eval(tab, "String(performance.timeOrigin) + '|' + (innerWidth > 400)").await;
     check("#165 hide, hide_all and set_bounds from the canvas leave a detached page alone", still.contains(&origin) && still.contains("true"), &still);
     let r = mcp.call("activate_tab", json!({"tabId": tab})).await;
@@ -1808,7 +2049,7 @@ fn main() {
                     for (label, _) in h.webviews() {
                         let Some(id) = label.strip_prefix("astral-tab-").map(str::to_owned) else { continue };
                         if id == tab {
-                            let _ = astral_desktop::commands::browser::browser_tab_set_bounds(h.clone(), id, 0.0, 40.0, 1000.0, 760.0).await;
+                            let _ = astral_desktop::commands::browser::browser_tab_set_bounds(h.clone(), id, 0.0, 40.0, 1000.0, 760.0, None).await;
                         } else {
                             let _ = astral_desktop::commands::browser::browser_tab_hide(h.clone(), id).await;
                         }
