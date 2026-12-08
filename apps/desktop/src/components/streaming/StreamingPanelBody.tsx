@@ -249,7 +249,12 @@ export const StreamingPanelBody: Component<Props> = (props) => {
       void streamingStore.mount(props.panelId, props.serviceId, bounds).then(() => {
         // Defensive: the window or layout may have moved while the webview was
         // being created, and syncs during that wait have no tab id to address.
-        requestAnimationFrame(() => syncBounds());
+        // Same guard as the effect below: a panel minimized, or an overlay
+        // opened, while mounting must stay hidden.
+        requestAnimationFrame(() => {
+          if (props.minimized || browserOverlays.isBlocked()) hideSurface();
+          else syncBounds();
+        });
       });
     } else {
       void streamingStore.setBounds(props.panelId, bounds);
