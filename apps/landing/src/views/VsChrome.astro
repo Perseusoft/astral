@@ -1,5 +1,4 @@
 ---
-import { tint } from "../lib/tone";
 import BaseLayout from "../layouts/BaseLayout.astro";
 import Navigation from "../components/Navigation.astro";
 import Footer from "../components/Footer.astro";
@@ -58,10 +57,6 @@ const faqJsonLd = {
   <main class="pt-24">
     <!-- Hero -->
     <section class="relative overflow-hidden px-6 py-20 lg:px-8">
-      <div class="absolute inset-0 -z-10">
-        <div class="absolute top-1/3 left-1/2 -translate-x-1/2 h-[500px] w-[800px] rounded-full bg-tangerine/10 blur-[160px]"></div>
-        <div class="absolute bottom-0 end-1/4 h-[300px] w-[400px] rounded-full bg-horizon/10 blur-[120px]"></div>
-      </div>
 
       <div class="mx-auto max-w-5xl">
         <!-- Breadcrumb -->
@@ -90,7 +85,7 @@ const faqJsonLd = {
     <!-- Comparison Table -->
     <section class="py-20 px-6 lg:px-8">
       <div class="mx-auto max-w-5xl">
-        <h2 class="text-2xl font-bold text-fg mb-10 text-center">
+        <h2 class="text-2xl font-bold text-fg mb-10">
           {tx.t.sideBySideAgenticBrowser}
         </h2>
 
@@ -100,7 +95,6 @@ const faqJsonLd = {
           <div class="grid grid-cols-1 sm:grid-cols-3 border-b border-ink/[0.06]">
             <div class="hidden sm:block px-6 py-4 text-xs font-semibold uppercase tracking-wider text-fg-subtle">{tx.t.feature}</div>
             <div class="hidden sm:flex px-6 py-4 items-center gap-2">
-              <span class="inline-block h-2 w-2 rounded-full bg-accent animate-pulse"></span>
               <span class="text-sm font-bold text-accent-ink">{tx.t.astral}</span>
               <span class="ms-2 text-xs text-fg-faint">{tx.t.agenticBrowser}</span>
             </div>
@@ -155,7 +149,6 @@ const faqJsonLd = {
                 {row.feature}
               </div>
               <div class="px-6 py-4 text-sm text-fg flex items-start gap-2">
-                <span class="mt-0.5 text-accent-ink shrink-0">&#10003;</span>
                 {row.astral}
               </div>
               <div class="px-6 py-4 text-sm text-fg-muted">
@@ -181,21 +174,17 @@ const faqJsonLd = {
             {
               title: tx.data.list2[0].title,
               body: tx.data.list2[0].body,
-              color: "tangerine",
             },
             {
               title: tx.data.list2[1].title,
               body: tx.data.list2[1].body,
-              color: "accent",
             },
             {
               title: tx.data.list2[2].title,
               body: tx.data.list2[2].body,
-              color: "horizon",
             },
           ].map((card) => (
-            <div class="rounded-2xl border border-ink/[0.06] bg-ink/[0.02] p-6">
-              <div class="mb-3 inline-flex h-2 w-8 rounded-full" style={`background: ${tint(card.color, 25)}`}></div>
+            <div class="border-t border-ink/[0.12] pt-5">
               <h3 class="text-base font-semibold text-fg mb-2">{card.title}</h3>
               <p class="text-sm text-fg-muted leading-relaxed">{card.body}</p>
             </div>
@@ -218,30 +207,21 @@ const faqJsonLd = {
             {
               title: tx.data.list3[0].title,
               body: tx.data.list3[0].body,
-              icon: "M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z",
             },
             {
               title: tx.data.list3[1].title,
               body: tx.data.list3[1].body,
-              icon: "M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z",
             },
             {
               title: tx.data.list3[2].title,
               body: tx.data.list3[2].body,
-              icon: "M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z",
             },
             {
               title: tx.data.list3[3].title,
               body: tx.data.list3[3].body,
-              icon: "M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z",
             },
           ].map((card) => (
-            <div class="group rounded-2xl border border-ink/[0.06] bg-ink/[0.02] p-6 hover:border-tangerine-line/20 transition-all duration-300">
-              <div class="mb-4 inline-flex items-center justify-center rounded-xl p-2.5 bg-tangerine/10 text-tangerine-ink">
-                <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
-                  <path stroke-linecap="round" stroke-linejoin="round" d={card.icon} />
-                </svg>
-              </div>
+            <div class="border-t border-ink/[0.12] pt-5">
               <h3 class="text-base font-semibold text-fg mb-2">{card.title}</h3>
               <p class="text-sm text-fg-muted leading-relaxed">{card.body}</p>
             </div>
@@ -253,7 +233,7 @@ const faqJsonLd = {
     <!-- FAQ -->
     <section class="py-20 px-6 lg:px-8 border-t border-ink/[0.06]">
       <div class="mx-auto max-w-5xl">
-        <h2 class="text-2xl font-bold text-fg mb-10 text-center">
+        <h2 class="text-2xl font-bold text-fg mb-10">
           {tx.t.frequentlyAskedQuestions}
         </h2>
         <div class="space-y-4 max-w-3xl mx-auto">
@@ -322,7 +302,7 @@ const faqJsonLd = {
         </p>
         <a
           href={lnk("/#download")}
-          class="group inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-tangerine to-accent px-8 py-3.5 text-base font-semibold text-on-accent shadow-lg shadow-tangerine/25 transition-all duration-300 hover:shadow-tangerine/40 hover:scale-[1.03] hover:-translate-y-0.5"
+          class="group inline-flex items-center gap-2 rounded-xl bg-accent px-8 py-3.5 text-base font-semibold text-on-accent transition-colors"
         >
           {tx.t.downloadAstral}
           <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 transition-transform group-hover:translate-x-1 rtl:-scale-x-100 rtl:group-hover:-translate-x-1" viewBox="0 0 20 20" fill="currentColor">

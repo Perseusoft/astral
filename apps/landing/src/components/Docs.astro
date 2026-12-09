@@ -39,16 +39,13 @@ const topics = [
 ---
 
 <section id="docs" class="relative overflow-hidden scroll-mt-24 px-6 py-24 lg:px-8" aria-labelledby="docs-title">
-  <div class="absolute inset-0 -z-10" aria-hidden="true">
-    <div class="absolute top-0 end-1/4 h-[380px] w-[560px] rounded-full bg-tangerine/[0.06] blur-[160px]"></div>
-  </div>
 
   <div class="mx-auto max-w-6xl">
-    <div class="text-center mb-12">
-      <h2 id="docs-title" class="text-3xl font-bold sm:text-4xl bg-gradient-to-r from-grad-from to-grad-to bg-clip-text text-transparent inline-block">
+    <div class="mb-12 max-w-2xl">
+      <h2 id="docs-title" class="text-3xl font-bold sm:text-4xl">
         {tx.t.docs}
       </h2>
-      <p class="mt-4 text-lg text-fg-muted max-w-2xl mx-auto">
+      <p class="mt-4 text-lg text-fg-muted max-w-2xl">
         {tx.t.fromTheFirstInstallTo}
       </p>
     </div>
@@ -75,7 +72,7 @@ const topics = [
       </li>
     </ul>
 
-    <p class="mt-8 text-center text-sm text-fg-subtle">
+    <p class="mt-8 text-sm text-fg-subtle">
       {tx.t.alsoIn}
       {LOCALES.filter((l) => l !== "en").map((l, i) => (
         <>{i > 0 && ", "}<a href={docsPath(l)} lang={LOCALE_INFO[l].htmlLang} hreflang={LOCALE_INFO[l].hreflang} class="text-fg-muted underline decoration-dotted underline-offset-2 hover:text-accent-ink">{LOCALE_INFO[l].label}</a></>

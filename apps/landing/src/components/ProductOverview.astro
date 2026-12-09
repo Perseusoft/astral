@@ -3,12 +3,12 @@ import { useSite } from "../i18n/site";
 const { s: S, r: rich } = useSite(Astro);
 const tx = S.productOverview;
 const benefits = [
-  { number: '01', title: tx.benefits[0].title, body: tx.benefits[0].body, link: '#developers', label: tx.benefits[0].label },
-  { number: '02', title: tx.benefits[1].title, body: tx.benefits[1].body, link: '#tests', label: tx.benefits[1].label },
-  { number: '03', title: tx.benefits[2].title, body: tx.benefits[2].body, link: '#compare', label: tx.benefits[2].label },
+  { title: tx.benefits[0].title, body: tx.benefits[0].body, link: '#developers', label: tx.benefits[0].label },
+  { title: tx.benefits[1].title, body: tx.benefits[1].body, link: '#tests', label: tx.benefits[1].label },
+  { title: tx.benefits[2].title, body: tx.benefits[2].body, link: '#compare', label: tx.benefits[2].label },
 ];
 ---
 <section id="features" class="overview-section" aria-labelledby="overview-title">
-  <div class="section-intro"><p class="eyebrow">{tx.t.lessHandoffMoreBuilding}</p><h2 id="overview-title"><Fragment set:html={rich(tx.t.fromItShouldWorkTo)} /></h2><p>{tx.t.aBrowserBuiltForThe}</p></div>
-  <div class="benefit-grid">{benefits.map((item) => <article><span class="benefit-number">{item.number}</span><h3>{item.title}</h3><p>{item.body}</p><a href={item.link}>{item.label} <span class="rtl-flip" aria-hidden="true">↗</span></a></article>)}</div>
+  <div class="section-intro"><h2 id="overview-title"><Fragment set:html={rich(tx.t.fromItShouldWorkTo)} /></h2><p>{tx.t.aBrowserBuiltForThe}</p></div>
+  <div class="benefit-grid">{benefits.map((item) => <article><h3>{item.title}</h3><p>{item.body}</p><a href={item.link}>{item.label} <span class="rtl-flip" aria-hidden="true">↗</span></a></article>)}</div>
 </section>

@@ -11,11 +11,11 @@ interface Props {
 const { currentPage = "home" } = Astro.props;
 ---
 
-<nav aria-label={tx.t.mainNavigation} class="fixed top-0 z-50 w-full border-b border-ink/[0.04] bg-bg/80 backdrop-blur-xl">
+<nav aria-label={tx.t.mainNavigation} class="fixed top-0 z-50 w-full border-b border-ink/[0.04] bg-bg">
   <div class="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
     <a href={lnk("/")} class="flex items-center gap-2.5">
       <img src="/logo-mark.svg" alt="" class="h-7 w-7" />
-      <span class="text-xl font-bold tracking-wide bg-gradient-to-r from-grad-from via-grad-via to-grad-to bg-clip-text text-transparent">
+      <span class="text-xl font-bold tracking-wide text-fg">
         {tx.t.astral}
       </span>
     </a>
@@ -64,7 +64,7 @@ const { currentPage = "home" } = Astro.props;
   </div>
 
   <!-- Mobile nav panel -->
-  <div id="mobile-menu" class="hidden lg:hidden border-t border-ink/[0.04] bg-bg/95 backdrop-blur-xl px-6 py-4 space-y-3">
+  <div id="mobile-menu" class="hidden lg:hidden border-t border-ink/[0.04] bg-bg px-6 py-4 space-y-3">
     <a href={lnk("/#developers")} class="block text-sm text-fg-muted hover:text-accent-ink transition py-1">{tx.t.developers}</a>
     <a href={lnk("/#features")} class="block text-sm text-fg-muted hover:text-accent-ink transition py-1">{tx.t.features}</a>
     <a href={lnk("/agentic-browser")} class="block text-sm text-fg-muted hover:text-accent-ink transition py-1">{tx.t.whyAstral}</a>
