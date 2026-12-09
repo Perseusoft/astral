@@ -159,11 +159,11 @@ export default function ClientSwitcher(props: { labels?: SwitcherLabels }) {
   onCleanup(() => clearTimeout(timer));
 
   return (
-    <div class="rounded-2xl border border-white/[0.08] bg-[#0d0a1a]/80">
+    <div class="rounded-2xl border border-ink/[0.08] bg-surface-2/80">
       <div
         role="tablist"
         aria-label={labels().ariaLabel}
-        class="flex flex-wrap gap-1.5 border-b border-white/[0.06] p-3"
+        class="flex flex-wrap gap-1.5 border-b border-ink/[0.06] p-3"
         onKeyDown={onKeyDown}
       >
         <For each={CLIENTS}>
@@ -177,17 +177,17 @@ export default function ClientSwitcher(props: { labels?: SwitcherLabels }) {
               aria-controls="mcp-client-panel"
               tabIndex={selected() === i() ? 0 : -1}
               onClick={() => select(i())}
-              class="inline-flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#00C9DB]"
+              class="inline-flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors focus-visible:outline focus-visible:outline-1 focus-visible:outline-horizon-line"
               classList={{
-                "border-[#00C9DB]/40 bg-[#00C9DB]/10 text-white": selected() === i(),
-                "border-white/[0.06] text-gray-400 hover:text-gray-200 hover:border-white/[0.12]": selected() !== i(),
+                "border-horizon-line/40 bg-horizon/10 text-fg": selected() === i(),
+                "border-ink/[0.06] text-fg-muted hover:text-fg-strong hover:border-ink/[0.12]": selected() !== i(),
               }}
             >
               <span
                 class="inline-flex h-5 w-5 items-center justify-center rounded font-mono text-[9px] font-bold"
                 classList={{
-                  "bg-[#00C9DB]/20 text-[#00C9DB]": selected() === i(),
-                  "bg-white/[0.05] text-gray-500": selected() !== i(),
+                  "bg-horizon/20 text-horizon-ink": selected() === i(),
+                  "bg-ink/[0.05] text-fg-subtle": selected() !== i(),
                 }}
                 aria-hidden="true"
               >
@@ -205,23 +205,23 @@ export default function ClientSwitcher(props: { labels?: SwitcherLabels }) {
         aria-labelledby={`mcp-client-tab-${client().id}`}
         class="p-4 sm:p-5"
       >
-        <div class="flex items-stretch gap-2 rounded-lg border border-white/[0.07] bg-[#0a0a14]">
-          <code class="flex-1 min-w-0 overflow-x-auto whitespace-pre-wrap break-words sm:whitespace-pre sm:break-normal px-3 py-2.5 font-mono text-xs text-[#00C9DB] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            <span class="select-none text-[#FFB84D]" aria-hidden="true">$ </span>
+        <div class="flex items-stretch gap-2 rounded-lg border border-ink/[0.07] bg-bg">
+          <code class="flex-1 min-w-0 overflow-x-auto whitespace-pre-wrap break-words sm:whitespace-pre sm:break-normal px-3 py-2.5 font-mono text-xs text-horizon-ink [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <span class="select-none text-accent-ink" aria-hidden="true">$ </span>
             {client().command}
           </code>
           <button
             type="button"
             onClick={copy}
-            class="flex flex-shrink-0 items-center rounded-e-lg border-s border-white/[0.07] px-3 text-[11px] font-medium text-gray-400 transition-colors hover:bg-white/[0.04] hover:text-[#00C9DB] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#00C9DB]"
+            class="flex flex-shrink-0 items-center rounded-e-lg border-s border-ink/[0.07] px-3 text-[11px] font-medium text-fg-muted transition-colors hover:bg-ink/[0.04] hover:text-horizon-ink focus-visible:outline focus-visible:outline-1 focus-visible:outline-horizon-line"
             aria-label={copied() ? labels().commandCopied : labels().copyCommand.replace("{command}", client().command)}
           >
             {copied() ? labels().copied : labels().copy}
           </button>
         </div>
-        <p class="mt-3 text-xs leading-relaxed text-gray-400" aria-live="polite">
+        <p class="mt-3 text-xs leading-relaxed text-fg-muted" aria-live="polite">
           <Show when={client().printOnly}>
-            <span class="me-1.5 rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-gray-400">
+            <span class="me-1.5 rounded bg-ink/[0.06] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-fg-muted">
               {labels().printsOnly}
             </span>
           </Show>

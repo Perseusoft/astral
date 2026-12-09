@@ -1,8 +1,8 @@
 ---
 /**
  * "Docs" section of the home page: where the public documentation starts.
- * The pages live in src/pages/docs and are translated (es, pt, fr, de, it);
- * this section is English like the rest of the home page.
+ * The pages live in src/pages/docs and exist in every locale; the topic links
+ * follow the page locale through `lnk`.
  */
 import { LOCALES, LOCALE_INFO, docsPath } from "../i18n/locales";
 import { useSite } from "../i18n/site";
@@ -40,48 +40,48 @@ const topics = [
 
 <section id="docs" class="relative overflow-hidden scroll-mt-24 px-6 py-24 lg:px-8" aria-labelledby="docs-title">
   <div class="absolute inset-0 -z-10" aria-hidden="true">
-    <div class="absolute top-0 right-1/4 h-[380px] w-[560px] rounded-full bg-[#FF7A3D]/[0.06] blur-[160px]"></div>
+    <div class="absolute top-0 end-1/4 h-[380px] w-[560px] rounded-full bg-tangerine/[0.06] blur-[160px]"></div>
   </div>
 
   <div class="mx-auto max-w-6xl">
-    <div class="text-center mb-12 reveal">
-      <div class="mx-auto flex w-fit items-center gap-2 rounded-full border border-[#FFB84D]/20 bg-[#FFB84D]/5 px-3.5 py-1 text-xs font-semibold uppercase tracking-widest text-[#FFB84D] mb-5">
+    <div class="text-center mb-12">
+      <div class="mx-auto flex w-fit items-center gap-2 rounded-full border border-accent-line/20 bg-accent/5 px-3.5 py-1 text-xs font-semibold uppercase tracking-widest text-accent-ink mb-5">
         {tx.t.documentation}
       </div>
-      <h2 id="docs-title" class="text-3xl font-bold sm:text-4xl bg-gradient-to-r from-[#FFB84D] to-[#00C9DB] bg-clip-text text-transparent inline-block">
+      <h2 id="docs-title" class="text-3xl font-bold sm:text-4xl bg-gradient-to-r from-grad-from to-grad-to bg-clip-text text-transparent inline-block">
         {tx.t.docs}
       </h2>
-      <p class="mt-4 text-lg text-gray-400 max-w-2xl mx-auto">
+      <p class="mt-4 text-lg text-fg-muted max-w-2xl mx-auto">
         {tx.t.fromTheFirstInstallTo}
       </p>
     </div>
 
-    <ul class="reveal grid gap-4 sm:grid-cols-2 lg:grid-cols-3" role="list">
+    <ul class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3" role="list">
       {topics.map((t) => (
         <li>
           <a
-            href={t.href}
-            class="group flex h-full flex-col rounded-2xl border border-white/[0.06] bg-white/[0.02] p-5 transition hover:border-[#FFB84D]/30 hover:bg-white/[0.04]"
+            href={lnk(t.href)}
+            class="group flex h-full flex-col rounded-2xl border border-ink/[0.06] bg-ink/[0.02] p-5 transition hover:border-accent-line/30 hover:bg-ink/[0.04]"
           >
-            <span class="text-base font-semibold text-white transition group-hover:text-[#FFB84D]">{t.title}</span>
-            <span class="mt-2 text-sm leading-relaxed text-gray-400">{t.text}</span>
+            <span class="text-base font-semibold text-fg transition group-hover:text-accent-ink">{t.title}</span>
+            <span class="mt-2 text-sm leading-relaxed text-fg-muted">{t.text}</span>
           </a>
         </li>
       ))}
       <li>
         <a
           href={lnk("/docs")}
-          class="flex h-full flex-col justify-center rounded-2xl border border-[#FF7A3D]/25 bg-[#FF7A3D]/10 p-5 text-center font-medium text-[#FFB84D] transition hover:bg-[#FF7A3D]/20"
+          class="flex h-full flex-col justify-center rounded-2xl border border-tangerine-line/25 bg-tangerine/10 p-5 text-center font-medium text-accent-ink transition hover:bg-tangerine/20"
         >
           {tx.t.readTheDocs}
         </a>
       </li>
     </ul>
 
-    <p class="reveal mt-8 text-center text-sm text-gray-500">
+    <p class="mt-8 text-center text-sm text-fg-subtle">
       {tx.t.alsoIn}
       {LOCALES.filter((l) => l !== "en").map((l, i) => (
-        <>{i > 0 && ", "}<a href={docsPath(l)} lang={LOCALE_INFO[l].htmlLang} hreflang={LOCALE_INFO[l].hreflang} class="text-gray-400 underline decoration-dotted underline-offset-2 hover:text-[#FFB84D]">{LOCALE_INFO[l].label}</a></>
+        <>{i > 0 && ", "}<a href={docsPath(l)} lang={LOCALE_INFO[l].htmlLang} hreflang={LOCALE_INFO[l].hreflang} class="text-fg-muted underline decoration-dotted underline-offset-2 hover:text-accent-ink">{LOCALE_INFO[l].label}</a></>
       ))}.
     </p>
   </div>

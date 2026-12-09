@@ -10,45 +10,45 @@ interface Props {
 const { currentPage = "home" } = Astro.props;
 ---
 
-<nav aria-label={tx.t.mainNavigation} class="fixed top-0 z-50 w-full border-b border-white/[0.04] bg-[#0a0a14]/80 backdrop-blur-xl">
+<nav aria-label={tx.t.mainNavigation} class="fixed top-0 z-50 w-full border-b border-ink/[0.04] bg-bg/80 backdrop-blur-xl">
   <div class="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
     <a href={lnk("/")} class="flex items-center gap-2.5">
       <img src="/logo-icon-flat.svg" alt="" class="h-7 w-7" />
-      <span class="text-xl font-bold tracking-wide bg-gradient-to-r from-[#FFB84D] via-[#FF7A3D] to-[#00C9DB] bg-clip-text text-transparent">
+      <span class="text-xl font-bold tracking-wide bg-gradient-to-r from-grad-from via-grad-via to-grad-to bg-clip-text text-transparent">
         {tx.t.astral}
       </span>
     </a>
 
     <!-- Desktop nav -->
     <div class="hidden lg:flex items-center gap-6 text-sm">
-      <a href={lnk("/#developers")} class="text-gray-400 hover:text-[#FFB84D] transition">{tx.t.developers}</a>
-      <a href={lnk("/#features")} class={`transition ${currentPage === "home" ? "text-[#FFB84D]" : "text-gray-400 hover:text-[#FFB84D]"}`}>{tx.t.features}</a>
+      <a href={lnk("/#developers")} class="text-fg-muted hover:text-accent-ink transition">{tx.t.developers}</a>
+      <a href={lnk("/#features")} class={`transition ${currentPage === "home" ? "text-accent-ink" : "text-fg-muted hover:text-accent-ink"}`}>{tx.t.features}</a>
       <a
         href={lnk("/agentic-browser")}
-        class={`transition ${currentPage === "agentic-browser" ? "text-[#FFB84D]" : "text-gray-400 hover:text-[#FFB84D]"}`}
+        class={`transition ${currentPage === "agentic-browser" ? "text-accent-ink" : "text-fg-muted hover:text-accent-ink"}`}
       >
         {tx.t.whyAstral}
       </a>
       <a
         href={lnk("/uadp")}
-        class={`transition ${currentPage === "uadp" ? "text-[#FFB84D]" : "text-gray-400 hover:text-[#FFB84D]"}`}
+        class={`transition ${currentPage === "uadp" ? "text-accent-ink" : "text-fg-muted hover:text-accent-ink"}`}
       >
         {tx.t.uadp}
       </a>
       <a
         href={lnk("/docs")}
-        class={`transition ${currentPage === "docs" ? "text-[#FFB84D]" : "text-gray-400 hover:text-[#FFB84D]"}`}
+        class={`transition ${currentPage === "docs" ? "text-accent-ink" : "text-fg-muted hover:text-accent-ink"}`}
       >
         {tx.t.docs}
       </a>
-      <a href={lnk("/#download")} class="rounded-lg bg-[#FFB84D] px-4 py-2 font-semibold text-[#0a0a14] hover:bg-[#ffcb7c] transition">{tx.t.downloads}</a>
+      <a href={lnk("/#download")} class="rounded-lg bg-accent px-4 py-2 font-semibold text-on-accent hover:bg-accent-hover transition">{tx.t.downloads}</a>
       <LanguageMenu />
     </div>
 
     <!-- Mobile hamburger -->
     <button
       id="mobile-menu-btn"
-      class="lg:hidden p-2 text-gray-400 hover:text-[#FFB84D] transition"
+      class="lg:hidden p-2 text-fg-muted hover:text-accent-ink transition"
       aria-label={tx.t.openMenu}
       data-open-label={tx.t.openMenu}
       data-close-label={tx.t.closeMenu}
@@ -62,13 +62,13 @@ const { currentPage = "home" } = Astro.props;
   </div>
 
   <!-- Mobile nav panel -->
-  <div id="mobile-menu" class="hidden lg:hidden border-t border-white/[0.04] bg-[#0a0a14]/95 backdrop-blur-xl px-6 py-4 space-y-3">
-    <a href={lnk("/#developers")} class="block text-sm text-gray-400 hover:text-[#FFB84D] transition py-1">{tx.t.developers}</a>
-    <a href={lnk("/#features")} class="block text-sm text-gray-400 hover:text-[#FFB84D] transition py-1">{tx.t.features}</a>
-    <a href={lnk("/agentic-browser")} class="block text-sm text-gray-400 hover:text-[#FFB84D] transition py-1">{tx.t.whyAstral}</a>
-    <a href={lnk("/uadp")} class="block text-sm text-gray-400 hover:text-[#FFB84D] transition py-1">{tx.t.uadp}</a>
-    <a href={lnk("/docs")} class="block text-sm text-gray-400 hover:text-[#FFB84D] transition py-1">{tx.t.docs}</a>
-    <a href={lnk("/#download")} class="block text-sm text-gray-400 hover:text-[#FFB84D] transition py-1">{tx.t.downloads}</a>
+  <div id="mobile-menu" class="hidden lg:hidden border-t border-ink/[0.04] bg-bg/95 backdrop-blur-xl px-6 py-4 space-y-3">
+    <a href={lnk("/#developers")} class="block text-sm text-fg-muted hover:text-accent-ink transition py-1">{tx.t.developers}</a>
+    <a href={lnk("/#features")} class="block text-sm text-fg-muted hover:text-accent-ink transition py-1">{tx.t.features}</a>
+    <a href={lnk("/agentic-browser")} class="block text-sm text-fg-muted hover:text-accent-ink transition py-1">{tx.t.whyAstral}</a>
+    <a href={lnk("/uadp")} class="block text-sm text-fg-muted hover:text-accent-ink transition py-1">{tx.t.uadp}</a>
+    <a href={lnk("/docs")} class="block text-sm text-fg-muted hover:text-accent-ink transition py-1">{tx.t.docs}</a>
+    <a href={lnk("/#download")} class="block text-sm text-fg-muted hover:text-accent-ink transition py-1">{tx.t.downloads}</a>
     <LanguageMenu inline />
   </div>
 </nav>

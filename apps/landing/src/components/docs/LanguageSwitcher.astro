@@ -18,7 +18,7 @@ const { locale, slug, label } = Astro.props;
           lang={LOCALE_INFO[l].htmlLang}
           hreflang={LOCALE_INFO[l].hreflang}
           aria-current={l === locale ? "true" : undefined}
-          class={`block rounded-lg border px-2.5 py-1 text-xs transition ${l === locale ? "border-[#00C9DB]/40 bg-[#00C9DB]/10 font-medium text-white" : "border-white/[0.08] text-gray-400 hover:border-white/[0.2] hover:text-white"}`}
+          class={`block rounded-lg border px-2.5 py-1 text-xs transition ${l === locale ? "border-horizon-line/40 bg-horizon/10 font-medium text-fg" : "border-ink/[0.08] text-fg-muted hover:border-ink/[0.2] hover:text-fg"}`}
         >
           {LOCALE_INFO[l].label}
         </a>

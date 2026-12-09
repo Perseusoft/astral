@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PREFIXED_LOCALES } from "../locales";
-import { detectLocale } from "./links";
+import { detectLocale, richText } from "./links";
 
 const supported = PREFIXED_LOCALES as readonly string[];
 
@@ -36,5 +36,11 @@ describe("detectLocale", () => {
   it("survives being inlined as source text", () => {
     const inlined = new Function(`return ${detectLocale.toString()}`)() as typeof detectLocale;
     expect(inlined(["fr-CA"], supported)).toBe("fr");
+  });
+});
+
+describe("richText arrows", () => {
+  it("marks the diagonal arrow so right-to-left pages can mirror it", () => {
+    expect(richText('Go <span aria-hidden="true">↗</span>', "ar")).toBe('Go <span class="rtl-flip" aria-hidden="true">↗</span>');
   });
 });

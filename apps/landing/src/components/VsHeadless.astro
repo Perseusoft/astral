@@ -37,38 +37,38 @@ const rows = [
 
 <section class="px-6 py-24 lg:px-8" aria-labelledby="vs-headless-title">
   <div class="mx-auto max-w-5xl">
-    <div class="text-center mb-12 reveal">
-      <h2 id="vs-headless-title" class="text-3xl font-bold sm:text-4xl bg-gradient-to-r from-[#FFB84D] to-[#00C9DB] bg-clip-text text-transparent inline-block">
+    <div class="text-center mb-12">
+      <h2 id="vs-headless-title" class="text-3xl font-bold sm:text-4xl bg-gradient-to-r from-grad-from to-grad-to bg-clip-text text-transparent inline-block">
         {tx.t.theSameTabNotA}
       </h2>
-      <p class="mt-4 text-lg text-gray-400 max-w-2xl mx-auto">
+      <p class="mt-4 text-lg text-fg-muted max-w-2xl mx-auto">
         {tx.t.howAstralComparesWithClassic}
       </p>
     </div>
 
-    <div class="reveal overflow-x-auto rounded-2xl border border-white/[0.06] bg-white/[0.02]">
+    <div class="overflow-x-auto rounded-2xl border border-ink/[0.06] bg-ink/[0.02]">
       <table class="w-full min-w-[640px] text-start text-sm">
         <caption class="sr-only">{tx.t.astralComparedWithClassicHeadless}</caption>
         <thead>
-          <tr class="border-b border-white/[0.06]">
-            <th scope="col" class="px-5 py-4 font-semibold text-gray-500 w-1/5"><span class="sr-only">{tx.t.aspect}</span></th>
-            <th scope="col" class="px-5 py-4 font-semibold text-[#FFB84D]">{tx.t.astral}</th>
-            <th scope="col" class="px-5 py-4 font-semibold text-gray-300">{tx.t.classicHeadlessAutomation}</th>
+          <tr class="border-b border-ink/[0.06]">
+            <th scope="col" class="px-5 py-4 font-semibold text-fg-subtle w-1/5"><span class="sr-only">{tx.t.aspect}</span></th>
+            <th scope="col" class="px-5 py-4 font-semibold text-accent-ink">{tx.t.astral}</th>
+            <th scope="col" class="px-5 py-4 font-semibold text-fg-soft">{tx.t.classicHeadlessAutomation}</th>
           </tr>
         </thead>
         <tbody>
           {rows.map((r) => (
-            <tr class="border-b border-white/[0.04] last:border-0 align-top">
-              <th scope="row" class="px-5 py-4 font-medium text-white">{r.aspect}</th>
-              <td class="px-5 py-4 leading-relaxed text-gray-300">{r.astral}</td>
-              <td class="px-5 py-4 leading-relaxed text-gray-400">{r.classic}</td>
+            <tr class="border-b border-ink/[0.04] last:border-0 align-top">
+              <th scope="row" class="px-5 py-4 font-medium text-fg">{r.aspect}</th>
+              <td class="px-5 py-4 leading-relaxed text-fg-soft">{r.astral}</td>
+              <td class="px-5 py-4 leading-relaxed text-fg-muted">{r.classic}</td>
             </tr>
           ))}
         </tbody>
       </table>
     </div>
 
-    <p class="reveal mt-6 text-center text-sm text-gray-500 max-w-2xl mx-auto">
+    <p class="mt-6 text-center text-sm text-fg-subtle max-w-2xl mx-auto">
       <Fragment set:html={rich(tx.t.astralDoesnTReplaceYour)} />
     </p>
   </div>

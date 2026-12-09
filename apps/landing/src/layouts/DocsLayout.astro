@@ -41,18 +41,18 @@ const alternates = LOCALES.map((l) => ({ hreflang: LOCALE_INFO[l].hreflang, path
     </div>
 
     <!-- Mobile: collapsible page list -->
-    <details class="rounded-xl border border-white/[0.08] bg-white/[0.02] lg:hidden">
-      <summary class="cursor-pointer select-none px-4 py-3 text-sm font-medium text-gray-200">
-        {ui.docsPrefix}: <span class="text-[#FFB84D]">{current}</span>
+    <details class="rounded-xl border border-ink/[0.08] bg-ink/[0.02] lg:hidden">
+      <summary class="cursor-pointer select-none px-4 py-3 text-sm font-medium text-fg-strong">
+        {ui.docsPrefix}: <span class="text-accent-ink">{current}</span>
       </summary>
-      <nav aria-label={ui.pagesAria} class="border-t border-white/[0.06] px-2 py-2">
+      <nav aria-label={ui.pagesAria} class="border-t border-ink/[0.06] px-2 py-2">
         <ul>
           {pages.map((p) => (
             <li>
               <a
                 href={p.href}
                 aria-current={p.href === path ? "page" : undefined}
-                class={`block rounded-lg px-3 py-2 text-sm ${p.href === path ? "bg-[#FF7A3D]/10 text-[#FFB84D]" : "text-gray-400 hover:text-white"}`}
+                class={`block rounded-lg px-3 py-2 text-sm ${p.href === path ? "bg-tangerine/10 text-accent-ink" : "text-fg-muted hover:text-fg"}`}
               >
                 {p.title}
               </a>
@@ -65,19 +65,19 @@ const alternates = LOCALES.map((l) => ({ hreflang: LOCALE_INFO[l].hreflang, path
     <!-- Desktop: sticky sidebar -->
     <aside class="hidden w-56 flex-shrink-0 lg:block">
       <div class="sticky top-28">
-        <p class="mb-2 text-xs font-semibold uppercase tracking-wider text-gray-500">{ui.language}</p>
+        <p class="mb-2 text-xs font-semibold uppercase tracking-wider text-fg-subtle">{ui.language}</p>
         <div class="mb-6">
           <LanguageSwitcher locale={locale} slug={slug} label={ui.language} />
         </div>
         <nav aria-label={ui.pagesAria}>
-          <p class="mb-3 text-xs font-semibold uppercase tracking-wider text-gray-500">{ui.documentation}</p>
+          <p class="mb-3 text-xs font-semibold uppercase tracking-wider text-fg-subtle">{ui.documentation}</p>
           <ul class="space-y-1">
             {pages.map((p) => (
               <li>
                 <a
                   href={p.href}
                   aria-current={p.href === path ? "page" : undefined}
-                  class={`block rounded-lg px-3 py-2 text-sm transition ${p.href === path ? "bg-[#FF7A3D]/10 font-medium text-[#FFB84D]" : "text-gray-400 hover:bg-white/[0.04] hover:text-white"}`}
+                  class={`block rounded-lg px-3 py-2 text-sm transition ${p.href === path ? "bg-tangerine/10 font-medium text-accent-ink" : "text-fg-muted hover:bg-ink/[0.04] hover:text-fg"}`}
                 >
                   {p.title}
                 </a>
@@ -93,7 +93,7 @@ const alternates = LOCALES.map((l) => ({ hreflang: LOCALE_INFO[l].hreflang, path
         <a
           href={markdownPath}
           type="text/markdown"
-          class="inline-block rounded-lg border border-white/[0.08] px-2.5 py-1 text-gray-400 transition hover:border-white/[0.2] hover:text-white"
+          class="inline-block rounded-lg border border-ink/[0.08] px-2.5 py-1 text-fg-muted transition hover:border-ink/[0.2] hover:text-fg"
         >
           {ui.viewMarkdown}
         </a>
@@ -101,15 +101,15 @@ const alternates = LOCALES.map((l) => ({ hreflang: LOCALE_INFO[l].hreflang, path
       <article class="doc-prose">
         <slot />
       </article>
-      <nav aria-label={ui.prevNextAria} class="mt-16 flex flex-col gap-3 border-t border-white/[0.06] pt-6 sm:flex-row sm:justify-between">
+      <nav aria-label={ui.prevNextAria} class="mt-16 flex flex-col gap-3 border-t border-ink/[0.06] pt-6 sm:flex-row sm:justify-between">
         {prev ? (
-          <a href={prev.href} class="rounded-xl border border-white/[0.08] px-4 py-3 text-sm text-gray-400 transition hover:border-[#FFB84D]/40 hover:text-white">
-            <span class="block text-xs text-gray-500">{ui.previous}</span>{prev.title}
+          <a href={prev.href} class="rounded-xl border border-ink/[0.08] px-4 py-3 text-sm text-fg-muted transition hover:border-accent-line/40 hover:text-fg">
+            <span class="block text-xs text-fg-subtle">{ui.previous}</span>{prev.title}
           </a>
         ) : <span />}
         {next && (
-          <a href={next.href} class="rounded-xl border border-white/[0.08] px-4 py-3 text-sm text-gray-400 transition hover:border-[#FFB84D]/40 hover:text-white sm:text-end">
-            <span class="block text-xs text-gray-500">{ui.next}</span>{next.title}
+          <a href={next.href} class="rounded-xl border border-ink/[0.08] px-4 py-3 text-sm text-fg-muted transition hover:border-accent-line/40 hover:text-fg sm:text-end">
+            <span class="block text-xs text-fg-subtle">{ui.next}</span>{next.title}
           </a>
         )}
       </nav>
@@ -119,25 +119,25 @@ const alternates = LOCALES.map((l) => ({ hreflang: LOCALE_INFO[l].hreflang, path
 </BaseLayout>
 
 <style is:global>
-  .doc-prose { color: #d1d5db; font-size: 0.95rem; line-height: 1.75; overflow-wrap: anywhere; }
-  .doc-prose h1 { font-size: 2rem; line-height: 1.2; font-weight: 700; color: #fff; margin-bottom: 0.75rem; }
-  .doc-prose h2 { font-size: 1.4rem; font-weight: 600; color: #fff; margin: 2.5rem 0 0.75rem; scroll-margin-top: 6rem; }
-  .doc-prose h3 { font-size: 1.05rem; font-weight: 600; color: #fff; margin: 1.75rem 0 0.5rem; scroll-margin-top: 6rem; }
+  .doc-prose { color: var(--fg-soft); font-size: 0.95rem; line-height: 1.75; overflow-wrap: anywhere; }
+  .doc-prose h1 { font-size: 2rem; line-height: 1.2; font-weight: 700; color: var(--fg); margin-bottom: 0.75rem; }
+  .doc-prose h2 { font-size: 1.4rem; font-weight: 600; color: var(--fg); margin: 2.5rem 0 0.75rem; scroll-margin-top: 6rem; }
+  .doc-prose h3 { font-size: 1.05rem; font-weight: 600; color: var(--fg); margin: 1.75rem 0 0.5rem; scroll-margin-top: 6rem; }
   .doc-prose p:not(.not-prose *) { margin: 0.75rem 0; }
-  .doc-prose .lead { font-size: 1.1rem; color: #9ca3af; }
+  .doc-prose .lead { font-size: 1.1rem; color: var(--fg-muted); }
   .doc-prose ul, .doc-prose ol { margin: 0.75rem 0; padding-inline-start: 1.4rem; }
   .doc-prose ul { list-style: disc; }
   .doc-prose ol { list-style: decimal; }
   .doc-prose li { margin: 0.3rem 0; }
-  .doc-prose a:not(.not-prose *) { color: #00C9DB; text-decoration: underline; text-underline-offset: 3px; }
-  .doc-prose a:not(.not-prose *):hover { color: #FFB84D; }
-  .doc-prose code:not(.not-prose *, pre *) { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 0.85em; color: #00C9DB; background: rgba(255,255,255,0.05); border-radius: 4px; padding: 0.1em 0.35em; }
-  .doc-prose pre { margin: 1rem 0; overflow-x: auto; border-radius: 10px; border: 1px solid rgba(255,255,255,0.08); background: #0d0a1a; padding: 0.9rem 1rem; font-size: 0.8rem; line-height: 1.6; }
-  .doc-prose pre code { background: none; padding: 0; color: #e5e7eb; white-space: pre; overflow-wrap: normal; }
-  .doc-prose .table-wrap { margin: 1rem 0; overflow-x: auto; border: 1px solid rgba(255,255,255,0.08); border-radius: 10px; }
+  .doc-prose a:not(.not-prose *) { color: var(--horizon-ink); text-decoration: underline; text-underline-offset: 3px; }
+  .doc-prose a:not(.not-prose *):hover { color: var(--accent-ink); }
+  .doc-prose code:not(.not-prose *, pre *) { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 0.85em; color: var(--horizon-ink); background: color-mix(in srgb, var(--ink) 5%, transparent); border-radius: 4px; padding: 0.1em 0.35em; }
+  .doc-prose pre { margin: 1rem 0; overflow-x: auto; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--ink) 8%, transparent); background: var(--surface-2); padding: 0.9rem 1rem; font-size: 0.8rem; line-height: 1.6; }
+  .doc-prose pre code { background: none; padding: 0; color: var(--fg-strong); white-space: pre; overflow-wrap: normal; }
+  .doc-prose .table-wrap { margin: 1rem 0; overflow-x: auto; border: 1px solid color-mix(in srgb, var(--ink) 8%, transparent); border-radius: 10px; }
   .doc-prose table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
-  .doc-prose th { text-align: start; font-weight: 600; color: #9ca3af; background: rgba(255,255,255,0.03); }
-  .doc-prose th, .doc-prose td { padding: 0.5rem 0.75rem; border-bottom: 1px solid rgba(255,255,255,0.06); vertical-align: top; }
+  .doc-prose th { text-align: start; font-weight: 600; color: var(--fg-muted); background: color-mix(in srgb, var(--ink) 3%, transparent); }
+  .doc-prose th, .doc-prose td { padding: 0.5rem 0.75rem; border-bottom: 1px solid color-mix(in srgb, var(--ink) 6%, transparent); vertical-align: top; }
   .doc-prose td, .doc-prose th { overflow-wrap: normal; word-break: normal; }
   .doc-prose table.params { min-width: 40rem; }
   .doc-prose table.params th:nth-child(1), .doc-prose table.params td:nth-child(1) { min-width: 9rem; }
@@ -148,10 +148,10 @@ const alternates = LOCALES.map((l) => ({ hreflang: LOCALE_INFO[l].hreflang, path
   .doc-prose table.params td:nth-child(1), .doc-prose table.params th:nth-child(1),
   .doc-prose table.params td:nth-child(3), .doc-prose table.params th:nth-child(3) { white-space: nowrap; }
   .doc-prose tr:last-child td { border-bottom: 0; }
-  .doc-prose .callout { margin: 1.25rem 0; border-radius: 10px; border: 1px solid rgba(255,184,77,0.25); background: rgba(255,184,77,0.05); padding: 0.8rem 1rem; }
+  .doc-prose .callout { margin: 1.25rem 0; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent); background: color-mix(in srgb, var(--accent) 5%, transparent); padding: 0.8rem 1rem; }
   .doc-prose .callout p { margin: 0.25rem 0; }
-  .doc-prose .badge { display: inline-block; border-radius: 999px; padding: 0.05rem 0.55rem; font-size: 0.7rem; font-weight: 600; border: 1px solid rgba(255,255,255,0.12); color: #9ca3af; }
-  .doc-prose .badge-on { color: #4ade80; border-color: rgba(74,222,128,0.35); }
-  .doc-prose .badge-off { color: #FFB84D; border-color: rgba(255,184,77,0.35); }
-  .doc-prose .badge-req { color: #FF7A3D; border-color: rgba(255,122,61,0.35); }
+  .doc-prose .badge { display: inline-block; border-radius: 999px; padding: 0.05rem 0.55rem; font-size: 0.7rem; font-weight: 600; border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent); color: var(--fg-muted); }
+  .doc-prose .badge-on { color: var(--teal-ink); border-color: color-mix(in srgb, var(--teal) 35%, transparent); }
+  .doc-prose .badge-off { color: var(--accent-ink); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+  .doc-prose .badge-req { color: var(--tangerine-ink); border-color: color-mix(in srgb, var(--tangerine) 35%, transparent); }
 </style>

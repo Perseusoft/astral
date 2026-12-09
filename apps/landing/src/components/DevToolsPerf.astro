@@ -45,48 +45,48 @@ const points = [
 <section id="devtools" class="scroll-mt-24 px-6 py-24 lg:px-8" aria-labelledby="devtools-title">
   <div class="mx-auto max-w-6xl">
     <div class="grid gap-12 lg:grid-cols-2 lg:items-start">
-      <div class="reveal">
-        <div class="inline-flex items-center gap-2 rounded-full border border-[#C084FC]/20 bg-[#C084FC]/5 px-3.5 py-1 text-xs font-semibold uppercase tracking-widest text-[#C084FC] mb-5">
+      <div class="">
+        <div class="inline-flex items-center gap-2 rounded-full border border-tangerine-line/20 bg-tangerine/5 px-3.5 py-1 text-xs font-semibold uppercase tracking-widest text-tangerine-ink mb-5">
           {tx.t.devtoolsPerformance}
         </div>
-        <h2 id="devtools-title" class="text-3xl font-bold sm:text-4xl bg-gradient-to-r from-[#FFB84D] to-[#00C9DB] bg-clip-text text-transparent inline-block">
+        <h2 id="devtools-title" class="text-3xl font-bold sm:text-4xl bg-gradient-to-r from-grad-from to-grad-to bg-clip-text text-transparent inline-block">
           {tx.t.webVitalsYouAndYour}
         </h2>
-        <p class="mt-4 text-lg text-gray-400">
+        <p class="mt-4 text-lg text-fg-muted">
           {tx.t.thePerformanceTabOfThe}
         </p>
 
-        <div class="mt-8 overflow-x-auto rounded-2xl border border-white/[0.06] bg-white/[0.02]">
+        <div class="mt-8 overflow-x-auto rounded-2xl border border-ink/[0.06] bg-ink/[0.02]">
           <table class="w-full min-w-[300px] text-start text-sm">
             <caption class="sr-only">{tx.t.ratingThresholdsForEachMetric}</caption>
             <thead>
-              <tr class="border-b border-white/[0.06] text-xs uppercase tracking-wider">
-                <th scope="col" class="px-4 py-3 font-semibold text-gray-500">{tx.t.metric}</th>
-                <th scope="col" class="px-4 py-3 font-semibold text-[#34D399]">{tx.t.good}</th>
-                <th scope="col" class="px-4 py-3 font-semibold text-[#FF7A3D]">{tx.t.poor}</th>
+              <tr class="border-b border-ink/[0.06] text-xs uppercase tracking-wider">
+                <th scope="col" class="px-4 py-3 font-semibold text-fg-subtle">{tx.t.metric}</th>
+                <th scope="col" class="px-4 py-3 font-semibold text-teal-ink">{tx.t.good}</th>
+                <th scope="col" class="px-4 py-3 font-semibold text-tangerine-ink">{tx.t.poor}</th>
               </tr>
             </thead>
             <tbody>
               {vitals.map((v) => (
-                <tr class="border-b border-white/[0.04] last:border-0">
-                  <th scope="row" class="px-4 py-2.5 font-mono font-semibold text-white">{v.name}</th>
-                  <td class="px-4 py-2.5 text-gray-300">{v.good}</td>
-                  <td class="px-4 py-2.5 text-gray-400">{v.poor}</td>
+                <tr class="border-b border-ink/[0.04] last:border-0">
+                  <th scope="row" class="px-4 py-2.5 font-mono font-semibold text-fg">{v.name}</th>
+                  <td class="px-4 py-2.5 text-fg-soft">{v.good}</td>
+                  <td class="px-4 py-2.5 text-fg-muted">{v.poor}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
-        <p class="mt-3 text-xs leading-relaxed text-gray-500">
+        <p class="mt-3 text-xs leading-relaxed text-fg-subtle">
           {tx.t.theWebVitalsThresholdsOn}
         </p>
       </div>
 
       <ul class="space-y-4" role="list">
         {points.map((p, i) => (
-          <li class={`reveal reveal-delay-${(i % 3) + 1} rounded-2xl border border-white/[0.06] bg-white/[0.02] p-5`}>
-            <h3 class="text-base font-semibold text-white">{p.title}</h3>
-            <p class="mt-1.5 text-sm leading-relaxed text-gray-400">{p.body}</p>
+          <li class={`rounded-2xl border border-ink/[0.06] bg-ink/[0.02] p-5`}>
+            <h3 class="text-base font-semibold text-fg">{p.title}</h3>
+            <p class="mt-1.5 text-sm leading-relaxed text-fg-muted">{p.body}</p>
           </li>
         ))}
       </ul>

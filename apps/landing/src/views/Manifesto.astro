@@ -1,4 +1,5 @@
 ---
+import { tint } from "../lib/tone";
 import BaseLayout from "../layouts/BaseLayout.astro";
 import Navigation from "../components/Navigation.astro";
 import Footer from "../components/Footer.astro";
@@ -89,12 +90,12 @@ const articleJsonLd = {
 >
   <Navigation currentPage="manifesto" />
 
-  <main class="pt-20 bg-[#0a0a14] text-white">
+  <main class="pt-20 bg-bg text-fg">
 
     <!-- Header -->
     <section class="px-6 py-24 lg:px-8">
       <div class="mx-auto max-w-4xl">
-        <div class="inline-flex items-center gap-2 rounded-full border border-[#FF7A3D]/20 bg-[#FF7A3D]/5 px-4 py-1.5 text-sm text-[#FFB84D] mb-8">
+        <div class="inline-flex items-center gap-2 rounded-full border border-tangerine-line/20 bg-tangerine/5 px-4 py-1.5 text-sm text-accent-ink mb-8">
           <Fragment set:html={rich(tx.t.published20260417Perseusoft)} />
         </div>
 
@@ -103,11 +104,11 @@ const articleJsonLd = {
           <Fragment set:html={rich(tx.t.agenticWebManifesto)} />
         </h1>
 
-        <p class="text-xl text-gray-300 leading-relaxed max-w-2xl">
+        <p class="text-xl text-fg-soft leading-relaxed max-w-2xl">
           {tx.t.theWebWasDesignedFor}
         </p>
 
-        <div class="mt-8 h-px w-full bg-gradient-to-r from-[#FF7A3D]/30 via-[#00C9DB]/20 to-transparent"></div>
+        <div class="mt-8 h-px w-full bg-gradient-to-r from-tangerine/30 via-horizon/20 to-transparent"></div>
       </div>
     </section>
 
@@ -119,22 +120,22 @@ const articleJsonLd = {
             <div class="flex items-start gap-6">
               <span
                 class="flex-shrink-0 font-black text-4xl sm:text-5xl tabular-nums leading-none"
-                style={`color: ${i % 3 === 0 ? "#FFB84D" : i % 3 === 1 ? "#FF7A3D" : "#00C9DB"}22`}
+                style={`color: ${tint(["accent", "tangerine", "horizon"][i % 3], 13.3)}`}
                 aria-hidden="true"
               >
                 {thesis.n}
               </span>
               <div class="flex-1 pt-1">
-                <h2 class="text-xl sm:text-2xl font-bold text-white mb-4 leading-snug">
+                <h2 class="text-xl sm:text-2xl font-bold text-fg mb-4 leading-snug">
                   {thesis.title}
                 </h2>
-                <p class="text-gray-400 leading-relaxed text-base sm:text-lg">
+                <p class="text-fg-muted leading-relaxed text-base sm:text-lg">
                   {thesis.body}
                 </p>
               </div>
             </div>
             {i < theses.length - 1 && (
-              <div class="mt-16 h-px bg-white/[0.04]"></div>
+              <div class="mt-16 h-px bg-ink/[0.04]"></div>
             )}
           </article>
         ))}
@@ -142,16 +143,16 @@ const articleJsonLd = {
     </section>
 
     <!-- Closing statement -->
-    <section class="py-20 px-6 lg:px-8 border-t border-white/[0.06]">
+    <section class="py-20 px-6 lg:px-8 border-t border-ink/[0.06]">
       <div class="mx-auto max-w-4xl">
-        <div class="rounded-2xl border border-[#FF7A3D]/15 bg-gradient-to-br from-[#FF7A3D]/5 to-[#00C9DB]/5 p-8 sm:p-12">
-          <p class="text-lg sm:text-xl text-gray-300 leading-relaxed mb-6">
+        <div class="rounded-2xl border border-tangerine-line/15 bg-gradient-to-br from-tangerine/5 to-horizon/5 p-8 sm:p-12">
+          <p class="text-lg sm:text-xl text-fg-soft leading-relaxed mb-6">
             {tx.t.theseArenTPredictionsThey}
           </p>
-          <p class="text-base text-gray-400 leading-relaxed">
+          <p class="text-base text-fg-muted leading-relaxed">
             <Fragment set:html={rich(tx.t.ifYouThinkTheseConstraints)} />
           </p>
-          <p class="mt-6 text-sm text-gray-600 italic">
+          <p class="mt-6 text-sm text-fg-faint italic">
             <Fragment set:html={rich(tx.t.perseusoftApril2026)} />
           </p>
         </div>
@@ -161,14 +162,14 @@ const articleJsonLd = {
     <!-- CTA -->
     <section class="py-24 px-6 lg:px-8">
       <div class="mx-auto max-w-2xl text-center">
-        <h2 class="text-3xl font-bold text-white mb-4">{tx.t.readyToBrowseDifferently}</h2>
-        <p class="text-gray-400 mb-8">
+        <h2 class="text-3xl font-bold text-fg mb-4">{tx.t.readyToBrowseDifferently}</h2>
+        <p class="text-fg-muted mb-8">
           {tx.t.astralIsWhereTheManifesto}
         </p>
         <div class="flex flex-col sm:flex-row items-center justify-center gap-4">
           <a
             href={lnk("/#download")}
-            class="group inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#FF7A3D] to-[#FFB84D] px-8 py-3.5 text-base font-semibold text-[#0a0a14] shadow-lg shadow-[#FF7A3D]/25 transition-all duration-300 hover:shadow-[#FF7A3D]/40 hover:scale-[1.03] hover:-translate-y-0.5"
+            class="group inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-tangerine to-accent px-8 py-3.5 text-base font-semibold text-on-accent shadow-lg shadow-tangerine/25 transition-all duration-300 hover:shadow-tangerine/40 hover:scale-[1.03] hover:-translate-y-0.5"
           >
             {tx.t.downloadAstral}
             <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 transition-transform group-hover:translate-x-1 rtl:-scale-x-100 rtl:group-hover:-translate-x-1" viewBox="0 0 20 20" fill="currentColor">
@@ -177,7 +178,7 @@ const articleJsonLd = {
           </a>
           <a
             href={lnk("/uadp")}
-            class="group inline-flex items-center gap-2 rounded-xl border border-[#00C9DB]/25 bg-[#00C9DB]/5 px-8 py-3.5 text-base font-semibold text-[#00C9DB] transition-all duration-300 hover:bg-[#00C9DB]/10 hover:border-[#00C9DB]/40 hover:scale-[1.03] hover:-translate-y-0.5"
+            class="group inline-flex items-center gap-2 rounded-xl border border-horizon-line/25 bg-horizon/5 px-8 py-3.5 text-base font-semibold text-horizon-ink transition-all duration-300 hover:bg-horizon/10 hover:border-horizon-line/40 hover:scale-[1.03] hover:-translate-y-0.5"
           >
             {tx.t.readTheUadpSpec}
           </a>

@@ -104,7 +104,7 @@ const allJsonLd = [...baseJsonLd, ...extraJsonLd];
 ---
 
 <!doctype html>
-<html lang={lang} dir={dir} class="dark">
+<html lang={lang} dir={dir} data-theme="dark">
   <head>
     <meta charset="UTF-8" />
     {langRedirect && <script is:inline set:html={langRedirect} />}
@@ -205,7 +205,7 @@ const allJsonLd = [...baseJsonLd, ...extraJsonLd];
       </>
     )}
   </head>
-  <body class="min-h-screen bg-[#0a0a14] text-white antialiased">
+  <body class="min-h-screen bg-bg text-fg antialiased">
     <slot />
   </body>
 </html>

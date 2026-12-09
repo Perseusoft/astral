@@ -41,7 +41,9 @@ export function alternatePaths(pathname: string): { locale: Locale; path: string
 export function richText(html: string, locale: Locale): string {
   return html
     .replace(/class="(@c\d+)"/g, (m, alias: string) => (alias in CLASS_ALIASES ? `class="${CLASS_ALIASES[alias]}"` : m))
-    .replace(/href="(\/[^"]*)"/g, (m, p: string) => `href="${localizePath(p, locale)}"`);
+    .replace(/href="(\/[^"]*)"/g, (m, p: string) => `href="${localizePath(p, locale)}"`)
+    // A diagonal arrow points along the reading direction: mirror it in right-to-left locales (see .rtl-flip).
+    .replace(/<span aria-hidden="true">↗<\/span>/g, '<span class="rtl-flip" aria-hidden="true">↗</span>');
 }
 
 /** localStorage key of the language the visitor picked in the switcher. */
