@@ -138,4 +138,15 @@ const faqJsonLd = {
       (e.currentTarget as HTMLElement).style.setProperty("--mouse-y", y + "%");
     });
   });
+
+  // Background motion: pause the CSS animations of a [data-fx] section while it is
+  // off-screen, and all of them while the tab is hidden.
+  const fxRoot = document.documentElement;
+  if ("IntersectionObserver" in window) {
+    const io = new IntersectionObserver((entries) => {
+      for (const e of entries) e.target.toggleAttribute("data-fx-paused", !e.isIntersecting);
+    });
+    document.querySelectorAll("[data-fx]").forEach((el) => io.observe(el));
+  }
+  document.addEventListener("visibilitychange", () => fxRoot.toggleAttribute("data-fx-hidden", document.hidden));
 </script>

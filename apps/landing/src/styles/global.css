@@ -409,7 +409,8 @@ html[data-theme="light"] .example-page { box-shadow: 0 0 0 1px color-mix(in srgb
 .example-order span { margin-top: 5px; color: #62656f; }
 .order-art { width: 42px; height: 48px; display: grid; place-items: center; background: #d7ddd4; border-radius: 5px; font-size: 22px; font-weight: 600; }
 .order-line { display: flex; justify-content: space-between; font-size: 11px; padding: 9px 0; border-top: 1px solid color-mix(in srgb, var(--shade) 8.2%, transparent); }
-.example-button { display: flex; justify-content: space-between; padding: 12px; border: 2px solid #169b88; outline: 3px solid #169b8825; border-radius: 5px; background: #242a2a; color: white; font-size: 11px; margin-top: 18px; }
+.example-button { display: flex; justify-content: space-between; padding: 12px; border: 2px solid #169b88; border-radius: 5px; background: #242a2a; position: relative; color: white; font-size: 11px; margin-top: 18px; }
+.example-button::after { content: ''; position: absolute; inset: -5px; border: 3px solid #169b8825; border-radius: 8px; pointer-events: none; }
 .agent-marker { color: #087362; font-size: 10px; text-align: end; margin-top: 10px; }
 .example-agent { padding: 14px 8px; min-width: 0; }
 .example-agent .preview-label { color: var(--teal-ink); }
@@ -457,6 +458,7 @@ html[data-theme="light"] .example-page { box-shadow: 0 0 0 1px color-mix(in srgb
 .faq-section { max-width: 900px; }
 .faq-answer { padding: 0 8px 26px; margin-top: 20px; color: var(--fg-muted); font-size: 15px; line-height: 1.9; }
 .faq-section .secondary-action { margin-top: 28px; }
+.landing-page { overflow-x: clip; }
 .landing-page #download { border-block: 1px solid color-mix(in srgb, var(--ink) 7.1%, transparent); background: radial-gradient(ellipse at top, color-mix(in srgb, var(--accent) 3.1%, transparent), transparent 65%); padding-top: 72px; padding-bottom: 72px; }
 @media (max-width: 960px) {
   .landing-hero { gap: 28px; grid-template-columns: 1fr; max-width: 740px; padding-top: 48px; }
@@ -483,3 +485,59 @@ html[data-theme="light"] .example-page { box-shadow: 0 0 0 1px color-mix(in srgb
 }
 /* Decorative gradients are anchored to the inline-start side; mirror the hero's two blobs in right-to-left. */
 html[dir="rtl"] .landing-hero::before { background: radial-gradient(ellipse at 25% 45%, color-mix(in srgb, var(--horizon) 4.3%, transparent), transparent 60%), radial-gradient(ellipse at 80% 20%, color-mix(in srgb, var(--tangerine) 5.1%, transparent), transparent 60%); }
+
+/* ---- Background motion: constellation and hero preview ------------------
+ * Only opacity and stroke-dashoffset are animated. The base styles below are the
+ * static look (reduced motion, no-JS): stars plain, line drawn, preview in its
+ * final state. Animations exist only under no-preference.
+ * A tiny script in views/Home.astro sets [data-fx-paused] on a [data-fx] section
+ * that is off-screen and [data-fx-hidden] on <html> when the tab is hidden. */
+.constellation { position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; --cn-op: 0.5; opacity: var(--cn-op); color: var(--ink); }
+.landing-hero > .constellation { inset-block: 0; inset-inline: auto; left: 50%; width: 100vw; transform: translateX(-50%); }
+html[data-theme="light"] .constellation { --cn-op: 0.18; }
+@media (prefers-color-scheme: light) { html:not([data-theme]) .constellation { --cn-op: 0.18; } }
+.constellation svg { display: block; position: absolute; inset: 0; }
+.cn-stars { fill: currentColor; }
+.cn-line { fill: none; stroke: var(--accent-line); stroke-width: 0.12; stroke-linecap: round; stroke-dasharray: 1; opacity: 0.55; }
+.cn-node { opacity: 1; }
+.cn-agent { fill: var(--accent-line); }
+.cn-you { fill: var(--teal-ink); }
+html[data-theme="light"] .cn-line, html[data-theme="light"] .cn-node { opacity: 1; }
+html[dir="rtl"] .constellation > svg { transform: scaleX(-1); }
+html[dir="rtl"] .landing-hero > .constellation { transform: translateX(-50%); }
+@media (max-width: 600px) { .cn-m { display: none; } }
+
+@media (prefers-reduced-motion: no-preference) {
+/* Pseudo-elements cannot sit inside :is(), so each is listed on its own. */
+[data-fx][data-fx-paused] *, [data-fx][data-fx-paused] *::before, [data-fx][data-fx-paused] *::after,
+html[data-fx-hidden] [data-fx] *, html[data-fx-hidden] [data-fx] *::before, html[data-fx-hidden] [data-fx] *::after { animation-play-state: paused !important; }
+}
+
+@keyframes cn-twinkle { 0%, 100% { opacity: 1; } 50% { opacity: 0.2; } }
+@keyframes cn-draw {
+  0% { stroke-dashoffset: 1; opacity: 0; }
+  6% { opacity: 0.8; }
+  38% { stroke-dashoffset: 0; opacity: 0.8; }
+  80% { stroke-dashoffset: 0; opacity: 0.8; }
+  95%, 100% { stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes cn-pulse { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
+@keyframes fx-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes fx-fade { from { opacity: 0; } to { opacity: 1; } }
+
+@media (prefers-reduced-motion: no-preference) {
+  .cn-t1 { animation: cn-twinkle 5s ease-in-out infinite; }
+  .cn-t2 { animation: cn-twinkle 7s ease-in-out infinite; }
+  .cn-t3 { animation: cn-twinkle 9s ease-in-out infinite; }
+  .cn-line { animation: cn-draw 12s ease-in-out infinite; }
+  .cn-node { animation: cn-pulse 12s ease-in-out infinite; }
+
+  /* Hero preview: one pass on load, then it rests in the final state. */
+  .example-agent li { animation: fx-in .5s ease-out backwards; }
+  .example-agent li:nth-child(1) { animation-delay: .6s; }
+  .example-agent li:nth-child(2) { animation-delay: 1.5s; }
+  .example-agent li:nth-child(3) { animation-delay: 2.4s; }
+  .example-button::after { animation: fx-fade .6s ease-out 3.3s backwards; }
+  .agent-marker { animation: fx-fade .5s ease-out 3.5s backwards; }
+  .saved-test { animation: fx-in .6s ease-out 4.5s backwards; }
+}

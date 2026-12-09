@@ -1,9 +1,11 @@
 ---
+import Constellation from "./Constellation.astro";
 import { useSite } from "../i18n/site";
 const { s: S, r: rich } = useSite(Astro);
 const tx = S.hero;
 ---
-<section class="landing-hero" aria-labelledby="hero-title">
+<section class="landing-hero" data-fx aria-labelledby="hero-title">
+  <Constellation seed={4171} agent={[12, 78]} you={[88, 20]} />
   <div class="hero-copy">
     <p class="eyebrow">{tx.t.astralTheAgenticBrowser}</p>
     <h1 id="hero-title"><Fragment set:html={rich(tx.t.yourAgentYourBrowserThe)} /></h1>
