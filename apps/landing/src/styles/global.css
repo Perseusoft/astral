@@ -479,8 +479,8 @@ html[dir="rtl"] .landing-hero::before { background: radial-gradient(ellipse at 2
  * that is off-screen and [data-fx-hidden] on <html> when the tab is hidden. */
 .constellation { position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; --cn-op: 0.5; opacity: var(--cn-op); color: var(--ink); }
 .landing-hero > .constellation { inset-block: 0; inset-inline: auto; left: 50%; width: 100vw; transform: translateX(-50%); }
-html[data-theme="light"] .constellation { --cn-op: 0.18; }
-@media (prefers-color-scheme: light) { html:not([data-theme]) .constellation { --cn-op: 0.18; } }
+html[data-theme="light"] .constellation { --cn-op: 0.55; }
+@media (prefers-color-scheme: light) { html:not([data-theme]) .constellation { --cn-op: 0.55; } }
 .constellation svg { display: block; position: absolute; inset: 0; }
 .cn-stars { fill: currentColor; }
 .cn-line { fill: none; stroke: var(--accent-line); stroke-width: 0.12; stroke-linecap: round; stroke-dasharray: 1; opacity: 0.55; }
