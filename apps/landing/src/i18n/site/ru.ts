@@ -1512,6 +1512,10 @@ export const ru: SiteOverride = {
       openMenu: `Открыть меню`,
       closeMenu: `Закрыть меню`,
       language: `Язык`,
+      theme: "Тема",
+      themeSystem: "Системная",
+      themeLight: "Светлая",
+      themeDark: "Тёмная",
     },
   },
   plugins: {

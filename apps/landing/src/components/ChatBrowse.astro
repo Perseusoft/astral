@@ -15,22 +15,22 @@ const points = [
 
 <section class="px-6 py-20 lg:px-8" aria-labelledby="chat-browse-title">
   <div class="mx-auto max-w-5xl">
-    <div class="reveal grid gap-10 rounded-3xl border border-white/[0.06] bg-gradient-to-br from-[#FF7A3D]/[0.05] via-transparent to-[#00C9DB]/[0.05] p-8 sm:p-12 lg:grid-cols-2 lg:items-center">
+    <div class="grid gap-10 rounded-3xl border border-ink/[0.06] bg-gradient-to-br from-tangerine/[0.05] via-transparent to-horizon/[0.05] p-8 sm:p-12 lg:grid-cols-2 lg:items-center">
       <div>
-        <div class="inline-flex items-center gap-2 rounded-full border border-[#FFB84D]/20 bg-[#FFB84D]/5 px-3 py-1 text-xs font-semibold uppercase tracking-widest text-[#FFB84D] mb-5">
+        <div class="inline-flex items-center gap-2 rounded-full border border-accent-line/20 bg-accent/5 px-3 py-1 text-xs font-semibold uppercase tracking-widest text-accent-ink mb-5">
           {tx.t.previewBringYourOwnKey}
         </div>
-        <h2 id="chat-browse-title" class="text-3xl font-bold text-white sm:text-4xl">
+        <h2 id="chat-browse-title" class="text-3xl font-bold text-fg sm:text-4xl">
           {tx.t.aChatThatCanUse}
         </h2>
-        <p class="mt-4 text-gray-400 leading-relaxed">
+        <p class="mt-4 text-fg-muted leading-relaxed">
           {tx.t.noCodingAgentNeededAsk}
         </p>
       </div>
       <ul class="space-y-4" role="list">
         {points.map((p) => (
-          <li class="flex gap-3 text-sm leading-relaxed text-gray-300">
-            <svg xmlns="http://www.w3.org/2000/svg" class="mt-0.5 h-5 w-5 flex-shrink-0 text-[#00C9DB]" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+          <li class="flex gap-3 text-sm leading-relaxed text-fg-soft">
+            <svg xmlns="http://www.w3.org/2000/svg" class="mt-0.5 h-5 w-5 flex-shrink-0 text-horizon-ink" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
               <path fill-rule="evenodd" d="M16.704 4.153a.75.75 0 01.143 1.052l-8 10.5a.75.75 0 01-1.127.075l-4.5-4.5a.75.75 0 011.06-1.06l3.894 3.893 7.48-9.817a.75.75 0 011.05-.143z" clip-rule="evenodd" />
             </svg>
             <span>{p}</span>

@@ -20,8 +20,8 @@ const links = alternatePaths(Astro.url.pathname).map(({ locale, path }) => ({ lo
 ---
 
 {inline ? (
-  <div class="border-t border-white/[0.06] pt-3" role="group" aria-label={label}>
-    <p class="mb-2 text-xs font-semibold uppercase tracking-wider text-gray-500">{label}</p>
+  <div class="border-t border-ink/[0.06] pt-3" role="group" aria-label={label}>
+    <p class="mb-2 text-xs font-semibold uppercase tracking-wider text-fg-subtle">{label}</p>
     <ul class="grid grid-cols-2 gap-x-4 gap-y-1">
       {links.map((l) => (
         <li>
@@ -29,8 +29,9 @@ const links = alternatePaths(Astro.url.pathname).map(({ locale, path }) => ({ lo
             href={l.path}
             lang={l.htmlLang}
             hreflang={l.hreflang}
+            data-locale={l.locale}
             aria-current={l.locale === current ? "true" : undefined}
-            class={`block py-1 text-sm transition ${l.locale === current ? "font-medium text-[#FFB84D]" : "text-gray-400 hover:text-[#FFB84D]"}`}
+            class={`block py-1 text-sm transition ${l.locale === current ? "font-medium text-accent-ink" : "text-fg-muted hover:text-accent-ink"}`}
           >{l.label}</a>
         </li>
       ))}
@@ -39,7 +40,7 @@ const links = alternatePaths(Astro.url.pathname).map(({ locale, path }) => ({ lo
 ) : (
   <details class="language-menu relative">
     <summary
-      class="flex cursor-pointer list-none items-center gap-1.5 rounded-lg border border-white/[0.08] px-3 py-2 text-gray-300 transition hover:border-white/[0.2] hover:text-white [&::-webkit-details-marker]:hidden"
+      class="flex cursor-pointer list-none items-center gap-1.5 rounded-lg border border-ink/[0.08] px-3 py-2 text-fg-soft transition hover:border-ink/[0.2] hover:text-fg [&::-webkit-details-marker]:hidden"
       aria-label={label}
     >
       <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
@@ -48,15 +49,16 @@ const links = alternatePaths(Astro.url.pathname).map(({ locale, path }) => ({ lo
       </svg>
       <span lang={info.htmlLang}>{info.label}</span>
     </summary>
-    <ul class="absolute end-0 top-full z-50 mt-2 max-h-[70vh] w-48 overflow-y-auto rounded-xl border border-white/[0.08] bg-[#0a0a14]/95 p-1.5 shadow-xl backdrop-blur-xl">
+    <ul class="absolute end-0 top-full z-50 mt-2 max-h-[70vh] w-48 overflow-y-auto rounded-xl border border-ink/[0.08] bg-bg/95 p-1.5 shadow-xl backdrop-blur-xl">
       {links.map((l) => (
         <li>
           <a
             href={l.path}
             lang={l.htmlLang}
             hreflang={l.hreflang}
+            data-locale={l.locale}
             aria-current={l.locale === current ? "true" : undefined}
-            class={`block rounded-lg px-3 py-1.5 text-sm transition ${l.locale === current ? "bg-[#FFB84D]/10 font-medium text-[#FFB84D]" : "text-gray-400 hover:bg-white/[0.04] hover:text-white"}`}
+            class={`block rounded-lg px-3 py-1.5 text-sm transition ${l.locale === current ? "bg-accent/10 font-medium text-accent-ink" : "text-fg-muted hover:bg-ink/[0.04] hover:text-fg"}`}
           >{l.label}</a>
         </li>
       ))}
@@ -65,6 +67,18 @@ const links = alternatePaths(Astro.url.pathname).map(({ locale, path }) => ({ lo
 )}
 
 <script>
+  import { LANG_CHOICE_KEY } from "../i18n/site/links";
+
+  // Remember the visitor's pick so the browser-language redirect never overrides it.
+  document.querySelectorAll("a[data-locale]").forEach((a) => {
+    a.addEventListener("click", () => {
+      try {
+        localStorage.setItem(LANG_CHOICE_KEY, (a as HTMLElement).dataset.locale ?? "");
+      } catch {
+        // Storage blocked: the pick still applies to this navigation.
+      }
+    });
+  });
   document.querySelectorAll<HTMLDetailsElement>("details.language-menu").forEach((menu) => {
     document.addEventListener("click", (event) => {
       if (menu.open && !menu.contains(event.target as Node)) menu.open = false;

@@ -35,34 +35,34 @@ const extensionPoints = [
 
 <section id="integrations" class="relative scroll-mt-24 px-6 py-24 lg:px-8" aria-labelledby="integrations-title">
   <div class="mx-auto max-w-6xl">
-    <div class="text-center mb-12 reveal">
-      <div class="mx-auto flex w-fit items-center gap-2 rounded-full border border-[#C084FC]/20 bg-[#C084FC]/5 px-3.5 py-1 text-xs font-semibold uppercase tracking-widest text-[#C084FC] mb-5">
+    <div class="text-center mb-12">
+      <div class="mx-auto flex w-fit items-center gap-2 rounded-full border border-tangerine-line/20 bg-tangerine/5 px-3.5 py-1 text-xs font-semibold uppercase tracking-widest text-tangerine-ink mb-5">
         {tx.t.mcpExtensionsPlugins}
       </div>
-      <h2 id="integrations-title" class="text-3xl font-bold sm:text-4xl bg-gradient-to-r from-[#FFB84D] to-[#00C9DB] bg-clip-text text-transparent inline-block">
+      <h2 id="integrations-title" class="text-3xl font-bold sm:text-4xl bg-gradient-to-r from-grad-from to-grad-to bg-clip-text text-transparent inline-block">
         {tx.t.worksWithYourEditorAnd}
       </h2>
-      <p class="mt-4 text-lg text-gray-400 max-w-2xl mx-auto">
+      <p class="mt-4 text-lg text-fg-muted max-w-2xl mx-auto">
         {tx.t.oneCommandRegistersAstralS}
       </p>
     </div>
 
     <div class="grid gap-8 lg:grid-cols-5">
-      <div class="reveal lg:col-span-3 min-w-0">
-        <h3 class="mb-4 text-xl font-semibold text-white">
-          <code class="text-[#00C9DB]"><Fragment set:html={rich(tx.t.astralMcpSetupClientX)} /></code>
+      <div class="lg:col-span-3 min-w-0">
+        <h3 class="mb-4 text-xl font-semibold text-fg">
+          <code class="text-horizon-ink"><Fragment set:html={rich(tx.t.astralMcpSetupClientX)} /></code>
         </h3>
         <ClientSwitcher client:visible labels={getDocs(locale).switcher} />
-        <p class="mt-3 text-xs leading-relaxed text-gray-500">
+        <p class="mt-3 text-xs leading-relaxed text-fg-subtle">
           <Fragment set:html={rich(tx.t.astralMcpSetupListShows)} />
         </p>
       </div>
 
-      <div class="reveal reveal-delay-2 lg:col-span-2">
+      <div class="lg:col-span-2">
         <ul class="space-y-3" role="list">
           {setupFacts.map((f) => (
-            <li class="flex gap-3 text-sm leading-relaxed text-gray-300">
-              <svg xmlns="http://www.w3.org/2000/svg" class="mt-0.5 h-5 w-5 flex-shrink-0 text-[#00C9DB]" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+            <li class="flex gap-3 text-sm leading-relaxed text-fg-soft">
+              <svg xmlns="http://www.w3.org/2000/svg" class="mt-0.5 h-5 w-5 flex-shrink-0 text-horizon-ink" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
                 <path fill-rule="evenodd" d="M16.704 4.153a.75.75 0 01.143 1.052l-8 10.5a.75.75 0 01-1.127.075l-4.5-4.5a.75.75 0 011.06-1.06l3.894 3.893 7.48-9.817a.75.75 0 011.05-.143z" clip-rule="evenodd" />
               </svg>
               <span>{f}</span>
@@ -74,52 +74,52 @@ const extensionPoints = [
 
     <div class="mt-14 grid gap-6 md:grid-cols-3">
       <!-- VS Code / Open VSX -->
-      <div class="reveal card-glow flex flex-col rounded-2xl border border-white/[0.06] bg-white/[0.02] p-6">
+      <div class="card-glow flex flex-col rounded-2xl border border-ink/[0.06] bg-ink/[0.02] p-6">
         <div class="flex items-center justify-between gap-3">
-          <h3 class="text-lg font-semibold text-white">{tx.t.vsCodeExtension}</h3>
-          {!extensionAvailable && <span class="rounded bg-white/[0.06] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-gray-400">{tx.t.comingSoon}</span>}
+          <h3 class="text-lg font-semibold text-fg">{tx.t.vsCodeExtension}</h3>
+          {!extensionAvailable && <span class="rounded bg-ink/[0.06] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-fg-muted">{tx.t.comingSoon}</span>}
         </div>
-        <p class="mt-1 text-xs text-gray-500">{tx.t.visualStudioMarketplaceAndOpen}</p>
-        <ul class="mt-4 flex-1 space-y-2 text-sm leading-relaxed text-gray-400" role="list">
-          {extensionPoints.map((p) => <li class="ps-3 border-s border-[#00C9DB]/30">{p}</li>)}
+        <p class="mt-1 text-xs text-fg-subtle">{tx.t.visualStudioMarketplaceAndOpen}</p>
+        <ul class="mt-4 flex-1 space-y-2 text-sm leading-relaxed text-fg-muted" role="list">
+          {extensionPoints.map((p) => <li class="ps-3 border-s border-horizon-line/30">{p}</li>)}
         </ul>
-        <p class="mt-4 text-xs leading-relaxed text-gray-500">
+        <p class="mt-4 text-xs leading-relaxed text-fg-subtle">
           {tx.t.inVsCode1101}
         </p>
       </div>
 
       <!-- Claude Code plugin -->
-      <div class="reveal reveal-delay-1 card-glow flex flex-col rounded-2xl border border-white/[0.06] bg-white/[0.02] p-6">
+      <div class="card-glow flex flex-col rounded-2xl border border-ink/[0.06] bg-ink/[0.02] p-6">
         <div class="flex items-center justify-between gap-3">
-          <h3 class="text-lg font-semibold text-white">{tx.t.claudeCodePlugin}</h3>
-          {!pluginAvailable && <span class="rounded bg-white/[0.06] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-gray-400">{tx.t.comingSoon}</span>}
+          <h3 class="text-lg font-semibold text-fg">{tx.t.claudeCodePlugin}</h3>
+          {!pluginAvailable && <span class="rounded bg-ink/[0.06] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-fg-muted">{tx.t.comingSoon}</span>}
         </div>
-        <p class="mt-1 text-xs text-gray-500">{tx.t.theAstralTestingSkill}</p>
-        <p class="mt-4 text-sm leading-relaxed text-gray-400">
+        <p class="mt-1 text-xs text-fg-subtle">{tx.t.theAstralTestingSkill}</p>
+        <p class="mt-4 text-sm leading-relaxed text-fg-muted">
           {tx.t.whenToReachForAstral}
         </p>
         {!pluginAvailable && (
-          <p class="mt-4 text-xs leading-relaxed text-gray-500">{tx.t.notPublishedYetOnceIt}</p>
+          <p class="mt-4 text-xs leading-relaxed text-fg-subtle">{tx.t.notPublishedYetOnceIt}</p>
         )}
-        <pre class="mt-4 overflow-x-auto rounded-lg border border-white/[0.06] bg-[#0a0a14]/80 px-3 py-2 text-[11px] leading-relaxed text-gray-400"><code>/plugin marketplace add Perseusoft/astral
+        <pre class="mt-4 overflow-x-auto rounded-lg border border-ink/[0.06] bg-bg/80 px-3 py-2 text-[11px] leading-relaxed text-fg-muted"><code>/plugin marketplace add Perseusoft/astral
 /plugin install astral@astral</code></pre>
-        <p class="mt-3 text-xs leading-relaxed text-gray-500">
+        <p class="mt-3 text-xs leading-relaxed text-fg-subtle">
           <Fragment set:html={rich(tx.t.thePluginBringsTheSkill)} />
         </p>
       </div>
 
       <!-- AGENTS.md + JetBrains -->
-      <div class="reveal reveal-delay-2 card-glow flex flex-col rounded-2xl border border-white/[0.06] bg-white/[0.02] p-6">
-        <h3 class="text-lg font-semibold text-white">{tx.t.anyAgentThatReadsAgents}</h3>
-        <p class="mt-1 text-xs text-gray-500">{tx.t.codexCursorAntigravityGeminiMd}</p>
-        <p class="mt-4 flex-1 text-sm leading-relaxed text-gray-400">
+      <div class="card-glow flex flex-col rounded-2xl border border-ink/[0.06] bg-ink/[0.02] p-6">
+        <h3 class="text-lg font-semibold text-fg">{tx.t.anyAgentThatReadsAgents}</h3>
+        <p class="mt-1 text-xs text-fg-subtle">{tx.t.codexCursorAntigravityGeminiMd}</p>
+        <p class="mt-4 flex-1 text-sm leading-relaxed text-fg-muted">
           <Fragment set:html={rich(tx.t.instructionsAddsTheSameGuide)} />
         </p>
-        <div class="mt-5 rounded-xl border border-dashed border-white/[0.08] px-4 py-3">
-          <p class="text-sm font-semibold text-gray-300">
+        <div class="mt-5 rounded-xl border border-dashed border-ink/[0.08] px-4 py-3">
+          <p class="text-sm font-semibold text-fg-soft">
             <Fragment set:html={rich(tx.t.jetbrainsPluginComing)} />
           </p>
-          <p class="mt-1 text-xs leading-relaxed text-gray-500">
+          <p class="mt-1 text-xs leading-relaxed text-fg-subtle">
             <Fragment set:html={rich(tx.t.todayClientJetbrainsPrintGives)} />
           </p>
         </div>

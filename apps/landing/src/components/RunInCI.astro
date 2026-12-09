@@ -59,79 +59,79 @@ const exitCodes = [
 
 <section id="ci" class="relative overflow-hidden scroll-mt-24 px-6 py-24 lg:px-8 particles" aria-labelledby="ci-title">
   <div class="absolute inset-0 -z-10" aria-hidden="true">
-    <div class="absolute top-0 left-1/4 h-[420px] w-[620px] rounded-full bg-[#00C9DB]/[0.08] blur-[160px]"></div>
+    <div class="absolute top-0 start-1/4 h-[420px] w-[620px] rounded-full bg-horizon/[0.08] blur-[160px]"></div>
   </div>
 
   <div class="mx-auto max-w-6xl">
-    <div class="text-center mb-12 reveal">
-      <div class="mx-auto flex w-fit items-center gap-2 rounded-full border border-[#00C9DB]/20 bg-[#00C9DB]/5 px-3.5 py-1 text-xs font-semibold uppercase tracking-widest text-[#00C9DB] mb-5">
+    <div class="text-center mb-12">
+      <div class="mx-auto flex w-fit items-center gap-2 rounded-full border border-horizon-line/20 bg-horizon/5 px-3.5 py-1 text-xs font-semibold uppercase tracking-widest text-horizon-ink mb-5">
         {tx.t.astralTestHeadlessRunner}
       </div>
-      <h2 id="ci-title" class="text-3xl font-bold sm:text-4xl bg-gradient-to-r from-[#FFB84D] to-[#00C9DB] bg-clip-text text-transparent inline-block">
+      <h2 id="ci-title" class="text-3xl font-bold sm:text-4xl bg-gradient-to-r from-grad-from to-grad-to bg-clip-text text-transparent inline-block">
         {tx.t.runThemInCi}
       </h2>
-      <p class="mt-4 text-lg text-gray-400 max-w-2xl mx-auto">
+      <p class="mt-4 text-lg text-fg-muted max-w-2xl mx-auto">
         <Fragment set:html={rich(tx.t.astralTestRunsTheSame)} />
       </p>
     </div>
 
-    <dl class="reveal grid grid-cols-2 gap-3 lg:grid-cols-4">
+    <dl class="grid grid-cols-2 gap-3 lg:grid-cols-4">
       {stats.map((s) => (
-        <div class="flex flex-col rounded-2xl border border-white/[0.06] bg-white/[0.02] px-4 py-5 text-center">
-          <dt class="order-2 mt-1 text-xs leading-snug text-gray-500">{s.label}</dt>
-          <dd class="order-1 text-2xl font-bold text-white sm:text-3xl">{s.value}</dd>
+        <div class="flex flex-col rounded-2xl border border-ink/[0.06] bg-ink/[0.02] px-4 py-5 text-center">
+          <dt class="order-2 mt-1 text-xs leading-snug text-fg-subtle">{s.label}</dt>
+          <dd class="order-1 text-2xl font-bold text-fg sm:text-3xl">{s.value}</dd>
         </div>
       ))}
     </dl>
-    <p class="reveal mt-3 text-center text-xs text-gray-500">
+    <p class="mt-3 text-center text-xs text-fg-subtle">
       {tx.t.measuredOnMacosWithChrome}
     </p>
 
     <div class="mt-14 grid gap-6 lg:grid-cols-12">
-      <div class="reveal flex flex-col gap-4 min-w-0 lg:col-span-7">
-        <h3 class="text-xl font-semibold text-white">{tx.t.dropItIntoAWorkflow}</h3>
-        <figure class="rounded-2xl border border-white/[0.08] bg-[#0d0a1a]/80 overflow-hidden">
-          <div class="flex items-center gap-1.5 border-b border-white/[0.06] px-4 py-2.5" aria-hidden="true">
-            <span class="h-2.5 w-2.5 rounded-full bg-[#FF7A3D]/60"></span>
-            <span class="h-2.5 w-2.5 rounded-full bg-[#FFB84D]/60"></span>
-            <span class="h-2.5 w-2.5 rounded-full bg-[#34D399]/60"></span>
-            <span class="ms-2 text-[11px] text-gray-500">{tx.t.githubWorkflowsE2eYml}</span>
+      <div class="flex flex-col gap-4 min-w-0 lg:col-span-7">
+        <h3 class="text-xl font-semibold text-fg">{tx.t.dropItIntoAWorkflow}</h3>
+        <figure data-theme="dark" class="rounded-2xl border border-ink/[0.08] bg-surface-2/80 overflow-hidden">
+          <div class="flex items-center gap-1.5 border-b border-ink/[0.06] px-4 py-2.5" aria-hidden="true">
+            <span class="h-2.5 w-2.5 rounded-full bg-tangerine/60"></span>
+            <span class="h-2.5 w-2.5 rounded-full bg-accent/60"></span>
+            <span class="h-2.5 w-2.5 rounded-full bg-teal/60"></span>
+            <span class="ms-2 text-[11px] text-fg-subtle">{tx.t.githubWorkflowsE2eYml}</span>
           </div>
           <div class="astral-code overflow-x-auto p-4 text-xs leading-relaxed sm:text-[13px]">
             <Code code={workflow} lang="yaml" theme="github-dark-dimmed" />
           </div>
-          <figcaption class="border-t border-white/[0.06] px-4 py-3 text-xs leading-relaxed text-gray-500">
+          <figcaption class="border-t border-ink/[0.06] px-4 py-3 text-xs leading-relaxed text-fg-subtle">
             <Fragment set:html={rich(tx.t.junitForYourCiS)} />
           </figcaption>
         </figure>
       </div>
 
-      <div class="reveal reveal-delay-2 flex flex-col gap-4 min-w-0 lg:col-span-5">
-        <h3 class="text-xl font-semibold text-white">{tx.t.outputAnAgentCanAct}</h3>
-        <p class="text-sm leading-relaxed text-gray-400">
+      <div class="flex flex-col gap-4 min-w-0 lg:col-span-5">
+        <h3 class="text-xl font-semibold text-fg">{tx.t.outputAnAgentCanAct}</h3>
+        <p class="text-sm leading-relaxed text-fg-muted">
           <Fragment set:html={rich(tx.t.withReporterJsonOneJson)} />
         </p>
-        <figure class="rounded-2xl border border-white/[0.08] bg-[#0d0a1a]/80 overflow-hidden">
-          <div class="flex items-center gap-1.5 border-b border-white/[0.06] px-4 py-2.5" aria-hidden="true">
-            <span class="h-2.5 w-2.5 rounded-full bg-[#FF7A3D]/60"></span>
-            <span class="h-2.5 w-2.5 rounded-full bg-[#FFB84D]/60"></span>
-            <span class="h-2.5 w-2.5 rounded-full bg-[#34D399]/60"></span>
-            <span class="ms-2 text-[11px] text-gray-500">{tx.t.stdoutNdjson}</span>
+        <figure data-theme="dark" class="rounded-2xl border border-ink/[0.08] bg-surface-2/80 overflow-hidden">
+          <div class="flex items-center gap-1.5 border-b border-ink/[0.06] px-4 py-2.5" aria-hidden="true">
+            <span class="h-2.5 w-2.5 rounded-full bg-tangerine/60"></span>
+            <span class="h-2.5 w-2.5 rounded-full bg-accent/60"></span>
+            <span class="h-2.5 w-2.5 rounded-full bg-teal/60"></span>
+            <span class="ms-2 text-[11px] text-fg-subtle">{tx.t.stdoutNdjson}</span>
           </div>
-          <div class="space-y-2 p-4 font-mono text-[11px] leading-relaxed text-gray-300">
+          <div class="space-y-2 p-4 font-mono text-[11px] leading-relaxed text-fg-soft">
             {ndjson.split("\n").map((line) => (
-              <code class="block whitespace-pre-wrap [overflow-wrap:anywhere] border-s-2 border-[#00C9DB]/25 ps-3">{line}</code>
+              <code class="block whitespace-pre-wrap [overflow-wrap:anywhere] border-s-2 border-horizon-line/25 ps-3">{line}</code>
             ))}
           </div>
-          <figcaption class="border-t border-white/[0.06] px-4 py-3 text-xs text-gray-500">
+          <figcaption class="border-t border-ink/[0.06] px-4 py-3 text-xs text-fg-subtle">
             <Fragment set:html={rich(tx.t.trimmedFromARealRun)} />
           </figcaption>
         </figure>
 
         <ul class="grid gap-2 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2" role="list" aria-label={tx.t.exitCodes}>
           {exitCodes.map((e) => (
-            <li class="flex items-start gap-3 rounded-xl border border-white/[0.06] bg-white/[0.02] px-3 py-2.5 text-xs leading-relaxed text-gray-400">
-              <span class="font-mono text-sm font-semibold text-[#FFB84D]">{e.code}</span>
+            <li class="flex items-start gap-3 rounded-xl border border-ink/[0.06] bg-ink/[0.02] px-3 py-2.5 text-xs leading-relaxed text-fg-muted">
+              <span class="font-mono text-sm font-semibold text-accent-ink">{e.code}</span>
               <span>{e.text}</span>
             </li>
           ))}
@@ -140,17 +140,17 @@ const exitCodes = [
     </div>
 
     <div class="mt-10 grid gap-4 sm:grid-cols-2">
-      <div class="reveal rounded-2xl border border-white/[0.06] bg-white/[0.02] p-5">
-        <p class="font-mono text-sm font-semibold text-[#00C9DB]">{tx.t.engineCdp}</p>
-        <p class="mt-2 text-sm leading-relaxed text-gray-400">
+      <div class="rounded-2xl border border-ink/[0.06] bg-ink/[0.02] p-5">
+        <p class="font-mono text-sm font-semibold text-horizon-ink">{tx.t.engineCdp}</p>
+        <p class="mt-2 text-sm leading-relaxed text-fg-muted">
           <Fragment set:html={rich(tx.t.googleChromeChromiumOrMicrosoft)} />
         </p>
       </div>
-      <div class="reveal reveal-delay-2 rounded-2xl border border-dashed border-white/[0.08] p-5">
-        <p class="font-mono text-sm font-semibold text-[#FFB84D]">
+      <div class="rounded-2xl border border-dashed border-ink/[0.08] p-5">
+        <p class="font-mono text-sm font-semibold text-accent-ink">
           <Fragment set:html={rich(tx.t.engineLiteExperimental)} />
         </p>
-        <p class="mt-2 text-sm leading-relaxed text-gray-400">
+        <p class="mt-2 text-sm leading-relaxed text-fg-muted">
           <Fragment set:html={rich(tx.t.lightpandaOpensInANew)} />
         </p>
       </div>

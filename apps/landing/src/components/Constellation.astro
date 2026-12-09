@@ -1,0 +1,33 @@
+---
+import { buildConstellation } from "../lib/constellation";
+
+interface Props {
+  seed: number;
+  agent?: [number, number];
+  you?: [number, number];
+}
+const { seed, agent, you } = Astro.props;
+const c = buildConstellation(seed, agent && you ? { agent, you } : undefined);
+---
+<!-- Decorative background: generated at build time, animated by CSS only (see global.css, "Background motion"). -->
+<div class="constellation" aria-hidden="true">
+  <svg width="100%" height="100%" focusable="false">
+    <g class="cn-stars">
+      {c.stars.map((s) => (
+        <circle
+          cx={`${s.x}%`}
+          cy={`${s.y}%`}
+          r={s.r}
+          fill-opacity={s.o}
+          class={`${s.keep ? "" : "cn-m "}${s.twinkle ? `cn-t${s.twinkle}` : ""}`.trim() || undefined}
+          style={s.twinkle ? `animation-delay:${s.delay}s` : undefined}
+        />
+      ))}
+    </g>
+    <svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none" overflow="visible">
+      <path class="cn-line" d={c.path} pathLength="1" />
+    </svg>
+    <circle class="cn-node cn-agent" cx={`${c.agent.x}%`} cy={`${c.agent.y}%`} r="3" />
+    <circle class="cn-node cn-you" cx={`${c.you.x}%`} cy={`${c.you.y}%`} r="3" />
+  </svg>
+</div>

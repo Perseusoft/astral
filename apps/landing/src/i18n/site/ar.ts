@@ -1516,6 +1516,10 @@ export const ar: SiteOverride = {
       openMenu: `فتح القائمة`,
       closeMenu: `إغلاق القائمة`,
       language: `اللغة`,
+      theme: "المظهر",
+      themeSystem: "النظام",
+      themeLight: "فاتح",
+      themeDark: "داكن",
     },
   },
   plugins: {

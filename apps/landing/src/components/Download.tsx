@@ -223,11 +223,11 @@ function CommandLine(props: { command: string; compact?: boolean; ui: DownloadSt
 
   return (
     <div
-      class="flex items-stretch gap-2 rounded-lg border border-white/[0.07] bg-[#0a0a14]/80"
+      class="flex items-stretch gap-2 rounded-lg border border-ink/[0.07] bg-bg/80"
       classList={{ "mt-1.5": props.compact, "mt-2": !props.compact }}
     >
       <code
-        class="flex-1 min-w-0 overflow-x-auto px-3 py-2 font-mono text-[#00C9DB] break-words whitespace-pre-wrap sm:whitespace-pre sm:break-normal [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        class="flex-1 min-w-0 overflow-x-auto px-3 py-2 font-mono text-horizon-ink break-words whitespace-pre-wrap sm:whitespace-pre sm:break-normal [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         classList={{ "text-[11px]": props.compact, "text-xs": !props.compact }}
       >
         {props.command}
@@ -235,7 +235,7 @@ function CommandLine(props: { command: string; compact?: boolean; ui: DownloadSt
       <button
         type="button"
         onClick={copy}
-        class="flex flex-shrink-0 items-center gap-1.5 rounded-e-lg border-s border-white/[0.07] px-3 text-[11px] font-medium text-gray-400 transition-colors hover:bg-white/[0.04] hover:text-[#00C9DB] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#00C9DB]"
+        class="flex flex-shrink-0 items-center gap-1.5 rounded-e-lg border-s border-ink/[0.07] px-3 text-[11px] font-medium text-fg-muted transition-colors hover:bg-ink/[0.04] hover:text-horizon-ink focus-visible:outline focus-visible:outline-1 focus-visible:outline-horizon-line"
         aria-label={copied() ? props.ui.commandCopied : fmt(props.ui.copyCommand, { command: props.command })}
       >
         <Show
@@ -247,7 +247,7 @@ function CommandLine(props: { command: string; compact?: boolean; ui: DownloadSt
             </svg>
           }
         >
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5 text-[#00C9DB]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+          <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5 text-horizon-ink" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
             <polyline points="20 6 9 17 4 12" />
           </svg>
         </Show>
@@ -392,7 +392,7 @@ export default function Download(props: { strings: DownloadStrings; lang: string
         {(p) => (
           <a
             href={urlFor(p())}
-            class="group inline-flex items-center gap-3 rounded-2xl bg-gradient-to-r from-[#FF7A3D] to-[#FFB84D] px-10 py-5 text-lg font-bold text-[#0a0a14] shadow-2xl shadow-[#FF7A3D]/40 transition-all duration-300 hover:shadow-[#FF7A3D]/60 hover:scale-[1.03] hover:-translate-y-0.5"
+            class="group inline-flex items-center gap-3 rounded-2xl bg-gradient-to-r from-tangerine to-accent px-10 py-5 text-lg font-bold text-on-accent shadow-2xl shadow-tangerine/40 transition-all duration-300 hover:shadow-tangerine/60 hover:scale-[1.03] hover:-translate-y-0.5"
             download=""
             onClick={reportDownload(p, "primary_button")}
             onPointerEnter={() => setPreviewed(null)}
@@ -404,14 +404,14 @@ export default function Download(props: { strings: DownloadStrings; lang: string
               <line x1="12" y1="15" x2="12" y2="3" />
             </svg>
             <span>{fmt(ui().downloadFor, { label: labelOf(p()) })}</span>
-            <span class="rounded-md bg-[#0a0a14]/15 px-2 py-0.5 text-xs font-mono">.{p().ext}</span>
+            <span class="rounded-md bg-bg/15 px-2 py-0.5 text-xs font-mono">.{p().ext}</span>
           </a>
         )}
       </Show>
 
       {/* Fallback: no detection — show all platforms equally */}
       <Show when={!primary()}>
-        <p class="text-sm text-gray-400">{ui().pickPlatform}</p>
+        <p class="text-sm text-fg-muted">{ui().pickPlatform}</p>
       </Show>
 
       {/* First-open note. Lives between the big button and the platform chips
@@ -423,10 +423,10 @@ export default function Download(props: { strings: DownloadStrings; lang: string
           hover on touch, so narrow viewports reserve nothing. */}
       <div class="w-full max-w-xl sm:min-h-[272px]">
         <div
-          class="rounded-xl border border-[#FFB84D]/15 bg-[#FFB84D]/[0.025] px-4 py-3.5 sm:px-5 sm:py-4"
+          class="rounded-xl border border-accent-line/15 bg-accent/[0.025] px-4 py-3.5 sm:px-5 sm:py-4"
           aria-live="polite"
         >
-          <div class="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-[#FFB84D]/90">
+          <div class="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-accent-ink/90">
             <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <circle cx="12" cy="12" r="10" />
               <line x1="12" y1="16" x2="12" y2="12" />
@@ -435,11 +435,11 @@ export default function Download(props: { strings: DownloadStrings; lang: string
             <span>{fmt(ui().firstOpenOn, { label: noteLabel() })}</span>
           </div>
 
-          <p class="mt-2 text-[13px] leading-relaxed text-gray-400">{note().headline}</p>
+          <p class="mt-2 text-[13px] leading-relaxed text-fg-muted">{note().headline}</p>
 
           <Show when={note().commandLabel}>
             {(label) => (
-              <p class="mt-3 text-[11px] font-medium uppercase tracking-wider text-gray-500">
+              <p class="mt-3 text-[11px] font-medium uppercase tracking-wider text-fg-subtle">
                 {label()}
               </p>
             )}
@@ -447,7 +447,7 @@ export default function Download(props: { strings: DownloadStrings; lang: string
           <Show when={note().command}>{(cmd) => <CommandLine command={cmd()} ui={ui()} />}</Show>
           <Show when={note().clickPath}>
             {(path) => (
-              <p class="mt-2 rounded-lg border border-white/[0.07] bg-[#0a0a14]/80 px-3 py-2 text-xs font-medium text-gray-200">
+              <p class="mt-2 rounded-lg border border-ink/[0.07] bg-bg/80 px-3 py-2 text-xs font-medium text-fg-strong">
                 {path()}
               </p>
             )}
@@ -456,7 +456,7 @@ export default function Download(props: { strings: DownloadStrings; lang: string
           <Show when={note().secondary}>
             {(sec) => (
               <div class="mt-3">
-                <p class="text-[11px] font-medium uppercase tracking-wider text-gray-500">
+                <p class="text-[11px] font-medium uppercase tracking-wider text-fg-subtle">
                   {sec().text}
                 </p>
                 <CommandLine command={sec().command} compact ui={ui()} />
@@ -466,7 +466,7 @@ export default function Download(props: { strings: DownloadStrings; lang: string
 
           <a
             href="#install-notes"
-            class="mt-3 inline-block text-[11px] font-medium text-gray-500 underline decoration-dotted underline-offset-2 transition-colors hover:text-[#FFB84D]"
+            class="mt-3 inline-block text-[11px] font-medium text-fg-subtle underline decoration-dotted underline-offset-2 transition-colors hover:text-accent-ink"
           >
             {ui().whyUnsigned}
           </a>
@@ -485,11 +485,11 @@ export default function Download(props: { strings: DownloadStrings; lang: string
               when={p.available}
               fallback={
                 <span
-                  class="inline-flex cursor-not-allowed items-center gap-2 rounded-xl border border-dashed border-white/[0.08] px-5 py-2.5 text-sm font-medium text-gray-500"
+                  class="inline-flex cursor-not-allowed items-center gap-2 rounded-xl border border-dashed border-ink/[0.08] px-5 py-2.5 text-sm font-medium text-fg-subtle"
                   aria-disabled="true"
                 >
                   <span>{labelOf(p)}</span>
-                  <span class="rounded bg-white/[0.04] px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wider text-gray-500">
+                  <span class="rounded bg-ink/[0.04] px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wider text-fg-subtle">
                     {ui().comingSoon}
                   </span>
                 </span>
@@ -497,14 +497,14 @@ export default function Download(props: { strings: DownloadStrings; lang: string
             >
             <a
               href={urlFor(p)}
-              class="inline-flex items-center gap-2 rounded-xl border border-white/[0.08] bg-white/[0.03] px-5 py-2.5 text-sm font-medium text-gray-300 transition-all duration-200 hover:border-[#00C9DB]/35 hover:bg-[#00C9DB]/[0.06] hover:text-[#00C9DB]"
+              class="inline-flex items-center gap-2 rounded-xl border border-ink/[0.08] bg-ink/[0.03] px-5 py-2.5 text-sm font-medium text-fg-soft transition-all duration-200 hover:border-horizon-line/35 hover:bg-horizon/[0.06] hover:text-horizon-ink"
               download=""
               onClick={reportDownload(() => p, "platform_list")}
               onPointerEnter={() => setPreviewed(p.key)}
               onFocusIn={() => setPreviewed(p.key)}
             >
               <span>{labelOf(p)}</span>
-              <span class="rounded bg-white/[0.04] px-1.5 py-0.5 text-[10px] font-mono text-gray-500">.{p.ext}</span>
+              <span class="rounded bg-ink/[0.04] px-1.5 py-0.5 text-[10px] font-mono text-fg-subtle">.{p.ext}</span>
             </a>
             </Show>
           )}
@@ -512,26 +512,26 @@ export default function Download(props: { strings: DownloadStrings; lang: string
       </div>
 
       {/* What each platform gets today. Same text as src/data/downloads.ts. */}
-      <ul class="w-full max-w-xl space-y-1 text-center text-xs leading-relaxed text-gray-500" role="list">
+      <ul class="w-full max-w-xl space-y-1 text-center text-xs leading-relaxed text-fg-subtle" role="list">
         <For each={platformNotes()}>
           {(n) => (
             <li>
-              <span class="font-medium text-gray-400">{n.label}:</span> {n.note}
+              <span class="font-medium text-fg-muted">{n.label}:</span> {n.note}
             </li>
           )}
         </For>
       </ul>
 
       {/* Version + date */}
-      <div class="flex items-center gap-3 text-xs text-gray-500">
+      <div class="flex items-center gap-3 text-xs text-fg-subtle">
         <span class="font-mono">{manifest().version}</span>
         <Show when={manifest().date}>
-          <span class="h-1 w-1 rounded-full bg-gray-700"></span>
+          <span class="h-1 w-1 rounded-full bg-track"></span>
           <span>{fmt(ui().released, { date: formatDate(manifest().date) })}</span>
         </Show>
         <Show when={!fetched()}>
-          <span class="h-1 w-1 rounded-full bg-gray-700"></span>
-          <span class="italic text-gray-600">{ui().manifestNotLive}</span>
+          <span class="h-1 w-1 rounded-full bg-track"></span>
+          <span class="italic text-fg-faint">{ui().manifestNotLive}</span>
         </Show>
       </div>
     </div>

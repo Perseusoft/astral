@@ -1,8 +1,9 @@
 ---
 import "../styles/global.css";
 import { useSite } from "../i18n/site";
-import { alternatePaths } from "../i18n/site/links";
-import { DEFAULT_LOCALE, LOCALE_INFO } from "../i18n/locales";
+import { LANG_CHOICE_KEY, alternatePaths, detectLocale } from "../i18n/site/links";
+import { DEFAULT_LOCALE, LOCALE_INFO, PREFIXED_LOCALES } from "../i18n/locales";
+import { THEME_COLORS, themeScript } from "../lib/theme";
 
 interface Props {
   title: string;
@@ -49,6 +50,23 @@ const alternates =
   (noindex ? [] : alternatePaths(Astro.url.pathname).map((a) => ({ hreflang: LOCALE_INFO[a.locale].hreflang, path: a.path })));
 const defaultPath = givenDefaultPath ?? (noindex ? undefined : alternatePaths(Astro.url.pathname).find((a) => a.locale === DEFAULT_LOCALE)?.path);
 
+// English pages send a first-time visitor to the same page in their browser's
+// language when the site has it; anything else stays English. A choice made in
+// the switcher (LANG_CHOICE_KEY) always wins. Translated pages never redirect.
+const langTargets = Object.fromEntries(
+  PREFIXED_LOCALES.flatMap((l) => {
+    const a = alternates.find((x) => x.hreflang === LOCALE_INFO[l].hreflang);
+    return a ? [[l, a.path]] : [];
+  }),
+);
+const langRedirect =
+  site_.locale === DEFAULT_LOCALE && !noindex && Object.keys(langTargets).length > 0
+    ? `(function(){try{if(localStorage.getItem(${JSON.stringify(LANG_CHOICE_KEY)}))return;}catch(e){}` +
+      `var t=${JSON.stringify(langTargets)};var d=${detectLocale.toString()};` +
+      `var l=d(navigator.languages&&navigator.languages.length?navigator.languages:[navigator.language||""],Object.keys(t));` +
+      `if(l&&t[l])location.replace(t[l]+location.search+location.hash);})();`
+    : null;
+
 const gaId = import.meta.env.PUBLIC_GA_MEASUREMENT_ID ?? "G-0ESLGYLRJG";
 
 // Astro.site is unset when a page is rendered through the container (the Markdown twins of the docs).
@@ -87,13 +105,17 @@ const allJsonLd = [...baseJsonLd, ...extraJsonLd];
 ---
 
 <!doctype html>
-<html lang={lang} dir={dir} class="dark">
+<html lang={lang} dir={dir}>
   <head>
     <meta charset="UTF-8" />
+    {langRedirect && <script is:inline set:html={langRedirect} />}
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="description" content={description} />
     <meta name="keywords" content={KEYWORDS} />
-    <meta name="theme-color" content="#0a0a14" />
+    <meta name="theme-color" content={THEME_COLORS.dark} media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content={THEME_COLORS.light} media="(prefers-color-scheme: light)" />
+    {/* After the theme-color tags (it updates them), before the stylesheet: data-theme is set before first paint. */}
+    <script is:inline set:html={themeScript()} />
     {noindex ? (
       <meta name="robots" content="noindex, nofollow" />
     ) : (
@@ -187,7 +209,7 @@ const allJsonLd = [...baseJsonLd, ...extraJsonLd];
       </>
     )}
   </head>
-  <body class="min-h-screen bg-[#0a0a14] text-white antialiased">
+  <body class="min-h-screen bg-bg text-fg antialiased">
     <slot />
   </body>
 </html>

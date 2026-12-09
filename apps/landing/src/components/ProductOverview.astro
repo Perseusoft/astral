@@ -10,5 +10,5 @@ const benefits = [
 ---
 <section id="features" class="overview-section" aria-labelledby="overview-title">
   <div class="section-intro"><p class="eyebrow">{tx.t.lessHandoffMoreBuilding}</p><h2 id="overview-title"><Fragment set:html={rich(tx.t.fromItShouldWorkTo)} /></h2><p>{tx.t.aBrowserBuiltForThe}</p></div>
-  <div class="benefit-grid">{benefits.map((item) => <article><span class="benefit-number">{item.number}</span><h3>{item.title}</h3><p>{item.body}</p><a href={item.link}>{item.label} <span aria-hidden="true">↗</span></a></article>)}</div>
+  <div class="benefit-grid">{benefits.map((item) => <article><span class="benefit-number">{item.number}</span><h3>{item.title}</h3><p>{item.body}</p><a href={item.link}>{item.label} <span class="rtl-flip" aria-hidden="true">↗</span></a></article>)}</div>
 </section>

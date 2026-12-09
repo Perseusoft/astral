@@ -1512,6 +1512,10 @@ export const ja: SiteOverride = {
       "openMenu": "メニューを開く",
       "closeMenu": "メニューを閉じる",
       "language": "言語",
+      "theme": "テーマ",
+      "themeSystem": "システム",
+      "themeLight": "ライト",
+      "themeDark": "ダーク",
     },
   },
   "plugins": {

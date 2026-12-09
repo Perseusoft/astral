@@ -95,7 +95,7 @@ const faqJsonLd = {
         <details><summary><span><strong>{tx.t.browseChatAndInspect}</strong><small>{tx.t.pageContextAndDevtoolsFor}</small></span><span class="detail-toggle" aria-hidden="true">+</span></summary><ChatBrowse /><DevToolsPerf /></details>
         <details><summary><span><strong>{tx.t.makeTheWorkspaceYours}</strong><small>{tx.t.bookmarksAndLocalAppPlugins}</small></span><span class="detail-toggle" aria-hidden="true">+</span></summary><Bookmarks /><Plugins /></details>
       </div>
-      <a class="protocol-link" href={lnk("/uadp")}><span><Fragment set:html={rich(tx.t.meetUadpAstralSStructured)} /></span><span aria-hidden="true">↗</span></a>
+      <a class="protocol-link" href={lnk("/uadp")}><span><Fragment set:html={rich(tx.t.meetUadpAstralSStructured)} /></span><span class="rtl-flip" aria-hidden="true">↗</span></a>
     </section>
     <DownloadSection />
     <section id="faq" class="overview-section faq-section" aria-labelledby="faq-title">
@@ -108,21 +108,7 @@ const faqJsonLd = {
   <Footer />
 </BaseLayout>
 
-<!-- Scroll reveal observer -->
 <script>
-  const observer = new IntersectionObserver(
-    (entries) => {
-      entries.forEach((entry) => {
-        if (entry.isIntersecting) {
-          entry.target.classList.add("visible");
-        }
-      });
-    },
-    { threshold: 0.1, rootMargin: "0px 0px -50px 0px" }
-  );
-
-  document.querySelectorAll(".reveal").forEach((el) => observer.observe(el));
-
   // Keep existing deep links usable when their content is collapsed.
   function revealHashTarget() {
     const id = decodeURIComponent(location.hash.slice(1));
@@ -152,4 +138,15 @@ const faqJsonLd = {
       (e.currentTarget as HTMLElement).style.setProperty("--mouse-y", y + "%");
     });
   });
+
+  // Background motion: pause the CSS animations of a [data-fx] section while it is
+  // off-screen, and all of them while the tab is hidden.
+  const fxRoot = document.documentElement;
+  if ("IntersectionObserver" in window) {
+    const io = new IntersectionObserver((entries) => {
+      for (const e of entries) e.target.toggleAttribute("data-fx-paused", !e.isIntersecting);
+    });
+    document.querySelectorAll("[data-fx]").forEach((el) => io.observe(el));
+  }
+  document.addEventListener("visibilitychange", () => fxRoot.toggleAttribute("data-fx-hidden", document.hidden));
 </script>

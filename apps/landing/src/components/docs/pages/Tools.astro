@@ -61,7 +61,7 @@ const d = getDocs(locale).tools;
         return (
           <div>
             <h3 id={toolAnchor(t.name)}>
-              <a href={`#${toolAnchor(t.name)}`} class="!text-white !no-underline" aria-label={fmt(d.linkTo, { name: t.name })}>
+              <a href={`#${toolAnchor(t.name)}`} class="!text-fg !no-underline" aria-label={fmt(d.linkTo, { name: t.name })}>
                 <code>{t.name}</code>
               </a>
             </h3>

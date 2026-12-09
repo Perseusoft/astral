@@ -41,5 +41,34 @@ export function alternatePaths(pathname: string): { locale: Locale; path: string
 export function richText(html: string, locale: Locale): string {
   return html
     .replace(/class="(@c\d+)"/g, (m, alias: string) => (alias in CLASS_ALIASES ? `class="${CLASS_ALIASES[alias]}"` : m))
-    .replace(/href="(\/[^"]*)"/g, (m, p: string) => `href="${localizePath(p, locale)}"`);
+    .replace(/href="(\/[^"]*)"/g, (m, p: string) => `href="${localizePath(p, locale)}"`)
+    // A diagonal arrow points along the reading direction: mirror it in right-to-left locales (see .rtl-flip).
+    .replace(/<span aria-hidden="true">↗<\/span>/g, '<span class="rtl-flip" aria-hidden="true">↗</span>');
+}
+
+/** localStorage key of the language the visitor picked in the switcher. */
+export const LANG_CHOICE_KEY = "astral-lang";
+
+/**
+ * The site locale for a browser's `navigator.languages`, or null when none is
+ * translated (the visitor then stays on English). The first preference that
+ * matches wins. Chinese maps only from Simplified tags: zh-TW, zh-HK, zh-MO and
+ * zh-Hant read Traditional script, which the site does not have.
+ *
+ * Self-contained on purpose: BaseLayout inlines its source into <head> so the
+ * redirect runs before the English page paints.
+ */
+export function detectLocale(languages: readonly string[], supported: readonly string[]): string | null {
+  for (const raw of languages) {
+    const tag = String(raw || "").toLowerCase();
+    const primary = tag.split("-")[0];
+    if (primary === "zh") {
+      if (/-(hant|tw|hk|mo)(-|$)/.test(tag)) continue;
+      if (supported.indexOf("zh") >= 0) return "zh";
+      continue;
+    }
+    if (primary === "en") return null;
+    if (supported.indexOf(primary) >= 0) return primary;
+  }
+  return null;
 }

@@ -1512,6 +1512,10 @@ export const hi: SiteOverride = {
       "openMenu": "मेन्यू खोलें",
       "closeMenu": "मेन्यू बंद करें",
       "language": "भाषा",
+      "theme": "थीम",
+      "themeSystem": "सिस्टम",
+      "themeLight": "लाइट",
+      "themeDark": "डार्क",
     },
   },
   "plugins": {

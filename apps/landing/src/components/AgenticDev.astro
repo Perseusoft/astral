@@ -1,4 +1,5 @@
 ---
+import { ink, tint } from "../lib/tone";
 /**
  * "Built for agentic development" — Astral's MCP server, test runs, saved
  * tests, keychain credentials and the shared DevTools. Copy describes only
@@ -37,37 +38,37 @@ const icon = (d: string) =>
 const items = [
   {
     title: tx.items[0].title,
-    color: "#FFB84D",
+    color: "accent",
     icon: icon(`<path stroke-linecap="round" stroke-linejoin="round" d="M15.042 21.672L13.684 16.6m0 0l-2.51 2.225.569-9.47 5.227 7.917-3.286-.672zM12 2.25V4.5m5.834.166l-1.591 1.591M20.25 10.5H18M7.757 14.743l-1.59 1.59M6 10.5H3.75m4.007-4.243l-1.59-1.59"/>`),
     body: tx.items[0].body,
   },
   {
     title: tx.items[1].title,
-    color: "#00C9DB",
+    color: "horizon",
     icon: icon(`<path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>`),
     body: tx.items[1].body,
   },
   {
     title: tx.items[2].title,
-    color: "#FF7A3D",
+    color: "tangerine",
     icon: icon(`<path stroke-linecap="round" stroke-linejoin="round" d="M5.25 5.653c0-.856.917-1.398 1.667-.986l11.54 6.348a1.125 1.125 0 010 1.971l-11.54 6.347a1.125 1.125 0 01-1.667-.985V5.653z"/>`),
     body: tx.items[2].body,
   },
   {
     title: tx.items[3].title,
-    color: "#34D399",
+    color: "teal",
     icon: icon(`<path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z"/>`),
     body: tx.items[3].body,
   },
   {
     title: tx.items[4].title,
-    color: "#C084FC",
+    color: "tangerine",
     icon: icon(`<path stroke-linecap="round" stroke-linejoin="round" d="M17.25 6.75L22.5 12l-5.25 5.25m-10.5 0L1.5 12l5.25-5.25m7.5-3l-4.5 16.5"/>`),
     body: tx.items[4].body,
   },
   {
     title: tx.items[5].title,
-    color: "#FFB84D",
+    color: "accent",
     icon: icon(`<path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75L11.25 15 15 9.75m-3-7.036A11.959 11.959 0 013.598 6 11.99 11.99 0 003 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285z"/>`),
     body: tx.items[5].body,
   },
@@ -76,31 +77,31 @@ const items = [
 
 <section id="developers" class="relative overflow-hidden scroll-mt-24 px-6 py-24 lg:px-8 particles" aria-labelledby="developers-title">
   <div class="absolute inset-0 -z-10" aria-hidden="true">
-    <div class="absolute top-0 left-1/3 h-[420px] w-[620px] rounded-full bg-[#00C9DB]/10 blur-[160px]"></div>
+    <div class="absolute top-0 start-1/3 h-[420px] w-[620px] rounded-full bg-horizon/10 blur-[160px]"></div>
   </div>
 
   <div class="mx-auto max-w-6xl">
-    <div class="text-center mb-14 reveal">
-      <div class="inline-flex items-center gap-2 rounded-full border border-[#00C9DB]/20 bg-[#00C9DB]/5 px-3.5 py-1 text-xs font-semibold uppercase tracking-widest text-[#00C9DB] mb-5">
+    <div class="text-center mb-14">
+      <div class="inline-flex items-center gap-2 rounded-full border border-horizon-line/20 bg-horizon/5 px-3.5 py-1 text-xs font-semibold uppercase tracking-widest text-horizon-ink mb-5">
         {tx.t.mcpServerMacosAndLinux}
       </div>
-      <h2 id="developers-title" class="text-3xl font-bold sm:text-4xl bg-gradient-to-r from-[#FFB84D] to-[#00C9DB] bg-clip-text text-transparent inline-block">
+      <h2 id="developers-title" class="text-3xl font-bold sm:text-4xl bg-gradient-to-r from-grad-from to-grad-to bg-clip-text text-transparent inline-block">
         {tx.t.builtForAgenticDevelopment}
       </h2>
-      <p class="mt-4 text-lg text-gray-400 max-w-2xl mx-auto">
+      <p class="mt-4 text-lg text-fg-muted max-w-2xl mx-auto">
         {tx.t.astralIsAnMcpServer}
       </p>
     </div>
 
     <div class="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
       {items.map((f, i) => (
-        <div class={`reveal reveal-delay-${(i % 3) + 1} card-glow group relative rounded-2xl border border-white/[0.06] bg-white/[0.02] p-6 transition-all duration-300 hover:-translate-y-1`}>
+        <div class={`card-glow group relative rounded-2xl border border-ink/[0.06] bg-ink/[0.02] p-6 transition-all duration-300 hover:-translate-y-1`}>
           <div class="relative">
-            <div class="mb-4 inline-flex items-center justify-center rounded-xl p-2.5" style={`background: ${f.color}12; color: ${f.color}`}>
+            <div class="mb-4 inline-flex items-center justify-center rounded-xl p-2.5" style={`background: ${tint(f.color, 7.1)}; color: ${ink(f.color)}`}>
               <Fragment set:html={f.icon} />
             </div>
-            <h3 class="text-lg font-semibold text-white">{f.title}</h3>
-            <p class="mt-2 text-sm leading-relaxed text-gray-400">{f.body}</p>
+            <h3 class="text-lg font-semibold text-fg">{f.title}</h3>
+            <p class="mt-2 text-sm leading-relaxed text-fg-muted">{f.body}</p>
           </div>
         </div>
       ))}
@@ -108,39 +109,39 @@ const items = [
 
     <!-- Snippets -->
     <div class="mt-16 grid gap-6 lg:grid-cols-5">
-      <div class="reveal lg:col-span-2 flex flex-col gap-4 min-w-0">
-        <h3 class="text-xl font-semibold text-white">{tx.t.connectInOneLine}</h3>
-        <p class="text-sm leading-relaxed text-gray-400">
+      <div class="lg:col-span-2 flex flex-col gap-4 min-w-0">
+        <h3 class="text-xl font-semibold text-fg">{tx.t.connectInOneLine}</h3>
+        <p class="text-sm leading-relaxed text-fg-muted">
           <Fragment set:html={rich(tx.t.turnOnDeveloperModeThen)} />
         </p>
-        <figure class="rounded-2xl border border-white/[0.08] bg-[#0d0a1a]/80 overflow-hidden">
-          <div class="flex items-center gap-1.5 border-b border-white/[0.06] px-4 py-2.5" aria-hidden="true">
-            <span class="h-2.5 w-2.5 rounded-full bg-[#FF7A3D]/60"></span>
-            <span class="h-2.5 w-2.5 rounded-full bg-[#FFB84D]/60"></span>
-            <span class="h-2.5 w-2.5 rounded-full bg-[#34D399]/60"></span>
-            <span class="ms-2 text-[11px] text-gray-500">{tx.t.terminal}</span>
+        <figure data-theme="dark" class="rounded-2xl border border-ink/[0.08] bg-surface-2/80 overflow-hidden">
+          <div class="flex items-center gap-1.5 border-b border-ink/[0.06] px-4 py-2.5" aria-hidden="true">
+            <span class="h-2.5 w-2.5 rounded-full bg-tangerine/60"></span>
+            <span class="h-2.5 w-2.5 rounded-full bg-accent/60"></span>
+            <span class="h-2.5 w-2.5 rounded-full bg-teal/60"></span>
+            <span class="ms-2 text-[11px] text-fg-subtle">{tx.t.terminal}</span>
           </div>
-          <pre class="overflow-x-auto p-4 text-xs leading-relaxed text-gray-300 sm:text-[13px]"><code><span class="select-none text-[#FFB84D]" aria-hidden="true">$ </span>{connectCommand}</code></pre>
+          <pre class="overflow-x-auto p-4 text-xs leading-relaxed text-fg-soft sm:text-[13px]"><code><span class="select-none text-accent-ink" aria-hidden="true">$ </span>{connectCommand}</code></pre>
           <figcaption class="sr-only">{tx.t.commandThatAddsAstralAs}</figcaption>
         </figure>
-        <p class="text-xs leading-relaxed text-gray-500">
+        <p class="text-xs leading-relaxed text-fg-subtle">
           {tx.t.thePathIsWhereMacos}
         </p>
       </div>
 
-      <div class="reveal reveal-delay-2 lg:col-span-3 flex flex-col gap-4 min-w-0">
-        <h3 class="text-xl font-semibold text-white">{tx.t.aTestYourAgentCan}</h3>
-        <figure class="rounded-2xl border border-white/[0.08] bg-[#0d0a1a]/80 overflow-hidden">
-          <div class="flex items-center gap-1.5 border-b border-white/[0.06] px-4 py-2.5" aria-hidden="true">
-            <span class="h-2.5 w-2.5 rounded-full bg-[#FF7A3D]/60"></span>
-            <span class="h-2.5 w-2.5 rounded-full bg-[#FFB84D]/60"></span>
-            <span class="h-2.5 w-2.5 rounded-full bg-[#34D399]/60"></span>
-            <span class="ms-2 text-[11px] text-gray-500">{tx.t.checkoutAstralJs}</span>
+      <div class="lg:col-span-3 flex flex-col gap-4 min-w-0">
+        <h3 class="text-xl font-semibold text-fg">{tx.t.aTestYourAgentCan}</h3>
+        <figure data-theme="dark" class="rounded-2xl border border-ink/[0.08] bg-surface-2/80 overflow-hidden">
+          <div class="flex items-center gap-1.5 border-b border-ink/[0.06] px-4 py-2.5" aria-hidden="true">
+            <span class="h-2.5 w-2.5 rounded-full bg-tangerine/60"></span>
+            <span class="h-2.5 w-2.5 rounded-full bg-accent/60"></span>
+            <span class="h-2.5 w-2.5 rounded-full bg-teal/60"></span>
+            <span class="ms-2 text-[11px] text-fg-subtle">{tx.t.checkoutAstralJs}</span>
           </div>
           <div class="astral-code overflow-x-auto p-4 text-xs leading-relaxed sm:text-[13px]">
             <Code code={testScript} lang="js" theme="github-dark-dimmed" />
           </div>
-          <figcaption class="border-t border-white/[0.06] px-4 py-3 text-xs text-gray-500">
+          <figcaption class="border-t border-ink/[0.06] px-4 py-3 text-xs text-fg-subtle">
             <Fragment set:html={rich(tx.t.credentialShopDemoIsA)} />
           </figcaption>
         </figure>

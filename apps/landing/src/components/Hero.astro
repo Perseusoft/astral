@@ -1,9 +1,11 @@
 ---
+import Constellation from "./Constellation.astro";
 import { useSite } from "../i18n/site";
 const { s: S, r: rich } = useSite(Astro);
 const tx = S.hero;
 ---
-<section class="landing-hero" aria-labelledby="hero-title">
+<section class="landing-hero" data-fx aria-labelledby="hero-title">
+  <Constellation seed={4171} agent={[12, 78]} you={[88, 20]} />
   <div class="hero-copy">
     <p class="eyebrow">{tx.t.astralTheAgenticBrowser}</p>
     <h1 id="hero-title"><Fragment set:html={rich(tx.t.yourAgentYourBrowserThe)} /></h1>
@@ -14,7 +16,7 @@ const tx = S.hero;
     </div>
     <p class="release-note"><Fragment set:html={rich(tx.t.freePreAlphaMacosWindows)} /></p>
   </div>
-  <figure class="product-preview" aria-label={tx.t.illustrativeWorkflowAnAgentChecks}>
+  <figure class="product-preview" data-theme="dark" aria-label={tx.t.illustrativeWorkflowAnAgentChecks}>
     <div class="preview-toolbar"><img src="/logo-icon-flat.svg" width="20" height="20" alt="" /><span>{tx.t.astral}</span><span class="preview-status">{tx.t.sharedWorkspace}</span></div>
     <div class="preview-address"><Fragment set:html={rich(tx.t.localhost3000Checkout)} /></div>
     <div class="preview-content">
