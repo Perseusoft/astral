@@ -49,7 +49,7 @@ const links = alternatePaths(Astro.url.pathname).map(({ locale, path }) => ({ lo
       </svg>
       <span lang={info.htmlLang}>{info.label}</span>
     </summary>
-    <ul class="absolute end-0 top-full z-50 mt-2 max-h-[70vh] w-48 overflow-y-auto rounded-xl border border-ink/[0.08] bg-bg/95 p-1.5 shadow-xl backdrop-blur-xl">
+    <ul class="absolute end-0 top-full z-50 mt-2 max-h-[70vh] w-48 overflow-y-auto rounded-xl border border-ink/[0.08] bg-bg p-1.5 shadow-xl">
       {links.map((l) => (
         <li>
           <a

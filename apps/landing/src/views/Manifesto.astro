@@ -1,5 +1,4 @@
 ---
-import { tint } from "../lib/tone";
 import BaseLayout from "../layouts/BaseLayout.astro";
 import Navigation from "../components/Navigation.astro";
 import Footer from "../components/Footer.astro";
@@ -9,47 +8,38 @@ const tx = S.manifesto;
 
 const theses = [
   {
-    n: "I",
     title: tx.theses[0].title,
     body: tx.theses[0].body,
   },
   {
-    n: "II",
     title: tx.theses[1].title,
     body: tx.theses[1].body,
   },
   {
-    n: "III",
     title: tx.theses[2].title,
     body: tx.theses[2].body,
   },
   {
-    n: "IV",
     title: tx.theses[3].title,
     body: tx.theses[3].body,
   },
   {
-    n: "V",
     title: tx.theses[4].title,
     body: tx.theses[4].body,
   },
   {
-    n: "VI",
     title: tx.theses[5].title,
     body: tx.theses[5].body,
   },
   {
-    n: "VII",
     title: tx.theses[6].title,
     body: tx.theses[6].body,
   },
   {
-    n: "VIII",
     title: tx.theses[7].title,
     body: tx.theses[7].body,
   },
   {
-    n: "IX",
     title: tx.theses[8].title,
     body: tx.theses[8].body,
   },
@@ -95,9 +85,6 @@ const articleJsonLd = {
     <!-- Header -->
     <section class="px-6 py-24 lg:px-8">
       <div class="mx-auto max-w-4xl">
-        <div class="inline-flex items-center gap-2 rounded-full border border-tangerine-line/20 bg-tangerine/5 px-4 py-1.5 text-sm text-accent-ink mb-8">
-          <Fragment set:html={rich(tx.t.published20260417Perseusoft)} />
-        </div>
 
         <h1 class="text-4xl font-extrabold tracking-tight sm:text-6xl leading-tight mb-6">
           {tx.t.the}{" "}
@@ -108,7 +95,6 @@ const articleJsonLd = {
           {tx.t.theWebWasDesignedFor}
         </p>
 
-        <div class="mt-8 h-px w-full bg-gradient-to-r from-tangerine/30 via-horizon/20 to-transparent"></div>
       </div>
     </section>
 
@@ -117,22 +103,13 @@ const articleJsonLd = {
       <div class="mx-auto max-w-4xl space-y-16">
         {theses.map((thesis, i) => (
           <article>
-            <div class="flex items-start gap-6">
-              <span
-                class="flex-shrink-0 font-black text-4xl sm:text-5xl tabular-nums leading-none"
-                style={`color: ${tint(["accent", "tangerine", "horizon"][i % 3], 13.3)}`}
-                aria-hidden="true"
-              >
-                {thesis.n}
-              </span>
-              <div class="flex-1 pt-1">
+            <div>
                 <h2 class="text-xl sm:text-2xl font-bold text-fg mb-4 leading-snug">
                   {thesis.title}
                 </h2>
                 <p class="text-fg-muted leading-relaxed text-base sm:text-lg">
                   {thesis.body}
                 </p>
-              </div>
             </div>
             {i < theses.length - 1 && (
               <div class="mt-16 h-px bg-ink/[0.04]"></div>
@@ -145,7 +122,7 @@ const articleJsonLd = {
     <!-- Closing statement -->
     <section class="py-20 px-6 lg:px-8 border-t border-ink/[0.06]">
       <div class="mx-auto max-w-4xl">
-        <div class="rounded-2xl border border-tangerine-line/15 bg-gradient-to-br from-tangerine/5 to-horizon/5 p-8 sm:p-12">
+        <div class="rounded-2xl border border-tangerine-line/15 p-8 sm:p-12">
           <p class="text-lg sm:text-xl text-fg-soft leading-relaxed mb-6">
             {tx.t.theseArenTPredictionsThey}
           </p>
@@ -169,7 +146,7 @@ const articleJsonLd = {
         <div class="flex flex-col sm:flex-row items-center justify-center gap-4">
           <a
             href={lnk("/#download")}
-            class="group inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-tangerine to-accent px-8 py-3.5 text-base font-semibold text-on-accent shadow-lg shadow-tangerine/25 transition-all duration-300 hover:shadow-tangerine/40 hover:scale-[1.03] hover:-translate-y-0.5"
+            class="group inline-flex items-center gap-2 rounded-xl bg-accent px-8 py-3.5 text-base font-semibold text-on-accent transition-colors"
           >
             {tx.t.downloadAstral}
             <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 transition-transform group-hover:translate-x-1 rtl:-scale-x-100 rtl:group-hover:-translate-x-1" viewBox="0 0 20 20" fill="currentColor">
@@ -178,7 +155,7 @@ const articleJsonLd = {
           </a>
           <a
             href={lnk("/uadp")}
-            class="group inline-flex items-center gap-2 rounded-xl border border-horizon-line/25 bg-horizon/5 px-8 py-3.5 text-base font-semibold text-horizon-ink transition-all duration-300 hover:bg-horizon/10 hover:border-horizon-line/40 hover:scale-[1.03] hover:-translate-y-0.5"
+            class="group inline-flex items-center gap-2 rounded-xl border border-horizon-line/25 bg-horizon/5 px-8 py-3.5 text-base font-semibold text-horizon-ink transition-all duration-300 hover:bg-horizon/10 hover:border-horizon-line/40"
           >
             {tx.t.readTheUadpSpec}
           </a>

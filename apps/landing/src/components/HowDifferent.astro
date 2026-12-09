@@ -46,25 +46,25 @@ const adds = [
 
 <section id="compare" class="scroll-mt-24 px-6 py-20 lg:px-8" aria-labelledby="compare-title">
   <div class="mx-auto max-w-5xl">
-    <div class="text-center mb-10">
+    <div class="mb-10 max-w-2xl">
       <h2 id="compare-title" class="text-2xl font-bold text-fg sm:text-3xl">
         {tx.t.howIsAstralDifferentFrom}
       </h2>
-      <p class="mt-4 text-fg-muted max-w-2xl mx-auto">
+      <p class="mt-4 text-fg-muted">
         {tx.t.bothAreGoodToolsAnd}
       </p>
     </div>
 
     <div class="grid gap-4 sm:grid-cols-2">
       {others.map((o, i) => (
-        <div class={`rounded-2xl border border-ink/[0.06] bg-ink/[0.02] p-6`}>
+        <div class="border-t border-ink/[0.12] pt-5">
           <h3 class="text-base font-semibold text-fg-strong">{o.name}</h3>
           <p class="mt-2 text-sm leading-relaxed text-fg-muted">{o.body}</p>
         </div>
       ))}
     </div>
 
-    <div class="mt-6 rounded-2xl border border-accent-line/15 bg-gradient-to-br from-accent/[0.04] to-transparent p-6 sm:p-8">
+    <div class="mt-6 rounded-2xl border border-accent-line/15 p-6 sm:p-8">
       <h3 class="text-base font-semibold text-accent-ink">{tx.t.whatAstralAdds}</h3>
       <dl class="mt-5 grid gap-x-8 gap-y-5 sm:grid-cols-2 lg:grid-cols-3">
         {adds.map((a) => (

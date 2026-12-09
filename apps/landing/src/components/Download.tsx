@@ -392,7 +392,7 @@ export default function Download(props: { strings: DownloadStrings; lang: string
         {(p) => (
           <a
             href={urlFor(p())}
-            class="group inline-flex items-center gap-3 rounded-2xl bg-gradient-to-r from-tangerine to-accent px-10 py-5 text-lg font-bold text-on-accent shadow-2xl shadow-tangerine/40 transition-all duration-300 hover:shadow-tangerine/60 hover:scale-[1.03] hover:-translate-y-0.5"
+            class="group inline-flex items-center gap-3 rounded-2xl bg-accent px-10 py-5 text-lg font-bold text-on-accent transition-all duration-300 hover:shadow-tangerine/60"
             download=""
             onClick={reportDownload(p, "primary_button")}
             onPointerEnter={() => setPreviewed(null)}

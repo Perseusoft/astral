@@ -1,5 +1,4 @@
 ---
-import { ink, tint } from "../lib/tone";
 import { useSite } from "../i18n/site";
 const { s: S } = useSite(Astro);
 const tx = S.plugins;
@@ -8,12 +7,12 @@ const tx = S.plugins;
  * music has its own UI today, the other types use generic action panels.
  */
 const types = [
-  { name: tx.types[0].name, color: "accent" },
-  { name: tx.types[1].name, color: "tangerine" },
-  { name: tx.types[2].name, color: "horizon" },
-  { name: tx.types[3].name, color: "tangerine" },
-  { name: tx.types[4].name, color: "teal" },
-  { name: tx.types[5].name, color: "neutral" },
+  { name: tx.types[0].name },
+  { name: tx.types[1].name },
+  { name: tx.types[2].name },
+  { name: tx.types[3].name },
+  { name: tx.types[4].name },
+  { name: tx.types[5].name },
 ];
 
 const facts = [
@@ -36,18 +35,18 @@ const facts = [
 ];
 ---
 
-<section id="plugins" class="scroll-mt-24 px-6 py-24 lg:px-8 particles" aria-labelledby="plugins-title">
+<section id="plugins" class="scroll-mt-24 px-6 py-24 lg:px-8" aria-labelledby="plugins-title">
   <div class="mx-auto max-w-6xl">
-    <div class="text-center mb-12">
-      <h2 id="plugins-title" class="text-3xl font-bold sm:text-4xl bg-gradient-to-r from-grad-from to-grad-to bg-clip-text text-transparent inline-block">
+    <div class="mb-12 max-w-2xl">
+      <h2 id="plugins-title" class="text-3xl font-bold sm:text-4xl">
         {tx.t.yourLocalAppsInsideAstral}
       </h2>
-      <p class="mt-4 text-lg text-fg-muted max-w-2xl mx-auto">
+      <p class="mt-4 text-lg text-fg-muted max-w-2xl">
         {tx.t.pluginsLetTheAppsAlready}
       </p>
-      <ul class="mt-8 flex flex-wrap justify-center gap-2" role="list" aria-label={tx.t.pluginTypes}>
+      <ul class="mt-8 flex flex-wrap gap-x-5 gap-y-1 text-sm text-fg-muted" role="list" aria-label={tx.t.pluginTypes}>
         {types.map((t) => (
-          <li class="rounded-full border px-3.5 py-1 font-mono text-xs" style={`border-color: ${tint(t.color, 25)}; color: ${ink(t.color)}; background: ${tint(t.color, 5)}`}>
+          <li>
             {t.name}
           </li>
         ))}
@@ -56,7 +55,7 @@ const facts = [
 
     <div class="grid gap-6 sm:grid-cols-2">
       {facts.map((f, i) => (
-        <div class={`card-glow rounded-2xl border border-ink/[0.06] bg-ink/[0.02] p-6`}>
+        <div class="border-t border-ink/[0.12] pt-5">
           <h3 class="text-lg font-semibold text-fg">{f.title}</h3>
           <p class="mt-2 text-sm leading-relaxed text-fg-muted">{f.body}</p>
         </div>

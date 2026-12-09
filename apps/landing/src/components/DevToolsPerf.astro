@@ -46,10 +46,7 @@ const points = [
   <div class="mx-auto max-w-6xl">
     <div class="grid gap-12 lg:grid-cols-2 lg:items-start">
       <div class="">
-        <div class="inline-flex items-center gap-2 rounded-full border border-tangerine-line/20 bg-tangerine/5 px-3.5 py-1 text-xs font-semibold uppercase tracking-widest text-tangerine-ink mb-5">
-          {tx.t.devtoolsPerformance}
-        </div>
-        <h2 id="devtools-title" class="text-3xl font-bold sm:text-4xl bg-gradient-to-r from-grad-from to-grad-to bg-clip-text text-transparent inline-block">
+        <h2 id="devtools-title" class="text-3xl font-bold sm:text-4xl">
           {tx.t.webVitalsYouAndYour}
         </h2>
         <p class="mt-4 text-lg text-fg-muted">
@@ -84,7 +81,7 @@ const points = [
 
       <ul class="space-y-4" role="list">
         {points.map((p, i) => (
-          <li class={`rounded-2xl border border-ink/[0.06] bg-ink/[0.02] p-5`}>
+          <li class="border-t border-ink/[0.12] pt-4">
             <h3 class="text-base font-semibold text-fg">{p.title}</h3>
             <p class="mt-1.5 text-sm leading-relaxed text-fg-muted">{p.body}</p>
           </li>

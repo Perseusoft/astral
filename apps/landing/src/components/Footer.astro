@@ -12,7 +12,7 @@ const tx = S.footer;
       <div class="col-span-2 sm:col-span-3 lg:col-span-1">
         <div class="flex items-center gap-2.5 mb-3">
           <img src="/logo-mark.svg" alt={tx.t.astral} class="h-6 w-6" />
-          <span class="text-lg font-bold bg-gradient-to-r from-grad-from via-grad-via to-grad-to bg-clip-text text-transparent">
+          <span class="text-lg font-bold text-fg">
             {tx.t.astral2}
           </span>
         </div>
@@ -105,9 +105,6 @@ const tx = S.footer;
     <div class="border-t border-ink/[0.06] pt-6 flex flex-col items-center gap-3 sm:flex-row sm:justify-between">
       <p class="text-xs text-fg-subtle">
         &copy; {new Date().getFullYear()} {tx.t.perseusoftAllRightsReserved}
-      </p>
-      <p class="text-xs text-fg-faint">
-        {tx.t.builtWithTauriSolidJs}
       </p>
     </div>
   </div>

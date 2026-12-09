@@ -269,49 +269,6 @@ html[dir="rtl"] .rtl-flip { display: inline-block; transform: scaleX(-1); }
   50% { transform: translateY(-8px); }
 }
 
-/* Glow pulse */
-.glow-pulse {
-  animation: glowPulse 4s ease-in-out infinite;
-}
-
-@keyframes glowPulse {
-  0%, 100% { opacity: 0.6; }
-  50% { opacity: 1; }
-}
-
-/* Shimmer on gradient text */
-.shimmer {
-  background-size: 200% auto;
-  animation: shimmer 4s linear infinite;
-}
-
-@keyframes shimmer {
-  0% { background-position: 0% center; }
-  100% { background-position: 200% center; }
-}
-
-/* Card hover glow */
-.card-glow {
-  position: relative;
-  overflow: hidden;
-}
-
-.card-glow::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  opacity: 0;
-  transition: opacity 0.4s ease;
-  background: radial-gradient(400px circle at var(--mouse-x, 50%) var(--mouse-y, 50%),
-    color-mix(in srgb, var(--tangerine) 6%, transparent), transparent 60%);
-  pointer-events: none;
-}
-
-.card-glow:hover::before {
-  opacity: 1;
-}
-
 /* Typing cursor for terminal */
 .terminal-cursor::after {
   content: '█';
@@ -323,17 +280,6 @@ html[dir="rtl"] .rtl-flip { display: inline-block; transform: scaleX(-1); }
 @keyframes blink {
   0%, 100% { opacity: 1; }
   50% { opacity: 0; }
-}
-
-/* Particle background dots */
-.particles {
-  background-image: radial-gradient(1px 1px at 20px 30px, color-mix(in srgb, var(--accent) 15%, transparent), transparent),
-                    radial-gradient(1px 1px at 40px 70px, color-mix(in srgb, var(--horizon) 10%, transparent), transparent),
-                    radial-gradient(1px 1px at 50px 160px, color-mix(in srgb, var(--tangerine) 12%, transparent), transparent),
-                    radial-gradient(1px 1px at 90px 40px, color-mix(in srgb, var(--accent) 8%, transparent), transparent),
-                    radial-gradient(1px 1px at 130px 80px, color-mix(in srgb, var(--horizon) 8%, transparent), transparent),
-                    radial-gradient(1px 1px at 160px 120px, color-mix(in srgb, var(--tangerine) 10%, transparent), transparent);
-  background-size: 200px 200px;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -352,13 +298,6 @@ html[dir="rtl"] .rtl-flip { display: inline-block; transform: scaleX(-1); }
   background-size: 32px 32px;
 }
 
-/* Hero concentric rings container */
-.hero-rings {
-  width: 900px;
-  height: 900px;
-  pointer-events: none;
-}
-
 /* Homepage: readable product narrative with progressively disclosed details. */
 html { scroll-behavior: smooth; scroll-padding-top: 6rem; }
 body { font-weight: 400; }
@@ -366,7 +305,6 @@ body { font-weight: 400; }
 .skip-link { position: fixed; top: -100px; inset-inline-start: 24px; z-index: 100; background: var(--accent); color: var(--on-accent); padding: 12px 20px; border-radius: 8px; }
 .skip-link:focus { top: 16px; }
 .landing-hero { max-width: 1200px; margin: auto; padding: 80px 24px 64px; display: grid; grid-template-columns: 1fr 1.15fr; gap: 52px; align-items: center; position: relative; }
-.landing-hero::before { content: ''; position: absolute; inset: 0; z-index: -1; background: radial-gradient(ellipse at 75% 45%, color-mix(in srgb, var(--horizon) 4.3%, transparent), transparent 60%), radial-gradient(ellipse at 20% 20%, color-mix(in srgb, var(--tangerine) 5.1%, transparent), transparent 60%); pointer-events: none; }
 .eyebrow { font-size: 11px; font-weight: 600; letter-spacing: .17em; color: var(--accent-ink); margin-bottom: 24px; }
 .hero-copy h1 { font-size: clamp(44px, 4.8vw, 68px); letter-spacing: -.055em; line-height: 1.06; }
 .hero-copy h1 span { color: var(--accent-ink); }
@@ -378,7 +316,7 @@ body { font-weight: 400; }
 .secondary-action { border: 1px solid color-mix(in srgb, var(--ink) 14.9%, transparent); color: var(--fg-action); }
 .secondary-action:hover { background: color-mix(in srgb, var(--ink) 3.1%, transparent); border-color: color-mix(in srgb, var(--ink) 31.4%, transparent); }
 .release-note { color: var(--fg-muted); font-size: 12px; line-height: 1.9; margin-top: 20px; }
-.product-preview { min-width: 0; border: 1px solid color-mix(in srgb, var(--ink) 14.5%, transparent); background: var(--surface); border-radius: 14px; box-shadow: 0 28px 80px color-mix(in srgb, var(--shade) 40%, transparent), 0 0 70px color-mix(in srgb, var(--horizon) 3.1%, transparent); overflow: hidden; }
+.product-preview { min-width: 0; border: 1px solid color-mix(in srgb, var(--ink) 14.5%, transparent); background: var(--surface); border-radius: 14px; box-shadow: 0 28px 80px color-mix(in srgb, var(--shade) 40%, transparent); overflow: hidden; }
 .preview-toolbar { display: flex; align-items: center; gap: 9px; padding: 17px; font-size: 13px; border-bottom: 1px solid color-mix(in srgb, var(--ink) 6.3%, transparent); }
 .preview-status { margin-inline-start: auto; color: #69d9c1; font-size: 11px; }
 .preview-address { margin: 14px; padding: 10px 13px; border-radius: 6px; background: #090b12; color: #adb4c6; font: 11px 'JetBrains Mono', monospace; display: flex; justify-content: space-between; }
@@ -415,12 +353,10 @@ html[data-theme="light"] .example-page { box-shadow: 0 0 0 1px color-mix(in srgb
 .compatibility-strip a { font-size: 12px; color: var(--teal-ink); }
 .overview-section, .workflow-section { max-width: 1152px; padding: 80px 24px; margin: auto; scroll-margin-top: 80px; }
 .section-intro { max-width: 650px; margin-bottom: 36px; }
-.section-intro .eyebrow { margin-bottom: 16px; }
 .section-intro h2 { font-size: clamp(30px, 3.5vw, 42px); line-height: 1.2; letter-spacing: -.04em; }
 .section-intro > p:last-child:not(.eyebrow) { margin-top: 18px; color: var(--fg-muted); line-height: 1.8; }
 .benefit-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 32px; }
 .benefit-grid article { padding-top: 24px; border-top: 1px solid color-mix(in srgb, var(--ink) 14.9%, transparent); display: flex; flex-direction: column; align-items: start; }
-.benefit-number { font: 12px 'JetBrains Mono', monospace; color: var(--teal-ink); }
 .benefit-grid h3 { font-size: 21px; margin-top: 22px; letter-spacing: -.025em; }
 .benefit-grid p { font-size: 15px; line-height: 1.8; color: var(--fg-muted); margin: 12px 0 24px; }
 .benefit-grid a { margin-top: auto; font-size: 12px; color: var(--accent-ink); line-height: 1.7; }
@@ -430,7 +366,6 @@ html[data-theme="light"] .example-page { box-shadow: 0 0 0 1px color-mix(in srgb
 .workflow-details summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 24px; padding: 25px 8px; }
 .workflow-details summary::-webkit-details-marker { display: none; }
 .workflow-details summary:hover { background: color-mix(in srgb, var(--ink) 1.2%, transparent); }
-.detail-number { color: var(--teal-ink); font: 12px 'JetBrains Mono', monospace; }
 .workflow-details summary strong { font-size: 17px; font-weight: 500; }
 .workflow-details summary small { display: block; margin-top: 7px; color: var(--fg-muted); font-size: 13px; line-height: 1.6; }
 .detail-toggle { margin-inline-start: auto; font-size: 24px; color: var(--accent-ink); flex-shrink: 0; }
@@ -444,7 +379,7 @@ html[data-theme="light"] .example-page { box-shadow: 0 0 0 1px color-mix(in srgb
 .faq-answer { padding: 0 8px 26px; margin-top: 20px; color: var(--fg-muted); font-size: 15px; line-height: 1.9; }
 .faq-section .secondary-action { margin-top: 28px; }
 .landing-page { overflow-x: clip; }
-.landing-page #download { border-block: 1px solid color-mix(in srgb, var(--ink) 7.1%, transparent); background: radial-gradient(ellipse at top, color-mix(in srgb, var(--accent) 3.1%, transparent), transparent 65%); padding-top: 72px; padding-bottom: 72px; }
+.landing-page #download { border-block: 1px solid color-mix(in srgb, var(--ink) 7.1%, transparent); padding-top: 72px; padding-bottom: 72px; }
 @media (max-width: 960px) {
   .landing-hero { gap: 28px; grid-template-columns: 1fr; max-width: 740px; padding-top: 48px; }
   .hero-copy { max-width: 600px; }
@@ -468,9 +403,6 @@ html[data-theme="light"] .example-page { box-shadow: 0 0 0 1px color-mix(in srgb
   .workflow-details details > section { padding-inline: 12px; }
   .compatibility-strip { gap: 18px; font-size: 12px; }
 }
-/* Decorative gradients are anchored to the inline-start side; mirror the hero's two blobs in right-to-left. */
-html[dir="rtl"] .landing-hero::before { background: radial-gradient(ellipse at 25% 45%, color-mix(in srgb, var(--horizon) 4.3%, transparent), transparent 60%), radial-gradient(ellipse at 80% 20%, color-mix(in srgb, var(--tangerine) 5.1%, transparent), transparent 60%); }
-
 /* ---- Background motion: constellation and hero preview ------------------
  * Only opacity and stroke-dashoffset are animated. The base styles below are the
  * static look (reduced motion, no-JS): stars plain, line drawn, preview in its
@@ -479,8 +411,8 @@ html[dir="rtl"] .landing-hero::before { background: radial-gradient(ellipse at 2
  * that is off-screen and [data-fx-hidden] on <html> when the tab is hidden. */
 .constellation { position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; --cn-op: 0.5; opacity: var(--cn-op); color: var(--ink); }
 .landing-hero > .constellation { inset-block: 0; inset-inline: auto; left: 50%; width: 100vw; transform: translateX(-50%); }
-html[data-theme="light"] .constellation { --cn-op: 0.18; }
-@media (prefers-color-scheme: light) { html:not([data-theme]) .constellation { --cn-op: 0.18; } }
+html[data-theme="light"] .constellation { --cn-op: 0.55; }
+@media (prefers-color-scheme: light) { html:not([data-theme]) .constellation { --cn-op: 0.55; } }
 .constellation svg { display: block; position: absolute; inset: 0; }
 .cn-stars { fill: currentColor; }
 .cn-line { fill: none; stroke: var(--accent-line); stroke-width: 0.12; stroke-linecap: round; stroke-dasharray: 1; opacity: 0.55; }
