@@ -1,0 +1,155 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import Navigation from "../components/Navigation.astro";
+import Hero from "../components/Hero.astro";
+import AgenticDev from "../components/AgenticDev.astro";
+import ProvenTests from "../components/ProvenTests.astro";
+import RunInCI from "../components/RunInCI.astro";
+import EditorIntegrations from "../components/EditorIntegrations.astro";
+import Docs from "../components/Docs.astro";
+import VsHeadless from "../components/VsHeadless.astro";
+import HowDifferent from "../components/HowDifferent.astro";
+import DevToolsPerf from "../components/DevToolsPerf.astro";
+import Bookmarks from "../components/Bookmarks.astro";
+import ChatBrowse from "../components/ChatBrowse.astro";
+import Plugins from "../components/Plugins.astro";
+import ProductOverview from "../components/ProductOverview.astro";
+import DownloadSection from "../components/Download.astro";
+import Footer from "../components/Footer.astro";
+import { useSite } from "../i18n/site";
+const { s: S, l: lnk, r: rich } = useSite(Astro);
+const tx = S.home;
+
+const faqJsonLd = {
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  mainEntity: [
+    {
+      "@type": "Question",
+      name: tx.faqJsonLd.mainEntity[0].name,
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: tx.faqJsonLd.mainEntity[0].acceptedAnswer.text,
+      },
+    },
+    {
+      "@type": "Question",
+      name: tx.faqJsonLd.mainEntity[1].name,
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: tx.faqJsonLd.mainEntity[1].acceptedAnswer.text,
+      },
+    },
+    {
+      "@type": "Question",
+      name: tx.faqJsonLd.mainEntity[2].name,
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: tx.faqJsonLd.mainEntity[2].acceptedAnswer.text,
+      },
+    },
+    {
+      "@type": "Question",
+      name: tx.faqJsonLd.mainEntity[3].name,
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: tx.faqJsonLd.mainEntity[3].acceptedAnswer.text,
+      },
+    },
+    {
+      "@type": "Question",
+      name: tx.faqJsonLd.mainEntity[4].name,
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: tx.faqJsonLd.mainEntity[4].acceptedAnswer.text,
+      },
+    },
+  ],
+};
+---
+
+<BaseLayout
+  title={tx.t.astralYourAiAgentIn}
+  description={tx.t.astralIsTheAgenticBrowser}
+  structuredData={faqJsonLd}
+>
+  <Navigation currentPage="home" />
+
+  <a class="skip-link" href="#main-content">{tx.t.skipToContent}</a>
+  <main id="main-content" class="landing-page pt-20">
+    <Hero />
+    <ProductOverview />
+    <section class="workflow-section" aria-labelledby="workflow-title">
+      <div class="section-intro"><p class="eyebrow">{tx.t.yourDevelopmentLoop}</p><h2 id="workflow-title">{tx.t.connectBuildVerifyRepeat}</h2><p>{tx.t.startWithTheWorkflowYou}</p></div>
+      <div class="workflow-details">
+        <details id="developer-workflow"><summary><span class="detail-number">01</span><span><strong>{tx.t.connectYourCodingAgent}</strong><small>{tx.t.realTabsSharedDevtoolsAnd}</small></span><span class="detail-toggle" aria-hidden="true">+</span></summary><AgenticDev /><EditorIntegrations /></details>
+        <details id="test-workflow"><summary><span class="detail-number">02</span><span><strong>{tx.t.turnAWorkingFlowInto}</strong><small>{tx.t.stepReportsScreenshotsAndTests}</small></span><span class="detail-toggle" aria-hidden="true">+</span></summary><ProvenTests /></details>
+        <details id="ci-workflow"><summary><span class="detail-number">03</span><span><strong>{tx.t.takeTheSameTestsInto}</strong><small>{tx.t.exploreTheRunnerAndIts}</small></span><span class="detail-toggle" aria-hidden="true">+</span></summary><RunInCI /><VsHeadless /></details>
+      </div>
+    </section>
+    <Docs />
+    <HowDifferent />
+    <section class="overview-section more-section" aria-labelledby="more-title">
+      <div class="section-intro"><p class="eyebrow">{tx.t.beyondTheDevelopmentLoop}</p><h2 id="more-title">{tx.t.stillYourEverydayBrowser}</h2><p>{tx.t.chatWithPagesKeepYour}</p></div>
+      <div class="workflow-details">
+        <details><summary><span><strong>{tx.t.browseChatAndInspect}</strong><small>{tx.t.pageContextAndDevtoolsFor}</small></span><span class="detail-toggle" aria-hidden="true">+</span></summary><ChatBrowse /><DevToolsPerf /></details>
+        <details><summary><span><strong>{tx.t.makeTheWorkspaceYours}</strong><small>{tx.t.bookmarksAndLocalAppPlugins}</small></span><span class="detail-toggle" aria-hidden="true">+</span></summary><Bookmarks /><Plugins /></details>
+      </div>
+      <a class="protocol-link" href={lnk("/uadp")}><span><Fragment set:html={rich(tx.t.meetUadpAstralSStructured)} /></span><span aria-hidden="true">↗</span></a>
+    </section>
+    <DownloadSection />
+    <section id="faq" class="overview-section faq-section" aria-labelledby="faq-title">
+      <div class="section-intro"><p class="eyebrow">{tx.t.aFewMoreThings}</p><h2 id="faq-title">{tx.t.beforeYouGetStarted}</h2></div>
+      <div class="workflow-details">{faqJsonLd.mainEntity.map((item) => <details><summary><strong>{item.name}</strong><span class="detail-toggle" aria-hidden="true">+</span></summary><p class="faq-answer">{item.acceptedAnswer.text}</p></details>)}</div>
+      <a class="secondary-action" href="https://playground.astrallab.dev">{tx.t.exploreTheUadpPlayground}</a>
+    </section>
+  </main>
+
+  <Footer />
+</BaseLayout>
+
+<!-- Scroll reveal observer -->
+<script>
+  const observer = new IntersectionObserver(
+    (entries) => {
+      entries.forEach((entry) => {
+        if (entry.isIntersecting) {
+          entry.target.classList.add("visible");
+        }
+      });
+    },
+    { threshold: 0.1, rootMargin: "0px 0px -50px 0px" }
+  );
+
+  document.querySelectorAll(".reveal").forEach((el) => observer.observe(el));
+
+  // Keep existing deep links usable when their content is collapsed.
+  function revealHashTarget() {
+    const id = decodeURIComponent(location.hash.slice(1));
+    const target = document.getElementById(id);
+    if (!target) return;
+    let ancestor: HTMLElement | null = target;
+    while (ancestor) {
+      if (ancestor instanceof HTMLDetailsElement) ancestor.open = true;
+      ancestor = ancestor.parentElement;
+    }
+    requestAnimationFrame(() => target.scrollIntoView({ block: "start" }));
+  }
+  window.addEventListener("hashchange", revealHashTarget);
+  document.addEventListener("click", (event) => {
+    const link = (event.target as Element).closest<HTMLAnchorElement>("a[href]");
+    if (link && link.pathname === location.pathname && link.hash && link.hash === location.hash) revealHashTarget();
+  });
+  revealHashTarget();
+
+  // Card glow mouse tracking
+  document.querySelectorAll(".card-glow").forEach((card) => {
+    card.addEventListener("mousemove", (e) => {
+      const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+      const x = ((e.clientX - rect.left) / rect.width) * 100;
+      const y = ((e.clientY - rect.top) / rect.height) * 100;
+      (e.currentTarget as HTMLElement).style.setProperty("--mouse-x", x + "%");
+      (e.currentTarget as HTMLElement).style.setProperty("--mouse-y", y + "%");
+    });
+  });
+</script>

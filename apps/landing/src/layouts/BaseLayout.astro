@@ -1,5 +1,8 @@
 ---
 import "../styles/global.css";
+import { useSite } from "../i18n/site";
+import { alternatePaths } from "../i18n/site/links";
+import { DEFAULT_LOCALE, LOCALE_INFO } from "../i18n/locales";
 
 interface Props {
   title: string;
@@ -9,35 +12,42 @@ interface Props {
   imageAlt?: string;
   structuredData?: any | any[];
   noindex?: boolean;
-  /** `<html lang>`; English unless a page is translated. */
+  /** `<html lang>`; defaults to the locale of the URL. */
   lang?: string;
-  /** Open Graph locale, e.g. `es_ES`. */
+  /** Open Graph locale, e.g. `es_ES`; defaults to the locale of the URL. */
   ogLocale?: string;
-  /** Translations of this page: hreflang plus its path. The first `x-default` entry is added from `defaultPath`. */
+  /** Translations of this page: hreflang plus its path. Defaults to every locale of the current URL. */
   alternates?: { hreflang: string; path: string }[];
-  /** Path of the `x-default` alternate. */
+  /** Path of the `x-default` alternate; defaults to the English page. */
   defaultPath?: string;
   /** Path of the Markdown twin of this page; adds `<link rel="alternate" type="text/markdown">`. */
   markdownPath?: string;
 }
 
-const DEFAULT_DESCRIPTION =
-  "Astral is an agentic browser powered by UADP (Universal Agentic Data Protocol). One AI-first browser that centralizes every service your agent touches — email, banking, shopping, and more. No tabs, no forms — just tell your agent what you need.";
+const site_ = useSite(Astro);
+const tx = site_.s.layout;
+const DEFAULT_DESCRIPTION = tx.defaultDescription;
 
 const {
   title,
   description = DEFAULT_DESCRIPTION,
   path,
   image = "/og-image.png",
-  imageAlt = "Astral — The Agentic Browser",
+  imageAlt = tx.imageAlt,
   structuredData,
   noindex = false,
-  lang = "en",
-  ogLocale = "en_US",
-  alternates = [],
-  defaultPath,
+  lang = site_.info.htmlLang,
+  ogLocale = site_.info.ogLocale,
+  alternates: givenAlternates,
+  defaultPath: givenDefaultPath,
   markdownPath,
 } = Astro.props;
+const dir = LOCALE_INFO[site_.locale].dir;
+// Every page exists in every locale, so the alternates default to the same path in each one.
+const alternates =
+  givenAlternates ??
+  (noindex ? [] : alternatePaths(Astro.url.pathname).map((a) => ({ hreflang: LOCALE_INFO[a.locale].hreflang, path: a.path })));
+const defaultPath = givenDefaultPath ?? (noindex ? undefined : alternatePaths(Astro.url.pathname).find((a) => a.locale === DEFAULT_LOCALE)?.path);
 
 const gaId = import.meta.env.PUBLIC_GA_MEASUREMENT_ID ?? "G-0ESLGYLRJG";
 
@@ -46,23 +56,7 @@ const site = Astro.site ?? new URL("https://astrallab.dev");
 const canonical = new URL(path ?? Astro.url.pathname, site);
 const ogImage = new URL(image, site);
 
-const KEYWORDS = [
-  "agentic browser",
-  "AI agent browser",
-  "AI-first browser",
-  "Universal Agentic Data Protocol",
-  "UADP",
-  "Arc browser alternative",
-  "Dia browser alternative",
-  "Perplexity Comet alternative",
-  "agentic banking browser",
-  "agentic email browser",
-  "agentic shopping browser",
-  "AI browser",
-  "no-tab browser",
-  "agent-driven browser",
-  "PerseuSoft Astral",
-].join(", ");
+const KEYWORDS = tx.keywords;
 
 const baseJsonLd = [
   {
@@ -93,7 +87,7 @@ const allJsonLd = [...baseJsonLd, ...extraJsonLd];
 ---
 
 <!doctype html>
-<html lang={lang} class="dark">
+<html lang={lang} dir={dir} class="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />

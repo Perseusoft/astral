@@ -1,9 +1,11 @@
 /**
- * Locales of the public docs. English is the default and keeps the unprefixed
- * URLs (/docs/...); every other locale lives under /<code>/docs/...
- * Only the docs are translated: the rest of the landing stays English.
+ * Locales of the landing site. English is the default and keeps the unprefixed
+ * URLs (/docs/..., /uadp); every other locale lives under /<code>/ (/es/docs/...,
+ * /zh/uadp). Every page of the site exists in every locale: the texts come from
+ * the catalogs in `./site` (marketing pages) and `./docs` (the docs), and a key a
+ * locale has not translated yet falls back to English at build time.
  */
-export const LOCALES = ["en", "es", "pt", "fr", "de", "it"] as const;
+export const LOCALES = ["en", "es", "zh", "hi", "ar", "fr", "pt", "ru", "ja", "de", "pl", "it"] as const;
 export type Locale = (typeof LOCALES)[number];
 export const DEFAULT_LOCALE: Locale = "en";
 
@@ -19,15 +21,23 @@ export interface LocaleInfo {
   ogLocale: string;
   /** Name of the language in that language, for the switcher. */
   label: string;
+  /** Text direction, `<html dir>`. */
+  dir: "ltr" | "rtl";
 }
 
 export const LOCALE_INFO: Record<Locale, LocaleInfo> = {
-  en: { htmlLang: "en", hreflang: "en", ogLocale: "en_US", label: "English" },
-  es: { htmlLang: "es", hreflang: "es", ogLocale: "es_ES", label: "Español" },
-  pt: { htmlLang: "pt-BR", hreflang: "pt", ogLocale: "pt_BR", label: "Português" },
-  fr: { htmlLang: "fr", hreflang: "fr", ogLocale: "fr_FR", label: "Français" },
-  de: { htmlLang: "de", hreflang: "de", ogLocale: "de_DE", label: "Deutsch" },
-  it: { htmlLang: "it", hreflang: "it", ogLocale: "it_IT", label: "Italiano" },
+  en: { htmlLang: "en", hreflang: "en", ogLocale: "en_US", label: "English", dir: "ltr" },
+  es: { htmlLang: "es", hreflang: "es", ogLocale: "es_ES", label: "Español", dir: "ltr" },
+  zh: { htmlLang: "zh-CN", hreflang: "zh-CN", ogLocale: "zh_CN", label: "简体中文", dir: "ltr" },
+  hi: { htmlLang: "hi", hreflang: "hi", ogLocale: "hi_IN", label: "हिन्दी", dir: "ltr" },
+  ar: { htmlLang: "ar", hreflang: "ar", ogLocale: "ar_AR", label: "العربية", dir: "rtl" },
+  fr: { htmlLang: "fr", hreflang: "fr", ogLocale: "fr_FR", label: "Français", dir: "ltr" },
+  pt: { htmlLang: "pt-BR", hreflang: "pt-BR", ogLocale: "pt_BR", label: "Português (Brasil)", dir: "ltr" },
+  ru: { htmlLang: "ru", hreflang: "ru", ogLocale: "ru_RU", label: "Русский", dir: "ltr" },
+  ja: { htmlLang: "ja", hreflang: "ja", ogLocale: "ja_JP", label: "日本語", dir: "ltr" },
+  de: { htmlLang: "de", hreflang: "de", ogLocale: "de_DE", label: "Deutsch", dir: "ltr" },
+  pl: { htmlLang: "pl", hreflang: "pl", ogLocale: "pl_PL", label: "Polski", dir: "ltr" },
+  it: { htmlLang: "it", hreflang: "it", ogLocale: "it_IT", label: "Italiano", dir: "ltr" },
 };
 
 export function isLocale(value: string | undefined): value is Locale {

@@ -1,0 +1,306 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import Navigation from "../components/Navigation.astro";
+import Footer from "../components/Footer.astro";
+import { useSite } from "../i18n/site";
+const { s: S, l: lnk, r: rich } = useSite(Astro);
+const tx = S.uadp;
+
+const faqItems = [
+  {
+    q: tx.faqItems[0].q,
+    a: tx.faqItems[0].a,
+  },
+  {
+    q: tx.faqItems[1].q,
+    a: tx.faqItems[1].a,
+  },
+  {
+    q: tx.faqItems[2].q,
+    a: tx.faqItems[2].a,
+  },
+  {
+    q: tx.faqItems[3].q,
+    a: tx.faqItems[3].a,
+  },
+  {
+    q: tx.faqItems[4].q,
+    a: tx.faqItems[4].a,
+  },
+];
+
+const faqJsonLd = {
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  mainEntity: faqItems.map((item) => ({
+    "@type": "Question",
+    name: item.q,
+    acceptedAnswer: {
+      "@type": "Answer",
+      text: item.a,
+    },
+  })),
+};
+
+const serviceCategories = [
+  { name: tx.serviceCategories[0].name, types: "post, comment, profile, feed" },
+  { name: tx.serviceCategories[1].name, types: "transaction, account, invoice, balance" },
+  { name: tx.serviceCategories[2].name, types: "product, order, cart, review" },
+  { name: tx.serviceCategories[3].name, types: "event, reminder, availability" },
+  { name: tx.serviceCategories[4].name, types: "message, thread, contact" },
+  { name: tx.serviceCategories[5].name, types: "article, video, podcast, bookmark" },
+  { name: tx.serviceCategories[6].name, types: "track, playlist, album, artist" },
+  { name: tx.serviceCategories[7].name, types: "location, route, venue, poi" },
+  { name: tx.serviceCategories[8].name, types: "restaurant, menu, delivery_order" },
+  { name: tx.serviceCategories[9].name, types: "email, draft, label, attachment" },
+];
+---
+
+<BaseLayout
+  title={tx.t.uadpUniversalAgenticDataProtocol}
+  description={tx.t.uadpIsTheOpenProtocol}
+  path={lnk("/uadp")}
+  structuredData={faqJsonLd}
+>
+  <Navigation currentPage="uadp" />
+
+  <main class="pt-20 bg-[#0a0a14] text-white">
+
+    <!-- Hero section with glow -->
+    <section class="relative overflow-hidden px-6 py-24 lg:px-8">
+      <div class="absolute inset-0 -z-10">
+        <div class="absolute top-1/4 left-1/2 -translate-x-1/2 h-[400px] w-[600px] rounded-full bg-[#00C9DB]/12 blur-[140px]"></div>
+        <div class="absolute top-1/3 right-1/4 h-[300px] w-[400px] rounded-full bg-[#FF7A3D]/10 blur-[120px]"></div>
+        <div class="absolute inset-0 hero-grid opacity-[0.03]"></div>
+      </div>
+
+      <div class="mx-auto max-w-4xl text-center">
+        <div class="inline-flex items-center gap-2 rounded-full border border-[#00C9DB]/20 bg-[#00C9DB]/5 px-4 py-1.5 text-sm text-[#00C9DB] mb-8">
+          <Fragment set:html={rich(tx.t.openProtocolAgentReadableWeb)} />
+        </div>
+
+        <h1 class="text-4xl font-extrabold tracking-tight sm:text-6xl">
+          <span class="bg-gradient-to-r from-[#FFB84D] via-[#FF7A3D] to-[#00C9DB] bg-clip-text text-transparent">
+            {tx.t.uadp}
+          </span>
+          <br />
+          <span class="text-3xl sm:text-4xl font-bold text-white/90">{tx.t.universalAgenticDataProtocol}</span>
+        </h1>
+
+        <p class="mx-auto mt-8 max-w-2xl text-lg leading-relaxed text-gray-400">
+          {tx.t.aProtocolThatGivesAi}
+        </p>
+
+        <div class="mt-8 flex flex-wrap items-center justify-center gap-4">
+          <a
+            href="https://github.com/joseespana/uadp-protocol"
+            target="_blank"
+            rel="noopener"
+            class="group inline-flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-6 py-3 text-sm font-semibold text-white transition hover:bg-white/[0.08] hover:border-white/20"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.11.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/>
+            </svg>
+            {tx.t.viewOnGithub}
+          </a>
+          <a
+            href={lnk("/agentic-browser")}
+            class="text-sm text-gray-400 underline decoration-dotted underline-offset-4 hover:text-[#FFB84D] transition"
+          >
+            <Fragment set:html={rich(tx.t.whatIsAnAgenticBrowser)} />
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 1: The problem with HTML -->
+    <section class="py-20 px-6 lg:px-8 border-t border-white/[0.06]">
+      <div class="mx-auto max-w-4xl">
+        <h2 class="text-3xl font-bold text-white mb-6">{tx.t.theProblemWithHtmlFor}</h2>
+        <div class="space-y-4 text-gray-400 leading-relaxed">
+          <p>
+            {tx.t.everyWebsiteOnTheInternet}
+          </p>
+          <p>
+            {tx.t.theCurrentStateOfThe}
+          </p>
+          <p>
+            {tx.t.uadpSolvesThisAtThe}
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 2: UADP in 60 seconds -->
+    <section class="py-20 px-6 lg:px-8 border-t border-white/[0.06]">
+      <div class="mx-auto max-w-4xl">
+        <h2 class="text-3xl font-bold text-white mb-6">{tx.t.uadpIn60Seconds}</h2>
+        <div class="grid gap-6 sm:grid-cols-3 mb-10">
+          {[
+            {
+              title: tx.data.list1[0].title,
+              body: tx.data.list1[0].body,
+              color: "#FFB84D",
+            },
+            {
+              title: tx.data.list1[1].title,
+              body: tx.data.list1[1].body,
+              color: "#FF7A3D",
+            },
+            {
+              title: tx.data.list1[2].title,
+              body: tx.data.list1[2].body,
+              color: "#00C9DB",
+            },
+          ].map((item) => (
+            <div class="rounded-2xl border border-white/[0.06] bg-white/[0.02] p-5">
+              <div class="mb-3 h-1 w-10 rounded-full" style={`background: ${item.color}`}></div>
+              <h3 class="font-semibold text-white mb-2">{item.title}</h3>
+              <p class="text-sm text-gray-400 leading-relaxed">{item.body}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 3: What the protocol defines -->
+    <section class="py-20 px-6 lg:px-8 border-t border-white/[0.06]">
+      <div class="mx-auto max-w-4xl">
+        <h2 class="text-3xl font-bold text-white mb-10">{tx.t.whatTheProtocolDefines}</h2>
+
+        <!-- Autodiscovery manifest example -->
+        <div class="mb-12">
+          <h3 class="text-xl font-semibold text-white mb-4"><Fragment set:html={rich(tx.t.autodiscoveryWellKnownUadpJson)} /></h3>
+          <p class="text-gray-400 leading-relaxed mb-5">
+            {tx.t.anyServiceThatSupportsUadp}
+          </p>
+          <pre class="overflow-x-auto rounded-xl border border-white/[0.06] bg-black/30 p-4 text-sm text-[#00C9DB]">{"/* /.well-known/uadp.json */\n{\n  \"version\": \"1.0\",\n  \"service\": \"example-bank\",\n  \"endpoints\": {\n    \"transactions\": \"/uadp/v1/transactions\",\n    \"accounts\":     \"/uadp/v1/accounts\",\n    \"balance\":      \"/uadp/v1/balance\"\n  },\n  \"schema_types\": [\"uadp:transaction\", \"uadp:account\", \"uadp:balance\"],\n  \"auth\": {\n    \"type\": \"passkey\",\n    \"challenge_endpoint\": \"/uadp/v1/auth/challenge\"\n  },\n  \"ai_hints\": {\n    \"primary_use\": \"financial overview and transaction history\",\n    \"pagination\": \"cursor-based\"\n  }\n}"}</pre>
+        </div>
+
+        <!-- Schema registry -->
+        <div class="mb-12">
+          <h3 class="text-xl font-semibold text-white mb-4">{tx.t.schemaRegistry10Categories52}</h3>
+          <p class="text-gray-400 leading-relaxed mb-5">
+            <Fragment set:html={rich(tx.t.everyUadpObjectCarriesGuaranteed)} />
+          </p>
+          <div class="grid gap-3 sm:grid-cols-2">
+            {serviceCategories.map((cat) => (
+              <div class="flex items-start gap-3 rounded-xl border border-white/[0.06] bg-white/[0.02] px-4 py-3">
+                <span class="mt-0.5 h-2 w-2 flex-shrink-0 rounded-full bg-[#FF7A3D]/60"></span>
+                <div>
+                  <span class="text-sm font-medium text-white">{cat.name}</span>
+                  <span class="ms-2 text-xs text-gray-500">{cat.types}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <!-- ai_hints -->
+        <div class="mb-12">
+          <h3 class="text-xl font-semibold text-white mb-4">{tx.t.aiHintsContextForAgents}</h3>
+          <p class="text-gray-400 leading-relaxed mb-5">
+            <Fragment set:html={rich(tx.t.uadpManifestsAndResponsesInclude)} />
+          </p>
+          <pre class="overflow-x-auto rounded-xl border border-white/[0.06] bg-black/30 p-4 text-sm text-[#00C9DB]">{"/* ai_hints on a uadp:transaction response */\n\"ai_hints\": {\n  \"summary\": \"User's primary checking account. High-frequency transactions.\",\n  \"stale_after\": \"PT5M\",\n  \"common_actions\": [\"filter_by_merchant\", \"export_csv\", \"flag_unusual\"]\n}"}</pre>
+        </div>
+
+        <!-- Graceful degradation -->
+        <div>
+          <h3 class="text-xl font-semibold text-white mb-4">{tx.t.gracefulDegradationScrapingAdapters}</h3>
+          <p class="text-gray-400 leading-relaxed">
+            {tx.t.servicesThatDonTNatively}
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 4: Why agents need a protocol -->
+    <section class="py-20 px-6 lg:px-8 border-t border-white/[0.06]">
+      <div class="mx-auto max-w-4xl">
+        <h2 class="text-3xl font-bold text-white mb-6">{tx.t.whyAgentsNeedAProtocol}</h2>
+        <div class="space-y-4 text-gray-400 leading-relaxed">
+          <p>
+            {tx.t.theHistoryOfTheWeb}
+          </p>
+          <p>
+            {tx.t.theAgenticWebNeedsThe}
+          </p>
+          <p>
+            <Fragment set:html={rich(tx.t.thisIsTheSameBet)} />
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 5: FAQ -->
+    <section class="py-20 px-6 lg:px-8 border-t border-white/[0.06]">
+      <div class="mx-auto max-w-4xl">
+        <h2 class="text-3xl font-bold text-white mb-10">{tx.t.frequentlyAskedQuestions}</h2>
+        <div class="space-y-6">
+          {faqItems.map((item) => (
+            <div class="rounded-2xl border border-white/[0.06] bg-white/[0.02] p-6">
+              <h3 class="font-semibold text-white mb-3">{item.q}</h3>
+              <p class="text-sm text-gray-400 leading-relaxed">{item.a}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+
+    <!-- Internal links -->
+    <section class="py-12 px-6 lg:px-8 border-t border-white/[0.06]">
+      <div class="mx-auto max-w-4xl">
+        <p class="text-sm text-gray-500 mb-4">{tx.t.relatedPages}</p>
+        <div class="flex flex-wrap gap-3">
+          {[
+            { href: "/agentic-browser", label: tx.data.list2[0].label },
+            { href: "/use-cases/email", label: tx.data.list2[1].label },
+            { href: "/use-cases/banking", label: tx.data.list2[2].label },
+            { href: "/use-cases/shopping", label: tx.data.list2[3].label },
+            { href: "/manifesto", label: tx.data.list2[4].label },
+          ].map((link) => (
+            <a
+              href={link.href}
+              class="rounded-lg border border-white/[0.06] bg-white/[0.02] px-4 py-2 text-sm text-gray-400 transition hover:border-[#00C9DB]/20 hover:text-[#00C9DB]"
+            >
+              {link.label}
+            </a>
+          ))}
+        </div>
+      </div>
+    </section>
+
+    <!-- CTA -->
+    <section class="py-24 px-6 lg:px-8">
+      <div class="mx-auto max-w-2xl text-center">
+        <h2 class="text-3xl font-bold text-white mb-4">{tx.t.talkToAnAgentThat}</h2>
+        <p class="text-gray-400 mb-8">
+          {tx.t.astralSAgentWorksOn}
+        </p>
+        <div class="flex flex-col sm:flex-row items-center justify-center gap-4">
+          <a
+            href={lnk("/#download")}
+            class="group inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#FF7A3D] to-[#FFB84D] px-8 py-3.5 text-base font-semibold text-[#0a0a14] shadow-lg shadow-[#FF7A3D]/25 transition-all duration-300 hover:shadow-[#FF7A3D]/40 hover:scale-[1.03] hover:-translate-y-0.5"
+          >
+            {tx.t.downloadAstral}
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 transition-transform group-hover:translate-x-1 rtl:-scale-x-100 rtl:group-hover:-translate-x-1" viewBox="0 0 20 20" fill="currentColor">
+              <path fill-rule="evenodd" d="M10.293 3.293a1 1 0 011.414 0l6 6a1 1 0 010 1.414l-6 6a1 1 0 01-1.414-1.414L14.586 11H3a1 1 0 110-2h11.586l-4.293-4.293a1 1 0 010-1.414z" clip-rule="evenodd" />
+            </svg>
+          </a>
+          <a
+            href="https://github.com/joseespana/uadp-protocol"
+            target="_blank"
+            rel="noopener"
+            class="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-8 py-3.5 text-base font-semibold text-white transition hover:bg-white/[0.08] hover:border-white/20"
+          >
+            {tx.t.readTheSpec}
+          </a>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <Footer />
+</BaseLayout>

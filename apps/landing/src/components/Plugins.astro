@@ -1,33 +1,36 @@
 ---
+import { useSite } from "../i18n/site";
+const { s: S } = useSite(Astro);
+const tx = S.plugins;
 /**
  * Local app plugins (#30). Types come from the astral-plugin/1 profiles;
  * music has its own UI today, the other types use generic action panels.
  */
 const types = [
-  { name: "music", color: "#FFB84D" },
-  { name: "video", color: "#FF7A3D" },
-  { name: "tasks", color: "#00C9DB" },
-  { name: "notes", color: "#C084FC" },
-  { name: "messaging", color: "#34D399" },
-  { name: "generic", color: "#9CA3AF" },
+  { name: tx.types[0].name, color: "#FFB84D" },
+  { name: tx.types[1].name, color: "#FF7A3D" },
+  { name: tx.types[2].name, color: "#00C9DB" },
+  { name: tx.types[3].name, color: "#C084FC" },
+  { name: tx.types[4].name, color: "#34D399" },
+  { name: tx.types[5].name, color: "#9CA3AF" },
 ];
 
 const facts = [
   {
-    title: "Pick a type, get the UI",
-    body: "A plugin declares what it is. A music player gets a now-playing pill and a player panel with its queue and library; other types work today through generic action panels.",
+    title: tx.facts[0].title,
+    body: tx.facts[0].body,
   },
   {
-    title: "Control it without switching apps",
-    body: "Play, pause, skip or pick from the queue in Astral while the audio keeps playing in your app. Each plugin only gets the scopes you approved when pairing.",
+    title: tx.facts[1].title,
+    body: tx.facts[1].body,
   },
   {
-    title: "Paired, local, scoped",
-    body: "Plugins talk to Astral on 127.0.0.1 only. You pair each app with a 6-digit code, its token lives in the OS keychain, and every action lands in an audit log.",
+    title: tx.facts[2].title,
+    body: tx.facts[2].body,
   },
   {
-    title: "No SDK to install",
-    body: "The contract is HTTP, JSON and server-sent events. The Plugin SDK guide walks through it, with a mock plugin and a conformance suite to test against.",
+    title: tx.facts[3].title,
+    body: tx.facts[3].body,
   },
 ];
 ---
@@ -36,13 +39,12 @@ const facts = [
   <div class="mx-auto max-w-6xl">
     <div class="text-center mb-12 reveal">
       <h2 id="plugins-title" class="text-3xl font-bold sm:text-4xl bg-gradient-to-r from-[#FFB84D] to-[#00C9DB] bg-clip-text text-transparent inline-block">
-        Your local apps, inside Astral
+        {tx.t.yourLocalAppsInsideAstral}
       </h2>
       <p class="mt-4 text-lg text-gray-400 max-w-2xl mx-auto">
-        Plugins let the apps already running on your computer — a music player, a task list,
-        your notes — show up in Astral while they're open.
+        {tx.t.pluginsLetTheAppsAlready}
       </p>
-      <ul class="mt-8 flex flex-wrap justify-center gap-2" role="list" aria-label="Plugin types">
+      <ul class="mt-8 flex flex-wrap justify-center gap-2" role="list" aria-label={tx.t.pluginTypes}>
         {types.map((t) => (
           <li class="rounded-full border px-3.5 py-1 font-mono text-xs" style={`border-color: ${t.color}40; color: ${t.color}; background: ${t.color}0d`}>
             {t.name}

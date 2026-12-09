@@ -213,7 +213,7 @@ export default function ClientSwitcher(props: { labels?: SwitcherLabels }) {
           <button
             type="button"
             onClick={copy}
-            class="flex flex-shrink-0 items-center rounded-r-lg border-l border-white/[0.07] px-3 text-[11px] font-medium text-gray-400 transition-colors hover:bg-white/[0.04] hover:text-[#00C9DB] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#00C9DB]"
+            class="flex flex-shrink-0 items-center rounded-e-lg border-s border-white/[0.07] px-3 text-[11px] font-medium text-gray-400 transition-colors hover:bg-white/[0.04] hover:text-[#00C9DB] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#00C9DB]"
             aria-label={copied() ? labels().commandCopied : labels().copyCommand.replace("{command}", client().command)}
           >
             {copied() ? labels().copied : labels().copy}
@@ -221,7 +221,7 @@ export default function ClientSwitcher(props: { labels?: SwitcherLabels }) {
         </div>
         <p class="mt-3 text-xs leading-relaxed text-gray-400" aria-live="polite">
           <Show when={client().printOnly}>
-            <span class="mr-1.5 rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-gray-400">
+            <span class="me-1.5 rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-gray-400">
               {labels().printsOnly}
             </span>
           </Show>

@@ -5,32 +5,35 @@
  * this section is English like the rest of the home page.
  */
 import { LOCALES, LOCALE_INFO, docsPath } from "../i18n/locales";
+import { useSite } from "../i18n/site";
+const { s: S, l: lnk } = useSite(Astro);
+const tx = S.docsSection;
 
 const topics = [
   {
     href: "/docs",
-    title: "Getting started",
-    text: "Install Astral, turn on Developer mode and make your first call from an agent.",
+    title: tx.topics[0].title,
+    text: tx.topics[0].text,
   },
   {
     href: "/docs/connect",
-    title: "Connect your agent",
-    text: "One command for Claude Code, Codex, VS Code, Cursor, Windsurf and more, or a manual config.",
+    title: tx.topics[1].title,
+    text: tx.topics[1].text,
   },
   {
     href: "/docs/tools",
-    title: "Tool reference",
-    text: "Every MCP tool, by permission group, with each parameter's type. Generated from the server itself.",
+    title: tx.topics[2].title,
+    text: tx.topics[2].text,
   },
   {
     href: "/docs/saved-tests",
-    title: "Saved tests",
-    text: "Keep a tested flow in your repository, with environments and credentials in the system keychain.",
+    title: tx.topics[3].title,
+    text: tx.topics[3].text,
   },
   {
     href: "/docs/ci",
-    title: "Run in CI",
-    text: "Replay saved tests with astral-test, with exit codes, JUnit and NDJSON output.",
+    title: tx.topics[4].title,
+    text: tx.topics[4].text,
   },
 ];
 ---
@@ -43,14 +46,13 @@ const topics = [
   <div class="mx-auto max-w-6xl">
     <div class="text-center mb-12 reveal">
       <div class="mx-auto flex w-fit items-center gap-2 rounded-full border border-[#FFB84D]/20 bg-[#FFB84D]/5 px-3.5 py-1 text-xs font-semibold uppercase tracking-widest text-[#FFB84D] mb-5">
-        Documentation
+        {tx.t.documentation}
       </div>
       <h2 id="docs-title" class="text-3xl font-bold sm:text-4xl bg-gradient-to-r from-[#FFB84D] to-[#00C9DB] bg-clip-text text-transparent inline-block">
-        Docs
+        {tx.t.docs}
       </h2>
       <p class="mt-4 text-lg text-gray-400 max-w-2xl mx-auto">
-        From the first install to a test running in CI: how to connect your agent, what it can call, and how to keep
-        what it tests.
+        {tx.t.fromTheFirstInstallTo}
       </p>
     </div>
 
@@ -68,16 +70,16 @@ const topics = [
       ))}
       <li>
         <a
-          href="/docs"
+          href={lnk("/docs")}
           class="flex h-full flex-col justify-center rounded-2xl border border-[#FF7A3D]/25 bg-[#FF7A3D]/10 p-5 text-center font-medium text-[#FFB84D] transition hover:bg-[#FF7A3D]/20"
         >
-          Read the docs
+          {tx.t.readTheDocs}
         </a>
       </li>
     </ul>
 
     <p class="reveal mt-8 text-center text-sm text-gray-500">
-      Also in
+      {tx.t.alsoIn}
       {LOCALES.filter((l) => l !== "en").map((l, i) => (
         <>{i > 0 && ", "}<a href={docsPath(l)} lang={LOCALE_INFO[l].htmlLang} hreflang={LOCALE_INFO[l].hreflang} class="text-gray-400 underline decoration-dotted underline-offset-2 hover:text-[#FFB84D]">{LOCALE_INFO[l].label}</a></>
       ))}.

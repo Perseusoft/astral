@@ -108,7 +108,7 @@ const alternates = LOCALES.map((l) => ({ hreflang: LOCALE_INFO[l].hreflang, path
           </a>
         ) : <span />}
         {next && (
-          <a href={next.href} class="rounded-xl border border-white/[0.08] px-4 py-3 text-sm text-gray-400 transition hover:border-[#FFB84D]/40 hover:text-white sm:text-right">
+          <a href={next.href} class="rounded-xl border border-white/[0.08] px-4 py-3 text-sm text-gray-400 transition hover:border-[#FFB84D]/40 hover:text-white sm:text-end">
             <span class="block text-xs text-gray-500">{ui.next}</span>{next.title}
           </a>
         )}
@@ -125,7 +125,7 @@ const alternates = LOCALES.map((l) => ({ hreflang: LOCALE_INFO[l].hreflang, path
   .doc-prose h3 { font-size: 1.05rem; font-weight: 600; color: #fff; margin: 1.75rem 0 0.5rem; scroll-margin-top: 6rem; }
   .doc-prose p:not(.not-prose *) { margin: 0.75rem 0; }
   .doc-prose .lead { font-size: 1.1rem; color: #9ca3af; }
-  .doc-prose ul, .doc-prose ol { margin: 0.75rem 0; padding-left: 1.4rem; }
+  .doc-prose ul, .doc-prose ol { margin: 0.75rem 0; padding-inline-start: 1.4rem; }
   .doc-prose ul { list-style: disc; }
   .doc-prose ol { list-style: decimal; }
   .doc-prose li { margin: 0.3rem 0; }
@@ -136,7 +136,7 @@ const alternates = LOCALES.map((l) => ({ hreflang: LOCALE_INFO[l].hreflang, path
   .doc-prose pre code { background: none; padding: 0; color: #e5e7eb; white-space: pre; overflow-wrap: normal; }
   .doc-prose .table-wrap { margin: 1rem 0; overflow-x: auto; border: 1px solid rgba(255,255,255,0.08); border-radius: 10px; }
   .doc-prose table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
-  .doc-prose th { text-align: left; font-weight: 600; color: #9ca3af; background: rgba(255,255,255,0.03); }
+  .doc-prose th { text-align: start; font-weight: 600; color: #9ca3af; background: rgba(255,255,255,0.03); }
   .doc-prose th, .doc-prose td { padding: 0.5rem 0.75rem; border-bottom: 1px solid rgba(255,255,255,0.06); vertical-align: top; }
   .doc-prose td, .doc-prose th { overflow-wrap: normal; word-break: normal; }
   .doc-prose table.params { min-width: 40rem; }

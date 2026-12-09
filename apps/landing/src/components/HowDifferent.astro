@@ -1,4 +1,7 @@
 ---
+import { useSite } from "../i18n/site";
+const { s: S } = useSite(Astro);
+const tx = S.howDifferent;
 /**
  * "How is Astral different from Playwright MCP or a browser extension?"
  * Neutral on purpose: say what the other tools do well, then list only what
@@ -8,35 +11,35 @@
  */
 const others = [
   {
-    name: "Playwright MCP",
-    body: "A mature way to let an agent drive Chromium, Firefox or WebKit through Playwright. It can save traces and video and generate Playwright code, and Playwright scales to large parallel suites.",
+    name: tx.others[0].name,
+    body: tx.others[0].body,
   },
   {
-    name: "A browser extension",
-    body: "Puts an agent inside the browser you already use, with your everyday profile and the sites you are signed in to. Nothing new to install beyond the extension.",
+    name: tx.others[1].name,
+    body: tx.others[1].body,
   },
 ];
 
 const adds = [
   {
-    title: "Evidence reports",
-    body: "Each run's report has a screenshot per step with the click marked, plus that step's requests, console errors and performance.",
+    title: tx.adds[0].title,
+    body: tx.adds[0].body,
   },
   {
-    title: "Token-free replay",
-    body: "Saved tests replay from the script in your repo, with ▶ Play in the app or astral-test in CI. No model call per run.",
+    title: tx.adds[1].title,
+    body: tx.adds[1].body,
   },
   {
-    title: "Protected environments",
-    body: "Production can be marked protected, and then only tests saved as readOnly may run there.",
+    title: tx.adds[2].title,
+    body: tx.adds[2].body,
   },
   {
-    title: "The same DevTools",
-    body: "For the tabs you let it reach, the agent reads the same network, console, Error Inbox and performance data you see in the DevTools drawer.",
+    title: tx.adds[3].title,
+    body: tx.adds[3].body,
   },
   {
-    title: "Keychain credentials",
-    body: "Tests name a credential; Astral types it on the project's origins. The agent never receives the secret.",
+    title: tx.adds[4].title,
+    body: tx.adds[4].body,
   },
 ];
 ---
@@ -45,10 +48,10 @@ const adds = [
   <div class="mx-auto max-w-5xl">
     <div class="reveal text-center mb-10">
       <h2 id="compare-title" class="text-2xl font-bold text-white sm:text-3xl">
-        How is Astral different from Playwright MCP or a browser extension?
+        {tx.t.howIsAstralDifferentFrom}
       </h2>
       <p class="mt-4 text-gray-400 max-w-2xl mx-auto">
-        Both are good tools, and you can use them alongside Astral. Here is what each is built around.
+        {tx.t.bothAreGoodToolsAnd}
       </p>
     </div>
 
@@ -62,7 +65,7 @@ const adds = [
     </div>
 
     <div class="reveal mt-6 rounded-2xl border border-[#FFB84D]/15 bg-gradient-to-br from-[#FFB84D]/[0.04] to-transparent p-6 sm:p-8">
-      <h3 class="text-base font-semibold text-[#FFB84D]">What Astral adds</h3>
+      <h3 class="text-base font-semibold text-[#FFB84D]">{tx.t.whatAstralAdds}</h3>
       <dl class="mt-5 grid gap-x-8 gap-y-5 sm:grid-cols-2 lg:grid-cols-3">
         {adds.map((a) => (
           <div>
