@@ -1512,6 +1512,10 @@ export const pl: SiteOverride = {
       openMenu: `Otwórz menu`,
       closeMenu: `Zamknij menu`,
       language: `Język`,
+      theme: "Motyw",
+      themeSystem: "Systemowy",
+      themeLight: "Jasny",
+      themeDark: "Ciemny",
     },
   },
   plugins: {

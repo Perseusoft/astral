@@ -1,6 +1,7 @@
 ---
 import { useSite } from "../i18n/site";
 import LanguageMenu from "./LanguageMenu.astro";
+import ThemeToggle from "./ThemeToggle.astro";
 const { s: S, l: lnk } = useSite(Astro);
 const tx = S.navigation;
 interface Props {
@@ -43,6 +44,7 @@ const { currentPage = "home" } = Astro.props;
       </a>
       <a href={lnk("/#download")} class="rounded-lg bg-accent px-4 py-2 font-semibold text-on-accent hover:bg-accent-hover transition">{tx.t.downloads}</a>
       <LanguageMenu />
+      <ThemeToggle />
     </div>
 
     <!-- Mobile hamburger -->
@@ -70,6 +72,7 @@ const { currentPage = "home" } = Astro.props;
     <a href={lnk("/docs")} class="block text-sm text-fg-muted hover:text-accent-ink transition py-1">{tx.t.docs}</a>
     <a href={lnk("/#download")} class="block text-sm text-fg-muted hover:text-accent-ink transition py-1">{tx.t.downloads}</a>
     <LanguageMenu inline />
+    <ThemeToggle inline />
   </div>
 </nav>
 

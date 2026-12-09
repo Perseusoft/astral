@@ -1512,6 +1512,10 @@ export const zh: SiteOverride = {
       openMenu: "打开菜单",
       closeMenu: "关闭菜单",
       language: "语言",
+      theme: "主题",
+      themeSystem: "跟随系统",
+      themeLight: "浅色",
+      themeDark: "深色",
     },
   },
   plugins: {

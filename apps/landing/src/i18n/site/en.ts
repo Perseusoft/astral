@@ -1528,6 +1528,10 @@ export const en = {
       openMenu: "Open menu",
       closeMenu: "Close menu",
       language: "Language",
+      theme: "Theme",
+      themeSystem: "System",
+      themeLight: "Light",
+      themeDark: "Dark",
     },
   },
   plugins: {

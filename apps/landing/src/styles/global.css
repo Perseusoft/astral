@@ -3,10 +3,16 @@
 /*
  * Theme tokens. Every colour of the site is one of these variables; markup uses the
  * Tailwind utilities generated from `@theme inline` below (`text-fg-muted`, `bg-surface`,
- * `border-ink/[0.06]`, ...) and never a hex value or a palette name. The dark values are the
- * site's original look. The light values are a provisional palette: nothing sets
- * `data-theme="light"` yet, the light-mode task owns them (and checks their contrast).
- * `data-theme="dark"` on an element keeps it dark inside a light page (code figures, hero mock).
+ * `border-ink/[0.06]`, ...) and never a hex value or a palette name.
+ *
+ * Which block applies: `data-theme` on <html> is set before first paint by the inline script of
+ * BaseLayout.astro (src/lib/theme.ts): the visitor's stored choice, else the system. With no
+ * JavaScript there is no attribute, and the `prefers-color-scheme: light` block below gives the
+ * same light palette (it must stay identical to `[data-theme="light"]`; theme-contrast.test.ts
+ * asserts it). `data-theme="dark"` on an element keeps it dark inside a light page (code
+ * figures, hero mock). Light values are checked for WCAG contrast by theme-contrast.test.ts:
+ * `--accent` (#ffb84d) is a fill under dark text only, never text or a thin line on light;
+ * those use `--accent-ink` / `--accent-line`.
  */
 :root,
 [data-theme="dark"] {
@@ -44,6 +50,10 @@
   --grad-via: #ff7a3d;
   --grad-to: #00c9db;
   --focus-ring: #4fd8e5;
+  --code-panel: #07070e; /* dark code block (black at 30% over --bg), opaque so it stays dark on a light page */
+  --dot: oklch(55.1% 0.027 264.364); /* gray-500: neutral status dot */
+  --code-bg: color-mix(in srgb, #000000 20%, transparent); /* inline code chip */
+  color-scheme: dark;
 }
 
 [data-theme="light"] {
@@ -81,19 +91,74 @@
   --grad-via: #a54c1c;
   --grad-to: #00707c;
   --focus-ring: #00707c;
+  --code-panel: #07070e;
+  --dot: #66666f;
+  --code-bg: color-mix(in srgb, #1a1a1f 7%, transparent);
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    --bg: #f4f4f6;
+    --surface: #ffffff;
+    --surface-2: #ededf0;
+    --ink: #1a1a1f;
+    --shade: #000000;
+    --fg: #1a1a1f;
+    --fg-strong: #1a1a1f;
+    --fg-soft: #33333a;
+    --fg-muted: #4a4a52;
+    --fg-subtle: #66666f;
+    --fg-faint: #66666f;
+    --fg-body: #2a2a30;
+    --fg-action: #1a1a1f;
+    --track: #c8c8d0;
+    --accent: #ffb84d;
+    --accent-line: #a46f1e;
+    --accent-ink: #8a5a0f;
+    --accent-hover: #ffcb7c;
+    --on-accent: #0a0a14;
+    --on-accent-strong: #11111b;
+    --tangerine: #ff7a3d;
+    --tangerine-line: #b5481a;
+    --tangerine-ink: #a54c1c;
+    --horizon: #00c9db;
+    --horizon-line: #00707c;
+    --horizon-ink: #00707c;
+    --teal: #4fd8e5;
+    --teal-ink: #00707c;
+    --neutral: #66666f;
+    --neutral-ink: #66666f;
+    --grad-from: #a54c1c;
+    --grad-via: #a54c1c;
+    --grad-to: #00707c;
+    --focus-ring: #00707c;
+    --code-panel: #07070e;
+    --dot: #66666f;
+    --code-bg: color-mix(in srgb, #1a1a1f 7%, transparent);
+    color-scheme: light;
+  }
 }
 
 /*
  * In dark, the home page and the footer lift the three muted grays to the tones the
  * redesign set (the footer was 2.6:1 and 4.1:1 on the page); the other pages keep the
  * Tailwind grays until they are reviewed. The second selector keeps a dark figure inside
- * a light page on the same tones.
+ * a light page on the same tones. In light every page resolves the grays through the
+ * `[data-theme="light"]` block above (all >= 4.5:1), so nothing here applies to it.
  */
-html:not([data-theme="light"]) :is(.landing-page, .site-footer),
+html[data-theme="dark"] :is(.landing-page, .site-footer),
 :is(.landing-page, .site-footer) [data-theme="dark"] {
   --fg-muted: #aeb3c3;
   --fg-subtle: #9ca3b5;
   --fg-faint: #9ca3b5;
+}
+@media not (prefers-color-scheme: light) {
+  html:not([data-theme]) :is(.landing-page, .site-footer) {
+    --fg-muted: #aeb3c3;
+    --fg-subtle: #9ca3b5;
+    --fg-faint: #9ca3b5;
+  }
 }
 
 @theme inline {
@@ -125,6 +190,9 @@ html:not([data-theme="light"]) :is(.landing-page, .site-footer),
   --color-grad-from: var(--grad-from);
   --color-grad-via: var(--grad-via);
   --color-grad-to: var(--grad-to);
+  --color-dot: var(--dot);
+  --color-code-panel: var(--code-panel);
+  --color-code: var(--code-bg);
 }
 
 @layer base {
@@ -330,6 +398,8 @@ body { font-weight: 400; }
 .preview-status { margin-inline-start: auto; color: #69d9c1; font-size: 11px; }
 .preview-address { margin: 14px; padding: 10px 13px; border-radius: 6px; background: #090b12; color: #adb4c6; font: 11px 'JetBrains Mono', monospace; display: flex; justify-content: space-between; }
 .preview-content { display: grid; grid-template-columns: 1.1fr 1fr; padding: 0 14px 14px; gap: 12px; }
+html[data-theme="light"] .example-page { box-shadow: 0 0 0 1px color-mix(in srgb, #1a1a1f 14%, transparent); }
+@media (prefers-color-scheme: light) { html:not([data-theme]) .example-page { box-shadow: 0 0 0 1px color-mix(in srgb, #1a1a1f 14%, transparent); } }
 .example-page { background: #f3f0e9; border-radius: 7px; color: #252731; padding: 22px 16px; }
 .preview-label { font-size: 9px; font-weight: 600; letter-spacing: .13em; }
 .example-page .preview-label { color: #62656f; }

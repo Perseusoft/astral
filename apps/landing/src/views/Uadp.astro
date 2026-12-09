@@ -175,7 +175,7 @@ const serviceCategories = [
           <p class="text-fg-muted leading-relaxed mb-5">
             {tx.t.anyServiceThatSupportsUadp}
           </p>
-          <pre data-theme="dark" class="overflow-x-auto rounded-xl border border-ink/[0.06] bg-shade/30 p-4 text-sm text-horizon-ink">{"/* /.well-known/uadp.json */\n{\n  \"version\": \"1.0\",\n  \"service\": \"example-bank\",\n  \"endpoints\": {\n    \"transactions\": \"/uadp/v1/transactions\",\n    \"accounts\":     \"/uadp/v1/accounts\",\n    \"balance\":      \"/uadp/v1/balance\"\n  },\n  \"schema_types\": [\"uadp:transaction\", \"uadp:account\", \"uadp:balance\"],\n  \"auth\": {\n    \"type\": \"passkey\",\n    \"challenge_endpoint\": \"/uadp/v1/auth/challenge\"\n  },\n  \"ai_hints\": {\n    \"primary_use\": \"financial overview and transaction history\",\n    \"pagination\": \"cursor-based\"\n  }\n}"}</pre>
+          <pre data-theme="dark" class="overflow-x-auto rounded-xl border border-ink/[0.06] bg-code-panel p-4 text-sm text-horizon-ink">{"/* /.well-known/uadp.json */\n{\n  \"version\": \"1.0\",\n  \"service\": \"example-bank\",\n  \"endpoints\": {\n    \"transactions\": \"/uadp/v1/transactions\",\n    \"accounts\":     \"/uadp/v1/accounts\",\n    \"balance\":      \"/uadp/v1/balance\"\n  },\n  \"schema_types\": [\"uadp:transaction\", \"uadp:account\", \"uadp:balance\"],\n  \"auth\": {\n    \"type\": \"passkey\",\n    \"challenge_endpoint\": \"/uadp/v1/auth/challenge\"\n  },\n  \"ai_hints\": {\n    \"primary_use\": \"financial overview and transaction history\",\n    \"pagination\": \"cursor-based\"\n  }\n}"}</pre>
         </div>
 
         <!-- Schema registry -->
@@ -203,7 +203,7 @@ const serviceCategories = [
           <p class="text-fg-muted leading-relaxed mb-5">
             <Fragment set:html={rich(tx.t.uadpManifestsAndResponsesInclude)} />
           </p>
-          <pre data-theme="dark" class="overflow-x-auto rounded-xl border border-ink/[0.06] bg-shade/30 p-4 text-sm text-horizon-ink">{"/* ai_hints on a uadp:transaction response */\n\"ai_hints\": {\n  \"summary\": \"User's primary checking account. High-frequency transactions.\",\n  \"stale_after\": \"PT5M\",\n  \"common_actions\": [\"filter_by_merchant\", \"export_csv\", \"flag_unusual\"]\n}"}</pre>
+          <pre data-theme="dark" class="overflow-x-auto rounded-xl border border-ink/[0.06] bg-code-panel p-4 text-sm text-horizon-ink">{"/* ai_hints on a uadp:transaction response */\n\"ai_hints\": {\n  \"summary\": \"User's primary checking account. High-frequency transactions.\",\n  \"stale_after\": \"PT5M\",\n  \"common_actions\": [\"filter_by_merchant\", \"export_csv\", \"flag_unusual\"]\n}"}</pre>
         </div>
 
         <!-- Graceful degradation -->

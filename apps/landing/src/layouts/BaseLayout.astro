@@ -3,6 +3,7 @@ import "../styles/global.css";
 import { useSite } from "../i18n/site";
 import { LANG_CHOICE_KEY, alternatePaths, detectLocale } from "../i18n/site/links";
 import { DEFAULT_LOCALE, LOCALE_INFO, PREFIXED_LOCALES } from "../i18n/locales";
+import { THEME_COLORS, themeScript } from "../lib/theme";
 
 interface Props {
   title: string;
@@ -104,14 +105,17 @@ const allJsonLd = [...baseJsonLd, ...extraJsonLd];
 ---
 
 <!doctype html>
-<html lang={lang} dir={dir} data-theme="dark">
+<html lang={lang} dir={dir}>
   <head>
     <meta charset="UTF-8" />
     {langRedirect && <script is:inline set:html={langRedirect} />}
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="description" content={description} />
     <meta name="keywords" content={KEYWORDS} />
-    <meta name="theme-color" content="#0a0a14" />
+    <meta name="theme-color" content={THEME_COLORS.dark} media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content={THEME_COLORS.light} media="(prefers-color-scheme: light)" />
+    {/* After the theme-color tags (it updates them), before the stylesheet: data-theme is set before first paint. */}
+    <script is:inline set:html={themeScript()} />
     {noindex ? (
       <meta name="robots" content="noindex, nofollow" />
     ) : (
