@@ -24,9 +24,9 @@
   --fg: #ffffff;
   --fg-strong: oklch(92.8% 0.006 264.531); /* Tailwind gray-200 */
   --fg-soft: oklch(87.2% 0.01 258.338); /* gray-300 */
-  --fg-muted: oklch(70.7% 0.022 261.325); /* gray-400 */
-  --fg-subtle: oklch(55.1% 0.027 264.364); /* gray-500 */
-  --fg-faint: oklch(44.6% 0.03 256.802); /* gray-600 */
+  --fg-muted: #aeb3c3;
+  --fg-subtle: #9ca3b5;
+  --fg-faint: #9ca3b5;
   --fg-body: #d0d4df;
   --fg-action: #e7e9ef;
   --track: oklch(37.3% 0.034 259.733); /* gray-700 */
@@ -137,27 +137,6 @@
     --dot: #66666f;
     --code-bg: color-mix(in srgb, #1a1a1f 7%, transparent);
     color-scheme: light;
-  }
-}
-
-/*
- * In dark, the home page and the footer lift the three muted grays to the tones the
- * redesign set (the footer was 2.6:1 and 4.1:1 on the page); the other pages keep the
- * Tailwind grays until they are reviewed. The second selector keeps a dark figure inside
- * a light page on the same tones. In light every page resolves the grays through the
- * `[data-theme="light"]` block above (all >= 4.5:1), so nothing here applies to it.
- */
-html[data-theme="dark"] :is(.landing-page, .site-footer),
-:is(.landing-page, .site-footer) [data-theme="dark"] {
-  --fg-muted: #aeb3c3;
-  --fg-subtle: #9ca3b5;
-  --fg-faint: #9ca3b5;
-}
-@media not (prefers-color-scheme: light) {
-  html:not([data-theme]) :is(.landing-page, .site-footer) {
-    --fg-muted: #aeb3c3;
-    --fg-subtle: #9ca3b5;
-    --fg-faint: #9ca3b5;
   }
 }
 

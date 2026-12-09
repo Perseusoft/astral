@@ -34,8 +34,8 @@ const dark = tokens(ruleBody(':root,\n[data-theme="dark"]'));
 const light = tokens(ruleBody('[data-theme="light"]'));
 const mediaLightStart = css.indexOf("@media (prefers-color-scheme: light) {");
 const lightNoJs = tokens(ruleBody(":root:not([data-theme])", mediaLightStart));
-// The home page and the footer lift the muted grays in dark (`html[data-theme="dark"] :is(.landing-page, .site-footer)`).
-const darkLifted = { ...dark, ...tokens(ruleBody('html[data-theme="dark"] :is(.landing-page, .site-footer),\n:is(.landing-page, .site-footer) [data-theme="dark"]')) };
+// Every page uses the same dark grays (#aeb3c3 / #9ca3b5).
+const darkLifted = dark;
 
 function oklchToRgb(l: number, c: number, hDeg: number): [number, number, number] {
   const h = (hDeg * Math.PI) / 180;
@@ -122,19 +122,8 @@ describe("dark palette contrast", () => {
   // The home page and the footer use the lifted grays: every text token clears 4.5:1 there.
   for (const token of TEXT) {
     for (const surface of SURFACES) {
-      it(`${token} is at least 4.5:1 on ${surface} (home and footer)`, () => {
+      it(`${token} is at least 4.5:1 on ${surface} (every page)`, () => {
         expect(ratio(darkLifted[token], darkLifted[surface])).toBeGreaterThanOrEqual(4.5);
-      });
-    }
-  }
-
-  // The other pages keep the Tailwind grays in dark (not changed by the light-mode work).
-  // `--fg-subtle` (gray-500) is 3.8:1 to 4.1:1 there: a known gap, pinned so it cannot get worse.
-  for (const token of TEXT) {
-    for (const surface of SURFACES) {
-      const floor = token === "fg-subtle" ? 3.8 : 4.5;
-      it(`${token} is at least ${floor}:1 on ${surface} (other pages)`, () => {
-        expect(ratio(dark[token], dark[surface])).toBeGreaterThanOrEqual(floor);
       });
     }
   }
