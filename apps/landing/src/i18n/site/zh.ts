@@ -1051,7 +1051,7 @@ export const zh: SiteOverride = {
         {
           name: "Astral 是开源的吗？",
           acceptedAnswer: {
-            text: "不是。Astral 可以免费下载，但源代码并未公开。公开的是协议：UADP 规范已发布在 GitHub 上，任何服务都可以实现它，任何智能体都可以使用它。我们相信，开放协议对智能体网络至关重要。",
+            text: "不是。Astral 可以免费下载，但源代码并未公开。公开的是协议：UADP 规范已以 MIT 许可证发布在 GitHub 上，任何服务都可以实现它，任何智能体都可以使用它。我们相信，开放协议对智能体网络至关重要。",
           },
         },
         {
@@ -1132,7 +1132,7 @@ export const zh: SiteOverride = {
         },
         {
           feature: "开放协议",
-          astral: "UADP 规范已发布在 GitHub 上；Astral 应用可免费下载",
+          astral: "UADP 规范已发布在 GitHub 上（MIT）；Astral 应用可免费下载",
           dia: "专有产品；没有公开的协议规范",
         },
       ],
@@ -1160,7 +1160,7 @@ export const zh: SiteOverride = {
         },
         {
           q: "Astral 是开源的吗？",
-          a: "不是。Astral 可以免费下载，但源代码并未公开。公开的是协议：UADP 规范已发布在 GitHub 上，任何服务都可以实现它，任何智能体都可以使用它。我们相信，开放协议对智能体网络至关重要。",
+          a: "不是。Astral 可以免费下载，但源代码并未公开。公开的是协议：UADP 规范已以 MIT 许可证发布在 GitHub 上，任何服务都可以实现它，任何智能体都可以使用它。我们相信，开放协议对智能体网络至关重要。",
         },
         {
           q: "Astral 的“本地优先”是什么意思？",

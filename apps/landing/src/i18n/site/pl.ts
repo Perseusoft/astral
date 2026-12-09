@@ -1051,7 +1051,7 @@ export const pl: SiteOverride = {
         {
           name: `Czy Astral ma otwarty kod źródłowy?`,
           acceptedAnswer: {
-            text: `Nie. Astral to darmowe pobranie, ale jego kod źródłowy nie jest publiczny. Otwarty jest protokół: specyfikacja UADP jest opublikowana na GitHubie na liberalnej licencji, więc każda usługa może ją zaimplementować, a każdy agent z niej korzystać. Wierzymy, że otwarte protokoły są niezbędne dla sieci agentowej.`,
+            text: `Nie. Astral to darmowe pobranie, ale jego kod źródłowy nie jest publiczny. Otwarty jest protokół: specyfikacja UADP jest opublikowana na GitHubie na licencji MIT, więc każda usługa może ją zaimplementować, a każdy agent z niej korzystać. Wierzymy, że otwarte protokoły są niezbędne dla sieci agentowej.`,
           },
         },
         {
@@ -1132,7 +1132,7 @@ export const pl: SiteOverride = {
         },
         {
           feature: `Otwarty protokół`,
-          astral: `Specyfikacja UADP opublikowana na GitHubie (licencja liberalna); aplikacja Astral to darmowe pobranie`,
+          astral: `Specyfikacja UADP opublikowana na GitHubie (MIT); aplikacja Astral to darmowe pobranie`,
           dia: `Produkt własnościowy; brak opublikowanej specyfikacji protokołu`,
         },
       ],
@@ -1160,7 +1160,7 @@ export const pl: SiteOverride = {
         },
         {
           q: `Czy Astral ma otwarty kod źródłowy?`,
-          a: `Nie. Astral to darmowe pobranie, ale jego kod źródłowy nie jest publiczny. Otwarty jest protokół: specyfikacja UADP jest opublikowana na GitHubie na liberalnej licencji, więc każda usługa może ją zaimplementować, a każdy agent z niej korzystać. Wierzymy, że otwarte protokoły są niezbędne dla sieci agentowej.`,
+          a: `Nie. Astral to darmowe pobranie, ale jego kod źródłowy nie jest publiczny. Otwarty jest protokół: specyfikacja UADP jest opublikowana na GitHubie na licencji MIT, więc każda usługa może ją zaimplementować, a każdy agent z niej korzystać. Wierzymy, że otwarte protokoły są niezbędne dla sieci agentowej.`,
         },
         {
           q: `Co oznacza local-first w Astral?`,

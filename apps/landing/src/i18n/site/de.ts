@@ -1051,7 +1051,7 @@ export const de: SiteOverride = {
         {
           name: `Ist Astral quelloffen?`,
           acceptedAnswer: {
-            text: `Nein. Astral ist ein kostenloser Download, aber der Quellcode ist nicht öffentlich. Offen ist das Protokoll: Die UADP-Spezifikation ist auf GitHub unter einer freizügigen Lizenz veröffentlicht, sodass jeder Dienst sie implementieren und jeder Agent sie nutzen kann. Wir sind überzeugt, dass offene Protokolle für ein agentisches Web unverzichtbar sind.`,
+            text: `Nein. Astral ist ein kostenloser Download, aber der Quellcode ist nicht öffentlich. Offen ist das Protokoll: Die UADP-Spezifikation ist auf GitHub unter der MIT-Lizenz veröffentlicht, sodass jeder Dienst sie implementieren und jeder Agent sie nutzen kann. Wir sind überzeugt, dass offene Protokolle für ein agentisches Web unverzichtbar sind.`,
           },
         },
         {
@@ -1132,7 +1132,7 @@ export const de: SiteOverride = {
         },
         {
           feature: `Offenes Protokoll`,
-          astral: `UADP-Spezifikation auf GitHub veröffentlicht (freizügige Lizenz); die Astral-App ist ein kostenloser Download`,
+          astral: `UADP-Spezifikation auf GitHub veröffentlicht (MIT); die Astral-App ist ein kostenloser Download`,
           dia: `Proprietäres Produkt; keine veröffentlichte Protokollspezifikation`,
         },
       ],
@@ -1160,7 +1160,7 @@ export const de: SiteOverride = {
         },
         {
           q: `Ist Astral quelloffen?`,
-          a: `Nein. Astral ist ein kostenloser Download, aber der Quellcode ist nicht öffentlich. Offen ist das Protokoll: Die UADP-Spezifikation ist auf GitHub unter einer freizügigen Lizenz veröffentlicht, sodass jeder Dienst sie implementieren und jeder Agent sie nutzen kann. Wir sind überzeugt, dass offene Protokolle für ein agentisches Web unverzichtbar sind.`,
+          a: `Nein. Astral ist ein kostenloser Download, aber der Quellcode ist nicht öffentlich. Offen ist das Protokoll: Die UADP-Spezifikation ist auf GitHub unter der MIT-Lizenz veröffentlicht, sodass jeder Dienst sie implementieren und jeder Agent sie nutzen kann. Wir sind überzeugt, dass offene Protokolle für ein agentisches Web unverzichtbar sind.`,
         },
         {
           q: `Was bedeutet Local-first bei Astral?`,

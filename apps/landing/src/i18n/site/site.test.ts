@@ -66,7 +66,8 @@ describe("site catalogs: what a locale provides stays valid", () => {
       it("does not make public claims about the licence", () => {
         for (const [path, text] of own) {
           expect(text, path).not.toMatch(/open.?source|código abierto|code source ouvert/i);
-          expect(text, path).not.toMatch(/\bMIT\b/);
+          // MIT is named only for the UADP specification, as the English copy does.
+          if (/\bMIT\b/.test(text)) expect(text, path).toMatch(/UADP/);
         }
       });
 

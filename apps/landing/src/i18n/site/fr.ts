@@ -1051,7 +1051,7 @@ export const fr: SiteOverride = {
         {
           name: "Peut-on consulter le code d’Astral ?",
           acceptedAnswer: {
-            text: "Non. Astral se télécharge gratuitement, mais son code source n’est pas public. Ce qui est ouvert, c’est le protocole : la spécification UADP est publiée sur GitHub sous une licence permissive, si bien que n’importe quel service peut l’implémenter et n’importe quel agent la consommer. Nous croyons que les protocoles ouverts sont essentiels pour un web agentique.",
+            text: "Non. Astral se télécharge gratuitement, mais son code source n’est pas public. Ce qui est ouvert, c’est le protocole : la spécification UADP est publiée sur GitHub sous licence MIT, si bien que n’importe quel service peut l’implémenter et n’importe quel agent la consommer. Nous croyons que les protocoles ouverts sont essentiels pour un web agentique.",
           },
         },
         {
@@ -1132,7 +1132,7 @@ export const fr: SiteOverride = {
         },
         {
           feature: "Protocole ouvert",
-          astral: "Spécification UADP publiée sur GitHub (licence permissive) ; l’application Astral se télécharge gratuitement",
+          astral: "Spécification UADP publiée sur GitHub (MIT) ; l’application Astral se télécharge gratuitement",
           dia: "Produit propriétaire ; aucune spécification de protocole publiée",
         },
       ],
@@ -1160,7 +1160,7 @@ export const fr: SiteOverride = {
         },
         {
           q: "Peut-on consulter le code d’Astral ?",
-          a: "Non. Astral se télécharge gratuitement, mais son code source n’est pas public. Ce qui est ouvert, c’est le protocole : la spécification UADP est publiée sur GitHub sous une licence permissive, si bien que n’importe quel service peut l’implémenter et n’importe quel agent la consommer. Nous croyons que les protocoles ouverts sont essentiels pour un web agentique.",
+          a: "Non. Astral se télécharge gratuitement, mais son code source n’est pas public. Ce qui est ouvert, c’est le protocole : la spécification UADP est publiée sur GitHub sous licence MIT, si bien que n’importe quel service peut l’implémenter et n’importe quel agent la consommer. Nous croyons que les protocoles ouverts sont essentiels pour un web agentique.",
         },
         {
           q: "Que signifie « local d’abord » pour Astral ?",

@@ -1051,7 +1051,7 @@ export const pt: SiteOverride = {
         {
           name: "Dá para ver o código do Astral?",
           acceptedAnswer: {
-            text: "Não. O Astral é um download gratuito, mas o código-fonte dele não é público. O que é aberto é o protocolo: a especificação do UADP está publicada no GitHub com uma licença permissiva, de modo que qualquer serviço pode implementá-la e qualquer agente pode consumi-la. Acreditamos que protocolos abertos são essenciais para uma web agêntica.",
+            text: "Não. O Astral é um download gratuito, mas o código-fonte dele não é público. O que é aberto é o protocolo: a especificação do UADP está publicada no GitHub com a licença MIT, de modo que qualquer serviço pode implementá-la e qualquer agente pode consumi-la. Acreditamos que protocolos abertos são essenciais para uma web agêntica.",
           },
         },
         {
@@ -1132,7 +1132,7 @@ export const pt: SiteOverride = {
         },
         {
           feature: "Protocolo aberto",
-          astral: "Especificação do UADP publicada no GitHub (licença permissiva); o app do Astral é um download gratuito",
+          astral: "Especificação do UADP publicada no GitHub (MIT); o app do Astral é um download gratuito",
           dia: "Produto proprietário; sem especificação de protocolo publicada",
         },
       ],
@@ -1160,7 +1160,7 @@ export const pt: SiteOverride = {
         },
         {
           q: "Dá para ver o código do Astral?",
-          a: "Não. O Astral é um download gratuito, mas o código-fonte dele não é público. O que é aberto é o protocolo: a especificação do UADP está publicada no GitHub com uma licença permissiva, de modo que qualquer serviço pode implementá-la e qualquer agente pode consumi-la. Acreditamos que protocolos abertos são essenciais para uma web agêntica.",
+          a: "Não. O Astral é um download gratuito, mas o código-fonte dele não é público. O que é aberto é o protocolo: a especificação do UADP está publicada no GitHub com a licença MIT, de modo que qualquer serviço pode implementá-la e qualquer agente pode consumi-la. Acreditamos que protocolos abertos são essenciais para uma web agêntica.",
         },
         {
           q: "O que local primeiro significa para o Astral?",

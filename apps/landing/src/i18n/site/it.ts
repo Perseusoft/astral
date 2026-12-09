@@ -1051,7 +1051,7 @@ export const it: SiteOverride = {
         {
           name: "Si può consultare il codice di Astral?",
           acceptedAnswer: {
-            text: "No. Astral si scarica gratuitamente, ma il suo codice sorgente non è pubblico. Ciò che è aperto è il protocollo: la specifica UADP è pubblicata su GitHub con una licenza permissiva, così qualsiasi servizio può implementarla e qualsiasi agente può consumarla. Crediamo che i protocolli aperti siano essenziali per un web agentico.",
+            text: "No. Astral si scarica gratuitamente, ma il suo codice sorgente non è pubblico. Ciò che è aperto è il protocollo: la specifica UADP è pubblicata su GitHub con licenza MIT, così qualsiasi servizio può implementarla e qualsiasi agente può consumarla. Crediamo che i protocolli aperti siano essenziali per un web agentico.",
           },
         },
         {
@@ -1132,7 +1132,7 @@ export const it: SiteOverride = {
         },
         {
           feature: "Protocollo aperto",
-          astral: "Specifica UADP pubblicata su GitHub (licenza permissiva); l’app Astral si scarica gratuitamente",
+          astral: "Specifica UADP pubblicata su GitHub (MIT); l’app Astral si scarica gratuitamente",
           dia: "Prodotto proprietario; nessuna specifica di protocollo pubblicata",
         },
       ],
@@ -1160,7 +1160,7 @@ export const it: SiteOverride = {
         },
         {
           q: "Si può consultare il codice di Astral?",
-          a: "No. Astral si scarica gratuitamente, ma il suo codice sorgente non è pubblico. Ciò che è aperto è il protocollo: la specifica UADP è pubblicata su GitHub con una licenza permissiva, così qualsiasi servizio può implementarla e qualsiasi agente può consumarla. Crediamo che i protocolli aperti siano essenziali per un web agentico.",
+          a: "No. Astral si scarica gratuitamente, ma il suo codice sorgente non è pubblico. Ciò che è aperto è il protocollo: la specifica UADP è pubblicata su GitHub con licenza MIT, così qualsiasi servizio può implementarla e qualsiasi agente può consumarla. Crediamo che i protocolli aperti siano essenziali per un web agentico.",
         },
         {
           q: "Cosa significa local-first per Astral?",
