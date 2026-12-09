@@ -29,6 +29,7 @@ const links = alternatePaths(Astro.url.pathname).map(({ locale, path }) => ({ lo
             href={l.path}
             lang={l.htmlLang}
             hreflang={l.hreflang}
+            data-locale={l.locale}
             aria-current={l.locale === current ? "true" : undefined}
             class={`block py-1 text-sm transition ${l.locale === current ? "font-medium text-[#FFB84D]" : "text-gray-400 hover:text-[#FFB84D]"}`}
           >{l.label}</a>
@@ -55,6 +56,7 @@ const links = alternatePaths(Astro.url.pathname).map(({ locale, path }) => ({ lo
             href={l.path}
             lang={l.htmlLang}
             hreflang={l.hreflang}
+            data-locale={l.locale}
             aria-current={l.locale === current ? "true" : undefined}
             class={`block rounded-lg px-3 py-1.5 text-sm transition ${l.locale === current ? "bg-[#FFB84D]/10 font-medium text-[#FFB84D]" : "text-gray-400 hover:bg-white/[0.04] hover:text-white"}`}
           >{l.label}</a>
@@ -65,6 +67,18 @@ const links = alternatePaths(Astro.url.pathname).map(({ locale, path }) => ({ lo
 )}
 
 <script>
+  import { LANG_CHOICE_KEY } from "../i18n/site/links";
+
+  // Remember the visitor's pick so the browser-language redirect never overrides it.
+  document.querySelectorAll("a[data-locale]").forEach((a) => {
+    a.addEventListener("click", () => {
+      try {
+        localStorage.setItem(LANG_CHOICE_KEY, (a as HTMLElement).dataset.locale ?? "");
+      } catch {
+        // Storage blocked: the pick still applies to this navigation.
+      }
+    });
+  });
   document.querySelectorAll<HTMLDetailsElement>("details.language-menu").forEach((menu) => {
     document.addEventListener("click", (event) => {
       if (menu.open && !menu.contains(event.target as Node)) menu.open = false;
