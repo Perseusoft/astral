@@ -202,6 +202,12 @@ html[data-theme="dark"] :is(.landing-page, .site-footer),
   box-sizing: border-box;
 }
 
+/* A block pinned to one theme (code figures, the hero preview) must not inherit
+   the text colour the page resolved for the other theme. */
+[data-theme]:not(html) {
+  color: var(--fg);
+}
+
 body {
   font-family: 'Space Grotesk', system-ui, sans-serif;
   font-weight: 300;
