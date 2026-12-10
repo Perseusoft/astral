@@ -5,7 +5,7 @@
   "service_id": "astral",
   "node": "index",
   "lang": "en",
-  "total": 6,
+  "total": 3,
   "links": [
     {
       "rel": "canonical",
@@ -24,9 +24,9 @@
       "uadp_version": "1.0",
       "id": "feat_agent_driven",
       "ts": 1790380800,
-      "label": "Agent-Driven",
-      "title": "Agent-Driven",
-      "body": "No tabs, no URLs. Tell your AI agent what you need and it fetches, filters, and presents your data across all connected services.",
+      "label": "Agents in your real tabs",
+      "title": "Agents in your real tabs",
+      "body": "AI agents and you work in the same real browser tabs. Coding agents connect over MCP, drive the pages you build while you watch, and every call is logged.",
       "links": [
         {
           "rel": "up",
@@ -51,7 +51,7 @@
       "ts": 1790380800,
       "label": "UADP Protocol",
       "title": "UADP Protocol",
-      "body": "Universal Agentic Data Protocol — structured JSON instead of HTML scraping. Services expose data via standardized manifests that agents discover automatically.",
+      "body": "Universal Agentic Data Protocol — a specification for structured JSON instead of HTML scraping. Services describe their data in a manifest that agents can discover at /.well-known/uadp.json.",
       "url": "https://github.com/joseespana/uadp-protocol",
       "links": [
         {
@@ -74,11 +74,11 @@
     {
       "uadp_type": "uadp:feature",
       "uadp_version": "1.0",
-      "id": "feat_passkey_security",
+      "id": "feat_cross_platform",
       "ts": 1790380800,
-      "label": "Passkey Security",
-      "title": "Passkey Security",
-      "body": "Your private keys never leave your device. WebAuthn passkeys backed by Secure Enclave, TPM, or StrongBox provide zero-password authentication.",
+      "label": "Cross-Platform",
+      "title": "Cross-Platform",
+      "body": "Built with Tauri 2 — one codebase for macOS, Windows and Linux. Developer tools are verified on macOS and Linux; Windows is not verified yet.",
       "links": [
         {
           "rel": "up",
@@ -91,81 +91,6 @@
           "page": "index",
           "section": "features",
           "order": 2,
-          "accent": "#FF7A3D",
-          "icon": "fingerprint"
-        }
-      }
-    },
-    {
-      "uadp_type": "uadp:feature",
-      "uadp_version": "1.0",
-      "id": "feat_14_services",
-      "ts": 1790380800,
-      "label": "14 UADP Services",
-      "title": "14 UADP Services",
-      "body": "Social feeds, banking, commerce, streaming, news, messaging, music, maps, food delivery, email — all accessible through a single conversational interface.",
-      "links": [
-        {
-          "rel": "up",
-          "node": "index",
-          "href": "/uadp/v1/page"
-        }
-      ],
-      "ext": {
-        "astral": {
-          "page": "index",
-          "section": "features",
-          "order": 3,
-          "accent": "#00C9DB",
-          "icon": "globe-alt"
-        }
-      }
-    },
-    {
-      "uadp_type": "uadp:feature",
-      "uadp_version": "1.0",
-      "id": "feat_customizable_ui",
-      "ts": 1790380800,
-      "label": "Customizable UI",
-      "title": "Customizable UI",
-      "body": "ComponentConfig is serializable JSON. Customize your entire layout by voice, sync across devices, and let the agent arrange your panels.",
-      "links": [
-        {
-          "rel": "up",
-          "node": "index",
-          "href": "/uadp/v1/page"
-        }
-      ],
-      "ext": {
-        "astral": {
-          "page": "index",
-          "section": "features",
-          "order": 4,
-          "accent": "#FFB84D",
-          "icon": "feather"
-        }
-      }
-    },
-    {
-      "uadp_type": "uadp:feature",
-      "uadp_version": "1.0",
-      "id": "feat_cross_platform",
-      "ts": 1790380800,
-      "label": "Cross-Platform",
-      "title": "Cross-Platform",
-      "body": "Built with Tauri 2 — runs natively on macOS, Windows, and Linux. Android and iOS apps are on the roadmap, from the same codebase.",
-      "links": [
-        {
-          "rel": "up",
-          "node": "index",
-          "href": "/uadp/v1/page"
-        }
-      ],
-      "ext": {
-        "astral": {
-          "page": "index",
-          "section": "features",
-          "order": 5,
           "accent": "#FF7A3D",
           "icon": "devices"
         }

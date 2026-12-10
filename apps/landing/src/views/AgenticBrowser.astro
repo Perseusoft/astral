@@ -78,61 +78,6 @@ const faqJsonLd = {
       </div>
     </section>
 
-    <!-- Section 1: Traditional browser is dead weight -->
-    <section class="py-20">
-      <div class="page-wrap">
-        <h2 class="t-h2 font-bold text-fg mb-6">{tx.t.theTraditionalBrowserIsDead}</h2>
-        <div class="space-y-4 text-fg-muted leading-relaxed">
-          <p>
-            {tx.t.theWebBrowserWasDesigned}
-          </p>
-          <p>
-            {tx.t.whenAnAiAgentTries}
-          </p>
-          <p>
-            {tx.t.theFundamentalMismatchIsThis}
-          </p>
-        </div>
-      </div>
-    </section>
-
-    <!-- Section 2: How agentic browser differs -->
-    <section class="py-20 border-t border-ink/[0.06]">
-      <div class="page-wrap">
-        <h2 class="t-h2 font-bold text-fg mb-6">{tx.t.howAnAgenticBrowserIs}</h2>
-        <p class="text-fg-muted leading-relaxed mb-10">
-          {tx.t.anAiAgentBrowserDoesn}
-        </p>
-
-        <div class="grid gap-6 sm:grid-cols-2">
-          <div class="rounded-2xl border border-ink/[0.06] bg-ink/[0.02] p-6">
-            <h3 class="text-base font-semibold text-fg-soft mb-3 flex items-center gap-2">
-              <Fragment set:html={rich(tx.t.traditionalBrowser)} />
-            </h3>
-            <ul class="space-y-2 text-sm text-fg-subtle">
-              <li>{tx.t.youNavigateToEachService}</li>
-              <li>{tx.t.youFillOutFormsClick}</li>
-              <li>{tx.t.dataIsLockedInsideRendered}</li>
-              <li>{tx.t.aiMustScrapeOrAutomate}</li>
-              <li>{tx.t.dozensOfTabsZeroMemory}</li>
-            </ul>
-          </div>
-          <div class="rounded-2xl border border-tangerine-line/20 bg-tangerine/5 p-6">
-            <h3 class="text-base font-semibold text-accent-ink mb-3 flex items-center gap-2">
-              <Fragment set:html={rich(tx.t.agenticBrowserAstral)} />
-            </h3>
-            <ul class="space-y-2 text-sm text-fg-soft">
-              <li>{tx.t.youTellTheAgentWhat}</li>
-              <li>{tx.t.agentFetchesFiltersAndActs}</li>
-              <li>{tx.t.dataArrivesAsTypedJson}</li>
-              <li>{tx.t.aiReadsStructuredObjectsNot}</li>
-              <li>{tx.t.oneInterfaceForEveryService}</li>
-            </ul>
-          </div>
-        </div>
-      </div>
-    </section>
-
     <!-- Section 3: How Astral works -->
     <section class="py-20 border-t border-ink/[0.06]">
       <div class="page-wrap">
@@ -142,28 +87,7 @@ const faqJsonLd = {
         </p>
 
         <div class="space-y-6">
-          {[
-            {
-              title: tx.data.list1[0].title,
-              body: tx.data.list1[0].body,
-              color: "accent",
-            },
-            {
-              title: tx.data.list1[1].title,
-              body: tx.data.list1[1].body,
-              color: "tangerine",
-            },
-            {
-              title: tx.data.list1[2].title,
-              body: tx.data.list1[2].body,
-              color: "horizon",
-            },
-            {
-              title: tx.data.list1[3].title,
-              body: tx.data.list1[3].body,
-              color: "accent",
-            },
-          ].map((item) => (
+          {tx.data.list1.map((item) => (
             <div>
               <div class="border-s-2 border-ink/[0.12] ps-5 py-1">
                 <h3 class="font-semibold text-fg mb-1">{item.title}</h3>
@@ -200,14 +124,9 @@ const faqJsonLd = {
         <p class="text-fg-muted leading-relaxed mb-8">
           {tx.t.thisDistinctionMattersAnAi}
         </p>
-        <p class="text-fg-muted leading-relaxed mb-8">
+        <p class="text-fg-muted leading-relaxed">
           {tx.t.anAiFirstBrowserLike}
         </p>
-        <div class="rounded-2xl border border-horizon-line/20 bg-horizon/5 p-6">
-          <p class="text-sm text-horizon-ink font-medium">
-            {tx.t.theSimplestTestCanIt}
-          </p>
-        </div>
       </div>
     </section>
 
@@ -235,7 +154,6 @@ const faqJsonLd = {
             { href: "/uadp", label: tx.data.list2[0].label },
             { href: "/vs/chrome", label: tx.data.list2[1].label },
             { href: "/vs/arc", label: tx.data.list2[2].label },
-            { href: "/use-cases/email", label: tx.data.list2[3].label },
           ].map((link) => (
             <a
               href={link.href}

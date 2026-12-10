@@ -5,7 +5,7 @@ import ThemeToggle from "./ThemeToggle.astro";
 const { s: S, l: lnk } = useSite(Astro);
 const tx = S.navigation;
 interface Props {
-  currentPage?: "home" | "agentic-browser" | "uadp" | "manifesto" | "comparisons" | "use-cases" | "docs";
+  currentPage?: "home" | "agentic-browser" | "uadp" | "manifesto" | "comparisons" | "docs";
 }
 
 const { currentPage = "home" } = Astro.props;

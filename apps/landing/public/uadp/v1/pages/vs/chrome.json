@@ -26,7 +26,7 @@
       "label": "Astral vs Chrome: Why an Agentic Browser Beats a Traditional One",
       "heading": "Astral vs Chrome: Why an Agentic Browser Beats a Traditional One",
       "level": 1,
-      "body_md": "Chrome is a masterpiece of rendering-engine engineering — it turns raw HTML into pixels for human eyes. Astral is something different: an interface for AI agents that access your data as structured JSON through the open [UADP protocol](/uadp). No rendering. No tabs. No forms. Just tell your agent what you need, and it handles the rest — signed by your passkey, private keys never leaving your device.\n\nThe agentic browser vs Chrome debate is not about which renders a webpage faster. It is about whether the future of computing requires a browser at all — or an agent that already knows what you need.",
+      "body_md": "Chrome is a masterpiece of rendering-engine engineering — it turns raw HTML into pixels for human eyes. Astral is a different kind of browser: real tabs that you and your AI agents share. Coding agents connect over MCP and work in the tabs you see, and services can describe their data to agents through the open [UADP protocol](/uadp).\n\nThe agentic browser vs Chrome debate is not about which renders a page faster. It is about whether your agent works in a hidden automation session or in the same tabs you see.",
       "links": [
         {
           "rel": "up",
@@ -81,7 +81,7 @@
       "label": "Side-by-side: Agentic browser vs Chrome",
       "heading": "Side-by-side: Agentic browser vs Chrome",
       "level": 2,
-      "body_md": "| Feature | Astral (agentic browser) | Chrome |\n| --- | --- | --- |\n| Primary interface | Conversational — talk or type to your AI agent | Visual — click, scroll, type in web pages |\n| Data access | Structured JSON via UADP — no HTML parsing needed | Renders HTML; no structured data layer |\n| Privacy model | Local-first, passkey-signed tokens, keys never leave device | Cloud-synced profile, cookies, third-party tracking |\n| Extensions | UADP service adapters (protocol-level) | Rich extension ecosystem (Manifest V3) |\n| AI integration | Agent-native — AI is the primary driver | AI bolt-on (Gemini Nano, optional) |\n| Authentication | WebAuthn passkeys backed by Secure Enclave / TPM | Passwords + optional passkey support |\n| Works with your agent | Yes — built for agent-driven workflows end-to-end | Partial — agents can drive via CDP, not native |\n| Centralizes services | Yes — email, banking, shopping, social in one agent interface | No — requires separate tabs per service |",
+      "body_md": "| Feature | Astral (agentic browser) | Chrome |\n| --- | --- | --- |\n| Primary interface | Real tabs, plus a chat that can browse for you and an MCP server for your coding agent | Visual — click, scroll, type in web pages |\n| Data access | Renders ordinary web pages; services that publish UADP can also return structured JSON | Renders HTML; no structured data layer |\n| Privacy model | Local-first: bookmarks and passwords on your device, secrets in the OS keychain | Cloud-synced profile, cookies, third-party tracking |\n| Extensions | Local app plugins; Chrome extensions are not supported | Rich extension ecosystem (Manifest V3) |\n| AI integration | Agent-ready: an MCP server and a chat Browse mode | AI bolt-on (Gemini Nano, optional) |\n| Works with your agent | Yes — built for agent-driven workflows end-to-end | Partial — agents can drive via CDP, not native |",
       "links": [
         {
           "rel": "up",
@@ -107,7 +107,7 @@
       "label": "When Chrome still wins",
       "heading": "When Chrome still wins",
       "level": 2,
-      "body_md": "Astral is complementary to Chrome, not a drop-in replacement. Be honest about the limits.\n\n- **Arbitrary web pages** — If a service has no UADP manifest and no scraping adapter, Chrome renders it; Astral cannot. Complex SPAs, interactive dashboards, and legacy intranet apps stay in Chrome.\n- **Browser gaming & WebGL** — Astral has no rendering engine. Games, WebGL experiences, and rich interactive web applications are firmly Chrome territory.\n- **DevTools & web development** — Chrome DevTools remain the gold standard for frontend debugging. If you are building or inspecting a web page, Chrome is the right tool.",
+      "body_md": "Astral is complementary to Chrome, not a drop-in replacement. Be honest about the limits.\n\n- **Chrome extensions** — Astral does not run Chrome extensions. If you rely on one, keep using Chrome for that.\n- **DRM streaming** — Services that need Widevine DRM cannot play inside Astral. Use Chrome for those.\n- **DevTools & web development** — Chrome DevTools remain the gold standard for frontend debugging. If you are building or inspecting a web page, Chrome is the right tool.",
       "links": [
         {
           "rel": "up",
@@ -132,7 +132,7 @@
       "label": "When Astral wins",
       "heading": "When Astral wins",
       "level": 2,
-      "body_md": "Agentic workflows where you want results, not a browser session.\n\n- **Email triage** — \"Summarise my unread emails and flag anything from my bank.\" One sentence replaces twenty minutes of tab management.\n- **Banking & finance** — Check balances, spot unusual transactions, and get a weekly spend summary — without logging into a bank's website.\n- **Shopping & price tracking** — \"Find the best deal on running shoes under $120.\" The agent searches, compares, and reports — you just approve.\n- **Scheduled tasks** — Let your agent book appointments, track deliveries, and monitor social mentions on a schedule you define — no babysitting required.",
+      "body_md": "Building and checking web apps together with a coding agent.\n\n- **Building with a coding agent** — Connect Claude Code, Cursor or VS Code over MCP. The agent drives the tab in front of you while you watch.\n- **Keeping the test** — Turn a working flow into a saved test with step reports and screenshots, and replay it in CI with astral-test.\n- **Debugging together** — Network, console, an Error Inbox and page performance, shared with your agent.",
       "links": [
         {
           "rel": "up",
@@ -157,7 +157,7 @@
       "label": "Does Astral replace Chrome?",
       "heading": "Does Astral replace Chrome?",
       "level": 2,
-      "body_md": "Not entirely — at least not yet. Chrome is excellent at rendering arbitrary web pages, running web apps, and supporting legacy sites. Astral replaces Chrome for the agentic workflows you do every day: email triage, banking checks, shopping, reading feeds. Think of it as your AI agent's dedicated interface, handling the repetitive data tasks so you spend less time in tabs.",
+      "body_md": "Not entirely — at least not yet. Chrome has a rich extension ecosystem and is the browser most sites are tested against. Astral is a complementary browser for working with AI agents: building and testing web apps with a coding agent, and chatting with the page you are on.",
       "links": [
         {
           "rel": "up",
@@ -183,7 +183,7 @@
       "label": "Can I use both Astral and Chrome at the same time?",
       "heading": "Can I use both Astral and Chrome at the same time?",
       "level": 2,
-      "body_md": "Absolutely. Astral runs as a native desktop app (Tauri 2) alongside any browser you already have. Use Chrome for interactive web apps and legacy sites; use Astral when you want to tell an AI agent to check your inbox, track a package, or summarise your bank statement.",
+      "body_md": "Absolutely. Astral runs as a native desktop app (Tauri 2) alongside any browser you already have. Use Chrome for extensions and your everyday accounts; use Astral when you want a coding agent to drive and test your app in a tab you can watch.",
       "links": [
         {
           "rel": "up",
@@ -209,7 +209,7 @@
       "label": "Does Astral support Chrome extensions?",
       "heading": "Does Astral support Chrome extensions?",
       "level": 2,
-      "body_md": "No — Astral does not render web pages so there is nothing for extensions to hook into. Instead, capabilities are added through UADP service adapters and ComponentConfig layouts. If you rely on a specific extension, that use case is best kept in Chrome for now.",
+      "body_md": "No — Astral does not run Chrome extensions. Capabilities are added through local app plugins instead. If you rely on a specific extension, keep using Chrome for that.",
       "links": [
         {
           "rel": "up",
@@ -235,7 +235,7 @@
       "label": "Is Astral available on Windows, Mac, and Linux?",
       "heading": "Is Astral available on Windows, Mac, and Linux?",
       "level": 2,
-      "body_md": "Yes. Astral is built with Tauri 2 and targets macOS, Windows, and Linux from a single codebase. Mobile apps (Android and iOS) are on the roadmap. Desktop installers are currently in pre-alpha.",
+      "body_md": "Yes. Astral is built with Tauri 2 and targets macOS, Windows, and Linux from a single codebase. Desktop installers are in pre-alpha, and Windows has not been verified on a real machine yet.",
       "links": [
         {
           "rel": "up",

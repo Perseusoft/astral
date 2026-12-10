@@ -1,6 +1,6 @@
 # Catálogos de textos del sitio (landing)
 
-Textos de las páginas de marketing (`/`, `/agentic-browser`, `/manifesto`, `/uadp`, `/use-cases/*`,
+Textos de las páginas de marketing (`/`, `/agentic-browser`, `/manifesto`, `/uadp`,
 `/vs/*`, `/404`), de sus componentes (cabecera, pie, descargas) y del layout (title, descripción,
 OG). Los textos de la documentación están en `../docs/<código>.ts` (otro catálogo, otras reglas de
 validación en `../docs/docs.test.ts`).

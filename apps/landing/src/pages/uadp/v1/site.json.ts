@@ -2,7 +2,7 @@
  * GET /uadp/v1/site — every collection of the service in one UADP+JSON feed.
  *
  * Astro static endpoint, built once into `dist/uadp/v1/site.json`. It is the
- * union of the index feed (`page.json.ts`) and the ten per-page files under
+ * union of the index feed (`page.json.ts`) and the seven per-page files under
  * `public/uadp/v1/pages/**`, in navigation order. nginx aliases
  * `/uadp/v1/search` to this output: the service is static, so "search"
  * returns the whole site for any `q` and the agent filters client-side.
@@ -17,9 +17,6 @@ import manifesto from "../../../../public/uadp/v1/pages/manifesto.json";
 import uadp from "../../../../public/uadp/v1/pages/uadp.json";
 import agenticBrowser from "../../../../public/uadp/v1/pages/agentic-browser.json";
 import docs from "../../../../public/uadp/v1/pages/docs.json";
-import banking from "../../../../public/uadp/v1/pages/use-cases/banking.json";
-import email from "../../../../public/uadp/v1/pages/use-cases/email.json";
-import shopping from "../../../../public/uadp/v1/pages/use-cases/shopping.json";
 import chrome from "../../../../public/uadp/v1/pages/vs/chrome.json";
 import arc from "../../../../public/uadp/v1/pages/vs/arc.json";
 import dia from "../../../../public/uadp/v1/pages/vs/dia.json";
@@ -30,7 +27,7 @@ interface UadpFeedFile {
 }
 
 // Navigation order — the same order as `navigation.nodes` in the manifest.
-const pages: UadpFeedFile[] = [manifesto, uadp, agenticBrowser, docs, banking, email, shopping, chrome, arc, dia];
+const pages: UadpFeedFile[] = [manifesto, uadp, agenticBrowser, docs, chrome, arc, dia];
 
 export async function GET() {
   const index = (await getPage().json()) as UadpFeedFile & { release_manifest?: unknown };

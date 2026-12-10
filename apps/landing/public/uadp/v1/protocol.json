@@ -27,7 +27,7 @@
       "label": "What is UADP?",
       "heading": "What is UADP?",
       "level": 1,
-      "body_md": "A lightweight open protocol that lets AI agents talk to any service through the same interface — no custom SDKs, no per-service integrations.",
+      "body_md": "A lightweight open protocol that lets AI agents read a service's data through the same interface — no custom SDKs, no per-service integrations.",
       "links": [
         {
           "rel": "up",
@@ -80,10 +80,10 @@
       "uadp_version": "1.0",
       "id": "proto_inside_the_browser",
       "ts": 1790380800,
-      "label": "Inside the browser",
-      "heading": "Inside the browser",
+      "label": "Inside Astral",
+      "heading": "Inside Astral",
       "level": 2,
-      "body_md": "- You type or say what you want. No URLs, no forms.\n- The agent picks the matching UADP services and fetches their manifests.\n- It authenticates with your passkey and pulls the data as UADP+JSON.\n- Astral renders the result as native UI panels — no HTML scraping.",
+      "body_md": "- Astral is a desktop browser with real tabs.\n- Its UADP client discovers a service's manifest at `/.well-known/uadp.json`.\n- Services that publish UADP return typed JSON that agents can read directly.\n- Ordinary pages stay ordinary pages: they open in a tab like in any browser.",
       "links": [
         {
           "rel": "up",

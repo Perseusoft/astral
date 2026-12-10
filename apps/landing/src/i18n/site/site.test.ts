@@ -117,7 +117,7 @@ describe("links", () => {
     expect(localizePath("/", "ar")).toBe("/ar/");
     expect(localizePath("/#download", "ja")).toBe("/ja/#download");
     expect(localizePath("/docs/tools", "de")).toBe("/de/docs/tools");
-    expect(localizePath("/use-cases/email", "pl")).toBe("/pl/use-cases/email");
+    expect(localizePath("/vs/arc", "pl")).toBe("/pl/vs/arc");
   });
 
   it("leaves assets, feeds and external links alone", () => {
@@ -138,10 +138,10 @@ describe("links", () => {
   });
 
   it("gives the same page in every locale for the switcher", () => {
-    const alts = alternatePaths("/es/use-cases/banking/");
+    const alts = alternatePaths("/es/vs/chrome/");
     expect(alts).toHaveLength(12);
-    expect(alts.find((a) => a.locale === "en")?.path).toBe("/use-cases/banking");
-    expect(alts.find((a) => a.locale === "ru")?.path).toBe("/ru/use-cases/banking");
+    expect(alts.find((a) => a.locale === "en")?.path).toBe("/vs/chrome");
+    expect(alts.find((a) => a.locale === "ru")?.path).toBe("/ru/vs/chrome");
   });
 
   it("expands class aliases and localizes links of a catalog text", () => {

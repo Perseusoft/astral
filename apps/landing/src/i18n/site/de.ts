@@ -14,7 +14,7 @@ export const de: SiteOverride = {
         {
           name: `Was ist UADP (Universal Agentic Data Protocol)?`,
           acceptedAnswer: {
-            text: `UADP ist ein offenes Protokoll, das KI-Agenten Zugriff auf strukturierte Daten von Diensten wie E-Mail, Banking, Shopping und Social Media gibt, und zwar über signierte JSON-Antworten statt HTML. Es ersetzt Web-Scraping durch eine einwilligungsbasierte, agentennative API-Schicht.`,
+            text: "UADP ist eine Protokollspezifikation, mit der Dienste strukturierte Daten als JSON statt HTML für KI-Agenten beschreiben und bereitstellen, auffindbar über /.well-known/uadp.json. Sie gibt Agenten eine typisierte Alternative zum Web-Scraping.",
           },
         },
         {
@@ -67,19 +67,19 @@ export const de: SiteOverride = {
     faqItems: [
       {
         q: `Was ist ein Agenten-Browser?`,
-        a: `Ein Agenten-Browser ersetzt die klassische Zeigen-und-Klicken-Oberfläche durch einen KI-Agenten, der in Ihrem Auftrag handelt. Statt dass Sie Websites ansteuern, holt der Agent Daten, füllt Formulare aus und orchestriert Dienste, alles über eine Gesprächsoberfläche. Astral ist der erste Browser, der um dieses Modell herum gebaut ist.`,
+        a: "Ein Agenten-Browser ist ein Browser, in dem ein KI-Agent nicht in einer versteckten Sitzung, sondern neben Ihnen in denselben echten Tabs arbeitet. Astral ist um dieses Modell gebaut: Coding-Agenten verbinden sich über MCP, und Sie sehen jede Aktion.",
       },
       {
         q: `Wie unterscheidet sich ein Agenten-Browser von einem normalen KI-Chatbot?`,
-        a: `Ein KI-Chatbot beantwortet Fragen anhand seiner Trainingsdaten. Ein Agenten-Browser verbindet sich tatsächlich mit Live-Diensten, etwa Ihrer E-Mail, Ihrer Bank, Ihrem Kalender oder Ihrem Einkaufsverlauf, mit signierten Passkey-Tokens und dem UADP-Protokoll. Er führt echte Aktionen aus und liefert nicht nur Informationen.`,
+        a: "Ein Chatbot antwortet aus seinen Trainingsdaten. Ein Agenten-Browser gibt dem Agenten Tabs zum Öffnen, Lesen und Durchklicken, sodass er einen Ablauf prüfen oder auf einer Live-Seite etwas nachschlagen kann, während Sie zusehen.",
       },
       {
         q: `Ist ein Agenten-Browser sicher?`,
-        a: `Das Sicherheitsmodell von Astral stellt das Gerät an die erste Stelle: Private Schlüssel verlassen nie Ihre Hardware. Die Authentifizierung nutzt WebAuthn-Passkeys, gestützt auf die Secure Enclave oder das TPM Ihres Geräts. Der Agent handelt nur nach dem, was Sie ausdrücklich freigeben, und alle Netzwerkaufrufe sind signiert.`,
+        a: "Astral ist Local-first: Lesezeichen und Passwörter bleiben auf Ihrem Gerät, Zugangsdaten und Ihre eigenen Modellschlüssel liegen im Schlüsselbund des Betriebssystems und werden dem Agenten nie angezeigt. Sie wählen, welche Tabs und Werkzeuge ein Agent nutzen darf, und jeder Aufruf wird protokolliert.",
       },
       {
         q: `Ersetzt Astral meinen aktuellen Browser?`,
-        a: `Astral ergänzt Ihren Browser und ersetzt ihn mit der Zeit für Routineaufgaben. Beim Lesen strukturierter Daten aus Diensten, die Sie verbunden haben, etwa E-Mail, Banking oder Social Feeds, ist Astral schneller und leistungsfähiger als jeder klassische Browser.`,
+        a: "Nein. Astral ist ein ergänzender Browser für die Arbeit mit KI-Agenten, etwa um Web-Apps mit einem Coding-Agenten zu bauen und zu testen. Er zeigt gewöhnliche Webseiten an, Sie können ihn also auch zum alltäglichen Surfen nutzen, und Ihren bisherigen Browser behalten Sie daneben.",
       },
       {
         q: `Was ist UADP und warum braucht ein Agenten-Browser es?`,
@@ -92,62 +92,39 @@ export const de: SiteOverride = {
     ],
     t: {
       whatIsAnAgenticBrowser: `Was ist ein Agenten-Browser? — Astral`,
-      anAgenticBrowserReplacesTabs: "Ein Agenten-Browser ersetzt Tabs und Formulare durch einen KI-Agenten, der Ihre Daten als strukturiertes JSON liest. So machen Astral und UADP das möglich.",
+      anAgenticBrowserReplacesTabs: "Ein Agenten-Browser ist ein Browser, in dem KI-Agenten in denselben echten Tabs arbeiten wie Sie. So setzt Astral das mit MCP und UADP um.",
       pillarGuideAgenticBrowsing: `<span class="@c1"></span> Grundlagenleitfaden &middot; Agentisches Browsen`,
       whatIsAn: `Was ist ein`,
       agenticBrowser: `Agenten-Browser?`,
-      aNewCategoryOfSoftware: `Eine neue Softwarekategorie, in der ein KI-Agent für Sie browst, nicht indem er Klicks automatisiert, sondern indem er über ein strukturiertes Protokoll direkt mit Diensten spricht. Das ist agentengesteuertes Browsen.`,
-      theTraditionalBrowserIsDead: `Der klassische Browser ist für KI toter Ballast`,
-      theWebBrowserWasDesigned: `Der Webbrowser wurde 1991 für Menschen entworfen, die verlinkte Dokumente lesen. Er rendert HTML, führt JavaScript aus und malt Pixel. Das war 1994 das richtige Design. Für 2026 ist es das falsche.`,
-      whenAnAiAgentTries: `Wenn ein KI-Agent versucht, einen klassischen Browser zu nutzen, tut er eines von zwei Dingen: Entweder scrapt er das gerenderte HTML (fehleranfällig, bricht ständig, erzeugt Rauschen) oder er nutzt ein Browser-Automatisierungs-Framework wie Playwright (langsam, ressourcenhungrig, brüchig). Keiner der beiden Ansätze ist im großen Maßstab tragfähig.`,
-      theFundamentalMismatchIsThis: `Der grundlegende Widerspruch ist dieser: Agenten brauchen keine Pixel. Sie brauchen strukturierte Daten. Ein klassischer Browser gibt ihnen eine Wand aus HTML, wo sie nur ein JSON-Objekt brauchen.`,
-      howAnAgenticBrowserIs: `Wie sich ein Agenten-Browser unterscheidet`,
-      anAiAgentBrowserDoesn: `Ein KI-Agenten-Browser rendert überhaupt kein HTML. Er kommuniziert mit Diensten über ein Protokoll, das strukturierte Daten zurückgibt, getypt, versioniert und bereit für Agenten, damit zu arbeiten. Das Ergebnis ist eine Oberfläche, in der Sie sprechen und der Agent alles andere erledigt.`,
-      traditionalBrowser: `<span class="@c2"></span> Klassischer Browser`,
-      youNavigateToEachService: `Sie steuern jeden Dienst manuell an`,
-      youFillOutFormsClick: `Sie füllen Formulare aus und klicken Schaltflächen`,
-      dataIsLockedInsideRendered: `Daten stecken im gerenderten HTML fest`,
-      aiMustScrapeOrAutomate: `KI muss scrapen oder Klicks automatisieren`,
-      dozensOfTabsZeroMemory: `Dutzende Tabs, null Gedächtnis`,
-      agenticBrowserAstral: `<span class="@c1"></span> Agenten-Browser (Astral)`,
-      youTellTheAgentWhat: `Sie sagen dem Agenten, was Sie wollen`,
-      agentFetchesFiltersAndActs: `Der Agent holt, filtert und handelt dienstübergreifend`,
-      dataArrivesAsTypedJson: `Daten kommen als getyptes JSON über UADP an`,
-      aiReadsStructuredObjectsNot: `KI liest strukturierte Objekte, kein HTML-Rauschen`,
-      oneInterfaceForEveryService: `Eine Oberfläche für jeden Dienst, den Sie nutzen`,
+      aNewCategoryOfSoftware: "Ein Browser, in dem KI-Agenten in denselben echten Tabs arbeiten wie Sie, innerhalb der von Ihnen gesetzten Berechtigungen, jede Aktion für Sie sichtbar.",
       howAstralWorks: `Wie Astral funktioniert`,
-      astralSArchitectureHasFour: `Die Architektur von Astral hat vier Schichten, die zusammenwirken, damit agentengesteuertes Browsen möglich wird:`,
+      astralSArchitectureHasFour: "Drei Dinge bestimmen, wie Astral arbeitet:",
       whyUadpMatters: `Warum UADP wichtig ist`,
-      uadpUniversalAgenticDataProtocol: `<a href="/uadp" class="@c3">UADP (Universal Agentic Data Protocol)</a> ist der Vertrag zwischen Diensten und Agenten. Ohne ein gemeinsames Protokoll würde jeder Agenten-Browser für jede Website einen eigenen Scraping-Adapter implementieren, ein Wartungsalbtraum, der agentengesteuertes Browsen von Grund auf fragil macht.`,
+      uadpUniversalAgenticDataProtocol: "<a href=\"/uadp\" class=\"@c3\">UADP (Universal Agentic Data Protocol)</a> ist eine Spezifikation dafür, wie Dienste ihre Daten gegenüber Agenten beschreiben. Ohne gemeinsamen Vertrag muss jeder Agent jede Seite auf seine eigene Weise erlernen.",
       uadpDefines52CanonicalSchema: `UADP definiert 52 kanonische Schematypen in 10 Dienstkategorien: Social-Posts, Finanztransaktionen, Artikel, Kalendereinträge, Nachrichten, Produkte und mehr. Wenn ein Dienst UADP spricht, kann ein Agent ihn zuverlässig abfragen, Daten dienstübergreifend vergleichen und Aktionen ausführen, ohne eine einzige Zeile HTML zu lesen.`,
-      servicesThatDonTYet: `Dienste, die UADP noch nicht unterstützen, werden von Scraping-Adaptern bedient, die HTML in UADP-Schematypen normalisieren. Der Agent sieht immer strukturierte Daten. Das Protokoll ist offen: <a href="https://github.com/joseespana/uadp-protocol" target="_blank" rel="noopener" class="@c4">Sehen Sie es sich auf GitHub an</a>.`,
+      servicesThatDonTYet: "UADP wird als offene Spezifikation veröffentlicht: <a href=\"https://github.com/joseespana/uadp-protocol\" target=\"_blank\" rel=\"noopener\" class=\"@c4\">auf GitHub ansehen</a>.",
       agenticBrowserVsAiChatbot: `Agenten-Browser vs. KI-Chatbot`,
-      thisDistinctionMattersAnAi: `Dieser Unterschied zählt. Ein KI-Chatbot wie ChatGPT oder Claude.ai erzeugt Antworten aus seinen Trainingsdaten. Er verbindet sich nicht mit Ihrem Live-Bankkonto, Ihrem tatsächlichen Posteingang oder Ihrem echten Kalender. Er kann in der Welt nichts bewirken.`,
-      anAiFirstBrowserLike: `Ein KI-first-Browser wie Astral ist anders. Er authentifiziert sich mit Ihren Passkeys bei echten Diensten, holt Live-Daten und führt Aktionen in Ihrem Auftrag aus: die E-Mail senden, die Rechnung bezahlen, die Bestellung aufgeben. Das LLM ist die Denkschicht, aber der Browser ist die Ausführungsschicht. Beides ist nötig.`,
-      theSimplestTestCanIt: `Der einfachste Test: Kann er jetzt Ihren tatsächlichen Kontostand abfragen? Ein Agenten-Browser kann das. Ein Chatbot nicht.`,
+      thisDistinctionMattersAnAi: "Ein Chatbot antwortet in einem Chatfenster aus seinen Trainingsdaten. Ein Agenten-Browser gibt dem Agenten einen echten Browser zum Arbeiten.",
+      anAiFirstBrowserLike: "In Astral liest und klickt ein Agent in echten Tabs, die Sie sehen, innerhalb der von Ihnen gesetzten Berechtigungen, und Sie können ihn jederzeit stoppen. Das Modell denkt; der Browser ist der Ort, an dem die Arbeit passiert.",
       frequentlyAskedQuestions: `Häufig gestellte Fragen`,
       keepExploring: `Weiterlesen`,
       seeAgentDrivenBrowsingIn: `Agentengesteuertes Browsen in Aktion erleben`,
-      downloadAstralAndAskIts: `Laden Sie Astral herunter und bitten Sie seinen Agenten, Daten zu holen, Dienste zu vergleichen oder zu erklären, wie UADP funktioniert.`,
+      downloadAstralAndAskIts: "Laden Sie Astral herunter, verbinden Sie Ihren Coding-Agenten und sehen Sie ihm in Ihren Tabs bei der Arbeit zu.",
       downloadAstral: `Astral herunterladen`,
     },
     data: {
       list1: [
         {
-          title: `Sie sprechen oder tippen`,
-          body: `„Zeig mir meine letzten drei Banktransaktionen über 200 $“ oder „Antworte auf alle ungelesenen E-Mails meines Teams.“ Natürliche Sprache, keine URLs.`,
+          title: "Echte Tabs",
+          body: "Astral ist ein Desktop-Browser auf Basis von Tauri und Solid.js. Seiten laden in echten Tabs, und was ein Agent dort tut, sehen Sie.",
         },
         {
-          title: `Der Agent plant`,
-          body: `Die Agenten-Laufzeit von Astral (Claude claude-sonnet-4-6 über die Anthropic API) klassifiziert Ihre Absicht, bestimmt, welche Dienste abzufragen sind, und plant die Abfolge der UADP-Aufrufe.`,
+          title: "Ihr Agent verbindet sich per MCP",
+          body: "Claude Code, Cursor, VS Code oder jeder MCP-Client steuert die Tabs, die Sie mit ihm teilen, innerhalb der von Ihnen gewählten Berechtigungen, und jeder Aufruf landet in einem Audit-Log.",
         },
         {
-          title: `UADP holt strukturierte Daten`,
-          body: `Der UADP-Client stellt signierte Anfragen mit Ihrem Passkey-Token. Dienste liefern getyptes JSON, kein HTML. Der Agent liest Schematypen wie uadp:transaction oder uadp:email direkt.`,
-        },
-        {
-          title: `Die UI entsteht aus Konfiguration`,
-          body: `ComponentConfig, serialisierbares JSON, das Sie per Sprache anpassen können, sagt der Solid.js-Render-Engine, wie die Ergebnisse darzustellen sind. Keine fest verdrahteten Layouts, kein CSS pro Website.`,
+          title: "Browse-Modus im Chat",
+          body: "Mit aktiviertem Browse kann der Astral-Chat mit Ihrem eigenen Modellschlüssel einen Tab öffnen, lesen und darin klicken. Vor dem Absenden, Bezahlen oder Löschen fragt er nach.",
         },
       ],
       list2: [
@@ -160,33 +137,22 @@ export const de: SiteOverride = {
         {
           label: `Astral vs. Arc`,
         },
-        {
-          label: `Anwendungsfall: E-Mail`,
-        },
       ],
     },
   },
   manifesto: {
     theses: [
       {
-        title: `Browsen ist eine Last, kein Ziel.`,
-        body: `Niemand will browsen. Menschen wollen ihren Kontostand wissen, eine Nachricht senden, ein Paket verfolgen, die Nachrichten lesen. Der Browser ist der Aufwand zwischen Absicht und Ergebnis. Astral beseitigt diesen Aufwand.`,
+        title: "Agenten sollen dort arbeiten, wo Sie sie sehen können.",
+        body: "Einer versteckten Automatisierungssitzung ist schwer zu vertrauen. Ein Agent soll in einem echten Tab handeln, mit sichtbaren Schritten, von Ihnen gesetzten Berechtigungen und einem Stopp-Knopf in Reichweite.",
       },
       {
         title: `Agenten sollten nicht scrapen, was sich abfragen ließe.`,
         body: `HTML zu scrapen, um Daten zu gewinnen, ist, als läse man jemandem die ganze Zeitung vor, der nur eine einzige Tatsache wollte. Wenn ein Dienst strukturierte Daten bereitstellen kann, muss er es tun. UADP ist dieser Vertrag.`,
       },
       {
-        title: `Absicht bündeln, nicht Daten.`,
-        body: `Ihre Daten bleiben, wo sie sind: auf den Servern Ihrer Bank, bei Ihrem E-Mail-Anbieter, in Ihrem Kalender. Astral bündelt die Oberfläche: ein Gespräch, ein Agent, jeder Dienst. Bündelung auf der Erlebnisebene, nicht auf der Speicherebene.`,
-      },
-      {
-        title: `Ihre Passkeys. Ihr Gerät. Ihre Schlüssel.`,
-        body: `Private Schlüssel gehören in Hardware: Ihre Secure Enclave, Ihr TPM, Ihre StrongBox. Sie durchqueren nie ein Netzwerk, berühren nie einen Server und liegen nie in einer Datenbank, die jemand knacken kann. Authentifizierung ist eine lokale Operation. Alles andere ist nur Verifizierung.`,
-      },
-      {
-        title: `Die UI sollte sich aus einem Protokoll selbst rendern, nicht pro Website von Hand codiert werden.`,
-        body: `ComponentConfig ist serialisierbares JSON. Die Render-Engine liest es und erzeugt Ihre Oberfläche. Sie passen sie per Sprache an. Sie synchronisiert sich zwischen Geräten. Für jeden neuen Dienst braucht es keinen Designer: Das Protokoll legt die Form fest, die Konfiguration die Darstellung.`,
+        title: "Geheimnisse bleiben außerhalb des Modells.",
+        body: "Zugangsdaten gehören in den Schlüsselbund des Betriebssystems. Astral tippt eine gespeicherte Zugangsdaten-Angabe selbst ein und maskiert sie in jedem Ergebnis, sodass der Agent einen Login nutzen kann, ohne ihn je zu lesen.",
       },
       {
         title: `Agenten brauchen Hinweise, keine Vermutungen.`,
@@ -196,18 +162,10 @@ export const de: SiteOverride = {
         title: `Offene Protokolle schlagen geschlossene Gärten.`,
         body: `Das Web hat gewonnen, weil HTTP und HTML offen waren. E-Mail hat sich durchgesetzt, weil SMTP offen war. UADP ist offen. Jeder Dienst kann es implementieren, jeder Agent kann es nutzen, jeder Entwickler kann es erweitern. Ein geschlossenes Protokoll für den agentischen Datenzugriff würde jeden Fehler der Plattform-Ära wiederholen.`,
       },
-      {
-        title: `Der Browser von morgen zeigt keine Seiten, er beantwortet Fragen.`,
-        body: `Eine URL ist ein Ort. Eine Frage ist eine Absicht. Astral leitet Absichten weiter, nicht Orte. Wenn Sie fragen „Was habe ich letzten Monat ausgegeben?“, ist die richtige Antwort keine URL, sondern eine Zahl, belegt, geprüft und, wenn Sie es sagen, in eine Aktion umgesetzt.`,
-      },
-      {
-        title: `Ein Posteingang für alle Ihre Dienste.`,
-        body: `E-Mail, Nachrichten, Benachrichtigungen, Transaktionen, Social-Erwähnungen: Alles buhlt in getrennten Apps mit getrennten Logins und getrennten Benachrichtigungssystemen um Ihre Aufmerksamkeit. Astral fasst sie über UADP zu einem einzigen Strom zusammen, den Ihr Agent in Ihrem Auftrag sichten, priorisieren und beantworten kann.`,
-      },
     ],
     articleJsonLd: {
       headline: `Das Manifest des agentischen Webs`,
-      description: `Neun Thesen dazu, warum der klassische Browser die falsche Oberfläche für eine KI-first-Welt ist und wie das agentische Web stattdessen aussehen sollte.`,
+      description: "Fünf Thesen dazu, wie KI-Agenten mit dem Web arbeiten sollten: in sichtbaren Tabs, auf strukturierten Daten, mit Geheimnissen außerhalb des Modells.",
       author: {
         name: `PerseuSoft`,
       },
@@ -217,16 +175,16 @@ export const de: SiteOverride = {
     },
     t: {
       theAgenticWebManifestoAstral: `Das Manifest des agentischen Webs — Astral`,
-      nineThesesOnWhyThe: `Neun Thesen dazu, warum der klassische Browser die falsche Oberfläche für eine KI-first-Welt ist und wie das agentische Web stattdessen aussehen sollte.`,
+      nineThesesOnWhyThe: "Fünf Thesen dazu, wie KI-Agenten mit dem Web arbeiten sollten: in sichtbaren Tabs, auf strukturierten Daten, mit Geheimnissen außerhalb des Modells.",
       published20260417Perseusoft: `<span class="@c5"></span> Veröffentlicht am 17.04.2026 &middot; PerseuSoft`,
       the: `Das`,
       agenticWebManifesto: `<span class="@c6"> Manifest des agentischen </span> <br />Webs`,
       theWebWasDesignedFor: `Das Web wurde für Menschen entworfen, die HTML lesen. Agenten verdienen Besseres.`,
       theseArenTPredictionsThey: `Das sind keine Prognosen. Es sind die Designvorgaben, um die herum wir Astral heute bauen. Das agentische Web ist kein Feature eines fernen Zukunftsbrowsers, sondern eine andere Art von Software, auf anderen Annahmen gebaut, mit einem anderen Protokoll als Fundament.`,
-      ifYouThinkTheseConstraints: `Wenn Sie diese Vorgaben für richtig halten, lesen Sie die <a href="/uadp" class="@c4">UADP-Protokollspezifikation</a>, <a href="/#download" class="@c7">laden Sie Astral herunter</a> und bauen Sie darauf auf. Das Protokoll ist offen. Der Browser kommt.`,
+      ifYouThinkTheseConstraints: `Wenn Sie diese Vorgaben für richtig halten, lesen Sie die <a href="/uadp" class="@c4">UADP-Protokollspezifikation</a>, <a href="/#download" class="@c7">laden Sie Astral herunter</a> und bauen Sie darauf auf. Das Protokoll ist offen.`,
       perseusoftApril2026: `&mdash; PerseuSoft, April 2026`,
       readyToBrowseDifferently: `Bereit, anders zu browsen?`,
-      astralIsWhereTheManifesto: `In Astral wird das Manifest Wirklichkeit. Sprechen Sie mit einem Agenten. Verbinden Sie Dienste. Erleben Sie UADP in Aktion.`,
+      astralIsWhereTheManifesto: "In Astral nimmt das Manifest Gestalt an: Agenten arbeiten in Ihren echten Tabs, und Sie behalten die Kontrolle.",
       downloadAstral: `Astral herunterladen`,
       readTheUadpSpec: `UADP-Spezifikation lesen`,
     },
@@ -242,16 +200,8 @@ export const de: SiteOverride = {
         a: `Ein Dienst veröffentlicht unter /.well-known/uadp.json ein Manifest, das seine Endpunkte, unterstützten Schematypen und Authentifizierungsanforderungen beschreibt. Der UADP-Client von Astral holt dieses Manifest beim ersten Kontakt und legt es im Cache ab. Der Agent weiß dann genau, welche Daten der Dienst liefern kann.`,
       },
       {
-        q: `Was passiert, wenn ein Dienst UADP nicht unterstützt?`,
-        a: `Astral enthält Scraping-Adapter: per YAML konfigurierte Normalisierer, die das HTML eines Dienstes parsen und den passenden UADP-Schematypen zuordnen. Der Agent erhält immer strukturierte Daten, auch von Diensten ohne natives UADP. Native Unterstützung ist immer vorzuziehen; Adapter sind die Rückfallebene.`,
-      },
-      {
-        q: `Ist UADP quelloffen?`,
-        a: `Ja. Die Protokollspezifikation und die Referenzimplementierung sind auf GitHub unter github.com/joseespana/uadp-protocol verfügbar. Jeder Dienst kann UADP-Endpunkte ohne Lizenzgebühren implementieren.`,
-      },
-      {
-        q: `Wie funktioniert die Authentifizierung mit UADP?`,
-        a: `UADP verwendet mit Passkeys signierte Tokens. Bei der Authentifizierung signiert Ihr Gerät eine Challenge mit einem privaten Schlüssel, der die Hardware nie verlässt (Secure Enclave, TPM oder StrongBox). Das resultierende Token wird an UADP-Anfragen angehängt. Dienste validieren das Token, ohne Ihre Zugangsdaten je zu sehen.`,
+        q: "Ist die UADP-Spezifikation öffentlich?",
+        a: "Ja. Die UADP-Spezifikation ist auf GitHub unter der MIT-Lizenz veröffentlicht, sodass jeder Dienst sie ohne Lizenzgebühren umsetzen kann. Astral selbst ist ein kostenloser Download, sein Quellcode ist nicht öffentlich.",
       },
     ],
     serviceCategories: [
@@ -288,7 +238,7 @@ export const de: SiteOverride = {
     ],
     t: {
       uadpUniversalAgenticDataProtocol: `UADP — Universal Agentic Data Protocol`,
-      uadpIsTheOpenProtocol: "UADP ist das offene Protokoll, mit dem KI-Agenten Dienstdaten als strukturiertes JSON statt HTML lesen: Autodiscovery, Schematypen und Passkey-Tokens.",
+      uadpIsTheOpenProtocol: "UADP ist das offene Protokoll, mit dem KI-Agenten Dienstdaten als strukturiertes JSON statt HTML lesen: Autodiscovery und ein Schema-Register.",
       openProtocolAgentReadableWeb: `<span class="@c8"></span> Offenes Protokoll &middot; Für Agenten lesbares Web`,
       uadp: `UADP`,
       universalAgenticDataProtocol: `Universal Agentic Data Protocol`,
@@ -307,16 +257,14 @@ export const de: SiteOverride = {
       everyUadpObjectCarriesGuaranteed: `Jedes UADP-Objekt trägt garantierte Basisfelder: <code class="@c10">uadp_type</code>, <code class="@c10">id</code>, <code class="@c10">ts</code>, <code class="@c10">label</code>, <code class="@c10">ext</code>. Dienstspezifische Felder liegen in <code class="@c10">ext.*</code>-Namensräumen.`,
       aiHintsContextForAgents: `ai_hints — Kontext für Agenten, nicht für Benutzer`,
       uadpManifestsAndResponsesInclude: `UADP-Manifeste und -Antworten enthalten ein Feld <code class="@c10">ai_hints</code>: frei formulierte Hinweise für den Agenten, die dem Benutzer nicht angezeigt werden. Hinweise beschreiben, wie zu paginieren ist, welche Aktionen üblich sind, welche Daten veraltet sind und was der Agent priorisieren soll.`,
-      gracefulDegradationScrapingAdapters: `Graceful Degradation — Scraping-Adapter`,
-      servicesThatDonTNatively: `Dienste, die UADP nicht nativ sprechen, werden von Scraping-Adaptern bedient: per YAML konfigurierte Normalisierer, die Daten aus HTML extrahieren und den passenden Schematypen zuordnen. Der Agent erhält immer ein getyptes UADP-Objekt. Native UADP-Unterstützung wird stets bevorzugt; Adapter sind die praktische Brücke, solange die Verbreitung wächst.`,
       whyAgentsNeedAProtocol: `Warum Agenten ein Protokoll brauchen`,
       theHistoryOfTheWeb: `Die Geschichte des Webs ist eine Geschichte von Protokollen: HTTP für den Transport, HTML für Dokumente, CSS für den Stil. Jedes Protokoll löste ein Koordinationsproblem, indem es Publishern und Browsern einen gemeinsamen Vertrag gab, damit jede Seite sich unabhängig weiterentwickeln konnte.`,
       theAgenticWebNeedsThe: `Das agentische Web braucht dasselbe. Ohne UADP baut jedes KI-Agenten-Team für jeden Dienst eine eigene Scraping-Schicht, und diese Schichten brechen jedes Mal, wenn ein Dienst sein Layout ändert. Mit UADP stellen Dienste eine stabile API bereit, Agenten nutzen ein getyptes Schema, und beide Seiten können sich unabhängig weiterentwickeln.`,
       thisIsTheSameBet: `Das ist dieselbe Wette, die das Web 1994 eingegangen ist: das Protokoll standardisieren und das Ökosystem darauf wachsen lassen. UADP ist diese Wette für Agenten. Entdecken Sie Spezifikation und Implementierung unter <a href="https://github.com/joseespana/uadp-protocol" target="_blank" rel="noopener" class="@c4">github.com/joseespana/uadp-protocol</a>.`,
       frequentlyAskedQuestions: `Häufig gestellte Fragen`,
       relatedPages: `Verwandte Seiten`,
-      talkToAnAgentThat: `Sprechen Sie mit einem Agenten, der UADP spricht`,
-      astralSAgentWorksOn: `Der Agent von Astral arbeitet mit UADP-fähigen Daten. Fragen Sie ihn alles über Ihre verbundenen Dienste.`,
+      talkToAnAgentThat: "Spezifikation lesen, dann Astral ausprobieren",
+      astralSAgentWorksOn: "Astral enthält einen UADP-Client, der Dienst-Manifeste entdeckt und deren Schema-Typen liest. Lesen Sie die Spezifikation und laden Sie dann den Browser herunter.",
       downloadAstral: `Astral herunterladen`,
       readTheSpec: `Spezifikation lesen`,
     },
@@ -330,23 +278,10 @@ export const de: SiteOverride = {
           title: `Getyptes Schema`,
           body: `52 kanonische Typen in 10 Kategorien. Jede uadp:transaction hat dieselben garantierten Felder. Agenten passen sich nicht pro Dienst an, sondern lesen das Schema.`,
         },
-        {
-          title: `Signierte Tokens`,
-          body: `Anfragen werden mit Ihrem Passkey signiert. Der Dienst prüft die Signatur. Keine Passwörter im Netzwerk. Ihr privater Schlüssel verlässt nie Ihr Gerät.`,
-        },
       ],
       list2: [
         {
           label: `Was ist ein Agenten-Browser?`,
-        },
-        {
-          label: `Anwendungsfall: E-Mail`,
-        },
-        {
-          label: `Anwendungsfall: Banking`,
-        },
-        {
-          label: `Anwendungsfall: Shopping`,
         },
         {
           label: `Das Manifest des agentischen Webs`,
@@ -363,439 +298,39 @@ export const de: SiteOverride = {
       backToTheHomePage: `Zurück zur Startseite`,
     },
   },
-  useCaseBanking: {
-    faqStructuredData: {
-      mainEntity: [
-        {
-          name: `Wird meine Bank unterstützt?`,
-          acceptedAnswer: {
-            text: `Astral unterstützt jede Bank, die ein UADP-Manifest bereitstellt. Für Banken, die UADP noch nicht nativ unterstützen, nutzt Astral Scraping-Adapter, die Kontodaten in dasselbe strukturierte JSON-Schema normalisieren. Große Privatkundenbanken in den USA, der EU und Großbritannien sind in der Adapter-Bibliothek abgedeckt.`,
-          },
-        },
-        {
-          name: `Speichert Astral meine Banking-Zugangsdaten?`,
-          acceptedAnswer: {
-            text: `Nein. Astral nutzt WebAuthn-Passkeys pro Dienst: Ihre Banking-Zugangsdaten werden nie in Astral eingegeben oder auf einem Server gespeichert. Authentifizierungs-Tokens gelten pro Aktion und verfallen nach der Verwendung. Ihr privater Schlüssel verlässt nie die Secure Enclave oder das TPM Ihres Geräts.`,
-          },
-        },
-        {
-          name: `Kann der Agent ohne meine Zustimmung Geld überweisen?`,
-          acceptedAnswer: {
-            text: `Niemals. Jede ausgehende Transaktion erfordert Ihre ausdrückliche Passkey-Bestätigung. Der Agent schlägt die Überweisung vor und zeigt Ihnen den genauen Betrag, das Ziel und den Zweck, und Sie bestätigen per biometrischer Geste oder Hardware-Schlüssel. Es gibt keine Möglichkeit, diesen Schritt zu umgehen.`,
-          },
-        },
-        {
-          name: `Welche Vorschriften gelten für agentisches Banking?`,
-          acceptedAnswer: {
-            text: `Astral arbeitet als Lese-und-Handeln-Client auf Ihren bestehenden Bankkonten, ähnlich wie Open-Banking-PSD2-Clients in der EU. Astral verwahrt keine Gelder, gibt keine Karten aus und erbringt keine Finanzdienstleistungen. Die Einhaltung der Vorschriften liegt bei der zugrunde liegenden Bank. Astral fügt eine datenschutzfreundliche Agentenschicht hinzu.`,
-          },
-        },
-      ],
-    },
-    t: {
-      agenticBankingYourFinancesOne: "Agentisches Banking: Ihre Finanzen im Gespräch | Astral",
-      seeBalancesMoveMoneyCategorize: "Kontostände sehen, Transaktionen kategorisieren und Rechnungen zahlen, über Ihren Astral-Agenten und alle Ihre Banken, jede Aktion von Ihnen bestätigt.",
-      useCaseBanking: `<span class="@c8"></span> Anwendungsfall &middot; Banking`,
-      agenticBankingYourFinancesOne2: `Agentisches Banking &mdash; <span class="@c6"> Ihre Finanzen, </span> ein Gespräch entfernt`,
-      seeBalancesMoveMoneyCategorize2: `Kontostände sehen, Geld bewegen, Transaktionen kategorisieren, Rechnungen bezahlen. Alles über Ihren Agenten. Passkey-geschützt. Schlüssel verlassen nie Ihr Gerät.`,
-      downloadAstral: `Astral herunterladen`,
-      whyAstral: `Warum Astral`,
-      whyBankingNeedsAnAgentic: `Warum Banking eine agentische Schicht braucht`,
-      theAverageHouseholdHasAccounts: `Der durchschnittliche Haushalt hat Konten bei 3 bis 5 Finanzinstituten: ein Girokonto bei einer Bank, Ersparnisse bei einer anderen, eine Kreditkarte von einer dritten, ein Wertpapierdepot und einen Rentenanbieter. Ihr Vermögen zu prüfen heißt, sechs verschiedene Apps zu öffnen, sich sechsmal anzumelden und über sechs verschiedene Oberflächen hinweg im Kopf zu rechnen.`,
-      thatSBeforeYouTry: `Und das, bevor Sie irgendetwas davon tatsächlich tun wollen. Geld zwischen Konten zu bewegen heißt, sich durch Bankleitzahlen, Bestätigungscodes und dreistufige Assistenten zu kämpfen. Eine verdächtige Abbuchung zu entdecken heißt, durch Hunderte Transaktionen bei jedem Institut zu scrollen. Ein Agent, der über UADP mit all Ihren Banken spricht, beseitigt diese ganze Reibung.`,
-      whatYourAgentCanDo: `Was Ihr Agent kann`,
-      securityModel: `Sicherheitsmodell`,
-      exampleConversations: `Beispielgespräche`,
-      whatDidISpendOn: `„Was habe ich diesen Monat für Essen ausgegeben?“`,
-      youVeSpent487On: `Sie haben im April bisher 487 $ für Essen ausgegeben: 210 $ in Restaurants, 195 $ im Supermarkt und 82 $ bei Lieferdiensten. Das sind 18 % über Ihrem April-Durchschnitt von 413 $. Möchten Sie eine Aufschlüsselung nach Händler?`,
-      move500ToMySavings: `„Überweise 500 $ auf mein Sparkonto.“`,
-      transfer500FromChaseChecking: `500 $ von Chase Checking (...4821) auf Marcus Savings (...7703) überweisen. Ihr Girokontostand danach: 2.143 $. Bestätigen Sie mit Ihrem Passkey, um fortzufahren.`,
-      showMeAnythingSuspiciousFrom: `„Zeig mir alles Verdächtige aus der letzten Woche.“`,
-      t2ItemsFlagged134: `2 Einträge markiert: (1) 34,99 $ Abbuchung von „CLDSTRG-PRO“ am 14. Apr. — in Ihren Unterlagen gibt es kein passendes Abonnement. (2) Eine doppelte Abbuchung von 12,00 $ von Spotify am 15. Apr. — Sie wurden schon am 1. Apr. belastet. Soll ich beide anfechten?`,
-      frequentlyAskedQuestions: `Häufig gestellte Fragen`,
-      exploreAstral: `Astral entdecken`,
-    },
-    data: {
-      list1: [
-        {
-          title: `Einheitliche Saldenansicht`,
-          body: `Fragen Sie „Wie hoch ist mein Vermögen gerade?“ und erhalten Sie eine einzige Antwort, aggregiert über Girokonto, Sparkonto, Kreditkarten und Geldanlagen.`,
-        },
-        {
-          title: `Wiederkehrende Abbuchungen erkennen`,
-          body: `Der Agent erkennt vergessene Abos, doppelte Abbuchungen und Preiserhöhungen bei wiederkehrenden Rechnungen.`,
-        },
-        {
-          title: `Sparregeln festlegen`,
-          body: `„Überweise automatisch 10 % jedes Gehaltseingangs aufs Sparkonto.“ Regeln werden als UADP-Aktionen gespeichert, prüfbar und widerrufbar.`,
-        },
-        {
-          title: `Zinsen vergleichen`,
-          body: `„Ist der Zins meines Sparkontos konkurrenzfähig?“ Der Agent holt aktuelle Zinsen verschiedener Institute und sagt Ihnen, ob sich ein Wechsel lohnt.`,
-        },
-        {
-          title: `Rechnungen auf Anweisung bezahlen`,
-          body: `„Bezahl meine Stromrechnung“: Der Agent findet den richtigen Empfänger, schlägt den Betrag der letzten Rechnung vor und wartet auf Ihre Passkey-Bestätigung.`,
-        },
-        {
-          title: `Passkey pro Transaktion`,
-          body: `Jede ausgehende Zahlung erfordert eine ausdrückliche biometrische Geste oder einen Hardware-Schlüssel. Ohne Ihre aktive Zustimmung lässt sich kein Geld bewegen.`,
-        },
-      ],
-      list2: [
-        {
-          title: `WebAuthn-Passkey pro Transaktion`,
-          body: `Jede Aktion, die Geld bewegt, löst eine WebAuthn-Zeremonie aus. Ihre Biometrie (Face ID, Fingerabdruck) oder Ihr Hardware-Schlüssel erzeugt eine kryptografische Signatur, die genau diesen Transaktionsbetrag und Empfänger autorisiert.`,
-        },
-        {
-          title: `Kryptografische Bestätigung`,
-          body: `Transaktionsvorschläge werden vor der Anzeige von der Agenten-Laufzeit signiert. Sie bestätigen immer eine manipulationssichere Nutzlast: Was Sie sehen, wird genau so ausgeführt.`,
-        },
-        {
-          title: `Tokens pro Aktion begrenzt`,
-          body: `UADP-Authentifizierungs-Tokens gelten für eine einzige Aktion und verfallen sofort nach der Verwendung. Ein kompromittiertes Token lässt sich weder wiederverwenden noch zur Autorisierung einer anderen Transaktion nutzen.`,
-        },
-        {
-          title: `Keine Seed-Phrasen in Prompts`,
-          body: `Private Schlüssel liegen ausschließlich in der Secure Enclave, dem TPM oder der StrongBox Ihres Geräts. Sie werden nie extrahiert, nie in einen Chat eingefügt und nie über ein Netzwerk übertragen.`,
-        },
-      ],
-      list3: [
-        {
-          q: `Wird meine Bank unterstützt?`,
-          a: `Astral unterstützt jede Bank, die ein UADP-Manifest bereitstellt. Für Banken, die UADP noch nicht nativ unterstützen, nutzt Astral Scraping-Adapter, die Kontodaten in dasselbe strukturierte JSON-Schema normalisieren. Große Privatkundenbanken in den USA, der EU und Großbritannien sind in der Adapter-Bibliothek abgedeckt.`,
-        },
-        {
-          q: `Speichert Astral meine Banking-Zugangsdaten?`,
-          a: `Nein. Astral nutzt WebAuthn-Passkeys pro Dienst: Ihre Banking-Zugangsdaten werden nie in Astral eingegeben oder auf einem Server gespeichert. Authentifizierungs-Tokens gelten pro Aktion und verfallen nach der Verwendung. Ihr privater Schlüssel verlässt nie die Secure Enclave oder das TPM Ihres Geräts.`,
-        },
-        {
-          q: `Kann der Agent ohne meine Zustimmung Geld überweisen?`,
-          a: `Niemals. Jede ausgehende Transaktion erfordert Ihre ausdrückliche Passkey-Bestätigung. Der Agent schlägt die Überweisung vor und zeigt Ihnen den genauen Betrag, das Ziel und den Zweck, und Sie bestätigen per biometrischer Geste oder Hardware-Schlüssel. Es gibt keine Möglichkeit, diesen Schritt zu umgehen.`,
-        },
-        {
-          q: `Welche Vorschriften gelten für agentisches Banking?`,
-          a: `Astral arbeitet als Lese-und-Handeln-Client auf Ihren bestehenden Bankkonten, ähnlich wie Open-Banking-PSD2-Clients in der EU. Astral verwahrt keine Gelder, gibt keine Karten aus und erbringt keine Finanzdienstleistungen. Die Einhaltung der Vorschriften liegt bei der zugrunde liegenden Bank. Astral fügt eine datenschutzfreundliche Agentenschicht hinzu.`,
-        },
-      ],
-      list4: [
-        {
-          label: `Warum Astral`,
-        },
-        {
-          label: `UADP-Protokoll`,
-        },
-        {
-          label: `Anwendungsfall E-Mail`,
-        },
-        {
-          label: `Anwendungsfall Shopping`,
-        },
-      ],
-    },
-  },
-  useCaseEmail: {
-    faqStructuredData: {
-      mainEntity: [
-        {
-          name: `Funktioniert es mit Gmail?`,
-          acceptedAnswer: {
-            text: `Ja. Astral verbindet sich heute mit Gmail, Outlook und Fastmail. Jeder Anbieter, der ein UADP-Manifest bereitstellt, wird nativ unterstützt. Auf Anbieter ohne UADP greift Astral über seine Scraping-Adapter zu, die Ihren Posteingang in strukturierte Daten normalisieren, mit denen der Agent arbeiten kann.`,
-          },
-        },
-        {
-          name: `Wird meine E-Mail vom KI-Anbieter gelesen?`,
-          acceptedAnswer: {
-            text: `Nur der Inhalt, nach dem Sie ausdrücklich fragen, wird an das LLM gesendet. Ihr privater Schlüssel verlässt nie Ihr Gerät, und Astral sendet Ihren gesamten Posteingang nie an einen Server. Prompts sind auf den minimalen Kontext begrenzt, der zur Beantwortung Ihrer Anfrage nötig ist.`,
-          },
-        },
-        {
-          name: `Kann er in meinem Namen E-Mails senden?`,
-          acceptedAnswer: {
-            text: `Ja, mit Ihrer Bestätigung. Der Agent entwirft die Antwort und zeigt sie Ihnen vor dem Senden. Sie bestätigen per Passkey-Geste: Keine E-Mail verlässt Ihr Konto ohne ausdrücklichen Bestätigungsschritt.`,
-          },
-        },
-        {
-          name: `Was, wenn ein Anbieter UADP nicht unterstützt?`,
-          acceptedAnswer: {
-            text: `Astral greift auf seine Scraping-Adapter-Schicht zurück. YAML-Adapterdefinitionen normalisieren HTML-basierte E-Mail-Clients in dasselbe strukturierte JSON-Schema, das der Agent für UADP-native Anbieter nutzt. Aus Sicht des Agenten ist die Erfahrung identisch.`,
-          },
-        },
-      ],
-    },
-    t: {
-      aiAgentForEmailStop: "KI-Agent für E-Mail: Schluss mit Postfach-Chaos | Astral",
-      astralSAiAgentReads: "Der KI-Agent von Astral liest, sortiert und entwirft Antworten auf Ihre E-Mails bei Gmail, Outlook und Fastmail, in einem Gespräch. Local-first.",
-      useCaseEmail: `<span class="@c1"></span> Anwendungsfall &middot; E-Mail`,
-      aiAgentForEmailStop2: `KI-Agent für E-Mail &mdash; <span class="@c6"> Schluss mit dem Posteingangs-Management, </span> lassen Sie Ihren Agenten ran`,
-      astralSAgentReadsTriages: `Der Agent von Astral liest, sortiert, entwirft und beantwortet Ihre E-Mails bei Gmail, Outlook und Fastmail &mdash; alles in einem Gespräch.`,
-      downloadAstral: `Astral herunterladen`,
-      whyAstral: `Warum Astral`,
-      theInboxIsABroken: `Der Posteingang ist eine kaputte Oberfläche`,
-      emailWasDesignedForHumans: `E-Mail wurde dafür entworfen, dass Menschen Nachricht für Nachricht von Hand sortieren, lesen und beantworten. Heute erhält der durchschnittliche Berufstätige über 120 E-Mails am Tag. Der Posteingang wurde zum Zweitjob &mdash; sichten, abbestellen, zurückstellen, beschriften, archivieren, wiederholen.`,
-      noAmountOfFiltersOr: `Keine Menge an Filtern oder intelligenten Ordnern behebt eine grundsätzlich von Menschen bediente Oberfläche. Das Problem ist nicht der E-Mail-Client. Das Problem ist, dass ein Mensch Arbeit erledigt, die ein gut informierter Agent übernehmen sollte. Astral ersetzt den Posteingang durch ein Gespräch.`,
-      whatYourAgentCanDo: `Was Ihr Agent kann`,
-      howItWorks: `So funktioniert es`,
-      exampleConversations: `Beispielgespräche`,
-      catchMeUpOnWhat: `„Bring mich auf den Stand, was ich verpasst habe, während ich weg war.“`,
-      youGot47Emails3: `Sie haben 47 E-Mails erhalten. 3 brauchen Ihre Aufmerksamkeit: eine Vertragsänderung von der Rechtsabteilung (fällig Freitag), eine Frage von Marco zum Q3-Budget und ein Terminkonflikt, den Ihr Assistent markiert hat. Der Rest sind Newsletter, Belege und automatische Meldungen. Soll ich sie archivieren?`,
-      declineThe3pmMeetingWith: `„Sag den Termin um 15 Uhr mit Jensen höflich ab.“`,
-      draftReadyHiJensenThanks: `Entwurf bereit: „Hallo Jensen, danke für die Einladung. Donnerstag um 15 Uhr schaffe ich es leider nicht. Gern finde ich nächste Woche einen anderen Termin, wenn es für Sie passt.“ Soll ich das senden?`,
-      unsubscribeFromAnythingIHaven: `„Bestell alles ab, was ich seit 3 Monaten nicht geöffnet habe.“`,
-      found14SendersMatchingThat: `14 Absender gefunden, die diesem Kriterium entsprechen: Morning Brew, ProductHunt-Digest, 3 SaaS-Test-Newsletter und 9 weitere. Ich sende an alle 14 Abbestellanfragen. Bestätigen?`,
-      privacyByDesign: `Datenschutz von Grund auf`,
-      keysStayOnYourDevice: `Schlüssel bleiben auf Ihrem Gerät`,
-      webauthnPasskeysAreStoredIn: `WebAuthn-Passkeys liegen in der Secure Enclave oder im TPM Ihres Geräts. Der Server von Astral hält Ihre Authentifizierungsdaten nie &mdash; auch nicht vorübergehend.`,
-      minimalContextToLlm: `Minimaler Kontext ans LLM`,
-      onlyTheEmailContentRequired: `Nur der E-Mail-Inhalt, der zur Beantwortung Ihrer konkreten Anfrage nötig ist, wird an das Sprachmodell gesendet. Ihr gesamter Posteingang verlässt Ihr Gerät nie als Stapel.`,
-      frequentlyAskedQuestions: `Häufig gestellte Fragen`,
-      exploreAstral: `Astral entdecken`,
-    },
-    data: {
-      list1: [
-        {
-          title: `Über Nacht eingegangene Mails zusammenfassen`,
-          body: `Wachen Sie mit einer Zwei-Satz-Übersicht auf: was zählt, was warten kann, was Sie ganz ignorieren können.`,
-        },
-        {
-          title: `Antworten in Ihrem Stil entwerfen`,
-          body: `Der Agent lernt aus Ihren bisherigen Antworten und schreibt Texte, die nach Ihnen klingen. Sie prüfen, ändern, bestätigen.`,
-        },
-        {
-          title: `Nur zeigen, was zählt`,
-          body: `Belege, Newsletter und automatische Meldungen werden herausgefiltert. Nur Unterhaltungen von Mensch zu Mensch erreichen Sie.`,
-        },
-        {
-          title: `Termine aus Unterhaltungen planen`,
-          body: `„Richte ein 30-Minuten-Gespräch mit Sarah ein“ liest den Verlauf, findet einen gemeinsamen Termin und entwirft die Einladung, ohne Kopieren und Einfügen.`,
-        },
-        {
-          title: `Abbestellen im großen Stil`,
-          body: `„Nimm mich aus allem raus, was ich seit 3 Monaten nicht geöffnet habe“: Der Agent erkennt, bestellt ab und bestätigt die Liste vor dem Handeln.`,
-        },
-        {
-          title: `Aufgaben verfolgen`,
-          body: `In E-Mail-Verläufen vergrabene Zusagen werden extrahiert und als Aufgaben angezeigt. Nichts geht verloren.`,
-        },
-      ],
-      list2: [
-        {
-          title: `Per Passkey verbinden`,
-          body: `Ihr E-Mail-Konto wird mit einem WebAuthn-Passkey verknüpft. Ihr privater Schlüssel bleibt auf Ihrem Gerät, Astral sieht Ihr Passwort nie.`,
-        },
-        {
-          title: `UADP holt strukturierte Mails`,
-          body: `Statt HTML erhält Astral Ihre E-Mails als getyptes JSON mit ai_hints-Feldern, Metadaten, mit denen der Agent priorisiert und handelt.`,
-        },
-        {
-          title: `Der Agent handelt in Ihrem Auftrag`,
-          body: `Sie geben eine Anweisung in natürlicher Sprache. Der Agent plant die Schritte, zeigt Ihnen, was er tun wird, und führt es mit Ihrer Zustimmung aus.`,
-        },
-      ],
-      list3: [
-        {
-          q: `Funktioniert es mit Gmail?`,
-          a: `Ja. Astral verbindet sich heute mit Gmail, Outlook und Fastmail. Jeder Anbieter, der ein UADP-Manifest bereitstellt, wird nativ unterstützt. Auf Anbieter ohne UADP greift Astral über seine Scraping-Adapter zu, die Ihren Posteingang in strukturierte Daten normalisieren, mit denen der Agent arbeiten kann.`,
-        },
-        {
-          q: `Wird meine E-Mail vom KI-Anbieter gelesen?`,
-          a: `Nur der Inhalt, nach dem Sie ausdrücklich fragen, wird an das LLM gesendet. Ihr privater Schlüssel verlässt nie Ihr Gerät, und Astral sendet Ihren gesamten Posteingang nie an einen Server. Prompts sind auf den minimalen Kontext begrenzt, der zur Beantwortung Ihrer Anfrage nötig ist.`,
-        },
-        {
-          q: `Kann er in meinem Namen E-Mails senden?`,
-          a: `Ja, mit Ihrer Bestätigung. Der Agent entwirft die Antwort und zeigt sie Ihnen vor dem Senden. Sie bestätigen per Passkey-Geste: Keine E-Mail verlässt Ihr Konto ohne ausdrücklichen Bestätigungsschritt.`,
-        },
-        {
-          q: `Was, wenn ein Anbieter UADP nicht unterstützt?`,
-          a: `Astral greift auf seine Scraping-Adapter-Schicht zurück. YAML-Adapterdefinitionen normalisieren HTML-basierte E-Mail-Clients in dasselbe strukturierte JSON-Schema, das der Agent für UADP-native Anbieter nutzt. Aus Sicht des Agenten ist die Erfahrung identisch.`,
-        },
-      ],
-      list4: [
-        {
-          label: `Warum Astral`,
-        },
-        {
-          label: `UADP-Protokoll`,
-        },
-        {
-          label: `Anwendungsfall Banking`,
-        },
-        {
-          label: `Anwendungsfall Shopping`,
-        },
-      ],
-    },
-  },
-  useCaseShopping: {
-    faqStructuredData: {
-      mainEntity: [
-        {
-          name: `Welche Shops werden unterstützt?`,
-          acceptedAnswer: {
-            text: `Astral unterstützt jeden Händler, der ein UADP-Manifest bereitstellt. Amazon, eBay und große unabhängige Shops sind heute über UADP-Adapter abgedeckt. Bei Shops ohne UADP-Unterstützung normalisieren die Scraping-Adapter von Astral Produktlisten in dasselbe strukturierte JSON, das der Agent für Vergleiche und Warenkorb-Aktionen nutzt.`,
-          },
-        },
-        {
-          name: `Kauft der Agent ohne zu fragen?`,
-          acceptedAnswer: {
-            text: `Nein. Jeder Kauf erfordert Ihre ausdrückliche Passkey-Bestätigung. Der Agent schlägt einen Warenkorb vor und zeigt Ihnen genau, was er bestellen wird, in welchem Shop und zu welchem Preis, und Sie bestätigen per biometrischer Geste oder Hardware-Schlüssel. Automatisches Kaufen bietet Astral nicht an.`,
-          },
-        },
-        {
-          name: `Wie funktioniert die Preisverfolgung?`,
-          acceptedAnswer: {
-            text: `Sie geben dem Agenten ein Produkt und einen Wunschpreis. Astral fragt den UADP-Endpunkt des Produkts regelmäßig ab und benachrichtigt Sie, wenn der Preis unter Ihre Schwelle fällt. Sie können einstellen, dass nur benachrichtigt wird oder dass bei Erreichen der Bedingung automatisch ein Kauf vorgeschlagen wird, wobei weiterhin Ihr Passkey zur Bestätigung nötig ist.`,
-          },
-        },
-        {
-          name: `Was ist mit Rücksendungen?`,
-          acceptedAnswer: {
-            text: `Der Agent kann Rücksendungen über dieselbe UADP-Aktionsschnittstelle starten, die auch für Käufe genutzt wird. Er findet Ihre Bestellung, prüft die Rückgabefrist und erstellt das Rücksendeetikett oder startet die Erstattungsanfrage, wiederum mit Ihrer ausdrücklichen Bestätigung, bevor etwas abgeschickt wird.`,
-          },
-        },
-      ],
-    },
-    t: {
-      aiShoppingAgentDescribeIt: "KI-Einkaufsagent: Beschreiben, Agent kauft | Astral",
-      tellYourAstralAgentWhat: "Sagen Sie Ihrem Astral-Agenten, was Sie brauchen. Er vergleicht Amazon, eBay und unabhängige Shops, verfolgt Preise und fragt vor dem Kauf nach.",
-      useCaseShopping: `<span class="@c1"></span> Anwendungsfall &middot; Shopping`,
-      aiShoppingAgentDescribeIt2: `KI-Shopping-Agent &mdash; <span class="@c6"> Beschreiben Sie es, </span> Ihr Agent kauft es`,
-      tellYourAgentWhatYou: `Sagen Sie Ihrem Agenten, was Sie brauchen. Er vergleicht Amazon, eBay und unabhängige Shops &mdash; und bestätigt vor dem Kauf.`,
-      downloadAstral: `Astral herunterladen`,
-      whyAstral: `Warum Astral`,
-      theShoppingTabHell: `Die Tab-Hölle beim Einkaufen`,
-      buyingSomethingOnlineIsSupposed: `Online etwas zu kaufen soll bequem sein. In der Praxis heißt es, 12 Tabs zu öffnen: Amazon, eBay, drei Marken-Websites, zwei Preisvergleichstools, einen Bewertungsaggregator und einen Reddit-Thread von 2022. Sie gleichen Spezifikationen ab, starren auf Sternebewertungen, die durch bezahlte Rezensionen aufgebläht sind, und raten am Ende, welches das beste Angebot ist.`,
-      priceComparisonSitesAreCrawlers: `Preisvergleichsseiten sind Crawler, die Ihnen veraltete Daten zeigen. Bewertungsseiten werden manipuliert. Und nach all der Recherche müssen Sie noch von Hand in den Warenkorb legen, Ihre Adresse eingeben und eine Versandoption wählen, bei mehreren Shops auch noch mehrfach. Ein Agent, der strukturierte UADP-Produktdaten liest, nimmt Ihnen jeden dieser Schritte ab.`,
-      whatYourAgentCanDo: `Was Ihr Agent kann`,
-      exampleConversations: `Beispielgespräche`,
-      findMeAUsbC: `„Such mir einen USB-C-Hub unter 40 $, der mit dem Mac funktioniert.“`,
-      found3StrongOptionsUnder: `3 starke Optionen unter 40 $ gefunden: Anker 5-in-1 (34 $, 4,6 Sterne, 12.000 Bewertungen), CalDigit Soho (38 $, 4,8 Sterne, 3.000 Bewertungen) und ein Satechi 6-in-1 (39 $, 4,5 Sterne, 8.000 Bewertungen). Alle als macOS-kompatibel bestätigt. Möchten Sie den vollständigen Spezifikationsvergleich?`,
-      trackTheSonyWh1000xm5: `„Verfolge den Sony WH-1000XM5 und kauf ihn, wenn er unter 250 $ fällt.“`,
-      priceAlertSetCurrentPrice: `Preisalarm gesetzt. Aktueller Preis: 279 $ bei Amazon. Ich beobachte ihn täglich und benachrichtige Sie, wenn er unter 250 $ fällt. Dann schlage ich Ihnen einen Kauf zur Bestätigung vor. Ich kaufe nie, ohne vorher zu fragen.`,
-      reOrderTheCoffeeI: `„Bestell den Kaffee vom letzten Monat nochmal.“`,
-      foundItIntelligentsiaBlackCat: `Gefunden: Intelligentsia Black Cat Espresso, 340 g, am 19. März bei Amazon für 17,95 $ bestellt. Der aktuelle Preis ist 18,49 $. In den Warenkorb legen und mit Ihrem Passkey bestätigen?`,
-      howPurchasesHappen: `So läuft ein Kauf ab`,
-      frequentlyAskedQuestions: `Häufig gestellte Fragen`,
-      exploreAstral: `Astral entdecken`,
-    },
-    data: {
-      list1: [
-        {
-          title: `Shopübergreifend über UADP suchen`,
-          body: `Eine Anfrage fächert sich gleichzeitig auf Amazon, eBay und jeden UADP-fähigen Händler auf. Die Ergebnisse kommen als getyptes JSON zurück: vergleichbar, sortierbar, filterbar.`,
-        },
-        {
-          title: `Preise beliebiger Produkte verfolgen`,
-          body: `Legen Sie einen Wunschpreis fest. Der Agent überwacht ihn regelmäßig und meldet sich sofort, wenn er fällt. Keine Browser-Erweiterung nötig: Es läuft nativ in Astral.`,
-        },
-        {
-          title: `Warenkorb-Aktionen bündeln`,
-          body: `Sie kaufen bei mehreren Shops? Der Agent baut eine einheitliche Warenkorbansicht, lässt Sie alles an einem Ort prüfen und löst jede Bestellung mit einem einzigen Bestätigungsablauf aus.`,
-        },
-        {
-          title: `Bewertungen prüfen`,
-          body: `Der Agent gleicht Bewertungen mit verifizierten Kaufdaten und Analysen von Drittanbietern ab und markiert Produkte, bei denen die Bewertungsqualität manipuliert wirkt.`,
-        },
-        {
-          title: `Per Passkey bestätigen`,
-          body: `Jeder Kauf löst eine WebAuthn-Zeremonie aus. Sie sehen genau, was Sie kaufen, wo und zu welchem Preis, und bestätigen per Biometrie oder Hardware-Schlüssel.`,
-        },
-        {
-          title: `Aus dem Verlauf nachbestellen`,
-          body: `„Bestell den Kaffee vom letzten Monat nochmal“: Der Agent findet das genaue Produkt in Ihrem Bestellverlauf und schlägt einen erneuten Kauf zum aktuellen Preis vor.`,
-        },
-      ],
-      list2: [
-        {
-          title: `Der Agent schlägt vor`,
-          body: `Der Agent sucht, vergleicht und stellt einen Warenkorb zusammen. Er zeigt Ihnen genau, was er kaufen will: Produkt, Shop, Preis, Versand.`,
-        },
-        {
-          title: `Sie prüfen`,
-          body: `Sie sehen den vollständigen Warenkorb, bevor etwas passiert. Ändern Sie Mengen, tauschen Sie Shops oder lehnen Sie Artikel ganz ab.`,
-        },
-        {
-          title: `Der Passkey bestätigt`,
-          body: `Eine WebAuthn-Zeremonie bindet Ihre Biometrie oder Ihren Hardware-Schlüssel an die genaue Warenkorb-Nutzlast. Die Signatur lässt sich für eine andere Bestellung nicht wiederverwenden.`,
-        },
-        {
-          title: `Bestellung über UADP aufgegeben`,
-          body: `Astral übermittelt die Bestellung über den UADP-Aktionsendpunkt des Händlers. Sie erhalten im Gespräch eine Bestätigungsquittung.`,
-        },
-      ],
-      list3: [
-        {
-          q: `Welche Shops werden unterstützt?`,
-          a: `Astral unterstützt jeden Händler, der ein UADP-Manifest bereitstellt. Amazon, eBay und große unabhängige Shops sind heute über UADP-Adapter abgedeckt. Bei Shops ohne UADP-Unterstützung normalisieren die Scraping-Adapter von Astral Produktlisten in dasselbe strukturierte JSON, das der Agent für Vergleiche und Warenkorb-Aktionen nutzt.`,
-        },
-        {
-          q: `Kauft der Agent ohne zu fragen?`,
-          a: `Nein. Jeder Kauf erfordert Ihre ausdrückliche Passkey-Bestätigung. Der Agent schlägt einen Warenkorb vor und zeigt Ihnen genau, was er bestellen wird, in welchem Shop und zu welchem Preis, und Sie bestätigen per biometrischer Geste oder Hardware-Schlüssel. Automatisches Kaufen bietet Astral nicht an.`,
-        },
-        {
-          q: `Wie funktioniert die Preisverfolgung?`,
-          a: `Sie geben dem Agenten ein Produkt und einen Wunschpreis. Astral fragt den UADP-Endpunkt des Produkts regelmäßig ab und benachrichtigt Sie, wenn der Preis unter Ihre Schwelle fällt. Sie können einstellen, dass nur benachrichtigt wird oder dass bei Erreichen der Bedingung automatisch ein Kauf vorgeschlagen wird, wobei weiterhin Ihr Passkey zur Bestätigung nötig ist.`,
-        },
-        {
-          q: `Was ist mit Rücksendungen?`,
-          a: `Der Agent kann Rücksendungen über dieselbe UADP-Aktionsschnittstelle starten, die auch für Käufe genutzt wird. Er findet Ihre Bestellung, prüft die Rückgabefrist und erstellt das Rücksendeetikett oder startet die Erstattungsanfrage, wiederum mit Ihrer ausdrücklichen Bestätigung, bevor etwas abgeschickt wird.`,
-        },
-      ],
-      list4: [
-        {
-          label: `Warum Astral`,
-        },
-        {
-          label: `UADP-Protokoll`,
-        },
-        {
-          label: `Anwendungsfall E-Mail`,
-        },
-        {
-          label: `Anwendungsfall Banking`,
-        },
-      ],
-    },
-  },
   vsArc: {
     faqJsonLd: {
       mainEntity: [
         {
           name: `Ist Astral ein Ersatz für Arc?`,
           acceptedAnswer: {
-            text: `Astral ist kein direkter Ersatz für Arc, sondern der nächste Schritt über die Vision von Arc hinaus. Arc hat neu gedacht, wie Menschen browsen. Astral entfernt die Browsing-Schicht ganz: Ein KI-Agent holt, filtert und präsentiert Ihre Daten über UADP, sodass Sie gar nicht erst einen Tab öffnen. Wenn Ihnen die Philosophie von Arc gefallen hat, führt sie bei Astral weiter.`,
+            text: "Nicht direkt. Arc hat neu gedacht, wie Menschen browsen; Astral ist darauf gebaut, dass KI-Agenten und Sie in denselben echten Tabs arbeiten. Sie können beide nebeneinander nutzen.",
           },
         },
         {
           name: `Kann ich Astral neben Arc nutzen?`,
           acceptedAnswer: {
-            text: `Ja. Astral ist eine native Tauri-2-Desktop-Anwendung und läuft problemlos neben Arc, Chrome oder jedem anderen Browser. Nutzen Sie Arc für interaktive Webseiten und schön organisierte Spaces; nutzen Sie Astral, wenn Ihr Agent eine Aufgabe erledigen soll, ohne dass Sie überhaupt einen Browser öffnen.`,
+            text: "Ja. Astral ist eine native Tauri-2-Desktop-Anwendung und läuft neben Arc, Chrome oder jedem anderen Browser. Nutzen Sie Arc für Spaces und die Befehlsleiste; nutzen Sie Astral, wenn ein KI-Agent in Ihren Tabs arbeiten soll.",
           },
         },
         {
           name: `Hat Astral eine visuelle Browsing-Oberfläche wie Arc?`,
           acceptedAnswer: {
-            text: `Astral hat eine UI, eine Gesprächsoberfläche und strukturierte Datenpanels, die von ComponentConfig gerendert werden, aber es rendert keine beliebigen Webseiten. Die Oberfläche ist darauf ausgelegt, Antworten des Agenten zu lesen und Dienste zu verwalten, nicht für klassische tabbasierte Navigation.`,
-          },
-        },
-        {
-          name: `Was passiert mit den Spaces und Easels von Arc in einem agentischen Workflow?`,
-          acceptedAnswer: {
-            text: `Arc Spaces sind eine großartige Möglichkeit, offene Tabs zu organisieren. In Astral organisieren Sie stattdessen Dienste und Agenten-Workflows. ComponentConfig lässt Ihren Agenten Panels, Karten und Feeds anordnen, per Sprach- oder Textbefehl gesteuert, in Ihrem lokalen Profil gespeichert und über Geräte hinweg synchronisiert.`,
+            text: "Ja. Astral hat echte Tabs und zeigt gewöhnliche Webseiten an, dazu ein Chat-Panel, Lesezeichen und eine DevTools-Schublade. Arcs Spaces oder Easels gibt es nicht.",
           },
         },
       ],
     },
     t: {
       astralVsArcTheAgentic: `Astral vs. Arc: Die agentische Alternative zum Arc-Browser`,
-      arcReimaginedBrowsingForHumans: "Arc hat das Browsen für Menschen neu gedacht. Bei Astral übernehmen Agenten Ihre Daten über UADP. Die agentische Alternative zu Arc im Überblick.",
+      arcReimaginedBrowsingForHumans: "Arc hat das Browsen für Menschen neu gedacht. Astral ist ein Browser, in dem KI-Agenten in denselben Tabs arbeiten wie Sie. Der Vergleich.",
       breadcrumb: `Brotkrumennavigation`,
       astral: `Astral`,
       vsArc: `vs. Arc`,
       comparisonAgenticBrowserVsArc: `<span class="@c8"></span> Vergleich &middot; Agenten-Browser vs. Arc`,
       astralVsArcTheAgentic2: `Astral vs. Arc:<br /> <span class="@c6"> Die agentische Alternative zum Arc-Browser </span>`,
       arcIsGenuinelyBeautifulThe: `Arc ist wirklich schön. The Browser Company hat einen neuen Maßstab dafür gesetzt, wie ein Browser aussehen und sich anfühlen kann: Spaces, Easels, Little Arc, Befehlsleiste. Es ist die durchdachteste Browser-UX seit Jahren, und das meinen wir aufrichtig.`,
-      astralIsTheNextStep: `Astral ist der nächste Schritt, auf den die Philosophie von Arc hindeutet: Was, wenn Sie gar nicht mehr browsen müssten? Ein KI-Agent greift über das offene <a href="/uadp" class="@c3">UADP-Protokoll</a> als strukturiertes JSON auf Ihre Daten zu, signiert Anfragen mit Ihrem Passkey und präsentiert die Ergebnisse in einer <a href="/agentic-browser" class="@c3">Gesprächsoberfläche</a>, die Sie per Sprache konfigurieren. Keine Tabs. Keine URLs. Kein Browsen.`,
+      astralIsTheNextStep: "Astral stellt eine andere Frage: Was wäre, wenn Ihr KI-Agent in denselben echten Tabs arbeitet wie Sie? Coding-Agenten verbinden sich über MCP und Sie sehen jede Aktion, und Dienste können ihre Daten über das offene <a href=\"/uadp\" class=\"@c3\">UADP-Protokoll</a> gegenüber Agenten beschreiben. Lesen Sie, was ein <a href=\"/agentic-browser\" class=\"@c3\">Agenten-Browser</a> ist.",
       sideBySideAgenticAlternative: `Im direkten Vergleich: Agentische Alternative vs. Arc-Browser`,
       dimension: `Dimension`,
       agentic: `(agentisch)`,
@@ -808,45 +343,30 @@ export const de: SiteOverride = {
       astralVsChrome: `Astral vs. Chrome`,
       astralVsDia: `Astral vs. Dia`,
       takeTheNextStepBeyond: `Gehen Sie den nächsten Schritt über Arc hinaus`,
-      downloadAstralAndSeeWhat: `Laden Sie Astral herunter und erleben Sie, wie sich agentennatives Browsen anfühlt. Keine Tabs. Sagen Sie dem Agenten einfach, was Sie brauchen.`,
+      downloadAstralAndSeeWhat: "Laden Sie Astral herunter und erleben Sie, wie es ist, Ihre Tabs mit einem KI-Agenten zu teilen.",
       downloadAstral: `Astral herunterladen`,
     },
     data: {
       list1: [
         {
           feature: `Philosophie`,
-          astral: `Kein Browsen: Agenten holen, filtern und präsentieren Daten in Ihrem Auftrag`,
+          astral: "Ein Browser, den Sie mit KI-Agenten teilen: echte Tabs, mit einem Agenten, der neben Ihnen arbeitet",
           arc: `Schönes Browsen: neu gedachte Tabs, Spaces und Befehlsleiste`,
         },
         {
-          feature: `Haupteingabe`,
-          astral: `Sprach- oder Textbefehl an Ihren KI-Agenten`,
-          arc: `Tastaturorientiertes Browsen mit ausgefeilter Befehlsleiste`,
-        },
-        {
           feature: `Tabs`,
-          astral: `Keine: Dienste und Agenten-Workflows ersetzen Tabs`,
+          astral: "Echte Tabs; Ihr Agent arbeitet in den Tabs, die Sie mit ihm teilen",
           arc: `Spaces, angeheftete Tabs und Auto-Archivierung`,
         },
         {
           feature: `KI-Integration`,
-          astral: `Agentennativ: KI ist der Hauptantrieb, kein Seitenleisten-Feature`,
+          astral: "Agenten verbinden sich über MCP und arbeiten in echten Tabs; der Browse-Modus des Chats nutzt Ihren eigenen Modellschlüssel",
           arc: `KI-Funktionen von Arc Max (Zusammenfassungen, Fragenbeantwortung) als Zusätze`,
         },
         {
           feature: `Datenschutz`,
-          astral: `Local-first, mit Passkey signierte Tokens, keine Passwörter, Schlüssel verlassen nie das Gerät`,
+          astral: "Local-first: Lesezeichen und Passwörter auf Ihrem Gerät, Geheimnisse im Schlüsselbund des Systems",
           arc: `In der Cloud synchronisiert über Server von The Browser Company`,
-        },
-        {
-          feature: `Datenzugriffsmodell`,
-          astral: `Strukturiertes JSON über das offene UADP-Protokoll mit Scraping-Fallback`,
-          arc: `Standard-HTTP-/HTML-Rendering mit JS-Ausführung`,
-        },
-        {
-          feature: `Dienstübergreifende Workflows`,
-          astral: `Nativ: Der Agent orchestriert E-Mail, Banking und Shopping in einer Anfrage`,
-          arc: `Manuell: Der Benutzer öffnet Tabs für jeden Dienst`,
         },
         {
           feature: `Offenes Protokoll`,
@@ -856,34 +376,26 @@ export const de: SiteOverride = {
       ],
       list2: [
         {
-          title: `Sie hassen Tab-Verwaltung`,
-          body: `Die Auto-Archivierung von Arc war ein Schritt in die richtige Richtung. Astral beseitigt das Tab-Paradigma ganz: Ihr Agent bringt die Informationen zu Ihnen.`,
-        },
-        {
           title: `Sie wollen, dass KI mehr leistet`,
-          body: `Arc Max fügt einem Browser KI hinzu. Astral macht KI zum Browser. Der Unterschied ist nicht kosmetisch, sondern architektonisch.`,
+          body: "Arc Max ergänzt einen Browser um KI-Funktionen. In Astral verbindet sich Ihr eigener Coding-Agent mit dem Browser und arbeitet in denselben Tabs, die Sie sehen.",
         },
         {
           title: `Ihnen ist Datenschutz wichtig`,
-          body: `Wenn Ihnen die Cloud-Synchronisation von Arc je wie ein Kompromiss vorkam, fühlen sich das Local-first-Design von Astral und die von der Secure Enclave gestützten Passkeys an wie Heimkommen.`,
+          body: "Falls Arcs Cloud-Sync sich je wie ein Kompromiss anfühlte: Astral hält Lesezeichen und Passwörter auf Ihrem Gerät und Geheimnisse im Schlüsselbund des Systems.",
         },
       ],
       list3: [
         {
           q: `Ist Astral ein Ersatz für Arc?`,
-          a: `Astral ist kein direkter Ersatz für Arc, sondern der nächste Schritt über die Vision von Arc hinaus. Arc hat neu gedacht, wie Menschen browsen. Astral entfernt die Browsing-Schicht ganz: Ein KI-Agent holt, filtert und präsentiert Ihre Daten über UADP, sodass Sie gar nicht erst einen Tab öffnen. Wenn Ihnen die Philosophie von Arc gefallen hat, führt sie bei Astral weiter.`,
+          a: "Nicht direkt. Arc hat neu gedacht, wie Menschen browsen; Astral ist darauf gebaut, dass KI-Agenten und Sie in denselben echten Tabs arbeiten. Sie können beide nebeneinander nutzen.",
         },
         {
           q: `Kann ich Astral neben Arc nutzen?`,
-          a: `Ja. Astral ist eine native Tauri-2-Desktop-Anwendung und läuft problemlos neben Arc, Chrome oder jedem anderen Browser. Nutzen Sie Arc für interaktive Webseiten und schön organisierte Spaces; nutzen Sie Astral, wenn Ihr Agent eine Aufgabe erledigen soll, ohne dass Sie überhaupt einen Browser öffnen.`,
+          a: "Ja. Astral ist eine native Tauri-2-Desktop-Anwendung und läuft neben Arc, Chrome oder jedem anderen Browser. Nutzen Sie Arc für Spaces und die Befehlsleiste; nutzen Sie Astral, wenn ein KI-Agent in Ihren Tabs arbeiten soll.",
         },
         {
           q: `Hat Astral eine visuelle Browsing-Oberfläche wie Arc?`,
-          a: `Astral hat eine UI, eine Gesprächsoberfläche und strukturierte Datenpanels, die von ComponentConfig gerendert werden, aber es rendert keine beliebigen Webseiten. Die Oberfläche ist darauf ausgelegt, Antworten des Agenten zu lesen und Dienste zu verwalten, nicht für klassische tabbasierte Navigation.`,
-        },
-        {
-          q: `Was passiert mit den Spaces und Easels von Arc in einem agentischen Workflow?`,
-          a: `Arc Spaces sind eine großartige Möglichkeit, offene Tabs zu organisieren. In Astral organisieren Sie stattdessen Dienste und Agenten-Workflows. ComponentConfig lässt Ihren Agenten Panels, Karten und Feeds anordnen, per Sprach- oder Textbefehl gesteuert, in Ihrem lokalen Profil gespeichert und über Geräte hinweg synchronisiert.`,
+          a: "Ja. Astral hat echte Tabs und zeigt gewöhnliche Webseiten an, dazu ein Chat-Panel, Lesezeichen und eine DevTools-Schublade. Arcs Spaces oder Easels gibt es nicht.",
         },
       ],
     },
@@ -894,39 +406,39 @@ export const de: SiteOverride = {
         {
           name: `Ersetzt Astral Chrome?`,
           acceptedAnswer: {
-            text: `Nicht vollständig, zumindest noch nicht. Chrome ist hervorragend darin, beliebige Webseiten zu rendern, Web-Apps auszuführen und Legacy-Seiten zu unterstützen. Astral ersetzt Chrome für die agentischen Abläufe, die Sie jeden Tag erledigen: E-Mail sichten, Bankstatus prüfen, einkaufen, Feeds lesen. Stellen Sie es sich als Chrome für Ihren KI-Agenten vor, das die wiederkehrenden Datenaufgaben übernimmt, damit Sie weniger Zeit in Tabs verbringen.`,
+            text: "Nicht vollständig, zumindest noch nicht. Chrome hat ein reiches Erweiterungs-Ökosystem und ist der Browser, gegen den die meisten Websites getestet werden. Astral ist ein ergänzender Browser für die Arbeit mit KI-Agenten: Web-Apps mit einem Coding-Agenten bauen und testen und mit der aktuellen Seite chatten.",
           },
         },
         {
           name: `Kann ich Astral und Chrome gleichzeitig nutzen?`,
           acceptedAnswer: {
-            text: `Selbstverständlich. Astral läuft als native Desktop-App (Tauri 2) neben jedem Browser, den Sie schon haben. Nutzen Sie Chrome für interaktive Web-Apps und Legacy-Seiten; nutzen Sie Astral, wenn Sie einem KI-Agenten sagen wollen, dass er Ihren Posteingang prüfen, ein Paket verfolgen oder Ihren Kontoauszug zusammenfassen soll.`,
+            text: "Selbstverständlich. Astral läuft als native Desktop-App (Tauri 2) neben jedem Browser, den Sie bereits haben. Nutzen Sie Chrome für Erweiterungen und Ihre Alltagskonten; nutzen Sie Astral, wenn ein Coding-Agent Ihre App in einem Tab steuern und testen soll, den Sie beobachten können.",
           },
         },
         {
           name: `Unterstützt Astral Chrome-Erweiterungen?`,
           acceptedAnswer: {
-            text: `Nein. Astral rendert keine Webseiten, also gibt es nichts, woran sich Erweiterungen einklinken könnten. Stattdessen werden Funktionen über UADP-Dienstadapter und ComponentConfig-Layouts ergänzt. Wenn Sie auf eine bestimmte Erweiterung angewiesen sind, bleibt dieser Anwendungsfall vorerst besser in Chrome.`,
+            text: "Nein — Astral führt keine Chrome-Erweiterungen aus. Funktionen kommen stattdessen über Plugins für lokale Apps hinzu. Wenn Sie auf eine bestimmte Erweiterung angewiesen sind, nutzen Sie dafür weiter Chrome.",
           },
         },
         {
           name: `Ist Astral für Windows, Mac und Linux verfügbar?`,
           acceptedAnswer: {
-            text: `Ja. Astral ist mit Tauri 2 gebaut und zielt aus einer einzigen Codebasis auf macOS, Windows und Linux. Mobile Apps (Android und iOS) stehen auf der Roadmap. Desktop-Installer befinden sich derzeit in der Pre-Alpha-Phase; melden Sie sich an, um benachrichtigt zu werden, wenn sie erscheinen.`,
+            text: "Ja. Astral ist mit Tauri 2 gebaut und zielt mit einer einzigen Codebasis auf macOS, Windows und Linux. Die Desktop-Installer sind in der Pre-Alpha, und Windows wurde noch nicht auf einer echten Maschine verifiziert.",
           },
         },
       ],
     },
     t: {
       astralVsChromeWhyAn: "Astral vs. Chrome: Agenten-Browser gegen klassischen Browser",
-      chromeRendersPagesForHumans: "Chrome rendert Seiten für Menschen. Astral gibt KI-Agenten strukturierten Zugriff auf Ihre Daten. Der Vergleich: Agenten-Browser gegen Chrome.",
+      chromeRendersPagesForHumans: "Chrome zeigt Seiten für Menschen an. Astral lässt KI-Agenten in denselben echten Tabs arbeiten wie Sie. Der Vergleich: wann gewinnt welcher?",
       breadcrumb: `Brotkrumennavigation`,
       astral: `Astral`,
       vsChrome: `vs. Chrome`,
       comparisonAgenticBrowserVsChrome: `<span class="@c1"></span> Vergleich &middot; Agenten-Browser vs. Chrome`,
       astralVsChromeWhyAn2: `Astral vs. Chrome:<br /> <span class="@c6"> Warum ein Agenten-Browser einen klassischen schlägt </span>`,
-      chromeIsAMasterpieceOf: `Chrome ist ein Meisterwerk der Rendering-Engine-Technik: Es verwandelt rohes HTML in Pixel für menschliche Augen. Astral ist etwas anderes: eine Oberfläche für KI-Agenten, die über das offene <a href="/uadp" class="@c3">UADP-Protokoll</a> als strukturiertes JSON auf Ihre Daten zugreifen. Kein Rendering. Keine Tabs. Keine Formulare. Sagen Sie Ihrem Agenten einfach, was Sie brauchen, und er erledigt den Rest, signiert mit Ihrem Passkey, private Schlüssel verlassen nie Ihr Gerät.`,
-      theAgenticBrowserVsChrome: `Bei der Debatte Agenten-Browser vs. Chrome geht es nicht darum, welcher eine Webseite schneller rendert. Es geht darum, ob die Zukunft des Computings überhaupt einen Browser braucht, oder einen Agenten, der schon weiß, was Sie brauchen.`,
+      chromeIsAMasterpieceOf: "Chrome ist ein Meisterwerk der Rendering-Engine-Technik: Es verwandelt rohes HTML in Pixel für menschliche Augen. Astral ist ein anderer Browser: echte Tabs, die Sie und Ihre KI-Agenten teilen. Coding-Agenten verbinden sich über MCP und arbeiten in den Tabs, die Sie sehen, und Dienste können ihre Daten über das offene <a href=\"/uadp\" class=\"@c3\">UADP-Protokoll</a> gegenüber Agenten beschreiben.",
+      theAgenticBrowserVsChrome: "In der Debatte Agenten-Browser gegen Chrome geht es nicht darum, wer eine Seite schneller rendert, sondern darum, ob Ihr Agent in einer versteckten Automatisierungssitzung arbeitet oder in denselben Tabs, die Sie sehen.",
       sideBySideAgenticBrowser: `Im direkten Vergleich: Agenten-Browser vs. Chrome`,
       feature: `Funktion`,
       agenticBrowser: `(Agenten-Browser)`,
@@ -934,67 +446,57 @@ export const de: SiteOverride = {
       whenChromeStillWins: `Wann Chrome weiterhin gewinnt`,
       astralIsComplementaryToChrome: `Astral ergänzt Chrome und ist kein Drop-in-Ersatz. Seien wir ehrlich über die Grenzen.`,
       whenAstralWins: `Wann Astral gewinnt`,
-      agenticWorkflowsWhereYouWant: `Agentische Abläufe, bei denen Sie Ergebnisse wollen, keine Browser-Sitzung.`,
+      agenticWorkflowsWhereYouWant: "Web-Apps gemeinsam mit einem Coding-Agenten bauen und prüfen.",
       frequentlyAskedQuestions: `Häufig gestellte Fragen`,
       whatIsAnAgenticBrowser: `Was ist ein Agenten-Browser?`,
       aboutUadp: `Über UADP`,
       astralVsArc: `Astral vs. Arc`,
       astralVsDia: `Astral vs. Dia`,
       readyToBrowseWithAn: `Bereit, mit einem Agenten zu browsen?`,
-      downloadAstralTalkToAn: `Laden Sie Astral herunter, sprechen Sie mit einem KI-Agenten und überzeugen Sie sich selbst vom Unterschied zwischen Agenten-Browser und Chrome.`,
+      downloadAstralTalkToAn: "Laden Sie Astral herunter, verbinden Sie Ihren Coding-Agenten und überzeugen Sie sich selbst vom Unterschied.",
       downloadAstral: `Astral herunterladen`,
     },
     data: {
       list1: [
         {
           feature: `Hauptoberfläche`,
-          astral: `Gesprächsbasiert: Sprechen oder tippen Sie mit Ihrem KI-Agenten`,
+          astral: "Echte Tabs, dazu ein Chat, der für Sie browsen kann, und ein MCP-Server für Ihren Coding-Agenten",
           chrome: `Visuell: klicken, scrollen, tippen auf Webseiten`,
         },
         {
           feature: `Datenzugriff`,
-          astral: `Strukturiertes JSON über UADP, kein HTML-Parsing nötig`,
+          astral: "Zeigt gewöhnliche Webseiten an; Dienste, die UADP veröffentlichen, können zusätzlich strukturiertes JSON liefern",
           chrome: `Rendert HTML; keine strukturierte Datenschicht`,
         },
         {
           feature: `Datenschutzmodell`,
-          astral: `Local-first, mit Passkey signierte Tokens, Schlüssel verlassen nie das Gerät`,
+          astral: "Local-first: Lesezeichen und Passwörter auf Ihrem Gerät, Geheimnisse im Schlüsselbund des Systems",
           chrome: `Cloud-synchronisiertes Profil, Cookies, Tracking durch Dritte`,
         },
         {
           feature: `Erweiterungen`,
-          astral: `UADP-Dienstadapter (auf Protokollebene)`,
+          astral: "Plugins für lokale Apps; Chrome-Erweiterungen werden nicht unterstützt",
           chrome: `Umfangreiches Erweiterungs-Ökosystem (Manifest V3)`,
         },
         {
           feature: `KI-Integration`,
-          astral: `Agentennativ: KI ist der Hauptantrieb`,
+          astral: "Agentenbereit: ein MCP-Server und ein Browse-Modus im Chat",
           chrome: `KI als Zusatz (Gemini Nano, optional)`,
-        },
-        {
-          feature: `Authentifizierung`,
-          astral: `WebAuthn-Passkeys, gestützt auf Secure Enclave / TPM`,
-          chrome: `Passwörter + optionale Passkey-Unterstützung`,
         },
         {
           feature: `Funktioniert mit Ihrem Agenten`,
           astral: `Ja: durchgängig für agentengesteuerte Abläufe gebaut`,
           chrome: `Teilweise: Agenten können über CDP steuern, nicht nativ`,
         },
-        {
-          feature: `Bündelt Dienste`,
-          astral: `Ja: E-Mail, Banking, Shopping und Social in einer Agenten-Oberfläche`,
-          chrome: `Nein: erfordert getrennte Tabs pro Dienst`,
-        },
       ],
       list2: [
         {
-          title: `Beliebige Webseiten`,
-          body: `Hat ein Dienst kein UADP-Manifest und keinen Scraping-Adapter, rendert Chrome ihn, Astral nicht. Komplexe SPAs, interaktive Dashboards und Legacy-Intranet-Apps bleiben in Chrome.`,
+          title: "Chrome-Erweiterungen",
+          body: "Astral führt keine Chrome-Erweiterungen aus. Wenn Sie auf eine angewiesen sind, nutzen Sie dafür weiter Chrome.",
         },
         {
-          title: `Browser-Gaming & WebGL`,
-          body: `Astral hat keine Rendering-Engine. Spiele, WebGL-Erlebnisse und umfangreiche interaktive Webanwendungen sind fest Chrome-Territorium.`,
+          title: "Streaming mit DRM",
+          body: "Dienste, die Widevine-DRM benötigen, lassen sich in Astral nicht abspielen. Nutzen Sie dafür Chrome.",
         },
         {
           title: `DevTools & Webentwicklung`,
@@ -1003,38 +505,34 @@ export const de: SiteOverride = {
       ],
       list3: [
         {
-          title: `E-Mail sichten`,
-          body: `„Fasse meine ungelesenen E-Mails zusammen und markiere alles von meiner Bank.“ Ein Satz ersetzt zwanzig Minuten Tab-Verwaltung.`,
+          title: "Mit einem Coding-Agenten bauen",
+          body: "Verbinden Sie Claude Code, Cursor oder VS Code über MCP. Der Agent steuert den Tab vor Ihnen, während Sie zusehen.",
         },
         {
-          title: `Banking & Finanzen`,
-          body: `Kontostände prüfen, ungewöhnliche Transaktionen entdecken und eine wöchentliche Ausgabenübersicht erhalten, ohne sich auf der Website einer Bank anzumelden.`,
+          title: "Den Test behalten",
+          body: "Machen Sie einen funktionierenden Ablauf zu einem gespeicherten Test mit Schrittberichten und Screenshots und spielen Sie ihn in der CI mit astral-test erneut ab.",
         },
         {
-          title: `Shopping & Preisverfolgung`,
-          body: `„Finde das beste Angebot für Laufschuhe unter 120 $.“ Der Agent sucht, vergleicht und berichtet; Sie bestätigen nur.`,
-        },
-        {
-          title: `Geplante Aufgaben`,
-          body: `Lassen Sie Ihren Agenten Termine buchen, Lieferungen verfolgen und Social-Erwähnungen nach einem Zeitplan überwachen, den Sie festlegen, ganz ohne Aufsicht.`,
+          title: "Gemeinsam debuggen",
+          body: "Netzwerk, Konsole, eine Error Inbox und Seitenperformance, geteilt mit Ihrem Agenten.",
         },
       ],
       list4: [
         {
           q: `Ersetzt Astral Chrome?`,
-          a: `Nicht vollständig, zumindest noch nicht. Chrome ist hervorragend darin, beliebige Webseiten zu rendern, Web-Apps auszuführen und Legacy-Seiten zu unterstützen. Astral ersetzt Chrome für die agentischen Abläufe, die Sie jeden Tag erledigen: E-Mail sichten, Bankstatus prüfen, einkaufen, Feeds lesen. Stellen Sie es sich als die eigene Oberfläche Ihres KI-Agenten vor, die die wiederkehrenden Datenaufgaben übernimmt, damit Sie weniger Zeit in Tabs verbringen.`,
+          a: "Nicht vollständig, zumindest noch nicht. Chrome hat ein reiches Erweiterungs-Ökosystem und ist der Browser, gegen den die meisten Websites getestet werden. Astral ist ein ergänzender Browser für die Arbeit mit KI-Agenten: Web-Apps mit einem Coding-Agenten bauen und testen und mit der aktuellen Seite chatten.",
         },
         {
           q: `Kann ich Astral und Chrome gleichzeitig nutzen?`,
-          a: `Selbstverständlich. Astral läuft als native Desktop-App (Tauri 2) neben jedem Browser, den Sie schon haben. Nutzen Sie Chrome für interaktive Web-Apps und Legacy-Seiten; nutzen Sie Astral, wenn Sie einem KI-Agenten sagen wollen, dass er Ihren Posteingang prüfen, ein Paket verfolgen oder Ihren Kontoauszug zusammenfassen soll.`,
+          a: "Selbstverständlich. Astral läuft als native Desktop-App (Tauri 2) neben jedem Browser, den Sie bereits haben. Nutzen Sie Chrome für Erweiterungen und Ihre Alltagskonten; nutzen Sie Astral, wenn ein Coding-Agent Ihre App in einem Tab steuern und testen soll, den Sie beobachten können.",
         },
         {
           q: `Unterstützt Astral Chrome-Erweiterungen?`,
-          a: `Nein. Astral rendert keine Webseiten, also gibt es nichts, woran sich Erweiterungen einklinken könnten. Stattdessen werden Funktionen über UADP-Dienstadapter und ComponentConfig-Layouts ergänzt. Wenn Sie auf eine bestimmte Erweiterung angewiesen sind, bleibt dieser Anwendungsfall vorerst besser in Chrome.`,
+          a: "Nein — Astral führt keine Chrome-Erweiterungen aus. Funktionen kommen stattdessen über Plugins für lokale Apps hinzu. Wenn Sie auf eine bestimmte Erweiterung angewiesen sind, nutzen Sie dafür weiter Chrome.",
         },
         {
           q: `Ist Astral für Windows, Mac und Linux verfügbar?`,
-          a: `Ja. Astral ist mit Tauri 2 gebaut und zielt aus einer einzigen Codebasis auf macOS, Windows und Linux. Mobile Apps (Android und iOS) stehen auf der Roadmap. Desktop-Installer befinden sich derzeit in der Pre-Alpha-Phase.`,
+          a: "Ja. Astral ist mit Tauri 2 gebaut und zielt mit einer einzigen Codebasis auf macOS, Windows und Linux. Die Desktop-Installer sind in der Pre-Alpha, und Windows wurde noch nicht auf einer echten Maschine verifiziert.",
         },
       ],
     },
@@ -1045,7 +543,7 @@ export const de: SiteOverride = {
         {
           name: `Wie unterscheidet sich Astral von Dia?`,
           acceptedAnswer: {
-            text: `Dia und Astral stellen beide KI ins Zentrum des Browser-Erlebnisses. Der entscheidende Unterschied liegt in Protokoll und Datenschutz. Astral basiert auf UADP, einem offenen Protokoll für strukturierte Daten, über das Ihr Agent per signiertem JSON auf Dienste zugreift, statt HTML zu scrapen. Ihre privaten Schlüssel verlassen nie Ihr Gerät (Secure Enclave / TPM). Dia legt mit einem proprietären Ansatz eine KI-Schicht um eine herkömmliche Browser-Engine.`,
+            text: "Beide stellen KI ins Zentrum des Browsererlebnisses. Astral lässt externe Agenten wie Claude Code sich über MCP verbinden und in denselben Tabs arbeiten, die Sie sehen, und folgt UADP, einem offenen Protokoll für strukturierte Daten. Zugangsdaten bleiben im Schlüsselbund des Systems. Dia legt mit einem proprietären Ansatz eine KI-Schicht um einen herkömmlichen Browser.",
           },
         },
         {
@@ -1057,27 +555,27 @@ export const de: SiteOverride = {
         {
           name: `Was bedeutet Local-first bei Astral?`,
           acceptedAnswer: {
-            text: `Local-first heißt, dass Ihre privaten Schlüssel, Ihre Agentenkonfiguration und Ihr Daten-Cache auf Ihrem Gerät liegen. Astral nutzt WebAuthn-Passkeys, gestützt auf die Secure Enclave (macOS/iOS), das TPM (Windows) oder die StrongBox (Android). Kein Cloud-Dienst sieht je Ihren privaten Schlüssel. Die Synchronisation zwischen Geräten nutzt verschlüsselte Nutzlasten, die mit Ihrem Passkey signiert sind.`,
+            text: "Local-first bedeutet: Ihre Lesezeichen, Passwörter und gespeicherten Tests liegen auf Ihrem Gerät, und Geheimnisse wie Zugangsdaten und Ihre eigenen Modellschlüssel bleiben im Schlüsselbund des Betriebssystems. Astral synchronisiert noch nicht zwischen Geräten.",
           },
         },
         {
           name: `Kann Astral auf Dienste zugreifen, die UADP nicht unterstützen?`,
           acceptedAnswer: {
-            text: `Ja. Astral enthält eine Scraping-Adapter-Schicht: per YAML definierte Adapter, die HTML-Antworten in UADP-Schematypen normalisieren. So lassen sich auch Dienste ohne UADP-Manifest über dieselbe strukturierte Agenten-Schnittstelle erreichen. UADP-native Dienste liefern lediglich reichhaltigere, verlässlichere Daten.`,
+            text: "Ja. Astral zeigt gewöhnliche Webseiten in echten Tabs an, Sie können also jede Seite besuchen. Dienste, die UADP sprechen, liefern zusätzlich strukturierte Daten, die Agenten direkt lesen.",
           },
         },
       ],
     },
     t: {
       astralVsDiaAnOpen: "Astral vs. Dia: Agenten-Browser mit offenem Protokoll",
-      diaIsTheBrowserCompany: "Dia ist der KI-Browser von The Browser Company. Astral ist ein Agenten-Browser auf Basis von UADP, local-first. Datenschutz, Protokoll und Haltung im Vergleich.",
+      diaIsTheBrowserCompany: "Dia ist der KI-Browser von The Browser Company. Astral ist ein Local-first-Browser, in dem KI-Agenten in Ihren echten Tabs arbeiten. Der Vergleich.",
       breadcrumb: `Brotkrumennavigation`,
       astral: `Astral`,
       vsDia: `vs. Dia`,
       comparisonAstralVsDiaBrowser: `<span class="@c1"></span> Vergleich &middot; Astral vs. Dia-Browser`,
       astralVsDiaAnOpen2: `Astral vs. Dia:<br /> <span class="@c6"> Eine Agenten-Browser-Alternative mit offenem Protokoll </span>`,
       diaIsTheBrowserCompany2: `Dia ist die Antwort von The Browser Company auf den KI-Browser-Moment, und eine interessante. Das Erbe von Arc zu nehmen und eine KI-native Erfahrung auf eine Browser-Engine zu setzen, ist ein vernünftiger Ansatz. Wir respektieren den Anspruch.`,
-      astralStartsFromADifferent: `Astral geht von einer anderen Prämisse aus: einem offenen Protokoll namens <a href="/uadp" class="@c3">UADP</a>, das KI-Agenten strukturierten Zugriff auf Ihre Daten gibt, ohne HTML zu rendern, ohne Browser-Engine und ohne dass Ihre privaten Schlüssel je einen Server berühren. Local-first, mit Passkey signiert und gebaut für das <a href="/agentic-browser" class="@c3">agentische Web</a>.`,
+      astralStartsFromADifferent: "Astral geht von einer anderen Prämisse aus: Ihr KI-Agent soll in denselben echten Tabs arbeiten wie Sie, unter Ihren Augen. Coding-Agenten verbinden sich über MCP, und Dienste können ihre Daten über ein offenes Protokoll namens <a href=\"/uadp\" class=\"@c3\">UADP</a> gegenüber Agenten beschreiben. Local-first und gebaut für das <a href=\"/agentic-browser\" class=\"@c3\">agentische Web</a>.",
       astralVsDiaOpenProtocol: `Astral vs. Dia: offenes Protokoll trifft KI-Browser`,
       dimension: `Dimension`,
       openProtocolLocalFirst: `(offenes Protokoll, Local-first)`,
@@ -1090,14 +588,14 @@ export const de: SiteOverride = {
       astralVsChrome: `Astral vs. Chrome`,
       astralVsArc: `Astral vs. Arc`,
       tryTheOpenProtocolAgentic: `Probieren Sie die agentische Alternative mit offenem Protokoll`,
-      experienceWhatLocalFirstOpen: `Erleben Sie, wie sich Local-first, offenes Protokoll und agentennatives Browsen anfühlen. Kostenloser Download, kein Konto nötig.`,
+      experienceWhatLocalFirstOpen: "Probieren Sie Local-first-Browsing, bei dem Ihr KI-Agent in denselben Tabs arbeitet wie Sie. Kostenloser Download, kein Konto nötig.",
       downloadAstral: `Astral herunterladen`,
     },
     data: {
       list1: [
         {
           feature: `Modell`,
-          astral: `Agentennativ: keine Browser-Engine; KI ist die gesamte Oberfläche`,
+          astral: "Echte Browser-Tabs, per MCP mit KI-Agenten geteilt",
           dia: `KI-erweiterter Browser: Browser-Engine mit einer KI-Schicht obendrauf`,
         },
         {
@@ -1107,28 +605,13 @@ export const de: SiteOverride = {
         },
         {
           feature: `Datenschutz / Local-first`,
-          astral: `Private Schlüssel verlassen nie das Gerät; lokaler SQLite-Speicher; verschlüsselte Synchronisation`,
+          astral: "Local-first: Lesezeichen und Passwörter in einer lokalen Datenbank, Geheimnisse im Schlüsselbund des Systems",
           dia: `Cloud-gestützte KI-Funktionen; Daten werden serverseitig verarbeitet`,
         },
         {
-          feature: `Passkey-Authentifizierung`,
-          astral: `WebAuthn, gestützt auf Secure Enclave, TPM oder StrongBox: keine Passwörter`,
-          dia: `Übliche Browser-Verwaltung von Zugangsdaten`,
-        },
-        {
-          feature: `Scraping-Fallback`,
-          astral: `YAML-Adapter normalisieren HTML in UADP-Schemas für nicht native Dienste`,
-          dia: `Browser rendert HTML nativ; keine Normalisierungsschicht`,
-        },
-        {
-          feature: `Anpassbare UI`,
-          astral: `ComponentConfig: serialisierbares JSON-Layout, per Sprache editierbar, synchronisiert`,
-          dia: `Standard-Browseroberfläche; KI-Seitenleiste`,
-        },
-        {
-          feature: `Geräteübergreifende Synchronisation`,
-          astral: `Mit Passkey signierte, verschlüsselte Nutzlast; keine Abhängigkeit von einer Cloud eines Drittanbieters`,
-          dia: `Cloud-Synchronisation über die Infrastruktur von The Browser Company`,
+          feature: "Agentenzugriff",
+          astral: "Ein MCP-Server: Claude Code, Cursor, VS Code oder jeder MCP-Client steuert Tabs und führt Tests aus",
+          dia: "Eine KI-Seitenleiste im Browser",
         },
         {
           feature: `Offenes Protokoll`,
@@ -1145,18 +628,18 @@ export const de: SiteOverride = {
           },
         },
         {
-          title: `Mit Passkey signierte Tokens`,
-          body: `Jede UADP-Anfrage von Astral wird mit einem Passkey signiert, der von der sicheren Hardware Ihres Geräts gestützt wird (Secure Enclave auf Apple Silicon, TPM unter Windows). Der Dienst prüft die Signatur, ohne je Ihren privaten Schlüssel zu sehen. Null Passwörter. Null Phishing-Vektoren.`,
+          title: "Agenten in Ihren echten Tabs",
+          body: "Verbinden Sie Claude Code, Cursor, VS Code oder jeden MCP-Client. Der Agent steuert den Tab, den Sie ansehen, innerhalb Ihrer Berechtigungen, und jeder Aufruf wird protokolliert.",
         },
         {
-          title: `UI gesteuert durch ComponentConfig`,
-          body: `Ihre UI ist serialisierbares JSON, kein fest verdrahtetes Layout. Sagen Sie Ihrem Agenten „zeig meine E-Mails im kompakten Modus links, Banking-Karten rechts“, und ComponentConfig aktualisiert sich sofort. Es wird in Ihrem lokalen Profil gespeichert und über verschlüsselte Nutzlast zwischen Geräten synchronisiert.`,
+          title: "Geheimnisse bleiben lokal",
+          body: "Zugangsdaten und Ihre eigenen Modellschlüssel liegen im Schlüsselbund des Betriebssystems. Tests nennen nur den Namen einer Zugangsdaten-Angabe und Astral tippt sie ein, der Agent sieht sie also nie.",
         },
       ],
       list3: [
         {
           q: `Wie unterscheidet sich Astral von Dia?`,
-          a: `Dia und Astral stellen beide KI ins Zentrum des Browser-Erlebnisses. Der entscheidende Unterschied liegt in Protokoll und Datenschutz. Astral basiert auf UADP, einem offenen Protokoll für strukturierte Daten, über das Ihr Agent per signiertem JSON auf Dienste zugreift, statt HTML zu scrapen. Ihre privaten Schlüssel verlassen nie Ihr Gerät (Secure Enclave / TPM). Dia legt mit einem proprietären Ansatz eine KI-Schicht um eine herkömmliche Browser-Engine.`,
+          a: "Beide stellen KI ins Zentrum des Browsererlebnisses. Astral lässt externe Agenten wie Claude Code sich über MCP verbinden und in denselben Tabs arbeiten, die Sie sehen, und folgt UADP, einem offenen Protokoll für strukturierte Daten. Zugangsdaten bleiben im Schlüsselbund des Systems. Dia legt mit einem proprietären Ansatz eine KI-Schicht um einen herkömmlichen Browser.",
         },
         {
           q: `Ist Astral quelloffen?`,
@@ -1164,11 +647,11 @@ export const de: SiteOverride = {
         },
         {
           q: `Was bedeutet Local-first bei Astral?`,
-          a: `Local-first heißt, dass Ihre privaten Schlüssel, Ihre Agentenkonfiguration und Ihr Daten-Cache auf Ihrem Gerät liegen. Astral nutzt WebAuthn-Passkeys, gestützt auf die Secure Enclave (macOS/iOS), das TPM (Windows) oder die StrongBox (Android). Kein Cloud-Dienst sieht je Ihren privaten Schlüssel. Die Synchronisation zwischen Geräten nutzt verschlüsselte Nutzlasten, die mit Ihrem Passkey signiert sind.`,
+          a: "Local-first bedeutet: Ihre Lesezeichen, Passwörter und gespeicherten Tests liegen auf Ihrem Gerät, und Geheimnisse wie Zugangsdaten und Ihre eigenen Modellschlüssel bleiben im Schlüsselbund des Betriebssystems. Astral synchronisiert noch nicht zwischen Geräten.",
         },
         {
           q: `Kann Astral auf Dienste zugreifen, die UADP nicht unterstützen?`,
-          a: `Ja. Astral enthält eine Scraping-Adapter-Schicht: per YAML definierte Adapter, die HTML-Antworten in UADP-Schematypen normalisieren. So lassen sich auch Dienste ohne UADP-Manifest über dieselbe strukturierte Agenten-Schnittstelle erreichen. UADP-native Dienste liefern lediglich reichhaltigere, verlässlichere Daten.`,
+          a: "Ja. Astral zeigt gewöhnliche Webseiten in echten Tabs an, Sie können also jede Seite besuchen. Dienste, die UADP sprechen, liefern zusätzlich strukturierte Daten, die Agenten direkt lesen.",
         },
       ],
     },
@@ -1413,10 +896,6 @@ export const de: SiteOverride = {
       vsChrome: `vs. Chrome`,
       vsArc: `vs. Arc`,
       vsDia: `vs. Dia`,
-      useCases: `Anwendungsfälle`,
-      email: `E-Mail`,
-      banking: `Banking`,
-      shopping: `Shopping`,
       perseusoftAllRightsReserved: `PerseuSoft. Alle Rechte vorbehalten.`,
       builtWithTauriSolidJs: `Gebaut mit Tauri · Solid.js · UADP`,
     },
@@ -1711,7 +1190,7 @@ export const de: SiteOverride = {
     },
   },
   layout: {
-    defaultDescription: `Astral ist ein Agenten-Browser auf Basis von UADP (Universal Agentic Data Protocol). Ein KI-first-Browser, der jeden Dienst bündelt, den Ihr Agent berührt: E-Mail, Banking, Shopping und mehr. Keine Tabs, keine Formulare: Sagen Sie Ihrem Agenten einfach, was Sie brauchen.`,
+    defaultDescription: "Astral ist ein Agenten-Browser: KI-Agenten und Sie arbeiten in denselben echten Tabs. Verbinden Sie Claude Code, Cursor oder jeden MCP-Client, speichern Sie reproduzierbare Tests und behalten Sie Zugangsdaten im Schlüsselbund.",
     imageAlt: `Astral — Der Agenten-Browser`,
     breadcrumbHome: "Startseite",
   },

@@ -14,7 +14,7 @@ export const zh: SiteOverride = {
         {
           name: "什么是 UADP（通用智能体数据协议）？",
           acceptedAnswer: {
-            text: "UADP 是一种开放协议，让 AI 智能体通过带签名的 JSON 响应（而非 HTML）获取邮件、银行、购物、社交媒体等服务中的结构化数据。它以基于授权、原生面向智能体的 API 层取代网页抓取。",
+            text: "UADP 是一项协议规范，让服务能以 JSON 而非 HTML 的形式向 AI 智能体描述并提供结构化数据，通过 /.well-known/uadp.json 发现。它为智能体提供了一种有类型的网页抓取替代方案。",
           },
         },
         {
@@ -67,19 +67,19 @@ export const zh: SiteOverride = {
     faqItems: [
       {
         q: "什么是智能体浏览器？",
-        a: "智能体浏览器用一个代你行事的 AI 智能体取代了传统的点击式界面。不再由你逐个访问网站，而是由智能体获取数据、填写表单并编排各项服务，这一切都通过对话界面完成。Astral 是第一款围绕这一模式构建的浏览器。",
+        a: "智能体浏览器是让 AI 智能体与你在同样的真实标签页中并肩工作、而不是藏在后台会话里的浏览器。Astral 就是围绕这一模式构建的：编程智能体通过 MCP 连接，你可以看到每一个动作。",
       },
       {
         q: "智能体浏览器与普通 AI 聊天机器人有何不同？",
-        a: "AI 聊天机器人依靠训练数据回答问题。智能体浏览器则会真正连接实时服务（你的邮箱、银行、日历、购物记录），使用带签名的通行密钥令牌和 UADP 协议，执行真实操作，而不仅仅是提供信息。",
+        a: "聊天机器人根据训练数据作答。智能体浏览器则让智能体可以打开、阅读并点击标签页，因此它能在你的注视下检查一个流程，或在真实网站上查找信息。",
       },
       {
         q: "智能体浏览器安全吗？",
-        a: "Astral 的安全模型以设备为先：私钥绝不会离开你的硬件。身份验证使用由设备的 Secure Enclave 或 TPM 支持的 WebAuthn 通行密钥。智能体只会执行你明确授权的操作，所有网络调用都带有签名。",
+        a: "Astral 以本地为先：书签和密码留在你的设备上，凭据和你自己的模型密钥保存在系统钥匙串中，绝不会展示给智能体。智能体可以使用哪些标签页和工具由你决定，每次调用都有记录。",
       },
       {
         q: "Astral 会取代我现在用的浏览器吗？",
-        a: "对于日常的浏览任务，Astral 是补充，并最终可能取而代之。在读取你已连接服务（邮件、银行、社交动态）的结构化数据方面，Astral 比任何传统浏览器都更快、更强。",
+        a: "不会。Astral 是用于与 AI 智能体协作的补充型浏览器，比如与编程智能体一起构建和测试 Web 应用。它能渲染普通网页，因此也可以用于日常浏览，你也可以继续保留现有的浏览器。",
       },
       {
         q: "什么是 UADP？智能体浏览器为什么需要它？",
@@ -92,62 +92,39 @@ export const zh: SiteOverride = {
     ],
     t: {
       whatIsAnAgenticBrowser: "什么是智能体浏览器？— Astral",
-      anAgenticBrowserReplacesTabs: "智能体浏览器用 AI 智能体取代标签页和表单，通过结构化协议访问你的数据。了解 Astral 与 UADP 如何让智能体驱动的浏览成为现实。",
+      anAgenticBrowserReplacesTabs: "智能体浏览器是让 AI 智能体与你在同样的真实标签页中工作的浏览器。看看 Astral 如何借助 MCP 和 UADP 做到这一点。",
       pillarGuideAgenticBrowsing: "<span class=\"@c1\"></span> 核心指南 &middot; 智能体浏览",
       whatIsAn: "什么是",
       agenticBrowser: "智能体浏览器？",
-      aNewCategoryOfSoftware: "这是一类全新的软件：由 AI 智能体替你完成浏览，不是靠自动化点击，而是通过结构化协议直接与服务对话。这就是智能体驱动的浏览。",
-      theTraditionalBrowserIsDead: "传统浏览器对 AI 来说是累赘",
-      theWebBrowserWasDesigned: "网页浏览器诞生于 1991 年，是为人类阅读超链接文档而设计的。它渲染 HTML、运行 JavaScript、绘制像素。这在 1994 年是正确的设计，到了 2026 年却是错误的设计。",
-      whenAnAiAgentTries: "当 AI 智能体试图使用传统浏览器时，只有两种做法：要么抓取渲染后的 HTML（脆弱、动辄失效、噪声很多），要么使用 Playwright 这类浏览器自动化框架（缓慢、耗资源、易出错）。这两种方式都无法规模化。",
-      theFundamentalMismatchIsThis: "根本的错位在于：智能体不需要像素，它们需要结构化数据。传统浏览器给它们一堵 HTML 墙，而它们真正需要的只是一个 JSON 对象。",
-      howAnAgenticBrowserIs: "智能体浏览器有何不同",
-      anAiAgentBrowserDoesn: "AI 智能体浏览器根本不渲染 HTML。它通过一种返回结构化数据的协议与服务通信，数据有类型、有版本，智能体可直接据此行动。结果是：你只需开口说，其余一切由智能体处理。",
-      traditionalBrowser: "<span class=\"@c2\"></span> 传统浏览器",
-      youNavigateToEachService: "你要手动访问每一项服务",
-      youFillOutFormsClick: "你要填写表单、点击按钮",
-      dataIsLockedInsideRendered: "数据被锁在渲染后的 HTML 里",
-      aiMustScrapeOrAutomate: "AI 只能抓取或自动化点击",
-      dozensOfTabsZeroMemory: "几十个标签页，毫无记忆",
-      agenticBrowserAstral: "<span class=\"@c1\"></span> 智能体浏览器（Astral）",
-      youTellTheAgentWhat: "你告诉智能体你想要什么",
-      agentFetchesFiltersAndActs: "智能体跨服务获取、筛选并执行操作",
-      dataArrivesAsTypedJson: "数据通过 UADP 以带类型的 JSON 送达",
-      aiReadsStructuredObjectsNot: "AI 读取的是结构化对象，而不是 HTML 噪声",
-      oneInterfaceForEveryService: "一个界面，通向你使用的每一项服务",
+      aNewCategoryOfSoftware: "一种浏览器：AI 智能体与你在同样的真实标签页中工作，权限由你设定，每个动作你都看得见。",
       howAstralWorks: "Astral 如何运作",
-      astralSArchitectureHasFour: "Astral 的架构由四层协同组成，让智能体驱动的浏览成为可能：",
+      astralSArchitectureHasFour: "三点决定了 Astral 的工作方式：",
       whyUadpMatters: "为什么 UADP 很重要",
-      uadpUniversalAgenticDataProtocol: "<a href=\"/uadp\" class=\"@c3\">UADP（通用智能体数据协议）</a>是服务与智能体之间的契约。没有共同的协议，每个智能体浏览器都要为每个网站各自实现一套抓取适配器，维护起来苦不堪言，也使智能体驱动的浏览天生脆弱。",
+      uadpUniversalAgenticDataProtocol: "<a href=\"/uadp\" class=\"@c3\">UADP（Universal Agentic Data Protocol）</a>是一项规范，说明服务如何向智能体描述自己的数据。没有共同的约定，每个智能体都得用自己的方式去适应每个网站。",
       uadpDefines52CanonicalSchema: "UADP 定义了 10 个服务类别下的 52 种标准 Schema 类型：社交帖子、金融交易、文章、日历事件、消息、商品等。当服务支持 UADP 时，智能体就能可靠地查询它、跨服务比对数据并执行操作，全程无需读取一行 HTML。",
-      servicesThatDonTYet: "尚不支持 UADP 的服务由抓取适配器处理，它们把 HTML 规范化为 UADP Schema 类型，因此智能体看到的始终是结构化数据。该协议是公开的，<a href=\"https://github.com/joseespana/uadp-protocol\" target=\"_blank\" rel=\"noopener\" class=\"@c4\">欢迎在 GitHub 上了解</a>。",
+      servicesThatDonTYet: "UADP 以公开规范的形式发布：<a href=\"https://github.com/joseespana/uadp-protocol\" target=\"_blank\" rel=\"noopener\" class=\"@c4\">在 GitHub 上查看</a>。",
       agenticBrowserVsAiChatbot: "智能体浏览器与 AI 聊天机器人",
-      thisDistinctionMattersAnAi: "这一区别很重要。ChatGPT 或 Claude.ai 这样的 AI 聊天机器人依据训练数据生成回答，它不会连接你实时的银行账户、真实的收件箱或日历，也无法在现实世界中执行操作。",
-      anAiFirstBrowserLike: "像 Astral 这样以 AI 为先的浏览器则不同。它使用你的通行密钥向真实服务认证，获取实时数据，并代你执行操作：发送那封邮件、支付那张账单、下达那笔订单。LLM 是推理层，浏览器是执行层，二者缺一不可。",
-      theSimplestTestCanIt: "最简单的检验方式：它现在能查到你银行账户的真实余额吗？智能体浏览器可以，聊天机器人不行。",
+      thisDistinctionMattersAnAi: "聊天机器人在对话窗口里根据训练数据作答。智能体浏览器则给智能体一个可以工作的真实浏览器。",
+      anAiFirstBrowserLike: "在 Astral 中，智能体在你看得见的真实标签页里阅读和点击，权限由你设定，你可以随时叫停。模型负责推理，浏览器是工作发生的地方。",
       frequentlyAskedQuestions: "常见问题",
       keepExploring: "继续探索",
       seeAgentDrivenBrowsingIn: "看看智能体驱动的浏览如何运作",
-      downloadAstralAndAskIts: "下载 Astral，让它的智能体去获取数据、比较服务，或讲解 UADP 的工作方式。",
+      downloadAstralAndAskIts: "下载 Astral，连接你的编程智能体，看它在你的标签页里工作。",
       downloadAstral: "下载 Astral",
     },
     data: {
       list1: [
         {
-          title: "你说话或打字",
-          body: "“显示我最近三笔超过 200 美元的银行交易”，或“回复团队发来的所有未读邮件”。用自然语言，而不是网址。",
+          title: "真实标签页",
+          body: "Astral 是基于 Tauri 和 Solid.js 构建的桌面浏览器。页面在真实标签页中加载，智能体在其中做的事就是你所看到的。",
         },
         {
-          title: "智能体制定计划",
-          body: "Astral 的智能体运行时（通过 Anthropic API 调用 Claude claude-sonnet-4-6）会判断你的意图，确定要查询哪些服务，并规划 UADP 调用的顺序。",
+          title: "你的智能体通过 MCP 连接",
+          body: "Claude Code、Cursor、VS Code 或任何 MCP 客户端会操作你与它共享的标签页，权限由你选择，每次调用都会记入审计日志。",
         },
         {
-          title: "UADP 获取结构化数据",
-          body: "UADP 客户端使用你的通行密钥令牌发出带签名的请求。服务返回带类型的 JSON，而不是 HTML。智能体直接读取 uadp:transaction 或 uadp:email 这样的 Schema 类型。",
-        },
-        {
-          title: "界面由配置渲染",
-          body: "ComponentConfig 是可序列化的 JSON，你可以用语音自定义。它告诉 Solid.js 渲染引擎如何展示结果：没有写死的布局，也没有针对每个站点的 CSS。",
+          title: "聊天中的 Browse 模式",
+          body: "开启 Browse 后，Astral 的聊天可以使用你自己的模型密钥打开、阅读并点击标签页。提交、付款或删除任何内容之前，它都会先询问你。",
         },
       ],
       list2: [
@@ -160,33 +137,22 @@ export const zh: SiteOverride = {
         {
           label: "Astral 与 Arc",
         },
-        {
-          label: "使用场景：邮件",
-        },
       ],
     },
   },
   manifesto: {
     theses: [
       {
-        title: "浏览是一件苦差事，而不是目的。",
-        body: "没有人想浏览。人们想知道余额、发一条消息、追踪一个包裹、读一读新闻。浏览器是意图与结果之间的额外负担。Astral 消除了这层负担。",
+        title: "智能体应当在你看得见的地方工作。",
+        body: "藏在后台的自动化会话很难让人信任。智能体应当在真实标签页里行动：步骤可见，权限由你设定，停止按钮触手可及。",
       },
       {
         title: "能查询的，智能体就不该去抓取。",
         body: "抓取 HTML 来提取数据，就像为了回答一个事实而把整份报纸念给对方听。服务如果能开放结构化数据，就应当开放。UADP 就是这份契约。",
       },
       {
-        title: "集中的是意图，而不是数据。",
-        body: "你的数据留在原处：你的银行服务器、你的邮件服务商、你的日历。Astral 集中的是交互界面：一次对话、一个智能体、所有服务。集中在体验层，而不是存储层。",
-      },
-      {
-        title: "你的通行密钥。你的设备。你的密钥。",
-        body: "私钥属于硬件：你的 Secure Enclave、你的 TPM、你的 StrongBox。它们绝不经过网络，绝不接触服务器，也绝不存放在可能被攻破的数据库里。身份验证是一次本地操作，其余只是校验。",
-      },
-      {
-        title: "界面应由协议自行渲染，而不是为每个站点手工编写。",
-        body: "ComponentConfig 是可序列化的 JSON。渲染引擎读取它并生成你的界面；你可以用语音自定义，并在多台设备间同步。每接入一项新服务都无需设计师：协议规定形态，配置规定呈现。",
+        title: "机密不进入模型。",
+        body: "凭据应当存放在系统钥匙串中。Astral 会自己输入已保存的凭据，并在每个结果中将其遮蔽，这样智能体无需读取就能完成登录。",
       },
       {
         title: "智能体需要提示，而不是猜测。",
@@ -196,18 +162,10 @@ export const zh: SiteOverride = {
         title: "开放协议胜过封闭花园。",
         body: "Web 之所以成功，是因为 HTTP 和 HTML 是开放的；电子邮件之所以得以规模化，是因为 SMTP 是开放的。UADP 同样是开放的：任何服务都可以实现它，任何智能体都可以使用它，任何开发者都可以扩展它。为智能体访问数据而设的封闭协议，只会重蹈平台时代的所有覆辙。",
       },
-      {
-        title: "未来的浏览器不再展示页面，而是回答问题。",
-        body: "URL 是一个位置，问题是一个意图。Astral 路由的是意图，而不是位置。当你问“上个月我花了多少钱？”，正确的答案不是一个网址，而是一个有来源、经核实的数字，并且在你同意时直接采取行动。",
-      },
-      {
-        title: "所有服务，一个收件箱。",
-        body: "邮件、消息、通知、交易、社交提及，它们分散在各个应用里，各有各的登录和通知系统，争夺你的注意力。Astral 通过 UADP 将它们汇聚成一条信息流，由你的智能体代你分流、排序并回应。",
-      },
     ],
     articleJsonLd: {
       headline: "智能体网络宣言",
-      description: "九条主张：为什么传统浏览器不适合以 AI 为先的世界，以及智能体网络应该是什么样子。",
+      description: "关于 AI 智能体应如何使用网络的五条主张：在你看得见的标签页中，基于结构化数据，并让机密远离模型。",
       author: {
         name: "PerseuSoft",
       },
@@ -217,16 +175,16 @@ export const zh: SiteOverride = {
     },
     t: {
       theAgenticWebManifestoAstral: "智能体网络宣言 — Astral",
-      nineThesesOnWhyThe: "九条主张：为什么传统浏览器不适合以 AI 为先的世界，以及智能体网络应该是什么样子。",
+      nineThesesOnWhyThe: "关于 AI 智能体应如何使用网络的五条主张：在你看得见的标签页中，基于结构化数据，并让机密远离模型。",
       published20260417Perseusoft: "<span class=\"@c5\"></span> 发布于 2026-04-17 &middot; PerseuSoft",
       the: "&#8203;",
       agenticWebManifesto: "<span class=\"@c6\"> 智能体网络 </span> <br />宣言",
       theWebWasDesignedFor: "网络是为阅读 HTML 的人类而设计的。智能体值得更好的。",
       theseArenTPredictionsThey: "这些不是预测，而是我们今天构建 Astral 所围绕的设计约束。智能体网络不是某个遥远未来浏览器的一项功能，而是一种不同的软件，建立在不同的假设之上，以一种不同的协议为根基。",
-      ifYouThinkTheseConstraints: "如果你认同这些约束，请阅读 <a href=\"/uadp\" class=\"@c4\">UADP 协议规范</a>，<a href=\"/#download\" class=\"@c7\">下载 Astral</a>，并在其上继续构建。协议是开放的，浏览器即将到来。",
+      ifYouThinkTheseConstraints: "如果你认同这些约束，请阅读 <a href=\"/uadp\" class=\"@c4\">UADP 协议规范</a>，<a href=\"/#download\" class=\"@c7\">下载 Astral</a>，并在其上继续构建。协议是开放的。",
       perseusoftApril2026: "&mdash; PerseuSoft，2026 年 4 月",
       readyToBrowseDifferently: "准备好换一种方式浏览了吗？",
-      astralIsWhereTheManifesto: "Astral 让宣言成为现实。与智能体对话，连接服务，亲眼看看 UADP 的运作。",
+      astralIsWhereTheManifesto: "Astral 是宣言开始成形的地方：智能体在你的真实标签页中工作，而你始终掌控全局。",
       downloadAstral: "下载 Astral",
       readTheUadpSpec: "阅读 UADP 规范",
     },
@@ -242,16 +200,8 @@ export const zh: SiteOverride = {
         a: "服务在 /.well-known/uadp.json 发布一份清单，描述其端点、支持的 Schema 类型和认证要求。Astral 的 UADP 客户端在首次接触时获取并缓存该清单，之后智能体便清楚地知道这项服务能提供哪些数据。",
       },
       {
-        q: "如果某项服务不支持 UADP，会怎样？",
-        a: "Astral 内置抓取适配器：由 YAML 配置的规范化器，解析服务的 HTML 并映射到相应的 UADP Schema 类型。即使是并非原生支持 UADP 的服务，智能体拿到的也始终是结构化数据。原生支持永远是首选，适配器只是后备方案。",
-      },
-      {
-        q: "UADP 的规范是公开的吗？",
-        a: "是的。协议规范和参考实现可在 GitHub 获取，地址为 github.com/joseespana/uadp-protocol。任何服务都可以实现 UADP 端点，无需支付授权费用。",
-      },
-      {
-        q: "UADP 如何进行身份验证？",
-        a: "UADP 使用由通行密钥签名的令牌。验证身份时，你的设备用一个永不离开硬件（Secure Enclave、TPM 或 StrongBox）的私钥对质询进行签名，生成的令牌附在 UADP 请求上。服务验证该令牌，却从不接触你的凭据。",
+        q: "UADP 规范是公开的吗？",
+        a: "是的。UADP 规范以 MIT 许可证发布在 GitHub 上，任何服务都可以免费实现它。Astral 本身可免费下载，但其源代码并不公开。",
       },
     ],
     serviceCategories: [
@@ -288,7 +238,7 @@ export const zh: SiteOverride = {
     ],
     t: {
       uadpUniversalAgenticDataProtocol: "UADP — 通用智能体数据协议",
-      uadpIsTheOpenProtocol: "UADP 是一种开放协议，让 AI 智能体以结构化 JSON（而非 HTML）访问服务数据。了解自动发现、Schema 类型和通行密钥令牌的工作方式。",
+      uadpIsTheOpenProtocol: "UADP 是开放协议，让 AI 智能体以结构化 JSON 而非 HTML 读取服务数据：自动发现与模式注册表。",
       openProtocolAgentReadableWeb: "<span class=\"@c8\"></span> 开放协议 &middot; 智能体可读的网络",
       uadp: "UADP",
       universalAgenticDataProtocol: "通用智能体数据协议",
@@ -307,16 +257,14 @@ export const zh: SiteOverride = {
       everyUadpObjectCarriesGuaranteed: "每个 UADP 对象都带有保证存在的基础字段：<code class=\"@c10\">uadp_type</code>、<code class=\"@c10\">id</code>、<code class=\"@c10\">ts</code>、<code class=\"@c10\">label</code>、<code class=\"@c10\">ext</code>。服务特有的字段位于 <code class=\"@c10\">ext.*</code> 命名空间中。",
       aiHintsContextForAgents: "ai_hints — 写给智能体的上下文，而不是给用户看的",
       uadpManifestsAndResponsesInclude: "UADP 清单和响应中包含一个 <code class=\"@c10\">ai_hints</code> 字段，这是写给智能体的自由格式指引，不会展示给用户。提示会说明如何分页、哪些操作很常见、哪些数据已过期，以及智能体应当优先处理什么。",
-      gracefulDegradationScrapingAdapters: "优雅降级 — 抓取适配器",
-      servicesThatDonTNatively: "对于原生不支持 UADP 的服务，由抓取适配器处理：由 YAML 配置的规范化器从 HTML 中提取数据并映射到相应的 Schema 类型，智能体拿到的始终是带类型的 UADP 对象。原生 UADP 支持永远是首选；在普及过程中，适配器是务实的桥梁。",
       whyAgentsNeedAProtocol: "为什么智能体需要协议",
       theHistoryOfTheWeb: "Web 的历史就是协议的历史：HTTP 负责传输，HTML 负责文档，CSS 负责样式。每一种协议都解决了一个协作问题：它为发布者和浏览器提供了共同的契约，让双方可以各自独立演进。",
       theAgenticWebNeedsThe: "智能体网络需要同样的东西。没有 UADP，每个 AI 智能体团队都要为每项服务自建一层抓取逻辑，而服务一旦更新布局，这些逻辑就会失效。有了 UADP，服务开放稳定的 API，智能体使用带类型的 Schema，双方都能独立演进。",
       thisIsTheSameBet: "这与 1994 年 Web 下的赌注如出一辙：标准化协议，让生态在其上生长。UADP 就是为智能体下的这一注。规范与实现请见 <a href=\"https://github.com/joseespana/uadp-protocol\" target=\"_blank\" rel=\"noopener\" class=\"@c4\">github.com/joseespana/uadp-protocol</a>。",
       frequentlyAskedQuestions: "常见问题",
       relatedPages: "相关页面",
-      talkToAnAgentThat: "与说 UADP 的智能体对话",
-      astralSAgentWorksOn: "Astral 的智能体基于支持 UADP 的数据工作。关于你所连接的服务，问它什么都可以。",
+      talkToAnAgentThat: "阅读规范，然后试用 Astral",
+      astralSAgentWorksOn: "Astral 内置 UADP 客户端，可发现服务清单并读取其模式类型。阅读规范，然后下载浏览器。",
       downloadAstral: "下载 Astral",
       readTheSpec: "阅读规范",
     },
@@ -330,23 +278,10 @@ export const zh: SiteOverride = {
           title: "带类型的 Schema",
           body: "10 个类别共 52 种标准类型。每个 uadp:transaction 都有相同的保证字段。智能体无需逐个服务去适配，直接读取 Schema 即可。",
         },
-        {
-          title: "带签名的令牌",
-          body: "请求由你的通行密钥签名，服务验证签名。网络上不传输任何密码，你的私钥也绝不离开你的设备。",
-        },
       ],
       list2: [
         {
           label: "什么是智能体浏览器？",
-        },
-        {
-          label: "使用场景：邮件",
-        },
-        {
-          label: "使用场景：银行",
-        },
-        {
-          label: "使用场景：购物",
         },
         {
           label: "智能体网络宣言",
@@ -363,439 +298,39 @@ export const zh: SiteOverride = {
       backToTheHomePage: "返回首页",
     },
   },
-  useCaseBanking: {
-    faqStructuredData: {
-      mainEntity: [
-        {
-          name: "是否支持我的银行？",
-          acceptedAnswer: {
-            text: "Astral 支持任何提供 UADP 清单的银行。对于尚未原生支持 UADP 的银行，Astral 使用抓取适配器，把账户数据规范化为同样的结构化 JSON Schema。适配器库已覆盖美国、欧盟和英国的主要零售银行。",
-          },
-        },
-        {
-          name: "Astral 会保存我的银行凭据吗？",
-          acceptedAnswer: {
-            text: "不会。Astral 针对每项服务使用 WebAuthn 通行密钥，你的银行凭据绝不会输入到 Astral 中，也不会存放在任何服务器上。认证令牌按操作限定范围，使用后即失效。你的私钥绝不会离开设备的 Secure Enclave 或 TPM。",
-          },
-        },
-        {
-          name: "智能体可以未经我批准就转账吗？",
-          acceptedAnswer: {
-            text: "绝不可能。每一笔转出交易都需要你用通行密钥明确确认。智能体提出转账方案，向你展示确切的金额、去向和用途，你再通过生物识别或硬件密钥批准。这一步无法绕过。",
-          },
-        },
-        {
-          name: "智能体银行适用哪些监管规定？",
-          acceptedAnswer: {
-            text: "Astral 以“读取并操作”客户端的身份运行在你现有的银行账户之上，类似于欧盟 Open Banking PSD2 客户端的运作方式。Astral 不持有资金，不发行银行卡，也不提供金融服务，合规责任由底层银行承担。Astral 在此之上增加了一层保护隐私的智能体层。",
-          },
-        },
-      ],
-    },
-    t: {
-      agenticBankingYourFinancesOne: "智能体银行：你的财务，一次对话即可掌控 | Astral",
-      seeBalancesMoveMoneyCategorize: "查看余额、转账、给交易分类、支付账单，全部通过你的 Astral 智能体完成。通行密钥保护，密钥绝不离开你的设备，所有银行统一管理。",
-      useCaseBanking: "<span class=\"@c8\"></span> 使用场景 &middot; 银行",
-      agenticBankingYourFinancesOne2: "智能体银行 &mdash; <span class=\"@c6\"> 你的财务， </span> 一次对话即可掌控",
-      seeBalancesMoveMoneyCategorize2: "查看余额、转账、给交易分类、支付账单，全部通过你的智能体完成。通行密钥保护，密钥绝不离开你的设备。",
-      downloadAstral: "下载 Astral",
-      whyAstral: "为什么选择 Astral",
-      whyBankingNeedsAnAgentic: "为什么银行业务需要智能体层",
-      theAverageHouseholdHasAccounts: "普通家庭在 3 到 5 家金融机构都有账户：一家银行的活期账户，另一家的储蓄账户，第三家的信用卡，再加上一个投资券商和一家养老金机构。想查看净资产，就得打开六个不同的应用，登录六次，再在六个不同的界面之间心算。",
-      thatSBeforeYouTry: "而这还没开始真正操作。在账户之间转账，要处理路由号码、验证码和三步向导；发现一笔可疑扣款，要在各家机构成百上千笔交易中翻找。一个通过 UADP 与你所有银行对话的智能体，能消除所有这些麻烦。",
-      whatYourAgentCanDo: "你的智能体能做什么",
-      securityModel: "安全模型",
-      exampleConversations: "对话示例",
-      whatDidISpendOn: "“这个月我在餐饮上花了多少钱？”",
-      youVeSpent487On: "到目前为止，4 月你在餐饮上花了 487 美元：餐厅 210 美元，超市 195 美元，外卖应用 82 美元。比你 4 月的平均水平 413 美元高出 18%。需要按商户查看明细吗？",
-      move500ToMySavings: "“把 500 美元转到我的储蓄账户。”",
-      transfer500FromChaseChecking: "从 Chase 活期账户（...4821）向 Marcus 储蓄账户（...7703）转账 500 美元。转账后活期账户余额：2,143 美元。请用通行密钥确认后继续。",
-      showMeAnythingSuspiciousFrom: "“显示上周所有可疑的交易。”",
-      t2ItemsFlagged134: "发现 2 笔异常：(1) 4 月 14 日一笔 34.99 美元、来自“CLDSTRG-PRO”的扣款，你的记录中没有对应的订阅。(2) 4 月 15 日 Spotify 重复扣款 12.00 美元，而你 4 月 1 日已经付过费。需要我对这两笔都提出争议吗？",
-      frequentlyAskedQuestions: "常见问题",
-      exploreAstral: "探索 Astral",
-    },
-    data: {
-      list1: [
-        {
-          title: "统一余额视图",
-          body: "问一句“我现在的净资产是多少？”，就能得到一个汇总了活期、储蓄、信用卡和投资的答案。",
-        },
-        {
-          title: "发现周期性扣款",
-          body: "智能体会找出你已经忘记的订阅、重复扣款，以及定期账单的涨价。",
-        },
-        {
-          title: "设定储蓄规则",
-          body: "“每笔工资到账后，自动把 10% 转入储蓄。”规则以 UADP 操作的形式保存，可审计、可撤销。",
-        },
-        {
-          title: "比较利率",
-          body: "“我的储蓄账户利率有竞争力吗？”智能体会拉取各家机构的当前利率，告诉你是否值得转换。",
-        },
-        {
-          title: "按指令支付账单",
-          body: "“支付我的电费账单”：智能体找到正确的收款方，根据最新账单给出金额，并等待你用通行密钥确认。",
-        },
-        {
-          title: "每笔交易一次通行密钥",
-          body: "每一笔转出的付款都需要明确的生物识别或硬件密钥确认。没有你的主动批准，资金无法转出。",
-        },
-      ],
-      list2: [
-        {
-          title: "每笔交易一次 WebAuthn 通行密钥",
-          body: "每一个涉及资金转移的操作都会触发一次 WebAuthn 验证。你的生物识别（Face ID、指纹）或硬件密钥会生成加密签名，授权特定的交易金额和收款方。",
-        },
-        {
-          title: "加密确认",
-          body: "交易方案在展示之前由智能体运行时签名。你批准的始终是一份可检测篡改的内容：所见即所执行。",
-        },
-        {
-          title: "按操作限定范围的令牌",
-          body: "UADP 认证令牌仅限于单个操作，使用后立即失效。被泄露的令牌无法被重放，也无法用来授权另一笔交易。",
-        },
-        {
-          title: "提示词里没有助记词",
-          body: "私钥只存在于你设备的 Secure Enclave、TPM 或 StrongBox 中。它们绝不会被提取，绝不会被粘贴到聊天中，也绝不会在任何网络上传输。",
-        },
-      ],
-      list3: [
-        {
-          q: "是否支持我的银行？",
-          a: "Astral 支持任何提供 UADP 清单的银行。对于尚未原生支持 UADP 的银行，Astral 使用抓取适配器，把账户数据规范化为同样的结构化 JSON Schema。适配器库已覆盖美国、欧盟和英国的主要零售银行。",
-        },
-        {
-          q: "Astral 会保存我的银行凭据吗？",
-          a: "不会。Astral 针对每项服务使用 WebAuthn 通行密钥，你的银行凭据绝不会输入到 Astral 中，也不会存放在任何服务器上。认证令牌按操作限定范围，使用后即失效。你的私钥绝不会离开设备的 Secure Enclave 或 TPM。",
-        },
-        {
-          q: "智能体可以未经我批准就转账吗？",
-          a: "绝不可能。每一笔转出交易都需要你用通行密钥明确确认。智能体提出转账方案，向你展示确切的金额、去向和用途，你再通过生物识别或硬件密钥批准。这一步无法绕过。",
-        },
-        {
-          q: "智能体银行适用哪些监管规定？",
-          a: "Astral 以“读取并操作”客户端的身份运行在你现有的银行账户之上，类似于欧盟 Open Banking PSD2 客户端的运作方式。Astral 不持有资金，不发行银行卡，也不提供金融服务，合规责任由底层银行承担。Astral 在此之上增加了一层保护隐私的智能体层。",
-        },
-      ],
-      list4: [
-        {
-          label: "为什么选择 Astral",
-        },
-        {
-          label: "UADP 协议",
-        },
-        {
-          label: "邮件使用场景",
-        },
-        {
-          label: "购物使用场景",
-        },
-      ],
-    },
-  },
-  useCaseEmail: {
-    faqStructuredData: {
-      mainEntity: [
-        {
-          name: "支持 Gmail 吗？",
-          acceptedAnswer: {
-            text: "支持。Astral 目前可连接 Gmail、Outlook 和 Fastmail。任何提供 UADP 清单的服务商都受到原生支持。非 UADP 的服务商则通过 Astral 的抓取适配器接入，把你的收件箱规范化为智能体可以操作的结构化数据。",
-          },
-        },
-        {
-          name: "我的邮件会被 AI 提供商读取吗？",
-          acceptedAnswer: {
-            text: "只有你明确询问的内容才会发送给 LLM。你的私钥不会离开设备，Astral 也绝不会把你完整的收件箱发送到任何服务器。提示词只包含回答你的请求所需的最少上下文。",
-          },
-        },
-        {
-          name: "它能代我发送邮件吗？",
-          acceptedAnswer: {
-            text: "可以，但需要你的确认。智能体先起草回复并在发送前展示给你，你用通行密钥批准；没有明确的确认步骤，任何邮件都不会从你的账户发出。",
-          },
-        },
-        {
-          name: "如果服务商不支持 UADP 怎么办？",
-          acceptedAnswer: {
-            text: "Astral 会回退到抓取适配层。YAML 适配器定义把基于 HTML 的邮件客户端规范化为与原生 UADP 服务商相同的结构化 JSON Schema。从智能体的角度看，体验完全一致。",
-          },
-        },
-      ],
-    },
-    t: {
-      aiAgentForEmailStop: "邮件 AI 智能体：别再自己管理收件箱 | Astral",
-      astralSAiAgentReads: "Astral 的 AI 智能体跨 Gmail、Outlook 和 Fastmail 阅读、分流、起草并回复你的邮件，全部通过一次对话完成。通行密钥保护，本地优先。",
-      useCaseEmail: "<span class=\"@c1\"></span> 使用场景 &middot; 邮件",
-      aiAgentForEmailStop2: "邮件 AI 智能体 &mdash; <span class=\"@c6\"> 别再自己管理收件箱， </span> 交给你的智能体",
-      astralSAgentReadsTriages: "Astral 的智能体跨 Gmail、Outlook、Fastmail 阅读、分流、起草并回复你的邮件 &mdash; 全部通过一次对话完成。",
-      downloadAstral: "下载 Astral",
-      whyAstral: "为什么选择 Astral",
-      theInboxIsABroken: "收件箱是一个失效的界面",
-      emailWasDesignedForHumans: "电子邮件是为人类一封一封手动整理、阅读和回复而设计的。如今普通职场人每天要收到 120 多封邮件，收件箱成了第二份工作 &mdash; 分流、退订、稍后处理、打标签、归档，周而复始。",
-      noAmountOfFiltersOr: "再多的过滤器或智能文件夹，也解决不了一个本质上依赖人工操作的界面。问题不在邮件客户端，而在于有人在做一件见多识广的智能体本该处理的事。Astral 用一场对话取代了收件箱。",
-      whatYourAgentCanDo: "你的智能体能做什么",
-      howItWorks: "运作方式",
-      exampleConversations: "对话示例",
-      catchMeUpOnWhat: "“告诉我我外出期间错过了什么。”",
-      youGot47Emails3: "你收到了 47 封邮件，其中 3 封需要你关注：法务发来的合同修订（周五截止）、Marco 关于第三季度预算的提问，以及你的助理标记的一个日程冲突。其余都是新闻简报、收据和自动提醒，需要我帮你归档吗？",
-      declineThe3pmMeetingWith: "“礼貌地回绝下午 3 点和 Jensen 的会议。”",
-      draftReadyHiJensenThanks: "草稿已就绪：“Hi Jensen，谢谢邀请，但我周四下午 3 点没法参加。下周如果合适，很乐意另约时间。”要发送吗？",
-      unsubscribeFromAnythingIHaven: "“退订所有我 3 个月没打开过的邮件。”",
-      found14SendersMatchingThat: "找到 14 个符合条件的发件人：Morning Brew、ProductHunt 摘要、3 个 SaaS 试用简报，以及另外 9 个。我会向这 14 个全部发送退订请求。确认吗？",
-      privacyByDesign: "隐私优先的设计",
-      keysStayOnYourDevice: "密钥留在你的设备上",
-      webauthnPasskeysAreStoredIn: "WebAuthn 通行密钥存放在你设备的 Secure Enclave 或 TPM 中。Astral 的服务器从不持有你的认证凭据 &mdash; 哪怕只是暂时的。",
-      minimalContextToLlm: "发给 LLM 的上下文最少化",
-      onlyTheEmailContentRequired: "只有回答你具体请求所需的邮件内容才会发送给语言模型。你的完整收件箱绝不会成批离开你的设备。",
-      frequentlyAskedQuestions: "常见问题",
-      exploreAstral: "探索 Astral",
-    },
-    data: {
-      list1: [
-        {
-          title: "总结夜间邮件",
-          body: "醒来就能看到两句话的简报：什么重要，什么可以等，什么完全可以忽略。",
-        },
-        {
-          title: "用你的口吻起草回复",
-          body: "智能体基于你过往的回复来学习，写出像你本人的回复。你只需审阅、微调、确认。",
-        },
-        {
-          title: "只呈现重要的内容",
-          body: "收据、新闻简报和自动提醒都会被过滤掉，只有人与人之间的往来邮件才会送到你面前。",
-        },
-        {
-          title: "从邮件往来中安排日程",
-          body: "“和 Sarah 安排一个 30 分钟的通话”：智能体读取邮件往来，找出双方都有空的时段，并起草邀请，无需复制粘贴。",
-        },
-        {
-          title: "批量退订",
-          body: "“把我从所有 3 个月没打开过的邮件中移除”：智能体先识别、退订，并在执行前确认清单。",
-        },
-        {
-          title: "跟踪待办事项",
-          body: "埋在邮件往来中的承诺会被提取出来，作为任务呈现，不会有任何遗漏。",
-        },
-      ],
-      list2: [
-        {
-          title: "通过通行密钥连接",
-          body: "你的邮箱账户通过 WebAuthn 通行密钥关联。你的私钥留在你的设备上，Astral 绝不会看到你的密码。",
-        },
-        {
-          title: "UADP 获取结构化邮件",
-          body: "Astral 收到的不是 HTML，而是带有 ai_hints 字段的带类型 JSON 邮件。智能体借助这些元数据来排序并采取行动。",
-        },
-        {
-          title: "智能体代你行动",
-          body: "你用自然语言下达指令，智能体规划步骤，向你展示它将做什么，并在你批准后执行。",
-        },
-      ],
-      list3: [
-        {
-          q: "支持 Gmail 吗？",
-          a: "支持。Astral 目前可连接 Gmail、Outlook 和 Fastmail。任何提供 UADP 清单的服务商都受到原生支持。非 UADP 的服务商则通过 Astral 的抓取适配器接入，把你的收件箱规范化为智能体可以操作的结构化数据。",
-        },
-        {
-          q: "我的邮件会被 AI 提供商读取吗？",
-          a: "只有你明确询问的内容才会发送给 LLM。你的私钥不会离开设备，Astral 也绝不会把你完整的收件箱发送到任何服务器。提示词只包含回答你的请求所需的最少上下文。",
-        },
-        {
-          q: "它能代我发送邮件吗？",
-          a: "可以，但需要你的确认。智能体先起草回复并在发送前展示给你，你用通行密钥批准；没有明确的确认步骤，任何邮件都不会从你的账户发出。",
-        },
-        {
-          q: "如果服务商不支持 UADP 怎么办？",
-          a: "Astral 会回退到抓取适配层。YAML 适配器定义把基于 HTML 的邮件客户端规范化为与原生 UADP 服务商相同的结构化 JSON Schema。从智能体的角度看，体验完全一致。",
-        },
-      ],
-      list4: [
-        {
-          label: "为什么选择 Astral",
-        },
-        {
-          label: "UADP 协议",
-        },
-        {
-          label: "银行使用场景",
-        },
-        {
-          label: "购物使用场景",
-        },
-      ],
-    },
-  },
-  useCaseShopping: {
-    faqStructuredData: {
-      mainEntity: [
-        {
-          name: "支持哪些商店？",
-          acceptedAnswer: {
-            text: "Astral 支持任何提供 UADP 清单的零售商。目前，Amazon、eBay 和主要的独立商店已通过 UADP 适配器覆盖。对于不支持 UADP 的商店，Astral 的抓取适配器会把商品列表规范化为同样的结构化 JSON，供智能体用于比价和购物车操作。",
-          },
-        },
-        {
-          name: "智能体会不经询问就下单吗？",
-          acceptedAnswer: {
-            text: "不会。每一次购买都需要你用通行密钥明确确认。智能体先提出购物车方案，明确告诉你要订什么、在哪家商店、价格多少，你再通过生物识别或硬件密钥批准。Astral 不提供自动购买功能。",
-          },
-        },
-        {
-          name: "价格追踪是如何工作的？",
-          acceptedAnswer: {
-            text: "你告诉智能体一件商品和目标价格。Astral 会按计划轮询该商品的 UADP 端点，在价格低于你设定的阈值时通知你。你可以设为只通知，也可以在条件满足时自动提出购买方案，但仍需你用通行密钥确认。",
-          },
-        },
-        {
-          name: "退货怎么办？",
-          acceptedAnswer: {
-            text: "智能体可以通过与购买相同的 UADP 操作接口发起退货流程：找到你的订单，检查退货期限，生成退货标签或发起退款申请，并且在提交任何内容之前同样需要你的明确确认。",
-          },
-        },
-      ],
-    },
-    t: {
-      aiShoppingAgentDescribeIt: "AI 购物智能体：描述需求，由智能体来买 | Astral",
-      tellYourAstralAgentWhat: "告诉你的 Astral 智能体你需要什么。它会在 Amazon、eBay 和独立商店之间比价、追踪价格，并在购买前确认。通行密钥保护，本地优先。",
-      useCaseShopping: "<span class=\"@c1\"></span> 使用场景 &middot; 购物",
-      aiShoppingAgentDescribeIt2: "AI 购物智能体 &mdash; <span class=\"@c6\"> 描述需求， </span> 由智能体来买",
-      tellYourAgentWhatYou: "告诉你的智能体你需要什么。它会在 Amazon、eBay 和独立商店之间比价 &mdash; 然后在购买前向你确认。",
-      downloadAstral: "下载 Astral",
-      whyAstral: "为什么选择 Astral",
-      theShoppingTabHell: "购物标签页地狱",
-      buyingSomethingOnlineIsSupposed: "在网上购物本应很方便，实际上却要打开 12 个标签页：Amazon、eBay、三个品牌官网、两个比价工具、一个评测聚合站，还有一个 2022 年的 Reddit 帖子。你要对比参数，盯着被付费评论抬高的星级，最后只能凭感觉猜哪个最划算。",
-      priceComparisonSitesAreCrawlers: "比价网站是抓取旧数据的爬虫，评测网站被人操纵。做完所有调研后，你还得手动加入购物车、填写地址、选择配送方式，如果买的东西来自不同店铺，还要重复多次。一个读取结构化 UADP 商品数据的智能体，省掉了这些全部步骤。",
-      whatYourAgentCanDo: "你的智能体能做什么",
-      exampleConversations: "对话示例",
-      findMeAUsbC: "“帮我找一个 40 美元以下、兼容 Mac 的 USB-C 扩展坞。”",
-      found3StrongOptionsUnder: "找到 3 个 40 美元以下的不错选择：Anker 5-in-1（34 美元，4.6 星，1.2 万条评论）、CalDigit Soho（38 美元，4.8 星，3 千条评论）和 Satechi 6-in-1（39 美元，4.5 星，8 千条评论）。均已确认兼容 macOS。需要完整的规格对比吗？",
-      trackTheSonyWh1000xm5: "“追踪 Sony WH-1000XM5，价格低于 250 美元时买下。”",
-      priceAlertSetCurrentPrice: "价格提醒已设置。当前价格：Amazon 上 279 美元。我会每天监控，价格低于 250 美元时通知你。到时我会提出购买方案等你确认，不会未经询问就下单。",
-      reOrderTheCoffeeI: "“再订一次我上个月买的咖啡。”",
-      foundItIntelligentsiaBlackCat: "找到了：Intelligentsia Black Cat Espresso，12 盎司，3 月 19 日在 Amazon 以 17.95 美元购买。当前价格为 18.49 美元。加入购物车并用通行密钥确认吗？",
-      howPurchasesHappen: "购买是如何发生的",
-      frequentlyAskedQuestions: "常见问题",
-      exploreAstral: "探索 Astral",
-    },
-    data: {
-      list1: [
-        {
-          title: "通过 UADP 跨商店搜索",
-          body: "一次请求同时分发到 Amazon、eBay 和所有支持 UADP 的零售商。结果以带类型的 JSON 返回，可比较、可排序、可筛选。",
-        },
-        {
-          title: "追踪任何商品的价格",
-          body: "设定一个目标价格，智能体按计划监控，一旦降价立即提醒你。无需浏览器扩展，它直接在 Astral 内部原生运行。",
-        },
-        {
-          title: "合并购物车操作",
-          body: "要从多家商店购买？智能体会汇总成统一的购物车视图，让你在同一处检查所有内容，并用一次确认流程完成每一笔订单。",
-        },
-        {
-          title: "核实评价",
-          body: "智能体会把评分与已验证的购买数据和第三方评论分析交叉比对，标出评论质量疑似被操纵的商品。",
-        },
-        {
-          title: "用通行密钥确认",
-          body: "每一次购买都会触发一次 WebAuthn 验证。你能清楚看到买什么、在哪里买、价格多少，并通过生物识别或硬件密钥批准。",
-        },
-        {
-          title: "从历史记录再次订购",
-          body: "“再订一次我上个月买的咖啡”：智能体从你的订单历史中找到确切的商品，并以当前价格提出再次购买。",
-        },
-      ],
-      list2: [
-        {
-          title: "智能体提出方案",
-          body: "智能体搜索、比较并汇总成购物车，向你准确呈现它打算购买的内容：商品、商店、价格、配送。",
-        },
-        {
-          title: "你来审阅",
-          body: "在任何事情发生之前，你都能看到完整的购物车。可以修改数量、更换商店，或者直接拒绝某些商品。",
-        },
-        {
-          title: "通行密钥确认",
-          body: "WebAuthn 验证把你的生物识别或硬件密钥与确切的购物车内容绑定在一起，该签名无法用于其他订单。",
-        },
-        {
-          title: "通过 UADP 下单",
-          body: "Astral 通过零售商的 UADP 操作端点提交订单，你会在对话中收到确认回执。",
-        },
-      ],
-      list3: [
-        {
-          q: "支持哪些商店？",
-          a: "Astral 支持任何提供 UADP 清单的零售商。目前，Amazon、eBay 和主要的独立商店已通过 UADP 适配器覆盖。对于不支持 UADP 的商店，Astral 的抓取适配器会把商品列表规范化为同样的结构化 JSON，供智能体用于比价和购物车操作。",
-        },
-        {
-          q: "智能体会不经询问就下单吗？",
-          a: "不会。每一次购买都需要你用通行密钥明确确认。智能体先提出购物车方案，明确告诉你要订什么、在哪家商店、价格多少，你再通过生物识别或硬件密钥批准。Astral 不提供自动购买功能。",
-        },
-        {
-          q: "价格追踪是如何工作的？",
-          a: "你告诉智能体一件商品和目标价格。Astral 会按计划轮询该商品的 UADP 端点，在价格低于你设定的阈值时通知你。你可以设为只通知，也可以在条件满足时自动提出购买方案，但仍需你用通行密钥确认。",
-        },
-        {
-          q: "退货怎么办？",
-          a: "智能体可以通过与购买相同的 UADP 操作接口发起退货流程：找到你的订单，检查退货期限，生成退货标签或发起退款申请，并且在提交任何内容之前同样需要你的明确确认。",
-        },
-      ],
-      list4: [
-        {
-          label: "为什么选择 Astral",
-        },
-        {
-          label: "UADP 协议",
-        },
-        {
-          label: "邮件使用场景",
-        },
-        {
-          label: "银行使用场景",
-        },
-      ],
-    },
-  },
   vsArc: {
     faqJsonLd: {
       mainEntity: [
         {
           name: "Astral 是 Arc 的替代品吗？",
           acceptedAnswer: {
-            text: "Astral 并不是 Arc 的直接替代品，而是 Arc 愿景之后的下一步。Arc 重新想象了人类如何浏览；Astral 则彻底去掉了浏览这一层：由 AI 智能体通过 UADP 获取、筛选并呈现你的数据，让你根本不必打开标签页。如果你喜欢 Arc 的理念，Astral 就是这种理念的延伸。",
+            text: "不是直接替代。Arc 重新设计了人们浏览网页的方式；Astral 则让 AI 智能体与你在同样的真实标签页中工作。两者可以并行使用。",
           },
         },
         {
           name: "我可以同时运行 Astral 和 Arc 吗？",
           acceptedAnswer: {
-            text: "可以。Astral 是原生的 Tauri 2 桌面应用，可以与 Arc、Chrome 或任何其他浏览器并行运行。交互式网页和井然有序的空间交给 Arc；当你希望智能体替你完成任务、而你根本不想打开浏览器时，就用 Astral。",
+            text: "可以。Astral 是基于 Tauri 2 的原生桌面应用，可与 Arc、Chrome 或其他任何浏览器并行运行。想用 Spaces 和命令栏时用 Arc；想让 AI 智能体在你的标签页中工作时用 Astral。",
           },
         },
         {
           name: "Astral 有像 Arc 那样的可视化浏览界面吗？",
           acceptedAnswer: {
-            text: "Astral 有界面：一个对话式外壳，以及由 ComponentConfig 渲染的结构化数据面板，但它不会渲染任意网页。这个界面用于阅读智能体的回复和管理服务，而不是传统的基于标签页的导航。",
-          },
-        },
-        {
-          name: "在智能体工作流中，Arc 的 Spaces 和 Easels 会怎样？",
-          acceptedAnswer: {
-            text: "Arc 的 Spaces 是整理打开的标签页的好办法。在 Astral 中，你整理的是服务和智能体工作流，而不是标签页。ComponentConfig 让你的智能体排布面板、卡片和信息流：全部通过语音或文字指令驱动，保存在你的本地配置文件中，并在多台设备间同步。",
+            text: "有。Astral 有真实标签页，能渲染普通网页，并带有聊天面板、书签和 DevTools 抽屉。它没有 Arc 的 Spaces 或 Easels。",
           },
         },
       ],
     },
     t: {
       astralVsArcTheAgentic: "Astral 与 Arc：Arc 浏览器的智能体替代方案",
-      arcReimaginedBrowsingForHumans: "Arc 为人类重新想象了浏览，Astral 则彻底去掉浏览器：由智能体通过 UADP 处理你的数据。来了解 Arc 的智能体替代方案。",
+      arcReimaginedBrowsingForHumans: "Arc 为人重新设计了浏览。Astral 则让 AI 智能体与你在同样的标签页里工作。看看两者的对比。",
       breadcrumb: "面包屑导航",
       astral: "Astral",
       vsArc: "对比 Arc",
       comparisonAgenticBrowserVsArc: "<span class=\"@c8\"></span> 对比 &middot; 智能体浏览器与 Arc",
       astralVsArcTheAgentic2: "Astral 与 Arc：<br /> <span class=\"@c6\"> Arc 浏览器的智能体替代方案 </span>",
       arcIsGenuinelyBeautifulThe: "Arc 确实很美。The Browser Company 为浏览器应有的外观与手感树立了新标准：Spaces、Easels、Little Arc、命令栏。它是近年来最用心的浏览器体验，我们对此由衷认可。",
-      astralIsTheNextStep: "Astral 是 Arc 的理念所指向的下一步：如果你根本不需要浏览，会怎样？AI 智能体通过开放的 <a href=\"/uadp\" class=\"@c3\">UADP 协议</a>以结构化 JSON 访问你的数据，用你的通行密钥为请求签名，并在你用语音配置的<a href=\"/agentic-browser\" class=\"@c3\">对话界面</a>中呈现结果。没有标签页，没有网址，不用浏览。",
+      astralIsTheNextStep: "Astral 提出了另一个问题：如果你的 AI 智能体和你在同样的真实标签页里工作会怎样？编程智能体通过 MCP 连接，你能看到每一个动作；服务也可以通过开放的 <a href=\"/uadp\" class=\"@c3\">UADP 协议</a>向智能体描述自己的数据。了解什么是<a href=\"/agentic-browser\" class=\"@c3\">智能体浏览器</a>。",
       sideBySideAgenticAlternative: "并排对比：智能体方案与 Arc 浏览器",
       dimension: "维度",
       agentic: "（智能体）",
@@ -808,45 +343,30 @@ export const zh: SiteOverride = {
       astralVsChrome: "Astral 与 Chrome",
       astralVsDia: "Astral 与 Dia",
       takeTheNextStepBeyond: "迈出超越 Arc 的下一步",
-      downloadAstralAndSeeWhat: "下载 Astral，体验原生面向智能体的浏览是什么感觉。没有标签页，只需告诉智能体你需要什么。",
+      downloadAstralAndSeeWhat: "下载 Astral，体验与 AI 智能体共用标签页是什么感觉。",
       downloadAstral: "下载 Astral",
     },
     data: {
       list1: [
         {
           feature: "理念",
-          astral: "不用浏览：智能体代你获取、筛选并呈现数据",
+          astral: "与 AI 智能体共用的浏览器：真实标签页，智能体与你并肩工作",
           arc: "精美的浏览：重新设计的标签页、空间和命令栏",
         },
         {
-          feature: "主要输入方式",
-          astral: "向你的 AI 智能体发出语音或文字指令",
-          arc: "以键盘为先的浏览，搭配精致的命令栏",
-        },
-        {
           feature: "标签页",
-          astral: "没有：服务和智能体工作流取代标签页",
+          astral: "真实标签页；智能体只在你与它共享的标签页中工作",
           arc: "空间、固定标签页和自动归档",
         },
         {
           feature: "AI 集成",
-          astral: "原生面向智能体：AI 是主要驱动力，而不是侧边栏功能",
+          astral: "智能体通过 MCP 连接并在真实标签页中工作；聊天的 Browse 模式使用你自己的模型密钥",
           arc: "Arc Max 的 AI 功能（摘要、问答）作为附加功能",
         },
         {
           feature: "隐私",
-          astral: "本地优先、通行密钥签名的令牌、零密码，密钥永不离开设备",
+          astral: "本地优先：书签和密码留在你的设备上，机密保存在系统钥匙串中",
           arc: "通过 The Browser Company 的服务器进行云同步",
-        },
-        {
-          feature: "数据访问模式",
-          astral: "通过开放的 UADP 协议获取结构化 JSON，并以抓取作为后备",
-          arc: "标准的 HTTP / HTML 渲染，并执行 JS",
-        },
-        {
-          feature: "跨服务工作流",
-          astral: "原生支持：智能体在一次请求中统筹邮件、银行和购物",
-          arc: "手动：用户在各个服务之间打开标签页",
         },
         {
           feature: "开放协议",
@@ -856,34 +376,26 @@ export const zh: SiteOverride = {
       ],
       list2: [
         {
-          title: "你讨厌管理标签页",
-          body: "Arc 的自动归档是朝正确方向迈出的一步。Astral 彻底去掉了标签页这一范式，由你的智能体把信息送到你面前。",
-        },
-        {
           title: "你希望 AI 做得更多",
-          body: "Arc Max 是给浏览器加上 AI，Astral 则让 AI 成为浏览器。这种差别不是表面上的，而是架构上的。",
+          body: "Arc Max 为浏览器添加 AI 功能。在 Astral 中，你自己的编程智能体会连接到浏览器，并在你看得见的同样的标签页中工作。",
         },
         {
           title: "你在意隐私",
-          body: "如果你曾觉得 Arc 的云同步是一种妥协，那么 Astral 的本地优先设计和由 Secure Enclave 支持的通行密钥会让你有回家的感觉。",
+          body: "如果 Arc 的云同步曾让你觉得是一种妥协，Astral 会把书签和密码留在你的设备上，把机密保存在系统钥匙串中。",
         },
       ],
       list3: [
         {
           q: "Astral 是 Arc 的替代品吗？",
-          a: "Astral 并不是 Arc 的直接替代品，而是 Arc 愿景之后的下一步。Arc 重新想象了人类如何浏览；Astral 则彻底去掉了浏览这一层：由 AI 智能体通过 UADP 获取、筛选并呈现你的数据，让你根本不必打开标签页。如果你喜欢 Arc 的理念，Astral 就是这种理念的延伸。",
+          a: "不是直接替代。Arc 重新设计了人们浏览网页的方式；Astral 则让 AI 智能体与你在同样的真实标签页中工作。两者可以并行使用。",
         },
         {
           q: "我可以同时运行 Astral 和 Arc 吗？",
-          a: "可以。Astral 是原生的 Tauri 2 桌面应用，可以与 Arc、Chrome 或任何其他浏览器并行运行。交互式网页和井然有序的空间交给 Arc；当你希望智能体替你完成任务、而你根本不想打开浏览器时，就用 Astral。",
+          a: "可以。Astral 是基于 Tauri 2 的原生桌面应用，可与 Arc、Chrome 或其他任何浏览器并行运行。想用 Spaces 和命令栏时用 Arc；想让 AI 智能体在你的标签页中工作时用 Astral。",
         },
         {
           q: "Astral 有像 Arc 那样的可视化浏览界面吗？",
-          a: "Astral 有界面：一个对话式外壳，以及由 ComponentConfig 渲染的结构化数据面板，但它不会渲染任意网页。这个界面用于阅读智能体的回复和管理服务，而不是传统的基于标签页的导航。",
-        },
-        {
-          q: "在智能体工作流中，Arc 的 Spaces 和 Easels 会怎样？",
-          a: "Arc 的 Spaces 是整理打开的标签页的好办法。在 Astral 中，你整理的是服务和智能体工作流，而不是标签页。ComponentConfig 让你的智能体排布面板、卡片和信息流：全部通过语音或文字指令驱动，保存在你的本地配置文件中，并在多台设备间同步。",
+          a: "有。Astral 有真实标签页，能渲染普通网页，并带有聊天面板、书签和 DevTools 抽屉。它没有 Arc 的 Spaces 或 Easels。",
         },
       ],
     },
@@ -894,39 +406,39 @@ export const zh: SiteOverride = {
         {
           name: "Astral 会取代 Chrome 吗？",
           acceptedAnswer: {
-            text: "不会完全取代，至少目前不会。Chrome 擅长渲染任意网页、运行 Web 应用和支持老旧站点。Astral 取代的是你每天都在做的智能体工作流：邮件分流、查看银行账户、购物、读信息流。可以把它看作你的 AI 智能体用的 Chrome，处理重复的数据任务，让你少花时间在标签页上。",
+            text: "不完全是，至少目前还不是。Chrome 拥有丰富的扩展生态，也是大多数网站所针对测试的浏览器。Astral 是用于与 AI 智能体协作的补充型浏览器：与编程智能体一起构建和测试 Web 应用，并与当前页面对话。",
           },
         },
         {
           name: "我可以同时使用 Astral 和 Chrome 吗？",
           acceptedAnswer: {
-            text: "当然可以。Astral 以原生桌面应用（Tauri 2）的形式运行，可与你已有的任何浏览器并存。交互式 Web 应用和老旧站点用 Chrome；想让 AI 智能体查看收件箱、追踪包裹或汇总银行对账单时，就用 Astral。",
+            text: "当然可以。Astral 作为原生桌面应用（Tauri 2）运行，可与你已有的任何浏览器并存。扩展和日常账户用 Chrome；想让编程智能体在你看得见的标签页中操作并测试你的应用时用 Astral。",
           },
         },
         {
           name: "Astral 支持 Chrome 扩展吗？",
           acceptedAnswer: {
-            text: "不支持。Astral 不渲染网页，扩展没有可挂接的对象。取而代之的是，功能通过 UADP 服务适配器和 ComponentConfig 布局来扩展。如果你依赖某个特定的扩展，目前这类用法最好还是留在 Chrome 中。",
+            text: "不支持——Astral 不运行 Chrome 扩展，功能通过本地应用插件来扩展。如果你依赖某个特定扩展，这部分请继续使用 Chrome。",
           },
         },
         {
           name: "Astral 支持 Windows、Mac 和 Linux 吗？",
           acceptedAnswer: {
-            text: "支持。Astral 基于 Tauri 2 构建，一套代码库面向 macOS、Windows 和 Linux。移动应用（Android 和 iOS）在路线图上。桌面安装包目前处于 pre-alpha 阶段，注册后即可在发布时收到通知。",
+            text: "有。Astral 基于 Tauri 2 构建，用同一套代码面向 macOS、Windows 和 Linux。桌面安装包处于 pre-alpha 阶段，Windows 版尚未在真机上验证。",
           },
         },
       ],
     },
     t: {
       astralVsChromeWhyAn: "Astral 与 Chrome：为什么智能体浏览器胜过传统浏览器",
-      chromeRendersPagesForHumans: "Chrome 为人类渲染页面，Astral 让 AI 智能体以结构化方式访问你的数据。对比智能体浏览器与 Chrome，看看各自何时更胜一筹。",
+      chromeRendersPagesForHumans: "Chrome 为人渲染网页。Astral 让 AI 智能体与你在同样的真实标签页中工作。对比两者，看看各自何时更胜一筹。",
       breadcrumb: "面包屑导航",
       astral: "Astral",
       vsChrome: "对比 Chrome",
       comparisonAgenticBrowserVsChrome: "<span class=\"@c1\"></span> 对比 &middot; 智能体浏览器与 Chrome",
       astralVsChromeWhyAn2: "Astral 与 Chrome：<br /> <span class=\"@c6\"> 为什么智能体浏览器胜过传统浏览器 </span>",
-      chromeIsAMasterpieceOf: "Chrome 是渲染引擎工程的杰作：它把原始 HTML 变成供人眼阅读的像素。Astral 则截然不同：它是为 AI 智能体打造的界面，智能体通过开放的 <a href=\"/uadp\" class=\"@c3\">UADP 协议</a>以结构化 JSON 访问你的数据。没有渲染，没有标签页，没有表单。只要告诉智能体你需要什么，剩下的交给它，由你的通行密钥签名，私钥绝不离开你的设备。",
-      theAgenticBrowserVsChrome: "智能体浏览器与 Chrome 之争，并不在于谁渲染网页更快，而在于计算的未来究竟是否还需要浏览器，还是需要一个早已知道你需要什么的智能体。",
+      chromeIsAMasterpieceOf: "Chrome 是渲染引擎工程的杰作——它把原始 HTML 变成供人眼阅读的像素。Astral 是另一种浏览器：你和 AI 智能体共用的真实标签页。编程智能体通过 MCP 连接，在你看得见的标签页中工作；服务也可以通过开放的 <a href=\"/uadp\" class=\"@c3\">UADP 协议</a>向智能体描述自己的数据。",
+      theAgenticBrowserVsChrome: "智能体浏览器与 Chrome 之争，不在于谁渲染页面更快，而在于你的智能体是在隐藏的自动化会话中工作，还是在你看得见的同样的标签页中工作。",
       sideBySideAgenticBrowser: "并排对比：智能体浏览器与 Chrome",
       feature: "功能",
       agenticBrowser: "（智能体浏览器）",
@@ -934,67 +446,57 @@ export const zh: SiteOverride = {
       whenChromeStillWins: "Chrome 仍然更胜一筹的时候",
       astralIsComplementaryToChrome: "Astral 是 Chrome 的补充，而不是可直接替换的产品。我们坦诚说明它的局限。",
       whenAstralWins: "Astral 更胜一筹的时候",
-      agenticWorkflowsWhereYouWant: "你想要结果，而不是一次浏览会话的智能体工作流。",
+      agenticWorkflowsWhereYouWant: "与编程智能体一起构建并检验 Web 应用。",
       frequentlyAskedQuestions: "常见问题",
       whatIsAnAgenticBrowser: "什么是智能体浏览器？",
       aboutUadp: "关于 UADP",
       astralVsArc: "Astral 与 Arc",
       astralVsDia: "Astral 与 Dia",
       readyToBrowseWithAn: "准备好和智能体一起浏览了吗？",
-      downloadAstralTalkToAn: "下载 Astral，与 AI 智能体对话，亲自体验智能体浏览器与 Chrome 的差别。",
+      downloadAstralTalkToAn: "下载 Astral，连接你的编程智能体，亲自感受其中的差别。",
       downloadAstral: "下载 Astral",
     },
     data: {
       list1: [
         {
           feature: "主要界面",
-          astral: "对话式：对你的 AI 智能体说话或打字",
+          astral: "真实标签页，外加可替你浏览的聊天，以及供编程智能体使用的 MCP 服务器",
           chrome: "可视化：在网页中点击、滚动、输入",
         },
         {
           feature: "数据访问",
-          astral: "通过 UADP 获取结构化 JSON，无需解析 HTML",
+          astral: "渲染普通网页；发布 UADP 的服务还可以返回结构化 JSON",
           chrome: "渲染 HTML，没有结构化数据层",
         },
         {
           feature: "隐私模型",
-          astral: "本地优先、通行密钥签名的令牌，密钥永不离开设备",
+          astral: "本地优先：书签和密码留在你的设备上，机密保存在系统钥匙串中",
           chrome: "云同步的配置文件、Cookie 和第三方跟踪",
         },
         {
           feature: "扩展",
-          astral: "UADP 服务适配器（协议层）",
+          astral: "本地应用插件；不支持 Chrome 扩展",
           chrome: "丰富的扩展生态（Manifest V3）",
         },
         {
           feature: "AI 集成",
-          astral: "原生面向智能体：AI 是主要驱动力",
+          astral: "为智能体而备：MCP 服务器和聊天的 Browse 模式",
           chrome: "AI 外挂（Gemini Nano，可选）",
-        },
-        {
-          feature: "身份验证",
-          astral: "由 Secure Enclave / TPM 支持的 WebAuthn 通行密钥",
-          chrome: "密码 + 可选的通行密钥支持",
         },
         {
           feature: "与你的智能体协作",
           astral: "支持：从头到尾为智能体驱动的工作流而构建",
           chrome: "部分支持：智能体可通过 CDP 驱动，并非原生",
         },
-        {
-          feature: "集中管理服务",
-          astral: "是：邮件、银行、购物、社交集于一个智能体界面",
-          chrome: "否：每项服务都需要单独的标签页",
-        },
       ],
       list2: [
         {
-          title: "任意网页",
-          body: "如果某项服务既没有 UADP 清单，也没有抓取适配器，Chrome 能渲染它，Astral 不能。复杂的单页应用、交互式仪表盘和老旧的内网应用仍应留在 Chrome 中。",
+          title: "Chrome 扩展",
+          body: "Astral 不运行 Chrome 扩展。如果你依赖某个扩展，这部分请继续使用 Chrome。",
         },
         {
-          title: "浏览器游戏与 WebGL",
-          body: "Astral 没有渲染引擎。游戏、WebGL 体验和功能丰富的交互式 Web 应用，毫无疑问是 Chrome 的领地。",
+          title: "DRM 流媒体",
+          body: "需要 Widevine DRM 的服务无法在 Astral 内播放，这类内容请使用 Chrome。",
         },
         {
           title: "DevTools 与 Web 开发",
@@ -1003,38 +505,34 @@ export const zh: SiteOverride = {
       ],
       list3: [
         {
-          title: "邮件分流",
-          body: "“总结我的未读邮件，并标出银行发来的内容。”一句话，省去二十分钟的标签页管理。",
+          title: "与编程智能体一起构建",
+          body: "通过 MCP 连接 Claude Code、Cursor 或 VS Code。智能体在你面前的标签页中操作，而你看着它。",
         },
         {
-          title: "银行与金融",
-          body: "查看余额、发现异常交易、获取每周支出汇总，全程无需登录银行网站。",
+          title: "留住测试",
+          body: "把跑通的流程变成带步骤报告和截图的已保存测试，并用 astral-test 在 CI 中重放。",
         },
         {
-          title: "购物与价格追踪",
-          body: "“帮我找 120 美元以下最划算的跑鞋。”智能体负责搜索、比较并汇报，你只需批准。",
-        },
-        {
-          title: "定时任务",
-          body: "让你的智能体按你设定的时间预约、追踪快递、监控社交提及，无需盯着。",
+          title: "一起调试",
+          body: "网络、控制台、Error Inbox 和页面性能，与你的智能体共享。",
         },
       ],
       list4: [
         {
           q: "Astral 会取代 Chrome 吗？",
-          a: "不会完全取代，至少目前不会。Chrome 擅长渲染任意网页、运行 Web 应用和支持老旧站点。Astral 取代的是你每天都在做的智能体工作流：邮件分流、查看银行账户、购物、读信息流。可以把它看作你的 AI 智能体的专属界面，处理重复的数据任务，让你少花时间在标签页上。",
+          a: "不完全是，至少目前还不是。Chrome 拥有丰富的扩展生态，也是大多数网站所针对测试的浏览器。Astral 是用于与 AI 智能体协作的补充型浏览器：与编程智能体一起构建和测试 Web 应用，并与当前页面对话。",
         },
         {
           q: "我可以同时使用 Astral 和 Chrome 吗？",
-          a: "当然可以。Astral 以原生桌面应用（Tauri 2）的形式运行，可与你已有的任何浏览器并存。交互式 Web 应用和老旧站点用 Chrome；想让 AI 智能体查看收件箱、追踪包裹或汇总银行对账单时，就用 Astral。",
+          a: "当然可以。Astral 作为原生桌面应用（Tauri 2）运行，可与你已有的任何浏览器并存。扩展和日常账户用 Chrome；想让编程智能体在你看得见的标签页中操作并测试你的应用时用 Astral。",
         },
         {
           q: "Astral 支持 Chrome 扩展吗？",
-          a: "不支持。Astral 不渲染网页，扩展没有可挂接的对象。取而代之的是，功能通过 UADP 服务适配器和 ComponentConfig 布局来扩展。如果你依赖某个特定的扩展，目前这类用法最好还是留在 Chrome 中。",
+          a: "不支持——Astral 不运行 Chrome 扩展，功能通过本地应用插件来扩展。如果你依赖某个特定扩展，这部分请继续使用 Chrome。",
         },
         {
           q: "Astral 支持 Windows、Mac 和 Linux 吗？",
-          a: "当然。Astral 基于 Tauri 2 构建，一套代码库面向 macOS、Windows 和 Linux。移动应用（Android 和 iOS）在路线图上。桌面安装包目前处于 pre-alpha 阶段。",
+          a: "有。Astral 基于 Tauri 2 构建，用同一套代码面向 macOS、Windows 和 Linux。桌面安装包处于 pre-alpha 阶段，Windows 版尚未在真机上验证。",
         },
       ],
     },
@@ -1045,7 +543,7 @@ export const zh: SiteOverride = {
         {
           name: "Astral 与 Dia 有何不同？",
           acceptedAnswer: {
-            text: "Dia 和 Astral 都把 AI 放在浏览体验的中心，关键区别在于协议和隐私。Astral 构建于 UADP 之上：这是一种开放的结构化数据协议，你的智能体通过带签名的 JSON（而不是抓取 HTML）访问服务。你的私钥绝不会离开设备（Secure Enclave / TPM）。Dia 则是在传统浏览器引擎外包一层 AI，采用专有的方式。",
+            text: "两者都把 AI 放在浏览体验的中心。Astral 让 Claude Code 等外部智能体通过 MCP 连接，并在你看得见的同样的标签页中工作，同时遵循 UADP 这一面向结构化数据的开放协议；凭据留在系统钥匙串中。Dia 则是在传统浏览器外包了一层 AI，采用专有方案。",
           },
         },
         {
@@ -1057,27 +555,27 @@ export const zh: SiteOverride = {
         {
           name: "Astral 的“本地优先”是什么意思？",
           acceptedAnswer: {
-            text: "本地优先意味着你的私钥、智能体配置和数据缓存都存放在你的设备上。Astral 使用由 Secure Enclave（macOS/iOS）、TPM（Windows）或 StrongBox（Android）支持的 WebAuthn 通行密钥。任何云服务都不会看到你的私钥。跨设备同步使用由你的通行密钥签名的加密数据。",
+            text: "本地优先意味着你的书签、密码和已保存的测试都在你的设备上，凭据和你自己的模型密钥等机密保存在系统钥匙串中。Astral 目前还不支持跨设备同步。",
           },
         },
         {
           name: "Astral 能访问不支持 UADP 的服务吗？",
           acceptedAnswer: {
-            text: "可以。Astral 包含一层抓取适配器：由 YAML 定义的适配器会把 HTML 响应规范化为 UADP Schema 类型。因此，即便没有 UADP 清单的服务，也能通过同样的结构化智能体界面访问；原生支持 UADP 的服务则能获得更丰富、更可靠的数据。",
+            text: "可以。Astral 在真实标签页中渲染普通网页，因此你可以访问任何网站。支持 UADP 的服务还会返回结构化数据，供智能体直接读取。",
           },
         },
       ],
     },
     t: {
       astralVsDiaAnOpen: "Astral 与 Dia：基于开放协议的智能体浏览器替代方案",
-      diaIsTheBrowserCompany: "Dia 是 The Browser Company 推出的 AI 浏览器。Astral 是基于 UADP 构建、采用开放协议且本地优先的智能体浏览器。对比隐私、协议与理念。",
+      diaIsTheBrowserCompany: "Dia 是 The Browser Company 的 AI 浏览器。Astral 是本地优先的智能体浏览器，AI 智能体在你的真实标签页中工作。对比思路、隐私与协议。",
       breadcrumb: "面包屑导航",
       astral: "Astral",
       vsDia: "对比 Dia",
       comparisonAstralVsDiaBrowser: "<span class=\"@c1\"></span> 对比 &middot; Astral 与 Dia 浏览器",
       astralVsDiaAnOpen2: "Astral 与 Dia：<br /> <span class=\"@c6\"> 基于开放协议的智能体浏览器替代方案 </span>",
       diaIsTheBrowserCompany2: "Dia 是 The Browser Company 对 AI 浏览器浪潮的回应，而且是一个有意思的回应。继承 Arc 的传统，并在浏览器引擎之上叠加原生 AI 体验，是一条合理的路线。我们尊重这份雄心。",
-      astralStartsFromADifferent: "Astral 的出发点不同：一个名为 <a href=\"/uadp\" class=\"@c3\">UADP</a> 的开放协议，让 AI 智能体以结构化方式访问你的数据，无需渲染 HTML，无需浏览器引擎，你的私钥也从不接触服务器。本地优先、通行密钥签名，为<a href=\"/agentic-browser\" class=\"@c3\">智能体网络</a>而生。",
+      astralStartsFromADifferent: "Astral 从另一个前提出发：你的 AI 智能体应该与你在同样的真实标签页中工作，并让你全程看着。编程智能体通过 MCP 连接，服务也可以通过名为 <a href=\"/uadp\" class=\"@c3\">UADP</a> 的开放协议向智能体描述自己的数据。本地优先，为<a href=\"/agentic-browser\" class=\"@c3\">智能体网络</a>而建。",
       astralVsDiaOpenProtocol: "Astral 与 Dia：开放协议遇上 AI 浏览器",
       dimension: "维度",
       openProtocolLocalFirst: "（开放协议，本地优先）",
@@ -1090,14 +588,14 @@ export const zh: SiteOverride = {
       astralVsChrome: "Astral 与 Chrome",
       astralVsArc: "Astral 与 Arc",
       tryTheOpenProtocolAgentic: "尝试基于开放协议的智能体替代方案",
-      experienceWhatLocalFirstOpen: "体验本地优先、开放协议、原生面向智能体的浏览是什么感觉。免费下载，无需账户。",
+      experienceWhatLocalFirstOpen: "体验本地优先的浏览：你的 AI 智能体与你在同样的标签页中工作。免费下载，无需账户。",
       downloadAstral: "下载 Astral",
     },
     data: {
       list1: [
         {
           feature: "模型",
-          astral: "原生面向智能体：没有浏览器引擎，AI 就是完整的界面",
+          astral: "与 AI 智能体通过 MCP 共用的真实浏览器标签页",
           dia: "AI 增强的浏览器：浏览器引擎之上叠加一层 AI",
         },
         {
@@ -1107,28 +605,13 @@ export const zh: SiteOverride = {
         },
         {
           feature: "隐私 / 本地优先",
-          astral: "私钥永不离开设备；本地 SQLite 存储；加密同步",
+          astral: "本地优先：书签和密码存于本地数据库，机密保存在系统钥匙串中",
           dia: "云端支持的 AI 功能；数据在服务器端处理",
         },
         {
-          feature: "通行密钥认证",
-          astral: "由 Secure Enclave、TPM 或 StrongBox 支持的 WebAuthn，零密码",
-          dia: "标准的浏览器凭据处理",
-        },
-        {
-          feature: "抓取后备",
-          astral: "YAML 适配器为非原生服务把 HTML 规范化为 UADP Schema",
-          dia: "浏览器原生渲染 HTML，没有规范化层",
-        },
-        {
-          feature: "可自定义的界面",
-          astral: "ComponentConfig：可序列化的 JSON 布局，可用语音编辑并同步",
-          dia: "标准的浏览器外壳；AI 侧边栏",
-        },
-        {
-          feature: "跨设备同步",
-          astral: "由通行密钥签名的加密数据；不依赖第三方云",
-          dia: "通过 The Browser Company 的基础设施进行云同步",
+          feature: "智能体接入",
+          astral: "MCP 服务器：Claude Code、Cursor、VS Code 或任何 MCP 客户端都能操作标签页并运行测试",
+          dia: "浏览器内的 AI 侧边栏",
         },
         {
           feature: "开放协议",
@@ -1145,18 +628,18 @@ export const zh: SiteOverride = {
           },
         },
         {
-          title: "通行密钥签名的令牌",
-          body: "Astral 发出的每一个 UADP 请求，都由你设备安全硬件（Apple Silicon 上的 Secure Enclave，Windows 上的 TPM）支持的通行密钥签名。服务在验证签名时，从不会看到你的私钥。零密码，零钓鱼风险。",
+          title: "智能体在你的真实标签页中",
+          body: "连接 Claude Code、Cursor、VS Code 或任何 MCP 客户端。智能体操作你正在看的标签页，权限由你设定，每次调用都有记录。",
         },
         {
-          title: "由 ComponentConfig 驱动的界面",
-          body: "你的界面是可序列化的 JSON，而不是写死的布局。对智能体说“把邮件以紧凑模式显示在左边，银行卡片放在右边”，ComponentConfig 即刻更新。它保存在你的本地配置中，并通过加密数据在设备间同步。",
+          title: "机密留在本地",
+          body: "凭据和你自己的模型密钥保存在系统钥匙串中。测试只引用凭据的名称，由 Astral 输入，所以智能体永远看不到它。",
         },
       ],
       list3: [
         {
           q: "Astral 与 Dia 有何不同？",
-          a: "Dia 和 Astral 都把 AI 放在浏览体验的中心，关键区别在于协议和隐私。Astral 构建于 UADP 之上：这是一种开放的结构化数据协议，你的智能体通过带签名的 JSON（而不是抓取 HTML）访问服务。你的私钥绝不会离开设备（Secure Enclave / TPM）。Dia 则是在传统浏览器引擎外包一层 AI，采用专有的方式。",
+          a: "两者都把 AI 放在浏览体验的中心。Astral 让 Claude Code 等外部智能体通过 MCP 连接，并在你看得见的同样的标签页中工作，同时遵循 UADP 这一面向结构化数据的开放协议；凭据留在系统钥匙串中。Dia 则是在传统浏览器外包了一层 AI，采用专有方案。",
         },
         {
           q: "Astral 是开源的吗？",
@@ -1164,11 +647,11 @@ export const zh: SiteOverride = {
         },
         {
           q: "Astral 的“本地优先”是什么意思？",
-          a: "本地优先意味着你的私钥、智能体配置和数据缓存都存放在你的设备上。Astral 使用由 Secure Enclave（macOS/iOS）、TPM（Windows）或 StrongBox（Android）支持的 WebAuthn 通行密钥。任何云服务都不会看到你的私钥。跨设备同步使用由你的通行密钥签名的加密数据。",
+          a: "本地优先意味着你的书签、密码和已保存的测试都在你的设备上，凭据和你自己的模型密钥等机密保存在系统钥匙串中。Astral 目前还不支持跨设备同步。",
         },
         {
           q: "Astral 能访问不支持 UADP 的服务吗？",
-          a: "可以。Astral 包含一层抓取适配器：由 YAML 定义的适配器会把 HTML 响应规范化为 UADP Schema 类型。因此，即便没有 UADP 清单的服务，也能通过同样的结构化智能体界面访问；原生支持 UADP 的服务则能获得更丰富、更可靠的数据。",
+          a: "可以。Astral 在真实标签页中渲染普通网页，因此你可以访问任何网站。支持 UADP 的服务还会返回结构化数据，供智能体直接读取。",
         },
       ],
     },
@@ -1413,10 +896,6 @@ export const zh: SiteOverride = {
       vsChrome: "对比 Chrome",
       vsArc: "对比 Arc",
       vsDia: "对比 Dia",
-      useCases: "使用场景",
-      email: "邮件",
-      banking: "银行",
-      shopping: "购物",
       perseusoftAllRightsReserved: "PerseuSoft。保留所有权利。",
       builtWithTauriSolidJs: "基于 Tauri · Solid.js · UADP 构建",
     },
@@ -1711,7 +1190,7 @@ export const zh: SiteOverride = {
     },
   },
   layout: {
-    defaultDescription: "Astral 是由 UADP（通用智能体数据协议）驱动的智能体浏览器。一款以 AI 为先的浏览器，集中管理你的智能体接触的所有服务：邮件、银行、购物等。没有标签页，没有表单，只需告诉你的智能体你需要什么。",
+    defaultDescription: "Astral 是智能体浏览器：AI 智能体与你在同样的真实标签页里工作。连接 Claude Code、Cursor 或任何 MCP 客户端，保存可复现的测试，并把凭据留在系统钥匙串中。",
     imageAlt: "Astral — 智能体浏览器",
     breadcrumbHome: "首页",
   },

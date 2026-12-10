@@ -6,44 +6,7 @@ import { useSite } from "../i18n/site";
 const { s: S, l: lnk, r: rich } = useSite(Astro);
 const tx = S.manifesto;
 
-const theses = [
-  {
-    title: tx.theses[0].title,
-    body: tx.theses[0].body,
-  },
-  {
-    title: tx.theses[1].title,
-    body: tx.theses[1].body,
-  },
-  {
-    title: tx.theses[2].title,
-    body: tx.theses[2].body,
-  },
-  {
-    title: tx.theses[3].title,
-    body: tx.theses[3].body,
-  },
-  {
-    title: tx.theses[4].title,
-    body: tx.theses[4].body,
-  },
-  {
-    title: tx.theses[5].title,
-    body: tx.theses[5].body,
-  },
-  {
-    title: tx.theses[6].title,
-    body: tx.theses[6].body,
-  },
-  {
-    title: tx.theses[7].title,
-    body: tx.theses[7].body,
-  },
-  {
-    title: tx.theses[8].title,
-    body: tx.theses[8].body,
-  },
-];
+const theses = tx.theses.map((t) => ({ title: t.title, body: t.body }));
 
 const articleJsonLd = {
   "@context": "https://schema.org",

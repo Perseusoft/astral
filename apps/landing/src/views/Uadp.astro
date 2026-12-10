@@ -6,28 +6,7 @@ import { useSite } from "../i18n/site";
 const { s: S, l: lnk, r: rich } = useSite(Astro);
 const tx = S.uadp;
 
-const faqItems = [
-  {
-    q: tx.faqItems[0].q,
-    a: tx.faqItems[0].a,
-  },
-  {
-    q: tx.faqItems[1].q,
-    a: tx.faqItems[1].a,
-  },
-  {
-    q: tx.faqItems[2].q,
-    a: tx.faqItems[2].a,
-  },
-  {
-    q: tx.faqItems[3].q,
-    a: tx.faqItems[3].a,
-  },
-  {
-    q: tx.faqItems[4].q,
-    a: tx.faqItems[4].a,
-  },
-];
+const faqItems = tx.faqItems.map((item) => ({ q: item.q, a: item.a }));
 
 const faqJsonLd = {
   "@context": "https://schema.org",
@@ -130,21 +109,8 @@ const serviceCategories = [
     <section class="py-20 border-t border-ink/[0.06]">
       <div class="page-wrap">
         <h2 class="t-h2 font-bold text-fg mb-6">{tx.t.uadpIn60Seconds}</h2>
-        <div class="grid gap-6 sm:grid-cols-3 mb-10">
-          {[
-            {
-              title: tx.data.list1[0].title,
-              body: tx.data.list1[0].body,
-            },
-            {
-              title: tx.data.list1[1].title,
-              body: tx.data.list1[1].body,
-            },
-            {
-              title: tx.data.list1[2].title,
-              body: tx.data.list1[2].body,
-            },
-          ].map((item) => (
+        <div class="grid gap-6 sm:grid-cols-2 mb-10">
+          {tx.data.list1.map((item) => (
             <div class="border-t border-ink/[0.12] pt-5">
               <h3 class="font-semibold text-fg mb-2">{item.title}</h3>
               <p class="text-sm text-fg-muted leading-relaxed">{item.body}</p>
@@ -196,13 +162,6 @@ const serviceCategories = [
           <pre data-theme="dark" class="overflow-x-auto rounded-xl border border-ink/[0.06] bg-code-panel p-4 text-sm text-horizon-ink">{"/* ai_hints on a uadp:transaction response */\n\"ai_hints\": {\n  \"summary\": \"User's primary checking account. High-frequency transactions.\",\n  \"stale_after\": \"PT5M\",\n  \"common_actions\": [\"filter_by_merchant\", \"export_csv\", \"flag_unusual\"]\n}"}</pre>
         </div>
 
-        <!-- Graceful degradation -->
-        <div>
-          <h3 class="text-xl font-semibold text-fg mb-4">{tx.t.gracefulDegradationScrapingAdapters}</h3>
-          <p class="text-fg-muted leading-relaxed">
-            {tx.t.servicesThatDonTNatively}
-          </p>
-        </div>
       </div>
     </section>
 
@@ -246,10 +205,7 @@ const serviceCategories = [
         <div class="flex flex-wrap gap-3">
           {[
             { href: "/agentic-browser", label: tx.data.list2[0].label },
-            { href: "/use-cases/email", label: tx.data.list2[1].label },
-            { href: "/use-cases/banking", label: tx.data.list2[2].label },
-            { href: "/use-cases/shopping", label: tx.data.list2[3].label },
-            { href: "/manifesto", label: tx.data.list2[4].label },
+            { href: "/manifesto", label: tx.data.list2[1].label },
           ].map((link) => (
             <a
               href={link.href}

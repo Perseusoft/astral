@@ -88,8 +88,8 @@ const titleMax = (l: Locale) => (CJK.includes(l) ? 40 : 60);
 const descRange = (l: Locale): [number, number] => (CJK.includes(l) ? [40, 100] : [70, 160]);
 
 describe.skipIf(!built)("built site SEO", () => {
-  it("builds every page in every locale (18 indexable pages + the 404)", () => {
-    expect(indexable.length).toBe(18 * LOCALES.length);
+  it("builds every page in every locale (15 indexable pages + the 404)", () => {
+    expect(indexable.length).toBe(15 * LOCALES.length);
     expect(pages.filter((p) => p.noindex).length).toBe(LOCALES.length);
   });
 

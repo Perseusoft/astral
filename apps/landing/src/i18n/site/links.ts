@@ -7,7 +7,7 @@ import { DEFAULT_LOCALE, LOCALES, isLocale, type Locale } from "../locales";
 import { CLASS_ALIASES } from "./classes";
 
 /** Internal paths that exist once per locale. Assets, feeds and `.txt` files do not. */
-const PAGE_PATH = /^\/(?:$|#|404|agentic-browser|manifesto|uadp(?:$|#)|use-cases\/|vs\/|docs)/;
+const PAGE_PATH = /^\/(?:$|#|404|agentic-browser|manifesto|uadp(?:$|#)|vs\/|docs)/;
 
 /** True for an English-style path that has a copy in every locale (`/uadp`, `/#download`, `/docs/tools`). */
 export function isLocalizablePath(path: string): boolean {

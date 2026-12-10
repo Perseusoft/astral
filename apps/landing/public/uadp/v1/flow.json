@@ -5,7 +5,7 @@
   "service_id": "astral",
   "node": "index",
   "lang": "en",
-  "total": 5,
+  "total": 4,
   "links": [
     {
       "rel": "canonical",
@@ -22,14 +22,14 @@
     {
       "uadp_type": "uadp:flow_step",
       "uadp_version": "1.0",
-      "id": "flow_ask",
+      "id": "flow_connect",
       "ts": 1790380800,
-      "label": "Ask — User",
+      "label": "Connect — Your agent",
       "step": 1,
-      "stage": "Ask",
-      "title": "User",
-      "body": "\"Show me my bank balance and latest tweets\"",
-      "next_id": "flow_mind",
+      "stage": "Connect",
+      "title": "Your agent",
+      "body": "Claude Code, Cursor or VS Code connects over MCP",
+      "next_id": "flow_drive",
       "links": [
         {
           "rel": "up",
@@ -55,14 +55,14 @@
     {
       "uadp_type": "uadp:flow_step",
       "uadp_version": "1.0",
-      "id": "flow_mind",
+      "id": "flow_drive",
       "ts": 1790380800,
-      "label": "Mind — Intent",
+      "label": "Drive — Real tabs",
       "step": 2,
-      "stage": "Mind",
-      "title": "Intent",
-      "body": "Matched 2 services: orbit, nova",
-      "next_id": "flow_uadp",
+      "stage": "Drive",
+      "title": "Real tabs",
+      "body": "Clicks, typing and reads in a tab you share, as trusted input",
+      "next_id": "flow_verify",
       "links": [
         {
           "rel": "up",
@@ -81,26 +81,21 @@
           "section": "how_it_works",
           "order": 1,
           "accent": "#FF7A3D",
-          "icon": "brain",
-          "services": [
-            "orbit",
-            "nova"
-          ],
-          "subsystem": "agent_runtime::mind"
+          "icon": "panels"
         }
       }
     },
     {
       "uadp_type": "uadp:flow_step",
       "uadp_version": "1.0",
-      "id": "flow_uadp",
+      "id": "flow_verify",
       "ts": 1790380800,
-      "label": "UADP — Discover",
+      "label": "Verify — Evidence",
       "step": 3,
-      "stage": "UADP",
-      "title": "Discover",
-      "body": "/.well-known/uadp.json → manifests",
-      "next_id": "flow_auth",
+      "stage": "Verify",
+      "title": "Evidence",
+      "body": "Step report with screenshots, network and console",
+      "next_id": "flow_save",
       "links": [
         {
           "rel": "up",
@@ -119,22 +114,20 @@
           "section": "how_it_works",
           "order": 2,
           "accent": "#C084FC",
-          "icon": "globe",
-          "subsystem": "uadp-client"
+          "icon": "globe"
         }
       }
     },
     {
       "uadp_type": "uadp:flow_step",
       "uadp_version": "1.0",
-      "id": "flow_auth",
+      "id": "flow_save",
       "ts": 1790380800,
-      "label": "Auth — Passkey",
+      "label": "Save — Test",
       "step": 4,
-      "stage": "Auth",
-      "title": "Passkey",
-      "body": "Token valid for 3600s",
-      "next_id": "flow_render",
+      "stage": "Save",
+      "title": "Test",
+      "body": "Saved in .astral/tests; replay with Play or astral-test in CI",
       "links": [
         {
           "rel": "up",
@@ -153,36 +146,7 @@
           "section": "how_it_works",
           "order": 3,
           "accent": "#34D399",
-          "icon": "key",
-          "subsystem": "identity-broker"
-        }
-      }
-    },
-    {
-      "uadp_type": "uadp:flow_step",
-      "uadp_version": "1.0",
-      "id": "flow_render",
-      "ts": 1790380800,
-      "label": "Render — UI",
-      "step": 5,
-      "stage": "Render",
-      "title": "UI",
-      "body": "2 panels: BankAccountCard + SocialFeed",
-      "links": [
-        {
-          "rel": "up",
-          "node": "index",
-          "href": "/uadp/v1/page"
-        }
-      ],
-      "ext": {
-        "astral": {
-          "page": "index",
-          "section": "how_it_works",
-          "order": 4,
-          "accent": "#00C9DB",
-          "icon": "panels",
-          "subsystem": "uadp-renderer"
+          "icon": "key"
         }
       }
     }
