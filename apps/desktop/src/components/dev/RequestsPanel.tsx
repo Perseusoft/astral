@@ -46,7 +46,7 @@ import {
 } from '../../store/requests';
 import RequestEditor from './RequestEditor';
 import RequestResponse from './RequestResponse';
-import { buttonStyle, chipStyle, inputStyle, monoInputStyle, sectionLabelStyle } from './requests-ui';
+import { buttonStyle, chipStyle, fitButtonStyle, inputStyle, monoInputStyle, sectionLabelStyle } from './requests-ui';
 
 /** One variable row: set / unset, and "Set secret…" for a keychain, env or local one. */
 const VarRow: Component<{ info: RequestVarInfo; env?: string }> = (props) => {
@@ -187,7 +187,7 @@ export const RequestsPanel: Component = () => {
       >
         <div style={{ flex: '1', 'min-height': '0', display: 'flex' }}>
           <Show when={!requestsDemo()}>
-            <div data-requests-left style={{ width: '230px', 'flex-shrink': '0', 'border-right': '1px solid var(--border)', display: 'flex', 'flex-direction': 'column', 'min-height': '0' }}>
+            <div data-requests-left style={{ width: '270px', 'flex-shrink': '0', 'min-width': '0', 'overflow-x': 'hidden', 'border-right': '1px solid var(--border)', display: 'flex', 'flex-direction': 'column', 'min-height': '0' }}>
               <div style={{ padding: 'var(--space-2)', display: 'flex', 'flex-direction': 'column', gap: '6px' }}>
                 <input
                   type="search"
@@ -198,9 +198,9 @@ export const RequestsPanel: Component = () => {
                   onInput={(e) => setNeedle(e.currentTarget.value)}
                   style={inputStyle}
                 />
-                <div style={{ display: 'flex', gap: '4px' }}>
-                  <button type="button" data-requests-new onClick={() => newRequest()} style={{ ...buttonStyle, flex: '1' }}>{t('requests.new')}</button>
-                  <button type="button" data-requests-paste-toggle aria-expanded={pasting()} onClick={() => setPasting(!pasting())} style={{ ...buttonStyle, flex: '1' }}>{t('requests.paste')}</button>
+                <div style={{ display: 'flex', 'flex-wrap': 'wrap', gap: '4px' }}>
+                  <button type="button" data-requests-new onClick={() => newRequest()} style={{ ...buttonStyle, ...fitButtonStyle }}>{t('requests.new')}</button>
+                  <button type="button" data-requests-paste-toggle aria-expanded={pasting()} onClick={() => setPasting(!pasting())} style={{ ...buttonStyle, ...fitButtonStyle }}>{t('requests.paste')}</button>
                 </div>
                 <Show when={pasting()}>
                   <div data-requests-paste style={{ display: 'flex', 'flex-direction': 'column', gap: '4px' }}>
@@ -212,7 +212,7 @@ export const RequestsPanel: Component = () => {
                       spellcheck={false}
                       value={pasted()}
                       onInput={(e) => setPasted(e.currentTarget.value)}
-                      style={{ ...monoInputStyle, resize: 'vertical', width: '100%' }}
+                      style={{ ...monoInputStyle, resize: 'vertical', display: 'block', width: '100%', 'max-width': '100%' }}
                     />
                     <button
                       type="button"
@@ -286,10 +286,11 @@ export const RequestsPanel: Component = () => {
                 </Show>
                 <For each={requestsRecentList()}>
                   {(r) => (
-                    <div data-requests-recent-row={`${r.key} ${r.ts}`} title={r.origin} style={{ display: 'flex', gap: '4px', 'align-items': 'center', 'font-size': 'var(--font-small)' }}>
-                      <span class="mono" style={{ flex: '1', 'min-width': '0', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>{r.key}</span>
+                    <div data-requests-recent-row={`${r.key} ${r.ts}`} title={`${r.origin} ${r.key}`} style={{ display: 'flex', 'flex-wrap': 'wrap', gap: '2px 4px', 'align-items': 'center', 'font-size': 'var(--font-small)', padding: '3px 0', 'border-bottom': '1px solid var(--border-subtle)' }}>
+                      <span class="mono" style={{ 'flex-basis': '100%', 'min-width': '0', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>{r.key}</span>
                       <span class="mono" style={{ color: STATUS_COLOR[statusFamily(r.status)], 'font-weight': '700' }}>{r.status ?? '–'}</span>
                       <Show when={r.seen > 1}><span style={chipStyle}>{t('requests.recent_seen', { n: String(r.seen) })}</span></Show>
+                      <span style={{ flex: '1' }} />
                       <button type="button" data-requests-recent-save onClick={() => { openRecent(r); void saveDraft({ asNew: true }); }} style={buttonStyle}>{t('requests.recent_save')}</button>
                       <button type="button" data-requests-recent-resend onClick={() => { openRecent(r); void sendRequest(); }} style={buttonStyle}>{t('requests.recent_resend')}</button>
                     </div>
@@ -314,7 +315,7 @@ export const RequestsPanel: Component = () => {
           <div data-requests-main style={{ flex: '1', 'min-width': '0', 'overflow-y': 'auto', padding: 'var(--space-3)', display: 'flex', 'flex-direction': 'column', gap: 'var(--space-3)' }}>
             <Show when={requestsImported()}>
               {(imp) => (
-                <div data-requests-imported role="status" style={{ border: '1px solid var(--accent)', 'border-radius': 'var(--radius-md)', padding: 'var(--space-2)', 'font-size': 'var(--font-small)', display: 'flex', 'flex-direction': 'column', gap: '4px' }}>
+                <div data-requests-imported role="status" style={{ background: 'var(--accent-bg)', 'border-left': '3px solid var(--accent)', 'border-radius': 'var(--radius-md)', padding: 'var(--space-2)', 'font-size': 'var(--font-small)', display: 'flex', 'flex-direction': 'column', gap: '4px' }}>
                   <div style={{ 'font-weight': '600' }}>{t('requests.imported')}</div>
                   <Show when={imp().variables.length > 0}>
                     <div data-requests-imported-vars>

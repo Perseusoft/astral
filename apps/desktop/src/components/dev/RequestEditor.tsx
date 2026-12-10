@@ -125,7 +125,61 @@ export const RequestEditor: Component = () => {
         <Show when={requestsDirty()}>
           <span data-requests-dirty style={chipStyle}>{t('requests.unsaved')}</span>
         </Show>
+        <Show when={!requestsDemo()}>
+          <button type="button" data-requests-save disabled={!requestsDirty() && !!d().id} onClick={() => (d().id ? void saveDraft() : (setAsName(d().name), setSaveAs(true)))} style={buttonStyle}>{t('requests.save')}</button>
+          <button type="button" data-requests-save-as onClick={() => { setAsName(d().name); setAsFolder(''); setSaveAs(!saveAs()); }} style={buttonStyle}>{t('requests.save_as')}</button>
+          <Show when={d().id}>
+            <button type="button" data-requests-delete onClick={() => setConfirmDelete(true)} style={{ ...buttonStyle, color: 'var(--red)' }}>{t('requests.delete')}</button>
+          </Show>
+        </Show>
       </div>
+      <Show when={!requestsDemo()}>
+        <Show when={requestsSaveNote()}>
+          <span data-requests-save-note style={{ 'font-size': 'var(--font-caption)', color: 'var(--green)' }}>{requestsSaveNote()}</span>
+        </Show>
+
+        <Show when={saveAs()}>
+          <div data-requests-save-as-form style={{ display: 'flex', gap: '4px', 'align-items': 'center', 'flex-wrap': 'wrap' }}>
+            <input data-requests-as-name aria-label={t('requests.name')} placeholder={t('requests.name_placeholder')} value={asName()} onInput={(e) => setAsName(e.currentTarget.value)} style={{ ...inputStyle, flex: '1' }} />
+            <input data-requests-as-folder aria-label={t('requests.folder')} placeholder={t('requests.folder_placeholder')} value={asFolder()} onInput={(e) => setAsFolder(e.currentTarget.value)} style={{ ...monoInputStyle, width: '130px' }} />
+            <button
+              type="button"
+              data-requests-as-confirm
+              disabled={asName().trim() === ''}
+              onClick={async () => {
+                if (await saveDraft({ name: asName().trim(), folder: asFolder().trim(), asNew: true })) setSaveAs(false);
+              }}
+              style={primaryButtonStyle}
+            >
+              {t('requests.save')}
+            </button>
+            <button type="button" onClick={() => setSaveAs(false)} style={buttonStyle}>{t('requests.cancel')}</button>
+          </div>
+        </Show>
+
+        <Show when={confirmDelete() && d().id}>
+          <div data-requests-delete-confirm role="alertdialog" style={{ display: 'flex', gap: '6px', 'align-items': 'center', border: '1px solid var(--red)', 'border-radius': 'var(--radius-md)', padding: 'var(--space-2)', 'font-size': 'var(--font-small)' }}>
+            <span style={{ flex: '1' }}>{t('requests.delete_confirm', { id: d().id ?? '' })}</span>
+            <button
+              type="button"
+              data-requests-delete-yes
+              onClick={async () => {
+                const id = d().id;
+                setConfirmDelete(false);
+                if (id) await deleteRequest(id);
+              }}
+              style={{ ...buttonStyle, background: 'var(--red)', color: '#fff', 'border-color': 'var(--red)' }}
+            >
+              {t('requests.delete')}
+            </button>
+            <button type="button" data-requests-delete-no onClick={() => setConfirmDelete(false)} style={buttonStyle}>{t('requests.cancel')}</button>
+          </div>
+        </Show>
+
+        <Show when={requestsSaveError()}>
+          <div data-requests-save-error role="alert" style={{ color: 'var(--red)', 'font-size': 'var(--font-small)' }}>{requestsSaveError()}</div>
+        </Show>
+      </Show>
 
       <div style={{ display: 'flex', gap: 'var(--space-2)', 'align-items': 'center' }}>
         <select
@@ -342,59 +396,6 @@ export const RequestEditor: Component = () => {
             </div>
           </Show>
         </div>
-
-        <div style={{ display: 'flex', gap: '6px', 'align-items': 'center', 'flex-wrap': 'wrap' }}>
-          <button type="button" data-requests-save disabled={!requestsDirty() && !!d().id} onClick={() => (d().id ? void saveDraft() : (setAsName(d().name), setSaveAs(true)))} style={buttonStyle}>{t('requests.save')}</button>
-          <button type="button" data-requests-save-as onClick={() => { setAsName(d().name); setAsFolder(''); setSaveAs(!saveAs()); }} style={buttonStyle}>{t('requests.save_as')}</button>
-          <Show when={d().id}>
-            <button type="button" data-requests-delete onClick={() => setConfirmDelete(true)} style={{ ...buttonStyle, color: 'var(--red)' }}>{t('requests.delete')}</button>
-          </Show>
-          <Show when={requestsSaveNote()}>
-            <span data-requests-save-note style={{ 'font-size': 'var(--font-caption)', color: 'var(--green)' }}>{requestsSaveNote()}</span>
-          </Show>
-        </div>
-
-        <Show when={saveAs()}>
-          <div data-requests-save-as-form style={{ display: 'flex', gap: '4px', 'align-items': 'center', 'flex-wrap': 'wrap' }}>
-            <input data-requests-as-name aria-label={t('requests.name')} placeholder={t('requests.name_placeholder')} value={asName()} onInput={(e) => setAsName(e.currentTarget.value)} style={{ ...inputStyle, flex: '1' }} />
-            <input data-requests-as-folder aria-label={t('requests.folder')} placeholder={t('requests.folder_placeholder')} value={asFolder()} onInput={(e) => setAsFolder(e.currentTarget.value)} style={{ ...monoInputStyle, width: '130px' }} />
-            <button
-              type="button"
-              data-requests-as-confirm
-              disabled={asName().trim() === ''}
-              onClick={async () => {
-                if (await saveDraft({ name: asName().trim(), folder: asFolder().trim(), asNew: true })) setSaveAs(false);
-              }}
-              style={primaryButtonStyle}
-            >
-              {t('requests.save')}
-            </button>
-            <button type="button" onClick={() => setSaveAs(false)} style={buttonStyle}>{t('requests.cancel')}</button>
-          </div>
-        </Show>
-
-        <Show when={confirmDelete() && d().id}>
-          <div data-requests-delete-confirm role="alertdialog" style={{ display: 'flex', gap: '6px', 'align-items': 'center', border: '1px solid var(--red)', 'border-radius': 'var(--radius-md)', padding: 'var(--space-2)', 'font-size': 'var(--font-small)' }}>
-            <span style={{ flex: '1' }}>{t('requests.delete_confirm', { id: d().id ?? '' })}</span>
-            <button
-              type="button"
-              data-requests-delete-yes
-              onClick={async () => {
-                const id = d().id;
-                setConfirmDelete(false);
-                if (id) await deleteRequest(id);
-              }}
-              style={{ ...buttonStyle, background: 'var(--red)', color: '#fff', 'border-color': 'var(--red)' }}
-            >
-              {t('requests.delete')}
-            </button>
-            <button type="button" data-requests-delete-no onClick={() => setConfirmDelete(false)} style={buttonStyle}>{t('requests.cancel')}</button>
-          </div>
-        </Show>
-
-        <Show when={requestsSaveError()}>
-          <div data-requests-save-error role="alert" style={{ color: 'var(--red)', 'font-size': 'var(--font-small)' }}>{requestsSaveError()}</div>
-        </Show>
       </Show>
     </div>
   );
