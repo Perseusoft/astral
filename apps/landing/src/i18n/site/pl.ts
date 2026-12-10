@@ -39,7 +39,7 @@ export const pl: SiteOverride = {
     },
     t: {
       astralYourAiAgentIn: `Astral — Twój agent AI w prawdziwych kartach przeglądarki`,
-      astralIsTheAgenticBrowser: `Astral to przeglądarka agentowa na erę agentów. Agenci AI i Ty pracujecie w tych samych prawdziwych kartach przeglądarki: połącz Claude Code, Cursor lub dowolnego klienta MCP, oglądaj każde kliknięcie, zapisuj powtarzalne testy i trzymaj dane logowania w systemowym pęku kluczy.`,
+      astralIsTheAgenticBrowser: "Astral to przeglądarka agentowa: Ty i agenci AI pracujecie w tych samych prawdziwych kartach. Połącz Claude Code, Cursor lub dowolnego klienta MCP.",
       skipToContent: `Przejdź do treści`,
       yourDevelopmentLoop: `TWOJA PĘTLA PROGRAMISTYCZNA`,
       connectBuildVerifyRepeat: `Połącz. Buduj. Sprawdzaj. Powtarzaj.`,
@@ -92,7 +92,7 @@ export const pl: SiteOverride = {
     ],
     t: {
       whatIsAnAgenticBrowser: `Czym jest przeglądarka agentowa? — Astral`,
-      anAgenticBrowserReplacesTabs: `Przeglądarka agentowa zastępuje karty i formularze agentem AI, który sięga po Twoje dane przez protokoły strukturalne. Zobacz, jak Astral i UADP urzeczywistniają przeglądanie sterowane przez agenta.`,
+      anAgenticBrowserReplacesTabs: "Przeglądarka agentowa zastępuje karty i formularze agentem AI, który czyta Twoje dane jako ustrukturyzowany JSON. Zobacz, jak robią to Astral i UADP.",
       pillarGuideAgenticBrowsing: `<span class="@c1"></span> Przewodnik podstawowy &middot; Przeglądanie agentowe`,
       whatIsAn: `Czym jest`,
       agenticBrowser: `przeglądarka agentowa?`,
@@ -288,7 +288,7 @@ export const pl: SiteOverride = {
     ],
     t: {
       uadpUniversalAgenticDataProtocol: `UADP — Universal Agentic Data Protocol`,
-      uadpIsTheOpenProtocol: `UADP to otwarty protokół, który pozwala agentom AI korzystać z danych usług jako strukturalnego JSON zamiast HTML. Dowiedz się, jak działają autodiscovery, typy schematów i tokeny passkey.`,
+      uadpIsTheOpenProtocol: "UADP to otwarty protokół, dzięki któremu agenci AI czytają dane usług jako ustrukturyzowany JSON zamiast HTML: autodiscovery, typy schematów, tokeny passkey.",
       openProtocolAgentReadableWeb: `<span class="@c8"></span> Otwarty protokół &middot; Sieć czytelna dla agentów`,
       uadp: `UADP`,
       universalAgenticDataProtocol: `Universal Agentic Data Protocol`,
@@ -393,8 +393,8 @@ export const pl: SiteOverride = {
       ],
     },
     t: {
-      agenticBankingYourFinancesOne: `Bankowość agentowa — Twoje finanse w zasięgu jednej rozmowy | Astral`,
-      seeBalancesMoveMoneyCategorize: `Sprawdzaj salda, przelewaj pieniądze, kategoryzuj transakcje, płać rachunki, wszystko przez agenta Astral. Chronione passkey. Klucze nigdy nie opuszczają Twojego urządzenia. Jedno miejsce dla wszystkich banków.`,
+      agenticBankingYourFinancesOne: "Bankowość agentowa: Twoje finanse w jednej rozmowie | Astral",
+      seeBalancesMoveMoneyCategorize: "Sprawdzaj salda, kategoryzuj transakcje i płać rachunki przez agenta Astral, we wszystkich bankach, a każdą czynność potwierdzasz Ty.",
       useCaseBanking: `<span class="@c8"></span> Zastosowanie &middot; Bankowość`,
       agenticBankingYourFinancesOne2: `Bankowość agentowa &mdash; <span class="@c6"> Twoje finanse </span> w zasięgu jednej rozmowy`,
       seeBalancesMoveMoneyCategorize2: `Sprawdzaj salda, przelewaj pieniądze, kategoryzuj transakcje, płać rachunki. Wszystko przez agenta. Chronione passkey. Klucze nigdy nie opuszczają Twojego urządzenia.`,
@@ -525,7 +525,7 @@ export const pl: SiteOverride = {
     },
     t: {
       aiAgentForEmailStop: `Agent AI do poczty — przestań zarządzać skrzynką | Astral`,
-      astralSAiAgentReads: `Agent AI Astral czyta, sortuje, przygotowuje i wysyła odpowiedzi na Twoją pocztę w Gmailu, Outlooku i Fastmail, wszystko w jednej rozmowie. Chronione passkey. Local-first.`,
+      astralSAiAgentReads: "Agent AI Astral czyta, sortuje i szkicuje odpowiedzi na Twoją pocztę z Gmaila, Outlooka i Fastmaila w jednej rozmowie. Local-first.",
       useCaseEmail: `<span class="@c1"></span> Zastosowanie &middot; Poczta`,
       aiAgentForEmailStop2: `Agent AI do poczty &mdash; <span class="@c6"> przestań zarządzać skrzynką, </span> niech zrobi to Twój agent`,
       astralSAgentReadsTriages: `Agent Astral czyta, sortuje, przygotowuje i wysyła odpowiedzi na Twoją pocztę w Gmailu, Outlooku i Fastmail &mdash; wszystko w jednej rozmowie.`,
@@ -657,7 +657,7 @@ export const pl: SiteOverride = {
     },
     t: {
       aiShoppingAgentDescribeIt: `Agent AI do zakupów — opisz, a Twój agent kupi | Astral`,
-      tellYourAstralAgentWhat: `Powiedz agentowi Astral, czego potrzebujesz. Porównuje Amazon, eBay i niezależne sklepy, śledzi ceny i prosi o potwierdzenie przed zakupem. Chronione passkey. Local-first.`,
+      tellYourAstralAgentWhat: "Powiedz agentowi Astral, czego potrzebujesz. Porówna Amazon, eBay i niezależne sklepy, śledzi ceny i prosi o potwierdzenie przed zakupem.",
       useCaseShopping: `<span class="@c1"></span> Zastosowanie &middot; Zakupy`,
       aiShoppingAgentDescribeIt2: `Agent AI do zakupów &mdash; <span class="@c6"> opisz, </span> a Twój agent kupi`,
       tellYourAgentWhatYou: `Powiedz agentowi, czego potrzebujesz. Porównuje Amazon, eBay i niezależne sklepy &mdash; a przed zakupem prosi o potwierdzenie.`,
@@ -918,8 +918,8 @@ export const pl: SiteOverride = {
       ],
     },
     t: {
-      astralVsChromeWhyAn: `Astral kontra Chrome: dlaczego przeglądarka agentowa pokonuje tradycyjną`,
-      chromeRendersPagesForHumans: `Chrome renderuje strony dla ludzi. Astral daje agentom AI strukturalny dostęp do Twoich danych. Porównaj przeglądarkę agentową z Chrome i zobacz, kiedy która wygrywa.`,
+      astralVsChromeWhyAn: "Astral kontra Chrome: przeglądarka agentowa czy tradycyjna",
+      chromeRendersPagesForHumans: "Chrome wyświetla strony dla ludzi. Astral daje agentom AI ustrukturyzowany dostęp do Twoich danych. Porównaj przeglądarkę agentową z Chrome.",
       breadcrumb: `Ścieżka nawigacji`,
       astral: `Astral`,
       vsChrome: `kontra Chrome`,
@@ -1069,8 +1069,8 @@ export const pl: SiteOverride = {
       ],
     },
     t: {
-      astralVsDiaAnOpen: `Astral kontra Dia: alternatywna przeglądarka agentowa z otwartym protokołem`,
-      diaIsTheBrowserCompany: `Dia to przeglądarka AI od The Browser Company. Astral to przeglądarka agentowa local-first z otwartym protokołem, zbudowana na UADP. Porównaj prywatność, protokół i filozofię.`,
+      astralVsDiaAnOpen: "Astral kontra Dia: przeglądarka agentowa, otwarty protokół",
+      diaIsTheBrowserCompany: "Dia to przeglądarka AI firmy The Browser Company. Astral jest agentowy, local-first i oparty na UADP. Porównaj prywatność, protokół i filozofię.",
       breadcrumb: `Ścieżka nawigacji`,
       astral: `Astral`,
       vsDia: `kontra Dia`,
@@ -1713,7 +1713,7 @@ export const pl: SiteOverride = {
   layout: {
     defaultDescription: `Astral to przeglądarka agentowa oparta na UADP (Universal Agentic Data Protocol). Jedna przeglądarka stawiająca na AI, która centralizuje każdą usługę, z którą styka się Twój agent: pocztę, bankowość, zakupy i więcej. Bez kart, bez formularzy: po prostu powiedz agentowi, czego potrzebujesz.`,
     imageAlt: `Astral — przeglądarka agentowa`,
-    keywords: `przeglądarka agentowa, przeglądarka z agentem AI, przeglądarka AI-first, Universal Agentic Data Protocol, UADP, alternatywa dla Arc, alternatywa dla Dia, alternatywa dla Perplexity Comet, agentowa przeglądarka bankowa, agentowa przeglądarka poczty, agentowa przeglądarka zakupów, przeglądarka AI, przeglądarka bez kart, przeglądarka sterowana przez agenta, PerseuSoft Astral`,
+    breadcrumbHome: "Strona główna",
   },
   downloads: {
     groups: {

@@ -2,7 +2,7 @@
 import "../styles/global.css";
 import { useSite } from "../i18n/site";
 import { LANG_CHOICE_KEY, alternatePaths, detectLocale } from "../i18n/site/links";
-import { DEFAULT_LOCALE, LOCALE_INFO, PREFIXED_LOCALES } from "../i18n/locales";
+import { DEFAULT_LOCALE, LOCALES, LOCALE_INFO, PREFIXED_LOCALES } from "../i18n/locales";
 import { THEME_COLORS, themeScript } from "../lib/theme";
 
 interface Props {
@@ -23,6 +23,11 @@ interface Props {
   defaultPath?: string;
   /** Path of the Markdown twin of this page; adds `<link rel="alternate" type="text/markdown">`. */
   markdownPath?: string;
+  /**
+   * Breadcrumb trail after the home page, as pages that exist (a crumb is a link
+   * in the search result). Defaults to the page itself; the home page has none.
+   */
+  breadcrumbs?: { name: string; path: string }[];
 }
 
 const site_ = useSite(Astro);
@@ -42,6 +47,7 @@ const {
   alternates: givenAlternates,
   defaultPath: givenDefaultPath,
   markdownPath,
+  breadcrumbs: givenBreadcrumbs,
 } = Astro.props;
 const dir = LOCALE_INFO[site_.locale].dir;
 // Every page exists in every locale, so the alternates default to the same path in each one.
@@ -62,6 +68,8 @@ const langTargets = Object.fromEntries(
 const langRedirect =
   site_.locale === DEFAULT_LOCALE && !noindex && Object.keys(langTargets).length > 0
     ? `(function(){try{if(localStorage.getItem(${JSON.stringify(LANG_CHOICE_KEY)}))return;}catch(e){}` +
+      // Crawlers and automation stay on the page they asked for.
+      `if(navigator.webdriver||/bot|crawl|spider|slurp|lighthouse|headless|preview/i.test(navigator.userAgent||""))return;` +
       `var t=${JSON.stringify(langTargets)};var d=${detectLocale.toString()};` +
       `var l=d(navigator.languages&&navigator.languages.length?navigator.languages:[navigator.language||""],Object.keys(t));` +
       `if(l&&t[l])location.replace(t[l]+location.search+location.hash);})();`
@@ -73,32 +81,63 @@ const gaId = import.meta.env.PUBLIC_GA_MEASUREMENT_ID ?? "G-0ESLGYLRJG";
 const site = Astro.site ?? new URL("https://astrallab.dev");
 const canonical = new URL(path ?? Astro.url.pathname, site);
 const ogImage = new URL(image, site);
+const ogLocaleAlternates = LOCALES.filter((l) => l !== site_.locale).map((l) => LOCALE_INFO[l].ogLocale);
 
-const KEYWORDS = tx.keywords;
-
-const baseJsonLd = [
+// schema.org graph. The Organization and WebSite are on every page; the
+// SoftwareApplication only on the home page (the page about the product). The
+// repository is private: no claim of open source here (MIT is the UADP spec only).
+const home = site_.locale === DEFAULT_LOCALE ? "/" : `/${site_.locale}/`;
+const homeUrl = new URL(home, site).href;
+const isHome = canonical.pathname === home;
+const orgId = "https://perseusoft.tech/#organization";
+const baseJsonLd: object[] = [
   {
     "@context": "https://schema.org",
     "@type": "Organization",
+    "@id": orgId,
     name: "PerseuSoft",
     url: "https://perseusoft.tech",
-    sameAs: ["https://github.com/joseespana/uadp-protocol"],
+    logo: new URL("/perseusoft-logo.png", site).href,
   },
   {
     "@context": "https://schema.org",
-    "@type": "SoftwareApplication",
+    "@type": "WebSite",
+    "@id": `${homeUrl}#website`,
     name: "Astral",
-    applicationCategory: "Browser",
-    operatingSystem: "Windows, macOS, Linux",
-    offers: {
-      "@type": "Offer",
-      price: 0,
-      priceCurrency: "USD",
-    },
-    description: DEFAULT_DESCRIPTION,
-    url: "https://astrallab.dev",
+    url: homeUrl,
+    inLanguage: lang,
+    publisher: { "@id": orgId },
   },
 ];
+if (isHome) {
+  baseJsonLd.push({
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "@id": `${homeUrl}#software`,
+    name: "Astral",
+    applicationCategory: "BrowserApplication",
+    operatingSystem: "Windows, macOS, Linux",
+    offers: { "@type": "Offer", price: 0, priceCurrency: "USD" },
+    description,
+    url: homeUrl,
+    image: new URL("/app-icon.png", site).href,
+    inLanguage: lang,
+    publisher: { "@id": orgId },
+  });
+}
+const crumbs = givenBreadcrumbs ?? (isHome || noindex ? [] : [{ name: title, path: canonical.pathname }]);
+if (crumbs.length > 0) {
+  baseJsonLd.push({
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    itemListElement: [{ name: tx.breadcrumbHome, path: home }, ...crumbs].map((c, i) => ({
+      "@type": "ListItem",
+      position: i + 1,
+      name: c.name,
+      item: new URL(c.path, site).href,
+    })),
+  });
+}
 
 const extraJsonLd = structuredData ? [].concat(structuredData as any) : [];
 const allJsonLd = [...baseJsonLd, ...extraJsonLd];
@@ -111,7 +150,6 @@ const allJsonLd = [...baseJsonLd, ...extraJsonLd];
     {langRedirect && <script is:inline set:html={langRedirect} />}
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="description" content={description} />
-    <meta name="keywords" content={KEYWORDS} />
     <meta name="theme-color" content={THEME_COLORS.dark} media="(prefers-color-scheme: dark)" />
     <meta name="theme-color" content={THEME_COLORS.light} media="(prefers-color-scheme: light)" />
     {/* After the theme-color tags (it updates them), before the stylesheet: data-theme is set before first paint. */}
@@ -119,11 +157,11 @@ const allJsonLd = [...baseJsonLd, ...extraJsonLd];
     {noindex ? (
       <meta name="robots" content="noindex, nofollow" />
     ) : (
-      <meta name="robots" content="index, follow" />
+      <meta name="robots" content="index, follow, max-image-preview:large" />
     )}
 
     <!-- Canonical -->
-    <link rel="canonical" href={canonical.href} />
+    {!noindex && <link rel="canonical" href={canonical.href} />}
     {alternates.map((a) => (
       <link rel="alternate" hreflang={a.hreflang} href={new URL(a.path, site).href} />
     ))}
@@ -153,23 +191,28 @@ const allJsonLd = [...baseJsonLd, ...extraJsonLd];
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
     <meta property="og:type" content="website" />
-    <meta property="og:url" content={canonical.href} />
+    {!noindex && <meta property="og:url" content={canonical.href} />}
     <meta property="og:image" content={ogImage.href} />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content={imageAlt} />
     <meta property="og:site_name" content="Astral" />
     <meta property="og:locale" content={ogLocale} />
+    {!noindex && ogLocaleAlternates.map((l) => <meta property="og:locale:alternate" content={l} />)}
 
     <!-- Twitter / X -->
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content={title} />
     <meta name="twitter:description" content={description} />
     <meta name="twitter:image" content={ogImage.href} />
+    <meta name="twitter:image:alt" content={imageAlt} />
 
     <!-- Favicons -->
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <link rel="icon" type="image/png" href="/favicon.png" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon.png" />
+    <link rel="icon" href="/favicon.ico" sizes="48x48" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/site.webmanifest" />
 
     <title>{title}</title>
 

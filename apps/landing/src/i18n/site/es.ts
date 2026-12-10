@@ -39,7 +39,7 @@ export const es: SiteOverride = {
     },
     t: {
       astralYourAiAgentIn: "Astral: tu agente de IA, en tus pestañas reales",
-      astralIsTheAgenticBrowser: "Astral es el navegador agéntico para la era agéntica. Los agentes de IA y tú trabajáis en las mismas pestañas reales: conecta Claude Code, Cursor o cualquier cliente MCP, mira cada clic, guarda pruebas reproducibles y deja las credenciales en el llavero del sistema.",
+      astralIsTheAgenticBrowser: "Astral es el navegador agéntico: tú y tus agentes de IA trabajáis en las mismas pestañas reales. Conecta Claude Code, Cursor o cualquier cliente MCP.",
       skipToContent: "Saltar al contenido",
       yourDevelopmentLoop: "TU CICLO DE DESARROLLO",
       connectBuildVerifyRepeat: "Conecta. Construye. Verifica. Repite.",
@@ -92,7 +92,7 @@ export const es: SiteOverride = {
     ],
     t: {
       whatIsAnAgenticBrowser: "¿Qué es un navegador agéntico? — Astral",
-      anAgenticBrowserReplacesTabs: "Un navegador agéntico sustituye pestañas y formularios por un agente de IA que accede a tus datos mediante protocolos estructurados. Descubre cómo Astral y UADP hacen realidad la navegación dirigida por agentes.",
+      anAgenticBrowserReplacesTabs: "Un navegador agéntico cambia pestañas y formularios por un agente de IA que lee tus datos como JSON estructurado. Así lo hacen posible Astral y UADP.",
       pillarGuideAgenticBrowsing: "<span class=\"@c1\"></span> Guía principal &middot; Navegación agéntica",
       whatIsAn: "¿Qué es un",
       agenticBrowser: "navegador agéntico?",
@@ -288,7 +288,7 @@ export const es: SiteOverride = {
     ],
     t: {
       uadpUniversalAgenticDataProtocol: "UADP — Universal Agentic Data Protocol",
-      uadpIsTheOpenProtocol: "UADP es el protocolo abierto que permite a los agentes de IA acceder a los datos de un servicio como JSON estructurado en lugar de HTML. Descubre cómo funcionan la autodetección, los tipos de esquema y los tokens de passkey.",
+      uadpIsTheOpenProtocol: "UADP es el protocolo abierto con el que los agentes de IA leen datos de servicios como JSON estructurado, no HTML: autodescubrimiento, tipos y tokens passkey.",
       openProtocolAgentReadableWeb: "<span class=\"@c8\"></span> Protocolo abierto &middot; Web legible por agentes",
       uadp: "UADP",
       universalAgenticDataProtocol: "Universal Agentic Data Protocol",
@@ -393,8 +393,8 @@ export const es: SiteOverride = {
       ],
     },
     t: {
-      agenticBankingYourFinancesOne: "Banca agéntica: tus finanzas a una conversación de distancia | Astral",
-      seeBalancesMoveMoneyCategorize: "Consulta saldos, mueve dinero, clasifica transacciones y paga facturas, todo con tu agente de Astral. Protegido con passkey. Las claves nunca salen de tu dispositivo. Unificado en todos tus bancos.",
+      agenticBankingYourFinancesOne: "Banca agéntica: tus finanzas en una conversación | Astral",
+      seeBalancesMoveMoneyCategorize: "Consulta saldos, categoriza movimientos y paga facturas con tu agente de Astral, en todos tus bancos y con tu confirmación en cada acción.",
       useCaseBanking: "<span class=\"@c8\"></span> Caso de uso &middot; Banca",
       agenticBankingYourFinancesOne2: "Banca agéntica &mdash; <span class=\"@c6\"> Tus finanzas, </span> a una conversación de distancia",
       seeBalancesMoveMoneyCategorize2: "Consulta saldos, mueve dinero, clasifica transacciones, paga facturas. Todo con tu agente. Protegido con passkey. Las claves nunca salen de tu dispositivo.",
@@ -524,8 +524,8 @@ export const es: SiteOverride = {
       ],
     },
     t: {
-      aiAgentForEmailStop: "Agente de IA para el correo: deja de gestionar tu bandeja de entrada | Astral",
-      astralSAiAgentReads: "El agente de IA de Astral lee, clasifica, redacta y responde tu correo en Gmail, Outlook y Fastmail, todo en una sola conversación. Protegido con passkey. Local primero.",
+      aiAgentForEmailStop: "Agente de IA para tu correo: libérate de la bandeja | Astral",
+      astralSAiAgentReads: "El agente de IA de Astral lee, clasifica y redacta respuestas a tu correo de Gmail, Outlook y Fastmail en una sola conversación. Local primero.",
       useCaseEmail: "<span class=\"@c1\"></span> Caso de uso &middot; Correo",
       aiAgentForEmailStop2: "Agente de IA para el correo &mdash; <span class=\"@c6\"> Deja de gestionar tu bandeja de entrada, </span> que lo haga tu agente",
       astralSAgentReadsTriages: "El agente de Astral lee, clasifica, redacta y responde tu correo en Gmail, Outlook y Fastmail &mdash; todo en una sola conversación.",
@@ -656,8 +656,8 @@ export const es: SiteOverride = {
       ],
     },
     t: {
-      aiShoppingAgentDescribeIt: "Agente de compras con IA: descríbelo y tu agente lo compra | Astral",
-      tellYourAstralAgentWhat: "Dile a tu agente de Astral lo que necesitas. Compara entre Amazon, eBay y tiendas independientes, sigue los precios y confirma antes de comprar. Protegido con passkey. Local primero.",
+      aiShoppingAgentDescribeIt: "Agente de compras con IA: descríbelo y él compra | Astral",
+      tellYourAstralAgentWhat: "Dile a tu agente de Astral lo que necesitas. Compara Amazon, eBay y tiendas independientes, sigue precios y confirma antes de comprar. Local primero.",
       useCaseShopping: "<span class=\"@c1\"></span> Caso de uso &middot; Compras",
       aiShoppingAgentDescribeIt2: "Agente de compras con IA &mdash; <span class=\"@c6\"> Descríbelo, </span> tu agente lo compra",
       tellYourAgentWhatYou: "Dile a tu agente lo que necesitas. Compara entre Amazon, eBay y tiendas independientes &mdash; y luego confirma antes de comprar.",
@@ -787,8 +787,8 @@ export const es: SiteOverride = {
       ],
     },
     t: {
-      astralVsArcTheAgentic: "Astral frente a Arc: la alternativa agéntica al navegador Arc",
-      arcReimaginedBrowsingForHumans: "Arc reinventó la navegación para las personas. Astral elimina por completo el navegador: los agentes gestionan tus datos con UADP. Descubre la alternativa agéntica a Arc.",
+      astralVsArcTheAgentic: "Astral frente a Arc: la alternativa agéntica a Arc",
+      arcReimaginedBrowsingForHumans: "Arc reinventó la navegación para humanos. En Astral, los agentes gestionan tus datos con UADP. Conoce la alternativa agéntica a Arc.",
       breadcrumb: "Ruta de navegación",
       astral: "Astral",
       vsArc: "frente a Arc",
@@ -918,8 +918,8 @@ export const es: SiteOverride = {
       ],
     },
     t: {
-      astralVsChromeWhyAn: "Astral frente a Chrome: por qué un navegador agéntico supera a uno tradicional",
-      chromeRendersPagesForHumans: "Chrome renderiza páginas para las personas. Astral da a los agentes de IA acceso estructurado a tus datos. Compara el navegador agéntico con Chrome y descubre cuándo gana cada uno.",
+      astralVsChromeWhyAn: "Astral frente a Chrome: navegador agéntico o tradicional",
+      chromeRendersPagesForHumans: "Chrome muestra páginas a humanos. Astral da a los agentes de IA acceso estructurado a tus datos. Compara el navegador agéntico con Chrome.",
       breadcrumb: "Ruta de navegación",
       astral: "Astral",
       vsChrome: "frente a Chrome",
@@ -1069,8 +1069,8 @@ export const es: SiteOverride = {
       ],
     },
     t: {
-      astralVsDiaAnOpen: "Astral frente a Dia: una alternativa de navegador agéntico con protocolo abierto",
-      diaIsTheBrowserCompany: "Dia es el navegador de IA de The Browser Company. Astral es un navegador agéntico de protocolo abierto y local primero basado en UADP. Compara privacidad, protocolo y filosofía.",
+      astralVsDiaAnOpen: "Astral frente a Dia: navegador agéntico de protocolo abierto",
+      diaIsTheBrowserCompany: "Dia es el navegador de IA de The Browser Company. Astral es agéntico, local primero y se basa en UADP. Compara privacidad, protocolo y filosofía.",
       breadcrumb: "Ruta de navegación",
       astral: "Astral",
       vsDia: "frente a Dia",
@@ -1713,7 +1713,7 @@ export const es: SiteOverride = {
   layout: {
     defaultDescription: "Astral es un navegador agéntico impulsado por UADP (Universal Agentic Data Protocol). Un navegador pensado primero para la IA que centraliza todos los servicios que toca tu agente: correo, banca, compras y más. Sin pestañas, sin formularios: solo dile a tu agente lo que necesitas.",
     imageAlt: "Astral — El navegador agéntico",
-    keywords: "navegador agéntico, navegador con agente de IA, navegador pensado para la IA, Universal Agentic Data Protocol, UADP, alternativa a Arc, alternativa a Dia, alternativa a Perplexity Comet, navegador agéntico para banca, navegador agéntico para correo, navegador agéntico para compras, navegador de IA, navegador sin pestañas, navegador dirigido por agentes, PerseuSoft Astral",
+    breadcrumbHome: "Inicio",
   },
   downloads: {
     groups: {

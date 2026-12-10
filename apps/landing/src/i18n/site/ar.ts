@@ -43,7 +43,7 @@ export const ar: SiteOverride = {
     },
     t: {
       astralYourAiAgentIn: `Astral — وكيلك الذكي في علامات تبويبك الحقيقية`,
-      astralIsTheAgenticBrowser: `Astral هو المتصفح الوكيلي لعصر الوكلاء. يعمل وكلاء الذكاء الاصطناعي وأنت في علامات التبويب الحقيقية نفسها: اربط Claude Code أو Cursor أو أي عميل MCP، وشاهد كل نقرة، واحفظ اختبارات قابلة للتكرار، وأبقِ بيانات الاعتماد في سلسلة مفاتيح النظام.`,
+      astralIsTheAgenticBrowser: "Astral متصفح وكيلي: يعمل وكلاء الذكاء الاصطناعي وأنت في علامات التبويب الحقيقية نفسها. اربط Claude Code أو Cursor أو أي عميل MCP واحفظ اختبارات قابلة للتكرار.",
       skipToContent: `تخطَّ إلى المحتوى`,
       yourDevelopmentLoop: `حلقة تطويرك`,
       connectBuildVerifyRepeat: `اربط. ابنِ. تحقّق. كرّر.`,
@@ -96,7 +96,7 @@ export const ar: SiteOverride = {
     ],
     t: {
       whatIsAnAgenticBrowser: `ما هو المتصفح الوكيلي؟ — Astral`,
-      anAgenticBrowserReplacesTabs: `يستبدل المتصفح الوكيلي علامات التبويب والنماذج بوكيل ذكاء اصطناعي يصل إلى بياناتك عبر بروتوكولات منظَّمة. تعرّف كيف يجعل Astral وUADP التصفح الذي يقوده الوكلاء واقعًا.`,
+      anAgenticBrowserReplacesTabs: "يستبدل المتصفح الوكيلي علامات التبويب والنماذج بوكيل ذكاء اصطناعي يقرأ بياناتك بصيغة JSON منظَّمة. تعرّف كيف يحقق Astral وUADP ذلك.",
       pillarGuideAgenticBrowsing: `<span class="@c1"></span> الدليل الأساسي &middot; التصفح الوكيلي`,
       whatIsAn: `ما هو`,
       agenticBrowser: `المتصفح الوكيلي؟`,
@@ -292,7 +292,7 @@ export const ar: SiteOverride = {
     ],
     t: {
       uadpUniversalAgenticDataProtocol: `UADP — بروتوكول البيانات الوكيلي الشامل`,
-      uadpIsTheOpenProtocol: `UADP هو البروتوكول المفتوح الذي يتيح لوكلاء الذكاء الاصطناعي الوصول إلى بيانات الخدمات بصيغة JSON منظَّم بدل HTML. تعرّف كيف تعمل أنواع المخطط والاكتشاف التلقائي ورموز مفاتيح المرور.`,
+      uadpIsTheOpenProtocol: "UADP بروتوكول مفتوح يتيح لوكلاء الذكاء الاصطناعي قراءة بيانات الخدمات بصيغة JSON منظَّمة بدل HTML: الاكتشاف التلقائي وأنواع المخطط ورموز مفاتيح المرور.",
       openProtocolAgentReadableWeb: `<span class="@c8"></span> بروتوكول مفتوح &middot; ويب يقرؤه الوكلاء`,
       uadp: `UADP`,
       universalAgenticDataProtocol: `بروتوكول البيانات الوكيلي الشامل`,
@@ -397,7 +397,7 @@ export const ar: SiteOverride = {
       ],
     },
     t: {
-      agenticBankingYourFinancesOne: `الخدمات المصرفية الوكيلية — أموالك على بُعد محادثة واحدة | Astral`,
+      agenticBankingYourFinancesOne: "الخدمات المصرفية الوكيلية: أموالك في محادثة واحدة | Astral",
       seeBalancesMoveMoneyCategorize: `اطّلع على الأرصدة، وحوّل الأموال، وصنّف المعاملات، وادفع الفواتير، كل ذلك عبر وكيل Astral. محمي بمفاتيح المرور. لا تغادر المفاتيح جهازك. موحَّد عبر جميع مصارفك.`,
       useCaseBanking: `<span class="@c8"></span> حالة استخدام &middot; الخدمات المصرفية`,
       agenticBankingYourFinancesOne2: `الخدمات المصرفية الوكيلية &mdash; <span class="@c6"> أموالك، </span> على بُعد محادثة واحدة`,
@@ -660,7 +660,7 @@ export const ar: SiteOverride = {
       ],
     },
     t: {
-      aiShoppingAgentDescribeIt: `وكيل تسوق بالذكاء الاصطناعي — صِف ما تريد ويشتريه وكيلك | Astral`,
+      aiShoppingAgentDescribeIt: "وكيل تسوق ذكي: صِف ما تريد ويشتريه وكيلك | Astral",
       tellYourAstralAgentWhat: `أخبر وكيل Astral بما تحتاجه. يقارن بين Amazon وeBay والمتاجر المستقلة، ويتتبّع الأسعار، ويطلب تأكيدك قبل الشراء. محمي بمفاتيح المرور. محلي أولًا.`,
       useCaseShopping: `<span class="@c1"></span> حالة استخدام &middot; التسوق`,
       aiShoppingAgentDescribeIt2: `وكيل تسوق بالذكاء الاصطناعي &mdash; <span class="@c6"> صِف ما تريد، </span> ويشتريه وكيلك`,
@@ -922,7 +922,7 @@ export const ar: SiteOverride = {
       ],
     },
     t: {
-      astralVsChromeWhyAn: `Astral مقابل Chrome: لماذا يتفوق المتصفح الوكيلي على المتصفح التقليدي`,
+      astralVsChromeWhyAn: "Astral مقابل Chrome: المتصفح الوكيلي أم التقليدي",
       chromeRendersPagesForHumans: `يعرض Chrome الصفحات للبشر. أما Astral فيمنح وكلاء الذكاء الاصطناعي وصولًا منظَّمًا إلى بياناتك. قارن بين المتصفح الوكيلي وChrome وانظر متى يفوز كل منهما.`,
       breadcrumb: `مسار التنقل`,
       astral: `Astral`,
@@ -1717,7 +1717,7 @@ export const ar: SiteOverride = {
   layout: {
     defaultDescription: `Astral متصفح وكيلي مدعوم بـ UADP (بروتوكول البيانات الوكيلي الشامل). متصفح واحد يضع الذكاء الاصطناعي أولًا ويركّز كل خدمة يلمسها وكيلك: البريد والمصارف والتسوق وغيرها. لا علامات تبويب ولا نماذج، فقط أخبر وكيلك بما تحتاجه.`,
     imageAlt: `Astral — المتصفح الوكيلي`,
-    keywords: `متصفح وكيلي, متصفح وكيل ذكاء اصطناعي, متصفح يضع الذكاء الاصطناعي أولًا, بروتوكول البيانات الوكيلي الشامل, UADP, بديل متصفح Arc, بديل متصفح Dia, بديل Perplexity Comet, متصفح مصرفي وكيلي, متصفح بريد وكيلي, متصفح تسوق وكيلي, متصفح ذكاء اصطناعي, متصفح بلا علامات تبويب, متصفح يقوده الوكلاء, PerseuSoft Astral`,
+    breadcrumbHome: "الرئيسية",
   },
   downloads: {
     groups: {

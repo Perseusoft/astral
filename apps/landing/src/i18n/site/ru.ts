@@ -39,7 +39,7 @@ export const ru: SiteOverride = {
     },
     t: {
       astralYourAiAgentIn: `Astral — ваш ИИ-агент в настоящих вкладках браузера`,
-      astralIsTheAgenticBrowser: `Astral — агентный браузер для эпохи агентов. ИИ-агенты и вы работаете в одних и тех же настоящих вкладках: подключите Claude Code, Cursor или любой MCP-клиент, следите за каждым кликом, сохраняйте воспроизводимые тесты и держите учётные данные в связке ключей ОС.`,
+      astralIsTheAgenticBrowser: "Astral — агентный браузер: вы и ИИ-агенты работаете в одних и тех же настоящих вкладках. Подключите Claude Code, Cursor или любой MCP-клиент.",
       skipToContent: `Перейти к содержимому`,
       yourDevelopmentLoop: `ВАШ ЦИКЛ РАЗРАБОТКИ`,
       connectBuildVerifyRepeat: `Подключите. Создайте. Проверьте. Повторите.`,
@@ -92,7 +92,7 @@ export const ru: SiteOverride = {
     ],
     t: {
       whatIsAnAgenticBrowser: `Что такое агентный браузер? — Astral`,
-      anAgenticBrowserReplacesTabs: `Агентный браузер заменяет вкладки и формы ИИ-агентом, который получает ваши данные через структурированные протоколы. Узнайте, как Astral и UADP делают реальностью просмотр под управлением агента.`,
+      anAgenticBrowserReplacesTabs: "Агентный браузер заменяет вкладки и формы ИИ-агентом, который читает ваши данные как структурированный JSON. Узнайте, как это делают Astral и UADP.",
       pillarGuideAgenticBrowsing: `<span class="@c1"></span> Базовое руководство &middot; Агентный браузинг`,
       whatIsAn: `Что такое`,
       agenticBrowser: `агентный браузер?`,
@@ -288,7 +288,7 @@ export const ru: SiteOverride = {
     ],
     t: {
       uadpUniversalAgenticDataProtocol: `UADP — Universal Agentic Data Protocol`,
-      uadpIsTheOpenProtocol: `UADP — открытый протокол, который даёт ИИ-агентам доступ к данным сервисов в виде структурированного JSON вместо HTML. Узнайте, как работают автообнаружение, типы схем и токены passkey.`,
+      uadpIsTheOpenProtocol: "UADP — открытый протокол, по которому ИИ-агенты получают данные сервисов как структурированный JSON, а не HTML: автообнаружение, типы схем и токены passkey.",
       openProtocolAgentReadableWeb: `<span class="@c8"></span> Открытый протокол &middot; Сеть, читаемая агентами`,
       uadp: `UADP`,
       universalAgenticDataProtocol: `Universal Agentic Data Protocol`,
@@ -394,7 +394,7 @@ export const ru: SiteOverride = {
     },
     t: {
       agenticBankingYourFinancesOne: `Агентный банкинг — ваши финансы в одном разговоре | Astral`,
-      seeBalancesMoveMoneyCategorize: `Смотрите балансы, переводите деньги, категоризируйте операции, оплачивайте счета — всё через вашего агента Astral. Защита passkey. Ключи не покидают ваше устройство. Все ваши банки в одном месте.`,
+      seeBalancesMoveMoneyCategorize: "Смотрите балансы, категоризируйте операции и платите по счетам через агента Astral во всех ваших банках: каждое действие вы подтверждаете сами.",
       useCaseBanking: `<span class="@c8"></span> Сценарий &middot; Банк`,
       agenticBankingYourFinancesOne2: `Агентный банкинг &mdash; <span class="@c6"> ваши финансы </span> в одном разговоре`,
       seeBalancesMoveMoneyCategorize2: `Смотрите балансы, переводите деньги, категоризируйте операции, оплачивайте счета. Всё через вашего агента. Защита passkey. Ключи не покидают ваше устройство.`,
@@ -657,7 +657,7 @@ export const ru: SiteOverride = {
     },
     t: {
       aiShoppingAgentDescribeIt: `ИИ-агент для покупок — опишите, и агент купит | Astral`,
-      tellYourAstralAgentWhat: `Скажите своему агенту Astral, что вам нужно. Он сравнит Amazon, eBay и независимые магазины, отследит цены и запросит подтверждение перед покупкой. Защита passkey. Local-first.`,
+      tellYourAstralAgentWhat: "Скажите агенту Astral, что вам нужно. Он сравнит Amazon, eBay и независимые магазины, отследит цены и спросит подтверждение перед покупкой.",
       useCaseShopping: `<span class="@c1"></span> Сценарий &middot; Покупки`,
       aiShoppingAgentDescribeIt2: `ИИ-агент для покупок &mdash; <span class="@c6"> опишите, </span> и агент купит`,
       tellYourAgentWhatYou: `Скажите агенту, что вам нужно. Он сравнит Amazon, eBay и независимые магазины &mdash; а перед покупкой запросит подтверждение.`,
@@ -788,7 +788,7 @@ export const ru: SiteOverride = {
     },
     t: {
       astralVsArcTheAgentic: `Astral и Arc: агентная альтернатива браузеру Arc`,
-      arcReimaginedBrowsingForHumans: `Arc заново придумал просмотр сайтов для людей. Astral полностью убирает браузер — агенты работают с вашими данными через UADP. Откройте для себя агентную альтернативу Arc.`,
+      arcReimaginedBrowsingForHumans: "Arc переосмыслил браузер для людей. В Astral данными занимаются агенты через UADP. Узнайте об агентной альтернативе Arc.",
       breadcrumb: `Навигационная цепочка`,
       astral: `Astral`,
       vsArc: `и Arc`,
@@ -919,7 +919,7 @@ export const ru: SiteOverride = {
     },
     t: {
       astralVsChromeWhyAn: `Astral и Chrome: почему агентный браузер лучше традиционного`,
-      chromeRendersPagesForHumans: `Chrome отрисовывает страницы для людей. Astral даёт ИИ-агентам структурированный доступ к вашим данным. Сравните агентный браузер и Chrome и узнайте, когда выигрывает каждый.`,
+      chromeRendersPagesForHumans: "Chrome отображает страницы для людей. Astral даёт ИИ-агентам структурированный доступ к вашим данным. Сравните агентный браузер и Chrome.",
       breadcrumb: `Навигационная цепочка`,
       astral: `Astral`,
       vsChrome: `и Chrome`,
@@ -1069,8 +1069,8 @@ export const ru: SiteOverride = {
       ],
     },
     t: {
-      astralVsDiaAnOpen: `Astral и Dia: альтернатива агентного браузера с открытым протоколом`,
-      diaIsTheBrowserCompany: `Dia — ИИ-браузер от The Browser Company. Astral — агентный браузер local-first с открытым протоколом на базе UADP. Сравните конфиденциальность, протокол и философию.`,
+      astralVsDiaAnOpen: "Astral и Dia: агентный браузер с открытым протоколом",
+      diaIsTheBrowserCompany: "Dia — ИИ-браузер The Browser Company. Astral — агентный, local-first, на основе UADP. Сравните приватность, протокол и философию.",
       breadcrumb: `Навигационная цепочка`,
       astral: `Astral`,
       vsDia: `и Dia`,
@@ -1713,7 +1713,7 @@ export const ru: SiteOverride = {
   layout: {
     defaultDescription: `Astral — агентный браузер на основе UADP (Universal Agentic Data Protocol). Один ИИ-ориентированный браузер, который собирает воедино каждый сервис, с которым работает ваш агент: почту, банк, покупки и не только. Никаких вкладок, никаких форм — просто скажите агенту, что вам нужно.`,
     imageAlt: `Astral — агентный браузер`,
-    keywords: `агентный браузер, браузер с ИИ-агентом, ИИ-ориентированный браузер, Universal Agentic Data Protocol, UADP, альтернатива браузеру Arc, альтернатива браузеру Dia, альтернатива Perplexity Comet, агентный банковский браузер, агентный почтовый браузер, агентный браузер для покупок, ИИ-браузер, браузер без вкладок, браузер под управлением агента, PerseuSoft Astral`,
+    breadcrumbHome: "Главная",
   },
   downloads: {
     groups: {

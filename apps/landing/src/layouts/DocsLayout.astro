@@ -33,6 +33,7 @@ const alternates = LOCALES.map((l) => ({ hreflang: LOCALE_INFO[l].hreflang, path
   alternates={alternates}
   defaultPath={docsPath("en", slug)}
   markdownPath={markdownPath}
+  breadcrumbs={[{ name: ui.documentation, path: docsPath(locale) }, ...(slug === "index" ? [] : [{ name: current, path }])]}
 >
   <Navigation currentPage="docs" />
   <div class="page-wrap flex flex-col gap-6 pb-20 pt-24 lg:flex-row lg:gap-[clamp(2rem,4vw,6rem)] lg:pt-28">

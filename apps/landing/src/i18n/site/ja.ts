@@ -39,7 +39,7 @@ export const ja: SiteOverride = {
     },
     t: {
       "astralYourAiAgentIn": "Astral — AIエージェントが、あなたの実際のブラウザタブで動く",
-      "astralIsTheAgenticBrowser": "Astral は、エージェント時代のためのエージェント型ブラウザです。AIエージェントとあなたが、同じ実際のブラウザタブで作業します。Claude Code、Cursor、または任意の MCP クライアントを接続し、すべてのクリックを見守り、再現可能なテストを保存し、認証情報は OS のキーチェーンに保管できます。",
+      "astralIsTheAgenticBrowser": "Astral はエージェント型ブラウザです。AI エージェントとあなたが同じ実際のタブで作業します。Claude Code や Cursor など任意の MCP クライアントを接続できます。",
       "skipToContent": "本文へスキップ",
       "yourDevelopmentLoop": "あなたの開発ループ",
       "connectBuildVerifyRepeat": "つなぐ。作る。確かめる。繰り返す。",
@@ -92,7 +92,7 @@ export const ja: SiteOverride = {
     ],
     t: {
       "whatIsAnAgenticBrowser": "エージェント型ブラウザとは？ — Astral",
-      "anAgenticBrowserReplacesTabs": "エージェント型ブラウザは、タブやフォームを、構造化プロトコルを通じてデータにアクセスする AI エージェントに置き換えます。Astral と UADP がエージェント主導のブラウジングをどう実現するかをご紹介します。",
+      "anAgenticBrowserReplacesTabs": "エージェント型ブラウザは、タブやフォームの代わりに、構造化データを読む AI エージェントを使います。Astral と UADP がそれをどう実現するかを紹介します。",
       "pillarGuideAgenticBrowsing": "<span class=\"@c1\"></span> 基本ガイド &middot; エージェント型ブラウジング",
       "whatIsAn": "とは",
       "agenticBrowser": "エージェント型ブラウザ？",
@@ -288,7 +288,7 @@ export const ja: SiteOverride = {
     ],
     t: {
       "uadpUniversalAgenticDataProtocol": "UADP — Universal Agentic Data Protocol",
-      "uadpIsTheOpenProtocol": "UADP は、AI エージェントが HTML ではなく構造化 JSON でサービスのデータにアクセスできるようにするオープンなプロトコルです。自動検出、スキーマタイプ、パスキートークンのしくみを紹介します。",
+      "uadpIsTheOpenProtocol": "UADP は、AI エージェントが HTML ではなく構造化 JSON でサービスのデータを読むためのオープンなプロトコルです。自動検出、スキーマ、パスキートークンを解説します。",
       "openProtocolAgentReadableWeb": "<span class=\"@c8\"></span> オープンプロトコル &middot; エージェントが読めるウェブ",
       "uadp": "UADP",
       "universalAgenticDataProtocol": "Universal Agentic Data Protocol",
@@ -524,7 +524,7 @@ export const ja: SiteOverride = {
       ],
     },
     t: {
-      "aiAgentForEmailStop": "メールの AI エージェント — 受信トレイの管理は、もう手放そう | Astral",
+      "aiAgentForEmailStop": "メールの AI エージェント：受信トレイ管理から解放 | Astral",
       "astralSAiAgentReads": "Astral の AI エージェントが、Gmail、Outlook、Fastmail のメールを読み、仕分け、下書きし、返信します。すべてひとつの会話で。パスキーで保護。ローカルファースト。",
       "useCaseEmail": "<span class=\"@c1\"></span> ユースケース &middot; メール",
       "aiAgentForEmailStop2": "メールの AI エージェント &mdash; <span class=\"@c6\"> 受信トレイの管理は、もう手放そう。 </span> エージェントに任せましょう",
@@ -656,7 +656,7 @@ export const ja: SiteOverride = {
       ],
     },
     t: {
-      "aiShoppingAgentDescribeIt": "AI ショッピングエージェント — 伝えるだけで、エージェントが買う | Astral",
+      "aiShoppingAgentDescribeIt": "AI ショッピングエージェント：伝えれば買ってくれる | Astral",
       "tellYourAstralAgentWhat": "必要なものを Astral のエージェントに伝えてください。Amazon、eBay、独立系ストアを比較し、価格を追跡し、購入前に確認します。パスキーで保護。ローカルファースト。",
       "useCaseShopping": "<span class=\"@c1\"></span> ユースケース &middot; ショッピング",
       "aiShoppingAgentDescribeIt2": "AI ショッピングエージェント &mdash; <span class=\"@c6\"> 伝えるだけで、 </span> エージェントが買う",
@@ -919,7 +919,7 @@ export const ja: SiteOverride = {
     },
     t: {
       "astralVsChromeWhyAn": "Astral と Chrome：エージェント型ブラウザが従来型を上回る理由",
-      "chromeRendersPagesForHumans": "Chrome は人のためにページをレンダリングします。Astral は AI エージェントにデータへの構造化されたアクセスを与えます。エージェント型ブラウザと Chrome を比較し、それぞれが優れる場面を確認してください。",
+      "chromeRendersPagesForHumans": "Chrome は人のためにページを表示します。Astral は AI エージェントにデータへの構造化アクセスを与えます。エージェント型ブラウザと Chrome を比較します。",
       "breadcrumb": "パンくずリスト",
       "astral": "Astral",
       "vsChrome": "対 Chrome",
@@ -1070,7 +1070,7 @@ export const ja: SiteOverride = {
     },
     t: {
       "astralVsDiaAnOpen": "Astral と Dia：オープンプロトコルのエージェント型ブラウザという選択肢",
-      "diaIsTheBrowserCompany": "Dia は The Browser Company の AI ブラウザです。Astral は、UADP の上に作られた、オープンプロトコルでローカルファーストのエージェント型ブラウザです。プライバシー、プロトコル、哲学を比較します。",
+      "diaIsTheBrowserCompany": "Dia は The Browser Company の AI ブラウザです。Astral は UADP に基づくローカルファーストのエージェント型ブラウザです。プライバシーやプロトコルを比較します。",
       "breadcrumb": "パンくずリスト",
       "astral": "Astral",
       "vsDia": "対 Dia",
@@ -1713,7 +1713,7 @@ export const ja: SiteOverride = {
   "layout": {
     "defaultDescription": "Astral は、UADP（Universal Agentic Data Protocol）で動くエージェント型ブラウザです。エージェントが触れるすべてのサービス（メール、銀行、ショッピングなど）を集約する、AI ファーストなブラウザ。タブもフォームもありません。必要なことをエージェントに伝えるだけです。",
     "imageAlt": "Astral — エージェント型ブラウザ",
-    "keywords": "エージェント型ブラウザ, AI エージェントブラウザ, AI ファーストブラウザ, Universal Agentic Data Protocol, UADP, Arc ブラウザの代替, Dia ブラウザの代替, Perplexity Comet の代替, エージェント型バンキングブラウザ, エージェント型メールブラウザ, エージェント型ショッピングブラウザ, AI ブラウザ, タブなしブラウザ, エージェント主導のブラウザ, PerseuSoft Astral",
+    "breadcrumbHome": "ホーム",
   },
   "downloads": {
     "groups": {

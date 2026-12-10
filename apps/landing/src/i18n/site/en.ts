@@ -55,7 +55,7 @@ export const en = {
     },
     t: {
       astralYourAiAgentIn: "Astral — Your AI agent, in your real browser tabs",
-      astralIsTheAgenticBrowser: "Astral is the agentic browser for the agentic era. AI agents and you work in the same real browser tabs: connect Claude Code, Cursor or any MCP client, watch every click, save reproducible tests, and keep credentials in the OS keychain.",
+      astralIsTheAgenticBrowser: "Astral is the agentic browser: AI agents and you work in the same real tabs. Connect Claude Code, Cursor or any MCP client and save reproducible tests.",
       skipToContent: "Skip to content",
       yourDevelopmentLoop: "YOUR DEVELOPMENT LOOP",
       connectBuildVerifyRepeat: "Connect. Build. Verify. Repeat.",
@@ -108,7 +108,7 @@ export const en = {
     ],
     t: {
       whatIsAnAgenticBrowser: "What is an Agentic Browser? — Astral",
-      anAgenticBrowserReplacesTabs: "An agentic browser replaces tabs and forms with an AI agent that accesses your data through structured protocols. Learn how Astral and UADP make agent-driven browsing real.",
+      anAgenticBrowserReplacesTabs: "An agentic browser swaps tabs and forms for an AI agent that reads your data as structured JSON. See how Astral and UADP make it work.",
       pillarGuideAgenticBrowsing: "<span class=\"@c1\"></span> Pillar Guide &middot; Agentic Browsing",
       whatIsAn: "What is an",
       agenticBrowser: "Agentic Browser?",
@@ -304,7 +304,7 @@ export const en = {
     ],
     t: {
       uadpUniversalAgenticDataProtocol: "UADP — Universal Agentic Data Protocol",
-      uadpIsTheOpenProtocol: "UADP is the open protocol that lets AI agents access service data as structured JSON instead of HTML. Learn how autodiscovery, schema types, and passkey tokens work.",
+      uadpIsTheOpenProtocol: "UADP is the open protocol that lets AI agents read service data as structured JSON instead of HTML: autodiscovery, schema types and passkey tokens.",
       openProtocolAgentReadableWeb: "<span class=\"@c8\"></span> Open Protocol &middot; Agent-Readable Web",
       uadp: "UADP",
       universalAgenticDataProtocol: "Universal Agentic Data Protocol",
@@ -409,8 +409,8 @@ export const en = {
       ],
     },
     t: {
-      agenticBankingYourFinancesOne: "Agentic Banking — Your Finances, One Conversation Away | Astral",
-      seeBalancesMoveMoneyCategorize: "See balances, move money, categorize transactions, pay bills — all through your Astral agent. Passkey-protected. Keys never leave your device. Unified across all your banks.",
+      agenticBankingYourFinancesOne: "Agentic Banking: Your Finances, One Conversation | Astral",
+      seeBalancesMoveMoneyCategorize: "See balances, categorize transactions and pay bills through your Astral agent, across all your banks, with you confirming every action.",
       useCaseBanking: "<span class=\"@c8\"></span> Use Case &middot; Banking",
       agenticBankingYourFinancesOne2: "Agentic Banking &mdash; <span class=\"@c6\"> Your Finances, </span> One Conversation Away",
       seeBalancesMoveMoneyCategorize2: "See balances, move money, categorize transactions, pay bills. All through your agent. Passkey-protected. Keys never leave your device.",
@@ -541,7 +541,7 @@ export const en = {
     },
     t: {
       aiAgentForEmailStop: "AI Agent for Email — Stop Managing Your Inbox | Astral",
-      astralSAiAgentReads: "Astral's AI agent reads, triages, drafts, and replies to your email across Gmail, Outlook, and Fastmail — all through one conversation. Passkey-protected. Local-first.",
+      astralSAiAgentReads: "Astral's AI agent reads, triages and drafts replies to your email across Gmail, Outlook and Fastmail in one conversation. Local-first.",
       useCaseEmail: "<span class=\"@c1\"></span> Use Case &middot; Email",
       aiAgentForEmailStop2: "AI Agent for Email &mdash; <span class=\"@c6\"> Stop Managing Your Inbox, </span> Let Your Agent Do It",
       astralSAgentReadsTriages: "Astral's agent reads, triages, drafts, and replies to your email across Gmail, Outlook, Fastmail &mdash; all through one conversation.",
@@ -673,7 +673,7 @@ export const en = {
     },
     t: {
       aiShoppingAgentDescribeIt: "AI Shopping Agent — Describe It, Your Agent Buys It | Astral",
-      tellYourAstralAgentWhat: "Tell your Astral agent what you need. It compares across Amazon, eBay, and independent stores, tracks prices, and confirms before purchase. Passkey-protected. Local-first.",
+      tellYourAstralAgentWhat: "Tell your Astral agent what you need. It compares Amazon, eBay and independent stores, tracks prices and confirms before you buy. Local-first.",
       useCaseShopping: "<span class=\"@c1\"></span> Use Case &middot; Shopping",
       aiShoppingAgentDescribeIt2: "AI Shopping Agent &mdash; <span class=\"@c6\"> Describe It, </span> Your Agent Buys It",
       tellYourAgentWhatYou: "Tell your agent what you need. It compares across Amazon, eBay, independent stores &mdash; then confirms before purchase.",
@@ -934,7 +934,7 @@ export const en = {
       ],
     },
     t: {
-      astralVsChromeWhyAn: "Astral vs Chrome: Why an Agentic Browser Beats a Traditional One",
+      astralVsChromeWhyAn: "Astral vs Chrome: An Agentic Browser vs a Traditional One",
       chromeRendersPagesForHumans: "Chrome renders pages for humans. Astral gives AI agents structured access to your data. Compare the agentic browser vs Chrome and see when each wins.",
       breadcrumb: "Breadcrumb",
       astral: "Astral",
@@ -1729,8 +1729,7 @@ export const en = {
   layout: {
     defaultDescription: "Astral is an agentic browser powered by UADP (Universal Agentic Data Protocol). One AI-first browser that centralizes every service your agent touches — email, banking, shopping, and more. No tabs, no forms — just tell your agent what you need.",
     imageAlt: "Astral — The Agentic Browser",
-    /** Comma-separated; the meta keywords tag. Brand and product names stay as they are. */
-    keywords: "agentic browser, AI agent browser, AI-first browser, Universal Agentic Data Protocol, UADP, Arc browser alternative, Dia browser alternative, Perplexity Comet alternative, agentic banking browser, agentic email browser, agentic shopping browser, AI browser, no-tab browser, agent-driven browser, PerseuSoft Astral",
+    breadcrumbHome: "Home",
   },
   /** Rows and texts of the downloads UI. The per-item texts are keyed by the ids in `src/data/downloads.ts`. */
   downloads: {

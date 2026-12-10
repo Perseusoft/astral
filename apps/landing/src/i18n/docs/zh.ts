@@ -22,7 +22,7 @@ export const zh: DocsDict = {
       connect: {
         title: "连接你的智能体",
         blurb: "Claude Code、Codex、Copilot、Cursor、Windsurf 等：一条命令或手动配置。",
-        description: "把 Astral 的本地 MCP 服务器连接到 Claude Code、Codex、VS Code 与 Copilot、Cursor、Windsurf、Antigravity、Gemini CLI、JetBrains、Orca、OpenCode 或任何其他 MCP 客户端。",
+        description: "把 Astral 的本地 MCP 服务器连接到 Claude Code、Copilot、Cursor、Windsurf、Gemini CLI、JetBrains 或任何其他 MCP 客户端。",
       },
       tools: {
         title: "工具参考",

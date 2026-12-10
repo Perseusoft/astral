@@ -39,7 +39,7 @@ export const de: SiteOverride = {
     },
     t: {
       astralYourAiAgentIn: `Astral — Ihr KI-Agent in Ihren echten Browser-Tabs`,
-      astralIsTheAgenticBrowser: `Astral ist der Agenten-Browser für die Agenten-Ära. KI-Agenten und Sie arbeiten in denselben echten Browser-Tabs: Verbinden Sie Claude Code, Cursor oder jeden MCP-Client, sehen Sie jeden Klick, speichern Sie reproduzierbare Tests und behalten Sie Zugangsdaten im Schlüsselbund des Betriebssystems.`,
+      astralIsTheAgenticBrowser: "Astral ist der Agenten-Browser: KI-Agenten und Sie arbeiten in denselben echten Tabs. Verbinden Sie Claude Code, Cursor oder einen MCP-Client.",
       skipToContent: `Zum Inhalt springen`,
       yourDevelopmentLoop: `IHR ENTWICKLUNGSZYKLUS`,
       connectBuildVerifyRepeat: `Verbinden. Bauen. Prüfen. Wiederholen.`,
@@ -92,7 +92,7 @@ export const de: SiteOverride = {
     ],
     t: {
       whatIsAnAgenticBrowser: `Was ist ein Agenten-Browser? — Astral`,
-      anAgenticBrowserReplacesTabs: `Ein Agenten-Browser ersetzt Tabs und Formulare durch einen KI-Agenten, der über strukturierte Protokolle auf Ihre Daten zugreift. Erfahren Sie, wie Astral und UADP agentengesteuertes Browsen Wirklichkeit werden lassen.`,
+      anAgenticBrowserReplacesTabs: "Ein Agenten-Browser ersetzt Tabs und Formulare durch einen KI-Agenten, der Ihre Daten als strukturiertes JSON liest. So machen Astral und UADP das möglich.",
       pillarGuideAgenticBrowsing: `<span class="@c1"></span> Grundlagenleitfaden &middot; Agentisches Browsen`,
       whatIsAn: `Was ist ein`,
       agenticBrowser: `Agenten-Browser?`,
@@ -288,7 +288,7 @@ export const de: SiteOverride = {
     ],
     t: {
       uadpUniversalAgenticDataProtocol: `UADP — Universal Agentic Data Protocol`,
-      uadpIsTheOpenProtocol: `UADP ist das offene Protokoll, mit dem KI-Agenten Dienstdaten als strukturiertes JSON statt als HTML abrufen. Erfahren Sie, wie Autodiscovery, Schematypen und Passkey-Tokens funktionieren.`,
+      uadpIsTheOpenProtocol: "UADP ist das offene Protokoll, mit dem KI-Agenten Dienstdaten als strukturiertes JSON statt HTML lesen: Autodiscovery, Schematypen und Passkey-Tokens.",
       openProtocolAgentReadableWeb: `<span class="@c8"></span> Offenes Protokoll &middot; Für Agenten lesbares Web`,
       uadp: `UADP`,
       universalAgenticDataProtocol: `Universal Agentic Data Protocol`,
@@ -393,8 +393,8 @@ export const de: SiteOverride = {
       ],
     },
     t: {
-      agenticBankingYourFinancesOne: `Agentisches Banking — Ihre Finanzen, ein Gespräch entfernt | Astral`,
-      seeBalancesMoveMoneyCategorize: `Kontostände sehen, Geld bewegen, Transaktionen kategorisieren, Rechnungen bezahlen, alles über Ihren Astral-Agenten. Passkey-geschützt. Schlüssel verlassen nie Ihr Gerät. Einheitlich über alle Ihre Banken.`,
+      agenticBankingYourFinancesOne: "Agentisches Banking: Ihre Finanzen im Gespräch | Astral",
+      seeBalancesMoveMoneyCategorize: "Kontostände sehen, Transaktionen kategorisieren und Rechnungen zahlen, über Ihren Astral-Agenten und alle Ihre Banken, jede Aktion von Ihnen bestätigt.",
       useCaseBanking: `<span class="@c8"></span> Anwendungsfall &middot; Banking`,
       agenticBankingYourFinancesOne2: `Agentisches Banking &mdash; <span class="@c6"> Ihre Finanzen, </span> ein Gespräch entfernt`,
       seeBalancesMoveMoneyCategorize2: `Kontostände sehen, Geld bewegen, Transaktionen kategorisieren, Rechnungen bezahlen. Alles über Ihren Agenten. Passkey-geschützt. Schlüssel verlassen nie Ihr Gerät.`,
@@ -524,8 +524,8 @@ export const de: SiteOverride = {
       ],
     },
     t: {
-      aiAgentForEmailStop: `KI-Agent für E-Mail — Schluss mit dem Posteingangs-Management | Astral`,
-      astralSAiAgentReads: `Der KI-Agent von Astral liest, sortiert, entwirft und beantwortet Ihre E-Mails bei Gmail, Outlook und Fastmail, alles in einem Gespräch. Passkey-geschützt. Local-first.`,
+      aiAgentForEmailStop: "KI-Agent für E-Mail: Schluss mit Postfach-Chaos | Astral",
+      astralSAiAgentReads: "Der KI-Agent von Astral liest, sortiert und entwirft Antworten auf Ihre E-Mails bei Gmail, Outlook und Fastmail, in einem Gespräch. Local-first.",
       useCaseEmail: `<span class="@c1"></span> Anwendungsfall &middot; E-Mail`,
       aiAgentForEmailStop2: `KI-Agent für E-Mail &mdash; <span class="@c6"> Schluss mit dem Posteingangs-Management, </span> lassen Sie Ihren Agenten ran`,
       astralSAgentReadsTriages: `Der Agent von Astral liest, sortiert, entwirft und beantwortet Ihre E-Mails bei Gmail, Outlook und Fastmail &mdash; alles in einem Gespräch.`,
@@ -656,8 +656,8 @@ export const de: SiteOverride = {
       ],
     },
     t: {
-      aiShoppingAgentDescribeIt: `KI-Shopping-Agent — Beschreiben Sie es, Ihr Agent kauft es | Astral`,
-      tellYourAstralAgentWhat: `Sagen Sie Ihrem Astral-Agenten, was Sie brauchen. Er vergleicht Amazon, eBay und unabhängige Shops, verfolgt Preise und bestätigt vor dem Kauf. Passkey-geschützt. Local-first.`,
+      aiShoppingAgentDescribeIt: "KI-Einkaufsagent: Beschreiben, Agent kauft | Astral",
+      tellYourAstralAgentWhat: "Sagen Sie Ihrem Astral-Agenten, was Sie brauchen. Er vergleicht Amazon, eBay und unabhängige Shops, verfolgt Preise und fragt vor dem Kauf nach.",
       useCaseShopping: `<span class="@c1"></span> Anwendungsfall &middot; Shopping`,
       aiShoppingAgentDescribeIt2: `KI-Shopping-Agent &mdash; <span class="@c6"> Beschreiben Sie es, </span> Ihr Agent kauft es`,
       tellYourAgentWhatYou: `Sagen Sie Ihrem Agenten, was Sie brauchen. Er vergleicht Amazon, eBay und unabhängige Shops &mdash; und bestätigt vor dem Kauf.`,
@@ -788,7 +788,7 @@ export const de: SiteOverride = {
     },
     t: {
       astralVsArcTheAgentic: `Astral vs. Arc: Die agentische Alternative zum Arc-Browser`,
-      arcReimaginedBrowsingForHumans: `Arc hat das Browsen für Menschen neu gedacht. Astral entfernt den Browser ganz: Agenten verarbeiten Ihre Daten über UADP. Entdecken Sie die agentische Alternative zu Arc.`,
+      arcReimaginedBrowsingForHumans: "Arc hat das Browsen für Menschen neu gedacht. Bei Astral übernehmen Agenten Ihre Daten über UADP. Die agentische Alternative zu Arc im Überblick.",
       breadcrumb: `Brotkrumennavigation`,
       astral: `Astral`,
       vsArc: `vs. Arc`,
@@ -918,8 +918,8 @@ export const de: SiteOverride = {
       ],
     },
     t: {
-      astralVsChromeWhyAn: `Astral vs. Chrome: Warum ein Agenten-Browser einen klassischen schlägt`,
-      chromeRendersPagesForHumans: `Chrome rendert Seiten für Menschen. Astral gibt KI-Agenten strukturierten Zugriff auf Ihre Daten. Vergleichen Sie Agenten-Browser und Chrome und sehen Sie, wann welcher gewinnt.`,
+      astralVsChromeWhyAn: "Astral vs. Chrome: Agenten-Browser gegen klassischen Browser",
+      chromeRendersPagesForHumans: "Chrome rendert Seiten für Menschen. Astral gibt KI-Agenten strukturierten Zugriff auf Ihre Daten. Der Vergleich: Agenten-Browser gegen Chrome.",
       breadcrumb: `Brotkrumennavigation`,
       astral: `Astral`,
       vsChrome: `vs. Chrome`,
@@ -1069,8 +1069,8 @@ export const de: SiteOverride = {
       ],
     },
     t: {
-      astralVsDiaAnOpen: `Astral vs. Dia: Eine Agenten-Browser-Alternative mit offenem Protokoll`,
-      diaIsTheBrowserCompany: `Dia ist der KI-Browser von The Browser Company. Astral ist ein Local-first-Agenten-Browser mit offenem Protokoll auf Basis von UADP. Vergleichen Sie Datenschutz, Protokoll und Philosophie.`,
+      astralVsDiaAnOpen: "Astral vs. Dia: Agenten-Browser mit offenem Protokoll",
+      diaIsTheBrowserCompany: "Dia ist der KI-Browser von The Browser Company. Astral ist ein Agenten-Browser auf Basis von UADP, local-first. Datenschutz, Protokoll und Haltung im Vergleich.",
       breadcrumb: `Brotkrumennavigation`,
       astral: `Astral`,
       vsDia: `vs. Dia`,
@@ -1713,7 +1713,7 @@ export const de: SiteOverride = {
   layout: {
     defaultDescription: `Astral ist ein Agenten-Browser auf Basis von UADP (Universal Agentic Data Protocol). Ein KI-first-Browser, der jeden Dienst bündelt, den Ihr Agent berührt: E-Mail, Banking, Shopping und mehr. Keine Tabs, keine Formulare: Sagen Sie Ihrem Agenten einfach, was Sie brauchen.`,
     imageAlt: `Astral — Der Agenten-Browser`,
-    keywords: `Agenten-Browser, KI-Agenten-Browser, KI-first-Browser, Universal Agentic Data Protocol, UADP, Arc-Browser-Alternative, Dia-Browser-Alternative, Perplexity-Comet-Alternative, agentischer Banking-Browser, agentischer E-Mail-Browser, agentischer Shopping-Browser, KI-Browser, Browser ohne Tabs, agentengesteuerter Browser, PerseuSoft Astral`,
+    breadcrumbHome: "Startseite",
   },
   downloads: {
     groups: {

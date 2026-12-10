@@ -22,7 +22,7 @@ export const ja: DocsDict = {
       connect: {
         title: "エージェントを接続する",
         blurb: "Claude Code、Codex、Copilot、Cursor、Windsurf など：コマンド 1 つ、または手動の設定で。",
-        description: "Astral のローカル MCP サーバーを、Claude Code、Codex、VS Code と Copilot、Cursor、Windsurf、Antigravity、Gemini CLI、JetBrains、Orca、OpenCode、またはその他の MCP クライアントに接続します。",
+        description: "Astral のローカル MCP サーバーを Claude Code、Codex、Copilot、Cursor、Gemini CLI、JetBrains などの MCP クライアントに接続します。",
       },
       tools: {
         title: "ツールリファレンス",

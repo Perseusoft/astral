@@ -39,7 +39,7 @@ export const hi: SiteOverride = {
     },
     t: {
       "astralYourAiAgentIn": "Astral — आपका AI एजेंट, आपके असली ब्राउज़र टैब में",
-      "astralIsTheAgenticBrowser": "Astral एजेंटिक युग के लिए बना एजेंटिक ब्राउज़र है। AI एजेंट और आप एक ही असली ब्राउज़र टैब में साथ काम करते हैं: Claude Code, Cursor या कोई भी MCP क्लाइंट जोड़ें, हर क्लिक देखें, दोहराए जा सकने वाले टेस्ट सहेजें, और क्रेडेंशियल OS कीचेन में रखें।",
+      "astralIsTheAgenticBrowser": "Astral एजेंटिक ब्राउज़र है: AI एजेंट और आप एक ही असली टैब में काम करते हैं। Claude Code, Cursor या कोई भी MCP क्लाइंट जोड़ें और टेस्ट सहेजें।",
       "skipToContent": "सीधे कंटेंट पर जाएँ",
       "yourDevelopmentLoop": "आपका डेवलपमेंट लूप",
       "connectBuildVerifyRepeat": "जोड़ें। बनाएँ। जाँचें। दोहराएँ।",
@@ -92,7 +92,7 @@ export const hi: SiteOverride = {
     ],
     t: {
       "whatIsAnAgenticBrowser": "एजेंटिक ब्राउज़र क्या है? — Astral",
-      "anAgenticBrowserReplacesTabs": "एजेंटिक ब्राउज़र टैब और फ़ॉर्म की जगह एक AI एजेंट रखता है, जो संरचित प्रोटोकॉल के ज़रिए आपके डेटा तक पहुँचता है। जानें कि Astral और UADP एजेंट-संचालित ब्राउज़िंग को कैसे हक़ीक़त बनाते हैं।",
+      "anAgenticBrowserReplacesTabs": "एजेंटिक ब्राउज़र टैब और फ़ॉर्म की जगह AI एजेंट रखता है, जो आपके डेटा को संरचित JSON में पढ़ता है। जानें कि Astral और UADP इसे कैसे संभव बनाते हैं।",
       "pillarGuideAgenticBrowsing": "<span class=\"@c1\"></span> मुख्य गाइड &middot; एजेंटिक ब्राउज़िंग",
       "whatIsAn": "क्या है",
       "agenticBrowser": "एजेंटिक ब्राउज़र?",
@@ -288,7 +288,7 @@ export const hi: SiteOverride = {
     ],
     t: {
       "uadpUniversalAgenticDataProtocol": "UADP — Universal Agentic Data Protocol",
-      "uadpIsTheOpenProtocol": "UADP वह ओपन प्रोटोकॉल है जो AI एजेंटों को सेवा डेटा HTML की जगह संरचित JSON के रूप में पाने देता है। जानें कि ऑटोडिस्कवरी, स्कीमा प्रकार और पासकी टोकन कैसे काम करते हैं।",
+      "uadpIsTheOpenProtocol": "UADP वह ओपन प्रोटोकॉल है जिससे AI एजेंट सेवा डेटा HTML की जगह संरचित JSON में पढ़ते हैं: ऑटोडिस्कवरी, स्कीमा प्रकार और पासकी टोकन।",
       "openProtocolAgentReadableWeb": "<span class=\"@c8\"></span> ओपन प्रोटोकॉल &middot; एजेंट-पठनीय वेब",
       "uadp": "UADP",
       "universalAgenticDataProtocol": "Universal Agentic Data Protocol",
@@ -394,7 +394,7 @@ export const hi: SiteOverride = {
     },
     t: {
       "agenticBankingYourFinancesOne": "एजेंटिक बैंकिंग — आपके वित्त, बस एक बातचीत दूर | Astral",
-      "seeBalancesMoveMoneyCategorize": "बैलेंस देखें, पैसे भेजें, लेन-देन को श्रेणियों में बाँटें, बिल चुकाएँ: सब अपने Astral एजेंट से। पासकी से सुरक्षित। कुंजियाँ आपके डिवाइस से बाहर कभी नहीं जातीं। आपके सभी बैंक एक जगह।",
+      "seeBalancesMoveMoneyCategorize": "अपने Astral एजेंट से बैलेंस देखें, लेनदेन श्रेणीबद्ध करें और बिल चुकाएँ, सभी बैंकों में, हर कार्रवाई आपकी पुष्टि के बाद।",
       "useCaseBanking": "<span class=\"@c8\"></span> उपयोग का मामला &middot; बैंकिंग",
       "agenticBankingYourFinancesOne2": "एजेंटिक बैंकिंग &mdash; <span class=\"@c6\"> आपके वित्त, </span> बस एक बातचीत दूर",
       "seeBalancesMoveMoneyCategorize2": "बैलेंस देखें, पैसे भेजें, लेन-देन को श्रेणियों में बाँटें, बिल चुकाएँ। सब अपने एजेंट से। पासकी से सुरक्षित। कुंजियाँ आपके डिवाइस से बाहर कभी नहीं जातीं।",
@@ -525,7 +525,7 @@ export const hi: SiteOverride = {
     },
     t: {
       "aiAgentForEmailStop": "ईमेल के लिए AI एजेंट — इनबॉक्स संभालना बंद करें | Astral",
-      "astralSAiAgentReads": "Astral का AI एजेंट Gmail, Outlook और Fastmail में आपके ईमेल पढ़ता है, छाँटता है, मसौदे बनाता है और जवाब देता है: सब एक बातचीत में। पासकी से सुरक्षित। लोकल-फ़र्स्ट।",
+      "astralSAiAgentReads": "Astral का AI एजेंट Gmail, Outlook और Fastmail में आपके ईमेल पढ़ता है, छाँटता है और जवाब के मसौदे बनाता है, सब एक बातचीत में। लोकल-फ़र्स्ट।",
       "useCaseEmail": "<span class=\"@c1\"></span> उपयोग का मामला &middot; ईमेल",
       "aiAgentForEmailStop2": "ईमेल के लिए AI एजेंट &mdash; <span class=\"@c6\"> इनबॉक्स संभालना बंद करें, </span> यह काम अपने एजेंट को करने दें",
       "astralSAgentReadsTriages": "Astral का एजेंट Gmail, Outlook, Fastmail में आपके ईमेल पढ़ता है, छाँटता है, मसौदे बनाता है और जवाब देता है &mdash; सब एक बातचीत में।",
@@ -657,7 +657,7 @@ export const hi: SiteOverride = {
     },
     t: {
       "aiShoppingAgentDescribeIt": "AI शॉपिंग एजेंट — बताएँ, आपका एजेंट खरीदेगा | Astral",
-      "tellYourAstralAgentWhat": "अपने Astral एजेंट को बताएँ कि आपको क्या चाहिए। वह Amazon, eBay और स्वतंत्र स्टोर में तुलना करता है, कीमतें ट्रैक करता है, और खरीद से पहले पुष्टि लेता है। पासकी से सुरक्षित। लोकल-फ़र्स्ट।",
+      "tellYourAstralAgentWhat": "अपने Astral एजेंट को बताएँ कि आपको क्या चाहिए। वह Amazon, eBay और स्वतंत्र स्टोर की तुलना करता है, कीमतें देखता है और खरीद से पहले पूछता है।",
       "useCaseShopping": "<span class=\"@c1\"></span> उपयोग का मामला &middot; शॉपिंग",
       "aiShoppingAgentDescribeIt2": "AI शॉपिंग एजेंट &mdash; <span class=\"@c6\"> बताएँ, </span> आपका एजेंट खरीदेगा",
       "tellYourAgentWhatYou": "अपने एजेंट को बताएँ कि आपको क्या चाहिए। वह Amazon, eBay और स्वतंत्र स्टोर में तुलना करता है &mdash; फिर खरीद से पहले पुष्टि लेता है।",
@@ -918,8 +918,8 @@ export const hi: SiteOverride = {
       ],
     },
     t: {
-      "astralVsChromeWhyAn": "Astral बनाम Chrome: एजेंटिक ब्राउज़र पारंपरिक ब्राउज़र से बेहतर क्यों है",
-      "chromeRendersPagesForHumans": "Chrome इंसानों के लिए पेज रेंडर करता है। Astral AI एजेंटों को आपके डेटा तक संरचित पहुँच देता है। एजेंटिक ब्राउज़र और Chrome की तुलना करें और देखें कि कब कौन जीतता है।",
+      "astralVsChromeWhyAn": "Astral बनाम Chrome: एजेंटिक बनाम पारंपरिक ब्राउज़र",
+      "chromeRendersPagesForHumans": "Chrome इंसानों के लिए पेज दिखाता है। Astral AI एजेंटों को आपके डेटा तक संरचित पहुँच देता है। एजेंटिक ब्राउज़र और Chrome की तुलना करें।",
       "breadcrumb": "ब्रेडक्रम्ब",
       "astral": "Astral",
       "vsChrome": "बनाम Chrome",
@@ -1713,7 +1713,7 @@ export const hi: SiteOverride = {
   "layout": {
     "defaultDescription": "Astral, UADP (Universal Agentic Data Protocol) से चलने वाला एजेंटिक ब्राउज़र है। एक AI-फ़र्स्ट ब्राउज़र जो आपके एजेंट के छूने वाली हर सेवा को एक जगह लाता है: ईमेल, बैंकिंग, शॉपिंग और बहुत कुछ। न टैब, न फ़ॉर्म: बस अपने एजेंट को बताएँ कि आपको क्या चाहिए।",
     "imageAlt": "Astral — एजेंटिक ब्राउज़र",
-    "keywords": "एजेंटिक ब्राउज़र, AI एजेंट ब्राउज़र, AI-फ़र्स्ट ब्राउज़र, Universal Agentic Data Protocol, UADP, Arc ब्राउज़र का विकल्प, Dia ब्राउज़र का विकल्प, Perplexity Comet का विकल्प, एजेंटिक बैंकिंग ब्राउज़र, एजेंटिक ईमेल ब्राउज़र, एजेंटिक शॉपिंग ब्राउज़र, AI ब्राउज़र, बिना टैब का ब्राउज़र, एजेंट-संचालित ब्राउज़र, PerseuSoft Astral",
+    "breadcrumbHome": "होम",
   },
   "downloads": {
     "groups": {

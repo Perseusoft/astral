@@ -300,7 +300,7 @@ export const en: DocsDict = {
         title: "Connect your agent",
         blurb: "Claude Code, Codex, Copilot, Cursor, Windsurf and more: one command or a manual config.",
         description:
-          "Connect Astral's local MCP server to Claude Code, Codex, VS Code and Copilot, Cursor, Windsurf, Antigravity, Gemini CLI, JetBrains, Orca, OpenCode or any other MCP client.",
+          "Connect Astral's local MCP server to Claude Code, Codex, Copilot, Cursor, Windsurf, Gemini CLI, JetBrains or any other MCP client.",
       },
       tools: {
         title: "Tool reference",
@@ -317,7 +317,7 @@ export const en: DocsDict = {
         title: "Saved tests",
         blurb: "Environments, credentials and replay.",
         description:
-          "Save a tested flow as a reproducible test: .astral/config.json environments, credentials kept in the system keychain, protected environments, viewports and the layout check.",
+          "Save a tested flow as a reproducible test: environments in .astral/config.json, credentials in the system keychain, viewports and the layout check.",
       },
       ci: {
         title: "Run in CI",
@@ -329,7 +329,7 @@ export const en: DocsDict = {
         title: "Guide mode",
         blurb: "Turn a walkthrough into a user guide.",
         description:
-          "Available from 0.2.4: an agent walks through a flow in any web app and Astral writes a user guide with numbered steps, a screenshot per action and the recording.",
+          "Available from 0.2.4: an agent walks through a flow and Astral writes a user guide with numbered steps, a screenshot per action and the recording.",
       },
       platforms: {
         title: "Platforms",

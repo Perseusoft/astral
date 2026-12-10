@@ -22,7 +22,7 @@ export const it: DocsDict = {
       connect: {
         title: `Collega il tuo agente`,
         blurb: `Claude Code, Codex, Copilot, Cursor, Windsurf e altri: un comando o una configurazione manuale.`,
-        description: `Collega il server MCP locale di Astral a Claude Code, Codex, VS Code e Copilot, Cursor, Windsurf, Antigravity, Gemini CLI, JetBrains, Orca, OpenCode o qualsiasi altro client MCP.`,
+        description: "Collega il server MCP locale di Astral a Claude Code, Codex, Copilot, Cursor, Windsurf, Gemini CLI, JetBrains o a qualsiasi altro client MCP.",
       },
       tools: {
         title: `Riferimento degli strumenti`,
@@ -32,12 +32,12 @@ export const it: DocsDict = {
       "test-runs": {
         title: `Esecuzioni di test`,
         blurb: `Passaggi, aspettative, registrazioni e prove.`,
-        description: `Come un agente trasforma un flusso in un’esecuzione di test in Astral: astral.test, passaggi, aspettative, modalità di registrazione e le prove che ogni esecuzione lascia per un ticket.`,
+        description: "Come un agente trasforma un flusso in un test run in Astral: astral.test, passaggi, aspettative, modalità di registrazione e prove lasciate da ogni esecuzione.",
       },
       "saved-tests": {
         title: `Test salvati`,
         blurb: `Ambienti, credenziali e riproduzione.`,
-        description: `Salva un flusso testato come test riproducibile: ambienti in .astral/config.json, credenziali conservate nel portachiavi di sistema, ambienti protetti, viewport e controllo del layout.`,
+        description: "Salva un flusso testato come test riproducibile: ambienti in .astral/config.json, credenziali nel portachiavi di sistema, viewport e controllo del layout.",
       },
       ci: {
         title: `Eseguire in CI`,
@@ -47,12 +47,12 @@ export const it: DocsDict = {
       guides: {
         title: `Modalità guida`,
         blurb: `Trasforma un percorso in una guida per l’utente.`,
-        description: `Disponibile dalla 0.2.4: un agente percorre un flusso in qualsiasi applicazione web e Astral scrive una guida per l’utente con passaggi numerati, uno screenshot per azione e la registrazione.`,
+        description: "Dalla 0.2.4: un agente percorre un flusso e Astral scrive una guida utente con passaggi numerati, uno screenshot per azione e la registrazione.",
       },
       platforms: {
         title: `Piattaforme`,
         blurb: `Cosa è verificato su macOS, Linux e Windows.`,
-        description: `Su quali piattaforme gli strumenti per sviluppatori di Astral sono verificati: oggi macOS e Linux; Windows viene distribuito ma non è verificato su una macchina reale.`,
+        description: "Su quali piattaforme sono verificati gli strumenti per sviluppatori di Astral: oggi macOS e Linux; Windows è distribuito ma non verificato su un computer reale.",
       },
     },
   },

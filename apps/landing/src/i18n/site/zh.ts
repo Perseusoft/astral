@@ -39,7 +39,7 @@ export const zh: SiteOverride = {
     },
     t: {
       astralYourAiAgentIn: "Astral — 你的 AI 智能体，就在你的真实浏览器标签页里",
-      astralIsTheAgenticBrowser: "Astral 是面向智能体时代的智能体浏览器。AI 智能体与你在同一批真实的浏览器标签页中协同工作：连接 Claude Code、Cursor 或任何 MCP 客户端，看着每一次点击，保存可复现的测试，并将凭据保留在系统钥匙串中。",
+      astralIsTheAgenticBrowser: "Astral 是智能体浏览器：AI 智能体和你在同样的真实标签页中协作。连接 Claude Code、Cursor 或任何 MCP 客户端，保存可复现的测试。",
       skipToContent: "跳到正文",
       yourDevelopmentLoop: "你的开发循环",
       connectBuildVerifyRepeat: "连接。构建。验证。重复。",
@@ -1713,7 +1713,7 @@ export const zh: SiteOverride = {
   layout: {
     defaultDescription: "Astral 是由 UADP（通用智能体数据协议）驱动的智能体浏览器。一款以 AI 为先的浏览器，集中管理你的智能体接触的所有服务：邮件、银行、购物等。没有标签页，没有表单，只需告诉你的智能体你需要什么。",
     imageAlt: "Astral — 智能体浏览器",
-    keywords: "智能体浏览器, AI 智能体浏览器, AI 优先浏览器, 通用智能体数据协议, UADP, Arc 浏览器替代品, Dia 浏览器替代品, Perplexity Comet 替代品, 智能体银行浏览器, 智能体邮件浏览器, 智能体购物浏览器, AI 浏览器, 无标签页浏览器, 智能体驱动的浏览器, PerseuSoft Astral",
+    breadcrumbHome: "首页",
   },
   downloads: {
     groups: {

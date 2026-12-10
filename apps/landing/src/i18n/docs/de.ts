@@ -17,12 +17,12 @@ export const de: DocsDict = {
       index: {
         title: `Erste Schritte`,
         blurb: `Astral installieren, den Entwicklermodus aktivieren, Ihren Agenten verbinden.`,
-        description: `Verbinden Sie einen KI-Agenten mit dem MCP-Server von Astral, damit er Seiten öffnen, klicken, Netzwerk und Konsole lesen, Tests ausführen und Nachweise hinterlassen kann.`,
+        description: "Verbinden Sie einen KI-Agenten mit dem MCP-Server von Astral, damit er Seiten öffnet, klickt, Netzwerk und Konsole liest, Tests ausführt und Belege hinterlässt.",
       },
       connect: {
         title: `Agent verbinden`,
         blurb: `Claude Code, Codex, Copilot, Cursor, Windsurf und mehr: ein Befehl oder eine manuelle Konfiguration.`,
-        description: `Verbinden Sie den lokalen MCP-Server von Astral mit Claude Code, Codex, VS Code und Copilot, Cursor, Windsurf, Antigravity, Gemini CLI, JetBrains, Orca, OpenCode oder jedem anderen MCP-Client.`,
+        description: "Verbinden Sie den lokalen MCP-Server von Astral mit Claude Code, Codex, Copilot, Cursor, Windsurf, Gemini CLI, JetBrains oder jedem anderen MCP-Client.",
       },
       tools: {
         title: `Tool-Referenz`,
@@ -32,27 +32,27 @@ export const de: DocsDict = {
       "test-runs": {
         title: `Testläufe`,
         blurb: `Schritte, Erwartungen, Aufzeichnungen und Nachweise.`,
-        description: `Wie ein Agent in Astral aus einem Ablauf einen Testlauf macht: astral.test, Schritte, Erwartungen, Aufzeichnungsmodi und die Nachweise, die jeder Lauf für ein Ticket hinterlässt.`,
+        description: "Wie ein Agent in Astral einen Ablauf zum Testlauf macht: astral.test, Schritte, Erwartungen, Aufnahmemodi und die Belege, die jeder Lauf hinterlässt.",
       },
       "saved-tests": {
         title: `Gespeicherte Tests`,
         blurb: `Umgebungen, Zugangsdaten und Wiedergabe.`,
-        description: `Speichern Sie einen getesteten Ablauf als reproduzierbaren Test: Umgebungen in .astral/config.json, Zugangsdaten im System-Schlüsselbund, geschützte Umgebungen, Viewports und die Layout-Prüfung.`,
+        description: "Einen getesteten Ablauf als wiederholbaren Test speichern: Umgebungen in .astral/config.json, Zugangsdaten im System-Schlüsselbund, Viewports, Layout-Check.",
       },
       ci: {
         title: `In der CI ausführen`,
         blurb: `Der astral-test-Runner, JUnit und NDJSON.`,
-        description: `astral-test führt Ihre gespeicherten Astral-Tests ohne die App aus: in der CI oder in der Schleife eines Agenten, mit Exit-Codes sowie JUnit- und NDJSON-Ausgabe.`,
+        description: "astral-test führt Ihre gespeicherten Astral-Tests ohne die App aus: in der CI oder in der Schleife eines Agenten, mit Exit-Codes, JUnit und NDJSON.",
       },
       guides: {
         title: `Guide-Modus`,
         blurb: `Aus einem Durchlauf eine Benutzeranleitung machen.`,
-        description: `Verfügbar ab 0.2.4: Ein Agent geht einen Ablauf in einer beliebigen Web-App durch und Astral schreibt daraus eine Benutzeranleitung mit nummerierten Schritten, einem Screenshot pro Aktion und der Aufzeichnung.`,
+        description: "Ab 0.2.4: Ein Agent geht einen Ablauf durch und Astral schreibt eine Anleitung mit nummerierten Schritten, einem Screenshot je Aktion und der Aufzeichnung.",
       },
       platforms: {
         title: `Plattformen`,
         blurb: `Was auf macOS, Linux und Windows verifiziert ist.`,
-        description: `Auf welchen Plattformen die Entwicklertools von Astral verifiziert sind: heute macOS und Linux; Windows wird ausgeliefert, ist aber auf einem echten Rechner nicht verifiziert.`,
+        description: "Wo die Entwicklertools von Astral verifiziert sind: heute macOS und Linux; Windows wird ausgeliefert, aber nicht auf echter Hardware geprüft.",
       },
     },
   },

@@ -22,7 +22,7 @@ export const fr: DocsDict = {
       connect: {
         title: `Connecter votre agent`,
         blurb: `Claude Code, Codex, Copilot, Cursor, Windsurf et d’autres : une commande ou une configuration manuelle.`,
-        description: `Connectez le serveur MCP local d’Astral à Claude Code, Codex, VS Code et Copilot, Cursor, Windsurf, Antigravity, Gemini CLI, JetBrains, Orca, OpenCode ou tout autre client MCP.`,
+        description: "Connectez le serveur MCP local d’Astral à Claude Code, Codex, Copilot, Cursor, Windsurf, Gemini CLI, JetBrains ou tout autre client MCP.",
       },
       tools: {
         title: `Référence des outils`,
@@ -32,12 +32,12 @@ export const fr: DocsDict = {
       "test-runs": {
         title: `Exécutions de test`,
         blurb: `Étapes, attentes, enregistrements et preuves.`,
-        description: `Comment un agent transforme un parcours en exécution de test dans Astral : astral.test, étapes, attentes, modes d’enregistrement et preuves que chaque exécution laisse pour un ticket.`,
+        description: "Comment un agent transforme un flux en exécution de test dans Astral : astral.test, étapes, attentes, modes d’enregistrement et preuves de chaque exécution.",
       },
       "saved-tests": {
         title: `Tests enregistrés`,
         blurb: `Environnements, identifiants et relecture.`,
-        description: `Enregistrez un parcours testé sous forme de test reproductible : environnements de .astral/config.json, identifiants conservés dans le trousseau du système, environnements protégés, viewports et vérification de la mise en page.`,
+        description: "Enregistrez un flux testé en test rejouable : environnements dans .astral/config.json, identifiants dans le trousseau, viewports et contrôle de mise en page.",
       },
       ci: {
         title: `Exécuter en CI`,
@@ -47,12 +47,12 @@ export const fr: DocsDict = {
       guides: {
         title: `Mode guide`,
         blurb: `Transformez un parcours en guide utilisateur.`,
-        description: `Disponible depuis la 0.2.4 : un agent parcourt un flux dans n’importe quelle application web et Astral rédige un guide utilisateur avec des étapes numérotées, une capture d’écran par action et l’enregistrement.`,
+        description: "Dès la 0.2.4 : un agent parcourt un flux et Astral rédige un guide utilisateur avec étapes numérotées, une capture par action et l’enregistrement.",
       },
       platforms: {
         title: `Plateformes`,
         blurb: `Ce qui est vérifié sur macOS, Linux et Windows.`,
-        description: `Sur quelles plateformes les outils développeur d’Astral sont vérifiés : macOS et Linux aujourd’hui ; Windows est livré, mais n’est pas vérifié sur une machine réelle.`,
+        description: "Plateformes où les outils développeur d’Astral sont vérifiés : aujourd’hui macOS et Linux ; Windows est livré mais non vérifié sur une vraie machine.",
       },
     },
   },
