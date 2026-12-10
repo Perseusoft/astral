@@ -47,9 +47,11 @@ export const OpenApiOffer: Component<{ tabId: string; url: string | null; title?
               type="button"
               data-openapi-offer-import
               onClick={() => {
-                const { url, origin } = o();
+                const { url } = o();
                 consumeOpenApiOffer(props.tabId);
-                void startOpenApiImport({ url, fallbackOrigin: origin });
+                // Same as a typed URL: the spec's own origin (Rust refuses a private one except
+                // through the loopback confirmation).
+                void startOpenApiImport({ url, fallbackOrigin: new URL(url).origin });
               }}
               style={btn}
             >

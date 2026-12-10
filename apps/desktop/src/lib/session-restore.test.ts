@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { activePanelId, buildWorkspaceSnapshot, planRestore } from './session-restore';
+import { activePanelId, buildWorkspaceSnapshot, isOneShotUrl, planRestore, restorableUrl } from './session-restore';
 
 const panel = (id: string, over: Record<string, unknown> = {}) => ({
   id, kind: 'browser', minimized: false, zIndex: 1, browserUrl: 'https://start.example/', ...over,
@@ -59,5 +59,27 @@ describe('planRestore', () => {
   it('nothing saved restores nothing', () => {
     expect(planRestore('continue', null)).toBeNull();
     expect(planRestore('continue', { panels: [] })).toBeNull();
+  });
+});
+
+describe('sign-in return URLs', () => {
+  it('recognises one-shot parameters in the query and the fragment', () => {
+    for (const u of [
+      'https://app.example/cb?code=1&state=2',
+      'https://app.example/cb#access_token=t',
+      'https://app.example/cb#/x?id_token=t',
+      'https://idp.example/acs?SAMLResponse=PHN',
+      'https://app.example/a?session=1',
+      'https://app.example/a?ticket=ST-1',
+    ]) expect(isOneShotUrl(u), u).toBe(true);
+    for (const u of ['https://example.com/search?q=code', 'https://example.com/a#section', 'nope']) expect(isOneShotUrl(u), u).toBe(false);
+  });
+  it('saves such a tab at its origin and path, without query or fragment', () => {
+    expect(restorableUrl('https://app.example/cb?code=1#x')).toBe('https://app.example/cb');
+    expect(restorableUrl('https://app.example/p?q=1')).toBe('https://app.example/p?q=1');
+  });
+  it('the snapshot strips the callback parameters', () => {
+    const snap = buildWorkspaceSnapshot([panel('a')], 2, { currentUrl: () => 'https://app.example/cb?code=secret&state=s' });
+    expect(snap.panels[0].browserUrl).toBe('https://app.example/cb');
   });
 });

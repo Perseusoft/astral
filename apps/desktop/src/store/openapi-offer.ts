@@ -5,21 +5,22 @@
  * a spec URL or looks like a docs page (Swagger UI, Scalar, Redoc) does anything: it reads the
  * tab's network log (read-only, no watch) for the spec URL, then confirms a candidate with
  * `requests_openapi_preview` to get the operation count. A candidate on the page's own origin is
- * previewed at once (that skips the native loopback confirmation); a candidate elsewhere is
- * offered without a count and previewed when the user clicks. Counts are cached per URL, and a
+ * previewed at once, but only when that origin is public: a loopback or private-network origin
+ * (localhost, 10.x, 192.168.x, *.local) and a candidate on another origin are offered without a
+ * count and previewed when the user clicks (the click may show the native confirmation). Counts are cached per URL, and a
  * dismissal is remembered per origin until the app restarts.
  */
 
 import { createSignal } from 'solid-js';
 
 import { devtoolsNetworkList, requestsOpenApiPreview, type NetRequest } from '../lib/commands';
-import { isDocsPage, isSpecUrl, specCandidates, type SpecCandidate } from '../lib/openapi-detect';
+import { isDocsPage, isPrivateHost, isSpecUrl, specCandidates, type SpecCandidate } from '../lib/openapi-detect';
 import { devmcpEnabled } from './devmcp';
 
 export interface OpenApiOffer {
   /** The spec URL. */
   url: string;
-  /** The page's origin, sent as `fallbackOrigin`. */
+  /** The page's origin: what a dismissal is remembered under. The click sends the spec URL's own origin. */
   origin: string;
   /** Operations, or null when not previewed yet (a URL on another origin). */
   count: number | null;
@@ -89,10 +90,13 @@ export async function detectOpenApi(tabId: string, pageUrl: string | null | unde
     return;
   }
 
+  const publicOrigin = !isPrivateHost(new URL(origin).hostname);
   let unconfirmed: SpecCandidate | undefined;
   for (const c of candidates) {
-    if (!c.sameOrigin) {
-      if (!unconfirmed && !c.guess) unconfirmed = c;
+    // No fetch without a click unless it is the page's own, public origin: a native dialog must
+    // never pop up on page load.
+    if (!c.sameOrigin || !publicOrigin) {
+      if (!unconfirmed) unconfirmed = c;
       continue;
     }
     if (!counts.has(c.url)) {

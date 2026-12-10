@@ -22,6 +22,7 @@ export const CHAT_ENABLED_KEY = 'astral:chat-enabled';
 /** Set once the keychain has been checked for keys saved before this setting existed. */
 export const BYOK_CHECKED_KEY = 'astral:chat-enabled:byok-checked';
 export const CHAT_HISTORY_KEY = 'astral:session:chat';
+export const WORKSPACE_KEY = 'astral:session:workspace';
 
 type Reader = Pick<Storage, 'getItem'> | undefined;
 type Writer = Pick<Storage, 'getItem' | 'setItem'> | undefined;
@@ -47,10 +48,23 @@ export function resolveChatEnabled(input: {
   stored: string | null;
   hasChatHistory: boolean;
   firstRunDone: boolean;
+  hasWorkspace?: boolean;
 }): boolean {
   if (input.stored === 'on') return true;
   if (input.stored === 'off') return false;
-  return input.hasChatHistory || input.firstRunDone;
+  return input.hasChatHistory || input.firstRunDone || !!input.hasWorkspace;
+}
+
+/** A saved workspace with at least one panel: someone used this install before. */
+export function hasSavedWorkspace(storage: Reader): boolean {
+  const raw = get(storage, WORKSPACE_KEY);
+  if (!raw) return false;
+  try {
+    const v = JSON.parse(raw) as { data?: { panels?: unknown } };
+    return Array.isArray(v?.data?.panels) && v.data.panels.length > 0;
+  } catch {
+    return false;
+  }
 }
 
 /** Reads the setting, deriving (and saving) it the first time. */
@@ -60,6 +74,7 @@ export function readChatEnabled(storage: Writer): boolean {
     stored,
     hasChatHistory: get(storage, CHAT_HISTORY_KEY) !== null,
     firstRunDone: get(storage, FIRST_RUN_KEY) === '1',
+    hasWorkspace: hasSavedWorkspace(storage),
   });
   if (stored !== 'on' && stored !== 'off') set(storage, CHAT_ENABLED_KEY, value ? 'on' : 'off');
   return value;
@@ -69,9 +84,16 @@ const ls = (): Storage | undefined => (typeof localStorage === 'undefined' ? und
 
 const [chatEnabled, setChatEnabledSignal] = createSignal<boolean>(readChatEnabled(ls()));
 
+/** Called with `false` after the chat is turned off: Browse mode and its notice go with it. */
+let onChatOff: (() => void) | null = null;
+export function registerChatOffHandler(fn: () => void): void {
+  onChatOff = fn;
+}
+
 export function setChatEnabled(on: boolean): void {
   setChatEnabledSignal(on);
   set(ls(), CHAT_ENABLED_KEY, on ? 'on' : 'off');
+  if (!on) onChatOff?.();
 }
 
 /** A BYOK key was just saved: the chat is how the user talks to that model. */

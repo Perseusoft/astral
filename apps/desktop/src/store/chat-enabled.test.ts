@@ -3,6 +3,7 @@ import {
   BYOK_CHECKED_KEY,
   CHAT_ENABLED_KEY,
   CHAT_HISTORY_KEY,
+  WORKSPACE_KEY,
   adoptExistingByok,
   readChatEnabled,
   resolveChatEnabled,
@@ -50,6 +51,14 @@ describe('readChatEnabled', () => {
     const s = memory({ [CHAT_HISTORY_KEY]: '{}' });
     expect(readChatEnabled(s)).toBe(true);
     expect(s.data.get(CHAT_ENABLED_KEY)).toBe('on');
+  });
+  it('keeps the chat on for a user with a saved workspace', () => {
+    const s = memory({ [WORKSPACE_KEY]: JSON.stringify({ v: 1, data: { panels: [{ id: 'a' }] } }) });
+    expect(readChatEnabled(s)).toBe(true);
+  });
+  it('an empty or broken saved workspace is not an existing user', () => {
+    expect(readChatEnabled(memory({ [WORKSPACE_KEY]: JSON.stringify({ v: 1, data: { panels: [] } }) }))).toBe(false);
+    expect(readChatEnabled(memory({ [WORKSPACE_KEY]: '{nope' }))).toBe(false);
   });
   it('tolerates storage that throws', () => {
     const boom = { getItem: () => { throw new Error('denied'); }, setItem: () => { throw new Error('denied'); } };

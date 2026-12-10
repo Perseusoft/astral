@@ -102,6 +102,7 @@ export default {
   // ── Input Bar ─────────────────────────────────────────────────────────
   'input.placeholder': 'Ask anything or tell me what to render...',
   'input.placeholder.selection': 'Ask about selected items...',
+  'input.placeholder.search': 'Search or type a URL...',
   'input.examples.aria': 'Show example queries',
   'input.examples.title': 'Examples of what to ask',
   'input.examples.hint': 'Tap me for examples',

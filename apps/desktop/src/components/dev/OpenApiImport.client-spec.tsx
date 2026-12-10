@@ -75,6 +75,7 @@ const preview = (over: Partial<OpenApiPreview> = {}): OpenApiPreview => ({
   variables: [{ name: 'id', hint: 'path parameter' }, { name: 'authToken', hint: 'bearer token' }],
   notes: ['2 operations had no tag'],
   existing: ['orders/create-order'],
+  specSha256: 'abc123',
   ...over,
 });
 
@@ -182,7 +183,7 @@ describe('the preview', () => {
 
   it('imports all with no operations list when everything is ticked', async () => {
     await click('[data-openapi-run]');
-    expect(calls('requests_openapi_import')).toEqual([{ project: '/work/shop', text: doc }]);
+    expect(calls('requests_openapi_import')).toEqual([{ project: '/work/shop', text: doc, specSha256: 'abc123' }]);
   });
 
   it('imports only the ticked operations', async () => {
@@ -190,8 +191,24 @@ describe('the preview', () => {
     expect(q('[data-openapi-run]')!.textContent).toBe('Import 2');
     await click('[data-openapi-run]');
     expect(calls('requests_openapi_import')).toEqual([
-      { project: '/work/shop', text: doc, operations: ['products/list-products', 'orders/create-order'] },
+      { project: '/work/shop', text: doc, specSha256: 'abc123', operations: ['products/list-products', 'orders/create-order'] },
     ]);
+  });
+
+  it('on a changed document shows the refusal and previews again, keeping the ticks', async () => {
+    await click('[data-openapi-op="products/get-product"] input');
+    let n = 0;
+    importImpl = async () => { n += 1; throw 'the API description changed since the preview; preview again'; };
+    previewImpl = async () => preview({ specSha256: 'def456' });
+    const before = calls('requests_openapi_preview').length;
+    await click('[data-openapi-run]');
+    expect(n).toBe(1);
+    expect(q('[data-openapi-error]')!.textContent).toContain('changed since the preview');
+    expect(calls('requests_openapi_preview').length).toBe(before + 1);
+    expect(q('[data-openapi-run]')!.textContent).toBe('Import 2');
+    importImpl = async () => ({ created: [], updated: [], failed: [], baseUrl: preview().baseUrl, variables: [], notes: [] });
+    await click('[data-openapi-run]');
+    expect(calls('requests_openapi_import').pop()).toMatchObject({ specSha256: 'def456' });
   });
 
   it('disables Import with nothing ticked', async () => {
@@ -250,11 +267,18 @@ describe('the page offer', () => {
   const mountOffer = (url: string, title = '') => mount(() => <OpenApiOffer tabId="t1" url={url} title={title} />);
   const waitDetect = () => new Promise((r) => setTimeout(r, 1100)).then(() => settle());
 
-  it('says how many operations a spec URL on the page origin has, and previews it with fallbackOrigin', async () => {
+  it('says how many operations a spec URL on a public page origin has, and previews it with fallbackOrigin', async () => {
+    await mountOffer('https://api.example/openapi.json');
+    await waitDetect();
+    expect(calls('requests_openapi_preview')).toEqual([{ url: 'https://api.example/openapi.json', fallbackOrigin: 'https://api.example' }]);
+    expect(q('[data-openapi-offer]')!.textContent).toContain('This page describes 3 API operations.');
+  });
+
+  it('a loopback spec URL is offered without a count and not fetched on load', async () => {
     await mountOffer('http://127.0.0.1:4565/openapi.json');
     await waitDetect();
-    expect(calls('requests_openapi_preview')).toEqual([{ url: 'http://127.0.0.1:4565/openapi.json', fallbackOrigin: 'http://127.0.0.1:4565' }]);
-    expect(q('[data-openapi-offer]')!.textContent).toContain('This page describes 3 API operations.');
+    expect(calls('requests_openapi_preview')).toEqual([]);
+    expect(q('[data-openapi-offer]')).not.toBeNull();
   });
 
   it('shows nothing, and fetches nothing, with Developer mode off', async () => {
@@ -272,13 +296,48 @@ describe('the page offer', () => {
     expect(invoke).not.toHaveBeenCalled();
   });
 
-  it('finds the spec a Swagger UI page loaded in the network log', async () => {
+  it('previews a spec the Swagger UI page loaded on a public origin, with its count', async () => {
+    netLog = [{ seq: 1, id: 'a', navId: 1, method: 'GET', url: 'https://api.example/openapi.json', status: 200, kind: 'fetch', startTs: 1, pending: false, requestHeaders: [], responseHeaders: [] }];
+    await mountOffer('https://api.example/docs', 'FastAPI - Swagger UI');
+    await waitDetect();
+    expect(calls('devtools_network_list')).toHaveLength(1);
+    expect(calls('requests_openapi_preview')).toEqual([{ url: 'https://api.example/openapi.json', fallbackOrigin: 'https://api.example' }]);
+    expect(q('[data-openapi-offer]')!.textContent).toContain('describes 3 API operations');
+  });
+
+  it('on a loopback docs page offers without a count and sends nothing until the click', async () => {
     netLog = [{ seq: 1, id: 'a', navId: 1, method: 'GET', url: 'http://localhost:8000/openapi.json', status: 200, kind: 'fetch', startTs: 1, pending: false, requestHeaders: [], responseHeaders: [] }];
     await mountOffer('http://localhost:8000/docs', 'FastAPI - Swagger UI');
     await waitDetect();
-    expect(calls('devtools_network_list')).toHaveLength(1);
-    expect(calls('requests_openapi_preview')).toEqual([{ url: 'http://localhost:8000/openapi.json', fallbackOrigin: 'http://localhost:8000' }]);
-    expect(q('[data-openapi-offer]')).not.toBeNull();
+    expect(calls('requests_openapi_preview')).toEqual([]);
+    expect(q('[data-openapi-offer]')!.textContent).toContain('links an API description');
+    invoke.mockClear();
+    await click('[data-openapi-offer-import]');
+    expect(calls('requests_openapi_preview')).toEqual([{ url: 'http://localhost:8000/openapi.json', fallbackOrigin: 'http://localhost:8000', project: '/work/shop' }]);
+  });
+
+  it('does not guess well-known paths on a /docs/ page without a docs-UI title (MDN-like)', async () => {
+    await mountOffer('https://developer.example/en-US/docs/Web/API', 'Web APIs | Docs');
+    await waitDetect();
+    expect(calls('requests_openapi_preview')).toEqual([]);
+    expect(q('[data-openapi-offer]')).toBeNull();
+  });
+
+  it('guesses well-known paths only for a docs-UI title, on a public origin', async () => {
+    previewImpl = async (a) => { if (!String(a.url).endsWith('/openapi.json')) throw 'no'; return preview(); };
+    await mountOffer('https://api.example/docs', 'Acme API - Redoc');
+    await waitDetect();
+    expect(calls('requests_openapi_preview').map((c) => c.url)).toContain('https://api.example/openapi.json');
+    expect(q('[data-openapi-offer]')!.textContent).toContain('describes 3 API operations');
+  });
+
+  it('a cross-origin offer click sends the spec URL origin as fallbackOrigin', async () => {
+    netLog = [{ seq: 1, id: 'a', navId: 1, method: 'GET', url: 'https://specs.example/shop/openapi.json', status: 200, kind: 'fetch', startTs: 1, pending: false, requestHeaders: [], responseHeaders: [] }];
+    await mountOffer('https://docs.example/reference', 'API Reference - Swagger UI');
+    await waitDetect();
+    invoke.mockClear();
+    await click('[data-openapi-offer-import]');
+    expect(calls('requests_openapi_preview')).toEqual([{ url: 'https://specs.example/shop/openapi.json', fallbackOrigin: 'https://specs.example', project: '/work/shop' }]);
   });
 
   it('offers a spec on another origin without a count and without previewing it', async () => {

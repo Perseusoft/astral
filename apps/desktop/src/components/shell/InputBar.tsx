@@ -11,8 +11,9 @@ import { agentSendText, agentSetModel } from '../../lib/commands';
 import { gatewayFetch } from '../../lib/gateway-fetch';
 import { applyModelSwitch } from '../../lib/model-switch';
 import { searchMode, setMode } from '../../store/search-mode';
+import { chatEnabled } from '../../store/chat-enabled';
 import { demoMode } from '../../store/demoMode';
-import { useBrowserBlocker } from '../../store/browser';
+import { useBrowserBlocker, normalizeUserUrl } from '../../store/browser';
 import { modelChoice, setModelChoice } from '../../store/model-choice';
 import { talkMode, setTalkMode, isSpeaking, speak, stopSpeaking } from '../../store/voice';
 import { speechLang, voiceGreeting, language } from '../../store/language';
@@ -609,6 +610,14 @@ const InputBar: Component = () => {
         setQueuedUtterance(content);
         setValue('');
       }
+      return;
+    }
+
+    // The agentic chat is off (#209): the bar only searches and opens URLs. No agent turn runs
+    // and nothing is written into the chat history.
+    if (!chatEnabled()) {
+      setValue('');
+      dataStore.spawnBrowserPanel(normalizeUserUrl(content));
       return;
     }
 
@@ -1610,7 +1619,7 @@ const InputBar: Component = () => {
         <input
           ref={inputRef}
           type="text"
-          placeholder={browseEnabled() && isTauri() ? t('browse.placeholder') : selectionStore.count > 0 ? t('input.placeholder.selection') : t('input.placeholder')}
+          placeholder={!chatEnabled() ? t('input.placeholder.search') : browseEnabled() && isTauri() ? t('browse.placeholder') : selectionStore.count > 0 ? t('input.placeholder.selection') : t('input.placeholder')}
           value={value()}
           onInput={(e) => setValue(e.currentTarget.value)}
           onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleSubmit(); } }}

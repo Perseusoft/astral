@@ -42,7 +42,7 @@ import { t } from '../i18n';
 import { browserStore } from './browser';
 import { chatStore } from './chat';
 import { dataStore, frontmostBrowserPanelId } from './data';
-import { chatEnabled } from './chat-enabled';
+import { chatEnabled, registerChatOffHandler } from './chat-enabled';
 
 /** Rust's `TAB_ID` rule for the ids it accepts. */
 const TAB_ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -139,7 +139,7 @@ export function toggleBrowseMode(): boolean {
 
 export function acceptPrivacyNotice(): void {
   const id = noticeFor();
-  if (!id) return;
+  if (!id || !chatEnabled()) return;
   setNoticeFor(null);
   patch(id, { noticeAccepted: true, enabled: true });
   showChat();
@@ -148,6 +148,12 @@ export function acceptPrivacyNotice(): void {
 export function dismissPrivacyNotice(): void {
   setNoticeFor(null);
 }
+
+// Turning the agentic chat off takes Browse mode and its privacy notice with it (#209).
+registerChatOffHandler(() => {
+  setBrowseMode(false);
+  dismissPrivacyNotice();
+});
 
 export function setAttachFocused(on: boolean): void {
   patch(chatId(), { attachFocused: on });

@@ -10,6 +10,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - The landing site and docs are available in 12 locales (English, Spanish, Simplified Chinese, Hindi, Arabic, French, Brazilian Portuguese, Russian, Japanese, German, Polish, Italian) with typed catalogs, a language switcher, hreflang links and right-to-left layout for Arabic (#196).
+- Astral continues where you left off (#209): the tabs and panels you had come back in the same order, each tab at the page it was on, with the same one in front. A new "On startup" setting in Settings → General switches to "Start fresh"; chat messages and notes still come back, and your saved workspace is kept so switching back loses nothing. A tab sitting on a sign-in return page is restored without its one-time parameters.
+- Import an OpenAPI or Swagger document into Requests (#210), with Developer mode on: paste the JSON or a URL in the Paste box, preview the operations, variables and base URL, and save the ones you tick as saved requests grouped by tag. When a page is or links an API description (a spec URL, Swagger UI, Redoc, Scalar, RapiDoc), a strip above the page offers to import it; Astral only fetches it by itself from a public origin, and asks first for localhost and private networks. JSON only, up to 1 MB by URL, 5 MB pasted and 500 operations; credentials are never copied, and the import fails if the document changed since the preview.
+
+### Changed
+
+- The agentic chat is opt-in (#209): it is off on new installs, with no sidebar or floating button, and turns on when you save a BYOK key or by hand in Settings → General. Existing users keep it. With it off, the input bar only searches and opens URLs, and turning it off also turns Browse mode off.
+
+### Fixed
+
+- The Requests panel layout (#210): the left column no longer overflows its edge, the save actions moved to the editor header, and the recent calls and the import notice read cleanly.
 
 ## [0.2.13] - 2026-12-08
 

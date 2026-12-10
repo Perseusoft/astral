@@ -41,7 +41,7 @@ import { browserStore } from './store/browser';
 const ResourcesView = lazy(() => import('./components/dev/ResourcesView').then((m) => ({ default: m.ResourcesView })));
 import { notesStore } from './store/notes';
 import { debouncedSave, loadSession } from './store/persist';
-import { chatEnabled, adoptExistingByok, setChatEnabled } from './store/chat-enabled';
+import { chatEnabled, adoptExistingByok, setChatEnabled, hasSavedWorkspace } from './store/chat-enabled';
 import { chatMode, restoreChatMode, setChatMode } from './store/chat-mode';
 import { startupMode } from './store/startup';
 import { buildWorkspaceSnapshot, planRestore } from './lib/session-restore';
@@ -177,6 +177,8 @@ const App: Component = () => {
     }
     // Restore workspace panels: same tabs, same order, the same one in front,
     // each browser tab at the URL it was on. "Start fresh" restores none.
+    // Read before anything can overwrite it: a saved workspace means this is not a new install.
+    const hadWorkspace = hasSavedWorkspace(localStorage);
     const savedWork = loadSession<{ panels: any[]; nextZ: number; activeId?: string | null; arrangement?: any }>('workspace');
     const plan = planRestore(startupMode(), savedWork);
     if (plan) {
@@ -205,7 +207,8 @@ const App: Component = () => {
     // empty canvas, and whether the canvas is empty is not known until the
     // session has had its chance to fill it. Self-guarded and never throws —
     // see `store/first-run.ts`.
-    void introduceAstral();
+    // "Start fresh" for someone who already has a workspace is a choice, not a first run.
+    if (!(startupMode() === 'fresh' && hadWorkspace)) void introduceAstral();
 
     // ── "Read in agentic mode" — transforms a web URL into a UADP object ──
     // Strategy, in order:

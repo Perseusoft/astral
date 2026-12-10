@@ -17,6 +17,32 @@ const SPEC_PATHS: readonly RegExp[] = [
 /** A page that is probably Swagger UI / Scalar / Redoc / RapiDoc. */
 const DOCS_PATH = /(?:^|\/)(?:docs|swagger-ui|swagger|redoc|scalar|rapidoc|api-docs|api-reference|reference)(?:\/|\.html|$)/i;
 const DOCS_TITLE = /swagger ui|redoc|scalar|rapidoc|api reference|openapi/i;
+/** A real docs-UI signal: only then are the well-known paths guessed. A `/docs/` path is not one. */
+const DOCS_UI_TITLE = /swagger ui|redoc|scalar|rapidoc/i;
+
+/** Does the page's title say it is Swagger UI, Redoc, Scalar or RapiDoc? */
+export const hasDocsUiSignal = (title?: string): boolean => DOCS_UI_TITLE.test(title ?? '');
+
+/**
+ * A loopback or private-network host: localhost, 127.x, ::1, 10.x, 192.168.x, 172.16-31.x, *.local.
+ * Astral never fetches such an origin without a click (the native confirmation may show).
+ */
+export function isPrivateHost(host: string): boolean {
+  const h = host.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h === '::1' || h === '::' || h === '0.0.0.0') return true;
+  if (h.startsWith('fc') || h.startsWith('fd') || h.startsWith('fe80')) return h.includes(':');
+  const m = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(h);
+  if (!m) return false;
+  const a = Number(m[1]);
+  const b = Number(m[2]);
+  return a === 10 || a === 127 || a === 0 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31) || (a === 169 && b === 254);
+}
+
+/** Is this URL's host loopback or private? Unparseable counts as private. */
+export function isPrivateUrl(url: string): boolean {
+  const u = parse(url);
+  return !u || isPrivateHost(u.hostname);
+}
 
 /** Where well-known frameworks serve the spec, tried on a docs page whose log shows none. */
 export const WELL_KNOWN_SPEC_PATHS: readonly string[] = ['/openapi.json', '/swagger.json', '/v3/api-docs'];
@@ -30,7 +56,7 @@ export interface SpecCandidate {
   url: string;
   /** On the page's own origin: Astral may fetch it without the loopback confirmation. */
   sameOrigin: boolean;
-  /** A well-known path nobody showed us: confirm it, never offer it unconfirmed. */
+  /** A well-known path nobody showed us (only tried on a page whose title says Swagger UI, Redoc, Scalar or RapiDoc). */
   guess: boolean;
 }
 
@@ -87,7 +113,8 @@ const ok = (r: NetRequest): boolean => !r.pending && !r.failed && r.status !== u
  *
  *  1. The tab URL itself, when its path is a spec path or its logged body is an OpenAPI document.
  *  2. On a docs page: GET responses in the log that are spec paths or have an OpenAPI body (the
- *     newest first), then the well-known paths on the page's origin.
+ *     newest first), then, only when the title says Swagger UI, Redoc, Scalar or RapiDoc, the
+ *     well-known paths on the page's origin.
  *
  * Any other page has no candidates: nothing is fetched while browsing.
  */
@@ -122,6 +149,6 @@ export function specCandidates(args: { pageUrl: string | null | undefined; title
   const get = requests.filter((r) => r.method.toUpperCase() === 'GET' && SPEC_KINDS.has(r.kind) && ok(r));
   const newestFirst = [...get].sort((a, b) => b.startTs - a.startTs);
   for (const r of newestFirst) if (isSpecUrl(r.url) || looksLikeOpenApiText(r.responseBodyPreview)) add(r.url);
-  if (out.length === 0) for (const p of WELL_KNOWN_SPEC_PATHS) add(`${page.origin}${p}`, true);
+  if (out.length === 0 && hasDocsUiSignal(args.title)) for (const p of WELL_KNOWN_SPEC_PATHS) add(`${page.origin}${p}`, true);
   return out;
 }

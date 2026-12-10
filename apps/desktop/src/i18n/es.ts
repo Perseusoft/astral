@@ -97,6 +97,7 @@ export default {
   // ── Barra de entrada ──────────────────────────────────────────────────
   'input.placeholder': 'Pregunta algo o dime qué quieres ver...',
   'input.placeholder.selection': 'Pregunta sobre lo seleccionado...',
+  'input.placeholder.search': 'Busca o escribe una URL...',
   'input.examples.aria': 'Ver consultas de ejemplo',
   'input.examples.title': 'Ejemplos de lo que puedes pedir',
   'input.examples.hint': 'Tócame para ver ejemplos',

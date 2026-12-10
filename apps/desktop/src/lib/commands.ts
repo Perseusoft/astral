@@ -3126,6 +3126,8 @@ export interface OpenApiPreview {
   notes?: string[];
   /** Ids that already exist in the given `project` (importing replaces them). */
   existing: string[];
+  /** SHA-256 of the document the preview read; `requests_openapi_import` must send it back. */
+  specSha256: string;
 }
 
 /** `requests_openapi_import`. One operation failing is in `failed`, not an error. */
@@ -3142,7 +3144,7 @@ export interface OpenApiImported {
 export interface OpenApiSource {
   text?: string;
   url?: string;
-  /** The page's origin: lets the fetch skip the loopback confirmation and fills a relative `servers`. */
+  /** The URL's own origin (or the page's): fills a relative `servers`. Rust trusts only a public one; a loopback origin goes through the native confirmation. */
   fallbackOrigin?: string;
 }
 
@@ -3151,5 +3153,9 @@ export const requestsOpenApiPreview = (source: OpenApiSource, project?: string):
   invoke('requests_openapi_preview', { ...source, project });
 
 /** Re-reads the document: send the same source as the preview. `operations` omitted = all. */
-export const requestsOpenApiImport = (project: string, source: OpenApiSource, operations?: string[]): Promise<OpenApiImported> =>
-  invoke('requests_openapi_import', { project, ...source, operations });
+export const requestsOpenApiImport = (
+  project: string,
+  source: OpenApiSource,
+  specSha256: string,
+  operations?: string[],
+): Promise<OpenApiImported> => invoke('requests_openapi_import', { project, ...source, specSha256, operations });

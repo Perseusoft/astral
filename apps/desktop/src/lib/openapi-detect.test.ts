@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { NetRequest } from './commands';
-import { isDocsPage, isOpenApiText, isSpecUrl, pastedUrl, specCandidates } from './openapi-detect';
+import { isDocsPage, isOpenApiText, isPrivateHost, isSpecUrl, pastedUrl, specCandidates } from './openapi-detect';
 
 const req = (over: Partial<NetRequest>): NetRequest =>
   ({ seq: 1, id: 'r', navId: 1, method: 'GET', url: '', status: 200, kind: 'fetch', startTs: 1, pending: false, requestHeaders: [], responseHeaders: [], ...over }) as NetRequest;
@@ -69,7 +69,7 @@ describe('specCandidates', () => {
   });
 
   it('falls back to the well-known paths of the page origin on a Redoc page with an empty log', () => {
-    const got = specCandidates({ pageUrl: 'https://api.example/redoc', requests: [] });
+    const got = specCandidates({ pageUrl: 'https://api.example/redoc', title: 'Acme API - Redoc', requests: [] });
     expect(got.map((c) => c.url)).toEqual(['https://api.example/openapi.json', 'https://api.example/swagger.json', 'https://api.example/v3/api-docs']);
     expect(got.every((c) => c.guess && c.sameOrigin)).toBe(true);
   });
@@ -80,8 +80,18 @@ describe('specCandidates', () => {
       req({ url: 'http://localhost:8000/swagger.json', pending: true, status: undefined }),
       req({ url: 'http://localhost:8000/v3/api-docs', failed: 'CORS' }),
     ];
-    const got = specCandidates({ pageUrl: 'http://localhost:8000/docs', requests });
+    const got = specCandidates({ pageUrl: 'http://localhost:8000/docs', title: 'FastAPI - Swagger UI', requests });
+    expect(got.length).toBeGreaterThan(0);
     expect(got.every((c) => c.guess)).toBe(true);
+  });
+
+  it('guesses nothing on a docs path without a docs-UI title (MDN-like)', () => {
+    expect(specCandidates({ pageUrl: 'https://developer.example/en-US/docs/Web', title: 'Web APIs', requests: [] })).toEqual([]);
+  });
+
+  it('isPrivateHost covers loopback, private ranges and .local', () => {
+    for (const h of ['localhost', '127.0.0.1', '::1', '[::1]', '10.1.2.3', '192.168.0.9', '172.16.0.1', '172.31.9.9', 'printer.local']) expect(isPrivateHost(h), h).toBe(true);
+    for (const h of ['api.example', '8.8.8.8', '172.15.0.1', '172.32.0.1', '192.169.0.1']) expect(isPrivateHost(h), h).toBe(false);
   });
 
   it('does nothing on an ordinary page, even with a spec-looking request in the log', () => {

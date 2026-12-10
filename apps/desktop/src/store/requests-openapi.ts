@@ -122,12 +122,21 @@ export async function runOpenApiImport(): Promise<void> {
   setImporting(true);
   setError(null);
   try {
-    const res = await requestsOpenApiImport(root, src, all ? undefined : [...selected()]);
+    const res = await requestsOpenApiImport(root, src, p.specSha256, all ? undefined : [...selected()]);
     if (mine !== epoch) return;
     setResult(res);
     await loadRequestsList();
   } catch (e) {
-    if (mine === epoch) setError(message(e));
+    if (mine === epoch) {
+      const msg = message(e);
+      setError(msg);
+      // The document changed between the preview and the import: read it again, keep the ticks.
+      if (/changed since the preview/i.test(msg)) {
+        setImporting(false);
+        await load(selected());
+        setError(msg);
+      }
+    }
   } finally {
     setImporting(false);
   }

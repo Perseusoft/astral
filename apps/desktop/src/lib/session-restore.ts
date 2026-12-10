@@ -44,6 +44,39 @@ export function activePanelId(panels: readonly PanelLike[]): string | null {
   return best?.id ?? null;
 }
 
+/**
+ * Query or fragment names that mark a URL as good for one use only (an OAuth or SAML callback, a
+ * ticket). Same list as `ONE_SHOT_PARAMS` in `src-tauri/src/adblock/mod.rs`, plus `session`.
+ */
+const ONE_SHOT_PARAMS = new Set([
+  'code', 'state', 'id_token', 'access_token', 'refresh_token', 'samlresponse', 'token', 'ticket', 'assertion', 'session_state', 'session',
+]);
+
+/** Whether restoring `url` would replay a sign-in callback. */
+export function isOneShotUrl(url: string): boolean {
+  let u: URL;
+  try {
+    u = new URL(url.trim());
+  } catch {
+    return false;
+  }
+  const frag = u.hash.replace(/^#/, '');
+  const fragQuery = frag.includes('?') ? frag.slice(frag.indexOf('?') + 1) : frag;
+  const keys = [...u.searchParams.keys(), ...new URLSearchParams(fragQuery).keys()];
+  return keys.some((k) => ONE_SHOT_PARAMS.has(k.toLowerCase()));
+}
+
+/** The URL to save for a live one: itself, or the same page without query and fragment. */
+export function restorableUrl(live: string): string {
+  if (!isOneShotUrl(live)) return live;
+  try {
+    const u = new URL(live);
+    return `${u.origin}${u.pathname}`;
+  } catch {
+    return '';
+  }
+}
+
 export function buildWorkspaceSnapshot<P extends PanelLike>(
   panels: readonly P[],
   nextZ: number,
@@ -52,7 +85,10 @@ export function buildWorkspaceSnapshot<P extends PanelLike>(
   const saved = persistablePanels(panels).map((p) => {
     if (p.kind !== 'browser') return p;
     const live = opts.currentUrl?.(p.id);
-    return live ? { ...p, browserUrl: live } : p;
+    if (!live) return p;
+    // A tab sitting on a sign-in callback is saved without its one-shot parameters.
+    const url = restorableUrl(live);
+    return url ? { ...p, browserUrl: url } : p;
   });
   return {
     panels: saved,

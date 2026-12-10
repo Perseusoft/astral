@@ -107,6 +107,33 @@ describe('privacy notice', () => {
   });
 });
 
+describe('turning the agentic chat off', () => {
+  it('turns Browse mode off and dismisses a pending privacy notice', () => {
+    ba.setBrowseMode(true);
+    ba.acceptPrivacyNotice();
+    expect(ba.browseEnabled()).toBe(true);
+    setChatEnabled(false);
+    expect(ba.browseEnabled()).toBe(false);
+    setChatEnabled(true);
+    expect(ba.browseEnabled()).toBe(false);
+
+    ba.resetBrowserAgentForTests('chat-a');
+    ba.setBrowseMode(true);
+    expect(ba.privacyNoticePending()).toBe(true);
+    setChatEnabled(false);
+    expect(ba.privacyNoticePending()).toBe(false);
+  });
+
+  it('accepting a notice does nothing while the chat is off', () => {
+    ba.setBrowseMode(true);
+    expect(ba.privacyNoticePending()).toBe(true);
+    setChatEnabled(false);
+    ba.acceptPrivacyNotice();
+    setChatEnabled(true);
+    expect(ba.browseEnabled()).toBe(false);
+  });
+});
+
 describe('a turn', () => {
   it('sends chatId + text, shows steps live, ends with the answer and the sites', async () => {
     const turn = deferTurn();

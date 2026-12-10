@@ -1294,6 +1294,17 @@ Cada `request_run` guarda la ejecución, y de ahí salen `request_history` y `re
 
 Con los grupos `script` y `requests` activos: `astral.request('orders/create-order', {env: 'local', repeat: 5})` o `astral.request({from: 'curl …'})` (alias de `request_run`). Devuelve `{status, ok, ms, size, headers, body, expects, headline, repeat?, runId, …}`, siempre depurado: `ok` quiere decir que respondió, que todas las aserciones se cumplen y que no hubo fallos; `ms` es la mediana. Dentro de una prueba guardada toma por defecto la carpeta del proyecto y el entorno de la prueba. **Nunca pregunta**: una escritura en un entorno protegido o a un puerto de loopback sin declarar se rechaza. `astral.help('request')` documenta los argumentos. Ver [Astral_Tests.md](Astral_Tests.md#peticiones-guardadas-formato-y-evidencia-173).
 
+### Importar un OpenAPI / Swagger (#210)
+
+Un documento OpenAPI 3.x o Swagger 2.0 se convierte de una vez en peticiones guardadas, una por operación, agrupadas por etiqueta (carpeta).
+
+- **Desde dónde.** En el cuadro «Pegar» del panel: el JSON pegado, o una URL (el botón «Importar OpenAPI desde URL»). Antes de guardar hay una vista previa con título, versión, URL base, variables, operaciones (marcadas las que se actualizarían) y notas; se marca lo que se importa.
+- **Qué detecta en una página.** Solo con el modo Developer activo y al terminar de cargar una pestaña: una URL que ya es una especificación (`openapi.json`, `swagger.json`, `/v3/api-docs`…), o una página de documentación cuya red muestra esa especificación. Si el título de la página dice Swagger UI, Redoc, Scalar o RapiDoc y la red no la muestra, se prueban `/openapi.json`, `/swagger.json` y `/v3/api-docs` del mismo origen. Una ruta `/docs/` o `/reference/` por sí sola no basta. La franja «Esta página describe N operaciones» ofrece importar.
+- **Cuándo descarga Astral.** Solo sin pulsar nada si la especificación está en el origen de la propia página y ese origen es público. Para `localhost`, `127.x`, `::1`, redes privadas (`10.x`, `192.168.x`, `172.16-31.x`) y `*.local`, o para otro origen, la oferta sale sin número y la descarga ocurre al pulsar «Importar».
+- **Confirmación de loopback.** La descarga es un GET sin cookies, solo a loopback, al origen de un entorno de un proyecto añadido o al origen de la URL cuando resuelve a una dirección pública. Una URL en loopback pasa por el diálogo nativo de confirmación del puerto, igual que una petición a un puerto que ningún proyecto declara. El origen de la URL (no el de la página) rellena un `servers` relativo.
+- **Hash de la vista previa.** La vista previa devuelve `specSha256`; la importación lo reenvía y Rust relee el documento: si cambió, falla con «the API description changed since the preview; preview again» y el panel vuelve a leerlo conservando la selección. El texto pegado se reenvía idéntico.
+- **Límites.** Solo JSON (el YAML se rechaza con aviso); 1 MB por URL y 5 MB pegado; hasta 500 operaciones (el resto se descarta y se avisa); las credenciales nunca se copian de la especificación (las variables de autenticación quedan vacías, como el resto de secretos). No verificado en Windows.
+
 ### Límites y plataformas
 
 - 500 peticiones por proyecto, 512 KB por archivo, petición 256 KB, respuesta 1 MB, 50 repeticiones, 200 ejecuciones guardadas por defecto, 5 recientes por endpoint.
