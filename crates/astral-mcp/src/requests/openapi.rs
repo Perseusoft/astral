@@ -32,7 +32,7 @@ use url::Url;
 
 use super::import::{camel, NewVar};
 use super::model::{self, Body, Expect, SavedRequest, Transport};
-use super::{plan, tools};
+use super::{plan, tools, MAX_FILE_BYTES};
 
 /// The document is at most this large.
 pub const MAX_DOC_BYTES: usize = 5 * 1024 * 1024;
@@ -41,6 +41,14 @@ pub const MAX_OPERATIONS: usize = 500;
 /// `$ref` chains and schema nesting stop here.
 const MAX_DEPTH: usize = 8;
 const MAX_REF_HOPS: usize = 16;
+/// Schema nodes sampled for a whole document. Depth alone does not bound a
+/// schema DAG (nine schemas of eight required `$ref`s each is ~10^8 nodes).
+const SAMPLE_BUDGET: usize = 20_000;
+/// Bytes of examples copied into requests for a whole document: one example
+/// is copied per operation that uses it, so this bounds the amplification.
+const EXAMPLE_BUDGET: usize = 4 * 1024 * 1024;
+/// Serialized size of all the previewed requests together.
+pub const MAX_PREVIEW_BYTES: usize = 4 * 1024 * 1024;
 
 const METHODS: &[&str] = &["get", "put", "post", "delete", "options", "head", "patch"];
 /// Built-in variables: no parameter may shadow them.
@@ -95,6 +103,9 @@ pub struct OpenApiPreview {
     pub version: String,
     /// `openapi 3.1.0` or `swagger 2.0`.
     pub spec: String,
+    /// SHA-256 (hex) of the exact document text this preview was made from:
+    /// an import must present it and is refused when the document differs.
+    pub spec_sha256: String,
     pub base_url: BaseUrl,
     pub operations: Vec<OpenApiOperation>,
     /// Operations the document has (before the cap and before drops).
@@ -127,7 +138,8 @@ pub fn parse(text: &str, opts: &OpenApiOptions<'_>) -> Result<OpenApiPreview, St
         (_, Some("2.0")) => (true, "swagger 2.0".to_owned()),
         _ => return Err("not an OpenAPI 3.x or Swagger 2.0 document (no `openapi: 3.x` or `swagger: \"2.0\"`)".into()),
     };
-    let mut cx = Cx { doc: &doc, v2, notes: Vec::new(), vars: Vec::new(), warned: BTreeSet::new() };
+    let spec_sha256 = sha256_hex(text);
+    let mut cx = Cx { doc: &doc, v2, notes: Vec::new(), vars: Vec::new(), warned: BTreeSet::new(), samples_left: SAMPLE_BUDGET, example_bytes_left: EXAMPLE_BUDGET };
     let base = cx.base_url(opts.fallback_origin);
     let info = doc.get("info");
     let text_of = |k: &str| info.and_then(|i| i.get(k)).and_then(Value::as_str).map(|s| crate::capture::clean_text(s, 200, false)).unwrap_or_default();
@@ -135,6 +147,8 @@ pub fn parse(text: &str, opts: &OpenApiOptions<'_>) -> Result<OpenApiPreview, St
     let mut found = Vec::new();
     let mut total = 0;
     let mut ids: BTreeSet<String> = BTreeSet::new();
+    let mut preview_bytes = 0usize;
+    let mut cut_by_size = false;
     let empty = Map::new();
     let paths = doc.get("paths").and_then(Value::as_object).unwrap_or(&empty);
     for (path, item) in paths {
@@ -148,7 +162,16 @@ pub fn parse(text: &str, opts: &OpenApiOptions<'_>) -> Result<OpenApiPreview, St
             if total > MAX_OPERATIONS {
                 continue;
             }
+            if cut_by_size {
+                continue;
+            }
             if let Some(o) = cx.operation(m, path, item, op, &mut ids) {
+                preview_bytes += json_size(&o.request);
+                if preview_bytes > MAX_PREVIEW_BYTES {
+                    cut_by_size = true;
+                    cx.notes.push(format!("the preview reached {} MB: the remaining operations are not listed", MAX_PREVIEW_BYTES / (1024 * 1024)));
+                    continue;
+                }
                 found.push(o);
             }
         }
@@ -156,8 +179,8 @@ pub fn parse(text: &str, opts: &OpenApiOptions<'_>) -> Result<OpenApiPreview, St
             cx.note("a TRACE operation was skipped: Astral does not send TRACE");
         }
     }
-    let truncated = total > MAX_OPERATIONS;
-    if truncated {
+    let truncated = total > MAX_OPERATIONS || cut_by_size;
+    if total > MAX_OPERATIONS {
         cx.notes.push(format!("the document has {total} operations: only the first {MAX_OPERATIONS} are listed"));
     }
     if total == 0 {
@@ -166,7 +189,36 @@ pub fn parse(text: &str, opts: &OpenApiOptions<'_>) -> Result<OpenApiPreview, St
     if base.source == "none" {
         cx.notes.push("the document names no absolute server and no page origin was given: define {{baseUrl}} in an env of the project".into());
     }
-    Ok(OpenApiPreview { title: text_of("title"), version: text_of("version"), spec, base_url: base, operations: found, total_operations: total, truncated, variables: cx.vars, notes: cx.notes })
+    Ok(OpenApiPreview { title: text_of("title"), version: text_of("version"), spec, spec_sha256, base_url: base, operations: found, total_operations: total, truncated, variables: cx.vars, notes: cx.notes })
+}
+
+/// Hex SHA-256 of a text.
+#[must_use]
+pub fn sha256_hex(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(text.as_bytes()).iter().fold(String::with_capacity(64), |mut s, b| {
+        let _ = write!(s, "{b:02x}");
+        s
+    })
+}
+
+/// Serialized JSON size of a value, without building the text.
+fn json_size<T: Serialize>(v: &T) -> usize {
+    struct Count(usize);
+    impl std::io::Write for Count {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0 += b.len();
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut c = Count(0);
+    if serde_json::to_writer(&mut c, v).is_err() {
+        return usize::MAX;
+    }
+    c.0
 }
 
 // ── saving ───────────────────────────────────────────────────────────────────
@@ -211,6 +263,10 @@ struct Cx<'d> {
     notes: Vec<String>,
     vars: Vec<NewVar>,
     warned: BTreeSet<String>,
+    /// `sample` calls left for the document.
+    samples_left: usize,
+    /// Bytes of examples that may still be copied.
+    example_bytes_left: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -227,6 +283,18 @@ impl<'d> Cx<'d> {
         if self.warned.insert(s.to_owned()) {
             self.notes.push(s.to_owned());
         }
+    }
+
+    /// Copy an example into a request, unless it would not fit a saved file or
+    /// the document's copy budget.
+    fn copy_example(&mut self, v: &Value) -> Option<Value> {
+        let n = json_size(v);
+        if n > MAX_FILE_BYTES || n > self.example_bytes_left {
+            self.note("an example larger than a saved request may be (or too many large examples) was skipped");
+            return None;
+        }
+        self.example_bytes_left -= n;
+        Some(v.clone())
     }
 
     fn var(&mut self, name: &str, hint: &str) {
@@ -398,6 +466,10 @@ impl<'d> Cx<'d> {
             req.notes = None;
             places = req.secret_literals();
         }
+        if json_size(&req) > MAX_FILE_BYTES {
+            self.note(&format!("{label} was skipped: it is larger than a saved request may be"));
+            return None;
+        }
         if !places.is_empty() {
             self.notes.push(format!("{label} was skipped: it would hold a credential literal in {}", places.join(", ")));
             return None;
@@ -432,7 +504,7 @@ impl<'d> Cx<'d> {
 
     fn param_sample(&mut self, node: &'d Value) -> Option<Value> {
         if let Some(e) = node.get("example").or_else(|| node.get("x-example")) {
-            return Some(e.clone());
+            return self.copy_example(e);
         }
         if let Some(e) = self.first_example(node.get("examples")) {
             return Some(e);
@@ -445,7 +517,7 @@ impl<'d> Cx<'d> {
     fn first_example(&mut self, examples: Option<&'d Value>) -> Option<Value> {
         let first = examples?.as_object()?.values().next()?;
         let node = self.deref(first)?;
-        node.get("value").cloned()
+        self.copy_example(node.get("value")?)
     }
 
     // ── body ─────────────────────────────────────────────────────────────────
@@ -455,7 +527,7 @@ impl<'d> Cx<'d> {
         let mut body = Body::None;
         if self.v2 {
             if let Some(p) = params.iter().find(|p| p.loc == "body") {
-                let ex = p.node.pointer("/schema/example").cloned();
+                let ex = p.node.pointer("/schema/example").and_then(|e| self.copy_example(e));
                 let v = ex.unwrap_or_else(|| p.node.get("schema").map_or(Value::Null, |s| self.sample(s, 0, &mut Vec::new())));
                 body = Body::Json { json: v };
             } else {
@@ -483,7 +555,7 @@ impl<'d> Cx<'d> {
                 match pick {
                     None => self.note("a request body with another media type (multipart, binary, …) was left out"),
                     Some((mt, media)) => {
-                        let ex = media.get("example").cloned().or_else(|| self.first_example(media.get("examples")));
+                        let ex = media.get("example").and_then(|e| self.copy_example(e)).or_else(|| self.first_example(media.get("examples")));
                         let v = ex.unwrap_or_else(|| media.get("schema").map_or(Value::Null, |s| self.sample(s, 0, &mut Vec::new())));
                         let lmt = mt.to_ascii_lowercase();
                         body = if lmt.contains("json") {
@@ -608,6 +680,11 @@ impl<'d> Cx<'d> {
         if depth > MAX_DEPTH {
             return Value::Null;
         }
+        if self.samples_left == 0 {
+            self.note("the schemas are too large to sample in full: some values were left out");
+            return Value::Null;
+        }
+        self.samples_left -= 1;
         let mut s = schema;
         let mut pushed = 0;
         for _ in 0..MAX_REF_HOPS {
@@ -636,7 +713,7 @@ impl<'d> Cx<'d> {
 
     fn sample_inner(&mut self, s: &'d Value, depth: usize, stack: &mut Vec<&'d str>) -> Value {
         if let Some(v) = s.get("example").or_else(|| s.get("default")).or_else(|| s.get("const")).or_else(|| s.pointer("/examples/0")).or_else(|| s.pointer("/enum/0")) {
-            return v.clone();
+            return self.copy_example(v).unwrap_or(Value::Null);
         }
         if let Some(all) = s.get("allOf").and_then(Value::as_array) {
             let mut merged = Map::new();
@@ -1036,6 +1113,61 @@ mod tests {
         assert_eq!(json["nested"]["accessToken"], "{{accessToken}}");
         assert_eq!(json["nested"]["memo"], "string");
         assert_eq!(json["user"], "me");
+    }
+
+    #[test]
+    fn a_schema_dag_bomb_finishes_fast_with_bounded_output() {
+        // Nine schemas, each with eight required properties that all refer to the next one.
+        let mut schemas = Map::new();
+        for level in 0..9 {
+            let mut props = Map::new();
+            let mut req = Vec::new();
+            for k in 0..8 {
+                props.insert(format!("p{k}"), json!({"$ref": format!("#/components/schemas/S{}", level + 1)}));
+                req.push(format!("p{k}"));
+            }
+            schemas.insert(format!("S{level}"), json!({"type": "object", "properties": props, "required": req}));
+        }
+        schemas.insert("S9".into(), json!({"type": "string"}));
+        let mut paths = Map::new();
+        for i in 0..MAX_OPERATIONS {
+            paths.insert(format!("/r{i}"), json!({"post": {"operationId": format!("op{i}"), "requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/S0"}}}}}}));
+        }
+        let t = std::time::Instant::now();
+        let p = pv(&v3(json!({"paths": paths, "components": {"schemas": schemas}})));
+        assert!(t.elapsed() < std::time::Duration::from_secs(20), "{:?}", t.elapsed());
+        let total: usize = p.operations.iter().map(|o| json_size(&o.request)).sum();
+        assert!(total <= MAX_PREVIEW_BYTES, "{total}");
+        assert!(p.notes.iter().any(|n| n.contains("too large to sample")), "{:?}", p.notes);
+    }
+
+    #[test]
+    fn a_huge_example_is_skipped_and_the_preview_is_capped() {
+        let huge = "x".repeat(MAX_FILE_BYTES + 10);
+        let doc = v3(json!({"paths": {"/a": {"post": {"operationId": "a", "requestBody": {"content": {"application/json": {"example": {"blob": huge}}}}}}}}));
+        let p = pv(&doc);
+        assert_eq!(p.operations.len(), 1);
+        assert!(matches!(&p.operations[0].request.body, Body::None), "{:?}", p.operations[0].request.body);
+        assert!(p.notes.iter().any(|n| n.contains("example larger")), "{:?}", p.notes);
+        // Many operations sharing a large (but allowed) example hit the copy budget.
+        let big = "y".repeat(MAX_FILE_BYTES / 2);
+        let mut paths = Map::new();
+        for i in 0..18 {
+            paths.insert(format!("/r{i}"), json!({"post": {"operationId": format!("op{i}"), "requestBody": {"content": {"application/json": {"example": {"b": big}}}}}}));
+        }
+        let p = pv(&v3(json!({"paths": paths})));
+        let total: usize = p.operations.iter().map(|o| json_size(&o.request)).sum();
+        assert!(total <= MAX_PREVIEW_BYTES, "{total}");
+        assert!(p.notes.iter().any(|n| n.contains("example larger")), "{:?}", p.notes);
+    }
+
+    #[test]
+    fn the_preview_carries_the_hash_of_the_exact_text() {
+        let a = pv(&v3(json!({"paths": {"/a": {"get": {"operationId": "a"}}}})));
+        let b = pv(&v3(json!({"paths": {"/a": {"delete": {"operationId": "a"}}}})));
+        assert_eq!(a.spec_sha256.len(), 64);
+        assert_ne!(a.spec_sha256, b.spec_sha256);
+        assert_eq!(sha256_hex("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     }
 
     #[test]

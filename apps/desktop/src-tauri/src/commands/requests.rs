@@ -455,8 +455,10 @@ pub struct OpenApiPreviewOut {
 /// fetched by Astral from `url`) and list one draft request per operation.
 /// Nothing is saved. A fetch is a GET with no cookies, only to loopback, to
 /// the origin of an env of a project you added, or to the origin in
-/// `fallbackOrigin` (the page's own); the first request to an unknown loopback
-/// port asks you, as a run does. `project` marks which ids already exist.
+/// `fallbackOrigin` (the page's origin, only when it resolves to a public
+/// address; a loopback page asks like any loopback target); the first request
+/// to an unknown loopback port asks you, as a run does. The answer carries
+/// `specSha256`, the hash of the exact document, which an import must present. `project` marks which ids already exist.
 ///
 /// # Errors
 ///
@@ -506,6 +508,8 @@ pub struct OpenApiImported {
 /// (omitted: all of them). The document is read again (`text`, or fetched from
 /// `url`), the same way as in the preview. A saved request with the same id is
 /// replaced. A request that would hold a credential literal is never written.
+/// `specSha256` is the one the preview returned: the import is refused when the
+/// document read now hashes differently (it changed since the preview).
 ///
 /// # Errors
 ///
@@ -513,14 +517,17 @@ pub struct OpenApiImported {
 /// than 500 ids. One operation failing to save is reported in `failed`, not an error.
 #[tauri::command]
 #[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned values
-pub async fn requests_openapi_import(webview: tauri::Webview, project: String, text: Option<String>, url: Option<String>, fallback_origin: Option<String>, operations: Option<Vec<String>>) -> Result<OpenApiImported, String> {
+pub async fn requests_openapi_import(webview: tauri::Webview, project: String, text: Option<String>, url: Option<String>, fallback_origin: Option<String>, operations: Option<Vec<String>>, spec_sha256: String) -> Result<OpenApiImported, String> {
     let host = enter(&webview)?;
     let root = user_root(&host, &project)?;
     let preview = load_spec(&host, text, url, fallback_origin).await?;
-    tokio::task::spawn_blocking(move || select_and_save(&root, preview, operations.as_deref())).await.map_err(join_err)?
+    tokio::task::spawn_blocking(move || select_and_save(&root, preview, operations.as_deref(), &spec_sha256)).await.map_err(join_err)?
 }
 
-fn select_and_save(root: &Path, preview: OpenApiPreview, wanted: Option<&[String]>) -> Result<OpenApiImported, String> {
+fn select_and_save(root: &Path, preview: OpenApiPreview, wanted: Option<&[String]>, spec_sha256: &str) -> Result<OpenApiImported, String> {
+    if !preview.spec_sha256.eq_ignore_ascii_case(spec_sha256.trim()) {
+        return Err("the API description changed since the preview; preview again".into());
+    }
     if wanted.is_some_and(|w| w.len() > openapi::MAX_OPERATIONS) {
         return Err(format!("at most {} operations can be imported at once", openapi::MAX_OPERATIONS));
     }
@@ -888,18 +895,36 @@ mod tests {
     const SPEC: &str = r#"{"openapi":"3.0.0","info":{"title":"T","version":"1"},"paths":{
         "/a":{"get":{"operationId":"a","tags":["T"]},"post":{"operationId":"b"}}}}"#;
 
+    fn sha() -> String {
+        openapi::sha256_hex(SPEC)
+    }
+
     #[test]
     fn an_import_saves_the_chosen_operations_replaces_by_id_and_refuses_unknown_ones() {
         let d = tempfile::tempdir().unwrap();
         let parse = || openapi::parse(SPEC, &OpenApiOptions { fallback_origin: Some("http://127.0.0.1:1") }).unwrap();
-        let first = select_and_save(d.path(), parse(), Some(&["t/a".to_owned()])).unwrap();
+        let first = select_and_save(d.path(), parse(), Some(&["t/a".to_owned()]), &sha()).unwrap();
         assert_eq!((first.created.as_slice(), first.updated.len()), (&["t/a".to_owned()][..], 0));
-        let second = select_and_save(d.path(), parse(), None).unwrap();
+        let second = select_and_save(d.path(), parse(), None, &sha()).unwrap();
         assert_eq!(second.created, ["a/b"]);
         assert_eq!(second.updated, ["t/a"]);
-        assert!(select_and_save(d.path(), parse(), Some(&["nope".to_owned()])).unwrap_err().contains("not in the document"));
+        assert!(select_and_save(d.path(), parse(), Some(&["nope".to_owned()]), &sha()).unwrap_err().contains("not in the document"));
         let json = serde_json::to_value(&second).unwrap();
         assert!(json.get("baseUrl").is_some() && json["created"].is_array());
+    }
+
+    #[test]
+    fn an_import_of_a_document_that_changed_since_the_preview_is_refused_and_writes_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let opts = OpenApiOptions { fallback_origin: Some("http://127.0.0.1:1") };
+        let previewed = openapi::parse(SPEC, &opts).unwrap();
+        let swapped = openapi::parse(&SPEC.replace("\"post\"", "\"delete\""), &opts).unwrap();
+        assert_ne!(previewed.spec_sha256, swapped.spec_sha256);
+        let e = select_and_save(d.path(), swapped, None, &previewed.spec_sha256).unwrap_err();
+        assert!(e.contains("changed since the preview"), "{e}");
+        assert!(tools::saved_ids(d.path(), None).unwrap().is_empty());
+        let json = serde_json::to_value(&previewed).unwrap();
+        assert_eq!(json["specSha256"], previewed.spec_sha256);
     }
 
     #[test]

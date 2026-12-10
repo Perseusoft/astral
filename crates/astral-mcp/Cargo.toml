@@ -24,6 +24,7 @@ serde.workspace = true
 # raw_value: `setup` rewrites a client's MCP config keeping every other entry
 # byte-for-byte (see setup/jsonmerge.rs).
 serde_json = { workspace = true, features = ["raw_value"] }
+sha2 = "0.10"
 tokio.workspace = true
 thiserror.workspace = true
 tracing = "0.1"
