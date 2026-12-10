@@ -44,11 +44,11 @@ describe("the map that travels", () => {
   });
 
   it("forwards the i18n overlay, which is what puts the menu in the reader's language", () => {
-    // Without it the menu says "use-cases"; with it, "Casos de uso" — the
+    // Without it the menu says "manifesto"; with it, "Manifiesto" — the
     // publisher's own word, not a machine translation and not a title-cased slug.
     const overlay = manifestI18n(landingManifest) as Record<string, any>;
     expect(overlay).toBe(landingManifest.i18n as Record<string, unknown>);
-    expect(overlay.es.navigation["use-cases"].label).toBe("Casos de uso");
+    expect(overlay.es.navigation.manifesto.short_label).toBe("Manifiesto");
   });
 
   it("forwards languages.content as the declaration it is", () => {
