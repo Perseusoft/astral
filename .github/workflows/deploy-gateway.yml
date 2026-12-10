@@ -30,7 +30,9 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: deploy-gateway
+  # One group for both deploys: they git-pull the same checkout on the host, and
+  # two pulls at once leave it half-merged (2026-12-09 and 2026-12-10).
+  group: deploy-host-checkout
   cancel-in-progress: false
 
 jobs:
