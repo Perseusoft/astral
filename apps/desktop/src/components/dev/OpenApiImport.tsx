@@ -16,6 +16,7 @@ import {
   openApiLoading,
   openApiPreviewOut,
   openApiResult,
+  openApiResultProject,
   openApiSelected,
   openApiSession,
   refreshOpenApiPreview,
@@ -156,7 +157,19 @@ export const OpenApiImport: Component = () => {
         <Show when={openApiResult()}>
           {(r) => (
             <div data-openapi-result role="status" style={{ background: 'var(--accent-bg)', 'border-left': '3px solid var(--accent)', 'border-radius': 'var(--radius-md)', padding: 'var(--space-2)', ...small, display: 'flex', 'flex-direction': 'column', gap: '4px' }}>
-              <div style={{ 'font-weight': '600' }}>{t('openapi.result', { created: String(r().created.length), updated: String(r().updated.length), failed: String(r().failed.length) })}</div>
+              <div data-openapi-done style={{ 'font-weight': '600' }}>
+                {t('openapi.done', {
+                  n: String(r().created.length + r().updated.length),
+                  project: openApiResultProject(),
+                  detail: [
+                    r().created.length > 0 || r().updated.length === 0 ? t('openapi.done_new', { n: String(r().created.length) }) : '',
+                    r().updated.length > 0 ? t('openapi.done_updated', { n: String(r().updated.length) }) : '',
+                  ].filter(Boolean).join(', '),
+                })}
+              </div>
+              <Show when={r().failed.length > 0}>
+                <div>{t('openapi.result', { created: String(r().created.length), updated: String(r().updated.length), failed: String(r().failed.length) })}</div>
+              </Show>
               <For each={r().failed}>{(f) => <div data-openapi-failed={f.id} style={{ color: 'var(--red)' }}><span class="mono">{f.id}</span>: {f.error}</div>}</For>
             </div>
           )}

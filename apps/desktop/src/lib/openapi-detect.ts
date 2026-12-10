@@ -20,6 +20,13 @@ const DOCS_TITLE = /swagger ui|redoc|scalar|rapidoc|api reference|openapi/i;
 /** A real docs-UI signal: only then are the well-known paths guessed. A `/docs/` path is not one. */
 const DOCS_UI_TITLE = /swagger ui|redoc|scalar|rapidoc/i;
 
+/**
+ * A path that names a docs UI (Swagger UI, Redoc, Scalar, RapiDoc). A docs page's title is set by
+ * script after the load and the tab may not carry it yet, so on a loopback or private origin, where
+ * a guess costs nothing until the user clicks, this path is a signal too. Plain `/docs` counts here.
+ */
+const DOCS_UI_PATH = /(?:^|\/)(?:docs|swagger-ui|swagger|redoc|scalar|rapidoc|api-docs|api-reference)(?:\/|\.html|$)/i;
+
 /** Does the page's title say it is Swagger UI, Redoc, Scalar or RapiDoc? */
 export const hasDocsUiSignal = (title?: string): boolean => DOCS_UI_TITLE.test(title ?? '');
 
@@ -114,7 +121,8 @@ const ok = (r: NetRequest): boolean => !r.pending && !r.failed && r.status !== u
  *  1. The tab URL itself, when its path is a spec path or its logged body is an OpenAPI document.
  *  2. On a docs page: GET responses in the log that are spec paths or have an OpenAPI body (the
  *     newest first), then, only when the title says Swagger UI, Redoc, Scalar or RapiDoc, the
- *     well-known paths on the page's origin.
+ *     well-known paths on the page's origin (or, on a loopback / private origin, when the path is
+ *     `/docs`, `/swagger-ui`, `/redoc`, `/scalar`...: the title may not be set yet).
  *
  * Any other page has no candidates: nothing is fetched while browsing.
  */
@@ -149,6 +157,7 @@ export function specCandidates(args: { pageUrl: string | null | undefined; title
   const get = requests.filter((r) => r.method.toUpperCase() === 'GET' && SPEC_KINDS.has(r.kind) && ok(r));
   const newestFirst = [...get].sort((a, b) => b.startTs - a.startTs);
   for (const r of newestFirst) if (isSpecUrl(r.url) || looksLikeOpenApiText(r.responseBodyPreview)) add(r.url);
-  if (out.length === 0 && hasDocsUiSignal(args.title)) for (const p of WELL_KNOWN_SPEC_PATHS) add(`${page.origin}${p}`, true);
+  const privateDocsPath = isPrivateHost(page.hostname) && DOCS_UI_PATH.test(page.pathname);
+  if (out.length === 0 && (hasDocsUiSignal(args.title) || privateDocsPath)) for (const p of WELL_KNOWN_SPEC_PATHS) add(`${page.origin}${p}`, true);
   return out;
 }

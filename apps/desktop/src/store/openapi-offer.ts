@@ -24,6 +24,10 @@ export interface OpenApiOffer {
   origin: string;
   /** Operations, or null when not previewed yet (a URL on another origin). */
   count: number | null;
+  /** The tab's own URL is the spec (a raw JSON page). */
+  self: boolean;
+  /** Only a well-known path nobody showed us: the page looks like docs, the spec is a guess. */
+  guess: boolean;
 }
 
 const LOG_LIMIT = 300;
@@ -90,6 +94,7 @@ export async function detectOpenApi(tabId: string, pageUrl: string | null | unde
     return;
   }
 
+  const isSelf = (u: string): boolean => u.split('#')[0] === (pageUrl ?? '').split('#')[0];
   const publicOrigin = !isPrivateHost(new URL(origin).hostname);
   let unconfirmed: SpecCandidate | undefined;
   for (const c of candidates) {
@@ -109,11 +114,11 @@ export async function detectOpenApi(tabId: string, pageUrl: string | null | unde
     }
     const n = counts.get(c.url);
     if (typeof n === 'number' && n > 0) {
-      put(tabId, { url: c.url, origin, count: n });
+      put(tabId, { url: c.url, origin, count: n, self: isSelf(c.url), guess: c.guess });
       return;
     }
   }
-  put(tabId, unconfirmed ? { url: unconfirmed.url, origin, count: null } : null);
+  put(tabId, unconfirmed ? { url: unconfirmed.url, origin, count: null, self: isSelf(unconfirmed.url), guess: unconfirmed.guess } : null);
 }
 
 /** Hide the offer for this origin until the app restarts. */

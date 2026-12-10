@@ -17,7 +17,17 @@ import {
 } from '../lib/commands';
 import { isOpenApiText, pastedUrl } from '../lib/openapi-detect';
 import { devmcpEnabled } from './devmcp';
-import { importRequestText, loadRequestsList, loadRequestsProjects, openRequestsPanel, requestsProjectRoot, requestsProjectsList } from './requests';
+import { focusPanel } from './panel-focus';
+import {
+  currentProject,
+  importRequestText,
+  loadRequestsList,
+  loadRequestsProjects,
+  openRequest,
+  openRequestsPanel,
+  requestsProjectRoot,
+  requestsProjectsList,
+} from './requests';
 
 const [source, setSource] = createSignal<OpenApiSource | null>(null);
 const [preview, setPreview] = createSignal<OpenApiPreview | null>(null);
@@ -26,6 +36,8 @@ const [importing, setImporting] = createSignal(false);
 const [error, setError] = createSignal<string | null>(null);
 const [selected, setSelected] = createSignal<readonly string[]>([]);
 const [result, setResult] = createSignal<OpenApiImported | null>(null);
+/** The name of the project the last import went into, for the result line. */
+const [resultProject, setResultProject] = createSignal('');
 
 export const openApiSession = source;
 export const openApiPreviewOut = preview;
@@ -34,6 +46,7 @@ export const openApiImporting = importing;
 export const openApiError = error;
 export const openApiSelected = selected;
 export const openApiResult = result;
+export const openApiResultProject = resultProject;
 
 let epoch = 0;
 
@@ -61,13 +74,19 @@ async function load(keep: readonly string[] | null): Promise<void> {
   }
 }
 
+/** Show the Requests panel (un-hidden, un-minimized), in front and focused. */
+function showRequestsPanel(): void {
+  const id = openRequestsPanel();
+  if (id) focusPanel(id);
+}
+
 /**
  * Open the Requests panel on a preview of `src`. A page's offer, a pasted document and a typed URL
  * all come here. Developer mode only.
  */
 export async function startOpenApiImport(src: OpenApiSource): Promise<void> {
   if (!devmcpEnabled()) return;
-  openRequestsPanel();
+  showRequestsPanel();
   if (requestsProjectsList().length === 0) await loadRequestsProjects();
   setSource(src);
   setPreview(null);
@@ -124,8 +143,15 @@ export async function runOpenApiImport(): Promise<void> {
   try {
     const res = await requestsOpenApiImport(root, src, p.specSha256, all ? undefined : [...selected()]);
     if (mine !== epoch) return;
+    setResultProject(currentProject()?.name ?? '');
     setResult(res);
+    // The user looks for the result in the panel: bring it forward again (something may have been
+    // clicked since the preview), reload the tree and open the first request to send at once. The
+    // tree lists every folder, so the imported ones are already visible.
+    showRequestsPanel();
     await loadRequestsList();
+    const first = res.created[0] ?? res.updated[0];
+    if (first && mine === epoch) await openRequest(first);
   } catch (e) {
     if (mine === epoch) {
       const msg = message(e);

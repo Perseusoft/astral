@@ -128,3 +128,17 @@ describe('pasted text', () => {
     expect(pastedUrl('ftp://x')).toBeNull();
   });
 });
+
+describe('guessed spec paths on a loopback docs page (#210)', () => {
+  it('guesses on a Swagger UI or Scalar title with an empty log', () => {
+    for (const [url, title] of [['http://127.0.0.1:4555/docs', 'API docs (Swagger UI) | DevLab'], ['http://127.0.0.1:4555/scalar', 'API docs (Scalar) | DevLab']] as const) {
+      const c = specCandidates({ pageUrl: url, title, requests: [] });
+      expect(c[0]).toEqual({ url: 'http://127.0.0.1:4555/openapi.json', sameOrigin: true, guess: true });
+    }
+  });
+
+  it('guesses on a loopback docs path before the title is set, but not on a public one', () => {
+    expect(specCandidates({ pageUrl: 'http://localhost:8000/docs', title: 'localhost', requests: [] })).not.toEqual([]);
+    expect(specCandidates({ pageUrl: 'https://developer.example/docs', title: 'Docs', requests: [] })).toEqual([]);
+  });
+});

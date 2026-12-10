@@ -26,6 +26,7 @@ const oa = await import('../../store/requests-openapi');
 const offer = await import('../../store/openapi-offer');
 const dev = await import('../../store/devmcp');
 const { dataStore } = await import('../../store/data');
+const { focusedPanelId } = await import('../../store/panel-focus');
 const { setLanguage } = await import('../../store/language');
 import type { DevMcpStatus, OpenApiPreview, RequestsProject, SavedRequest } from '../../lib/commands';
 
@@ -220,10 +221,43 @@ describe('the preview', () => {
     importImpl = async () => ({ created: ['a'], updated: ['b', 'c'], failed: [{ id: 'd', error: 'would hold a credential' }], baseUrl: preview().baseUrl, variables: [], notes: [] });
     const before = calls('requests_list').length;
     await click('[data-openapi-run]');
+    expect(q('[data-openapi-result]')!.textContent).toContain('3 requests into shop (1 new, 2 updated)');
     expect(q('[data-openapi-result]')!.textContent).toContain('1 created, 2 updated, 1 failed');
     expect(q('[data-openapi-failed="d"]')!.textContent).toContain('would hold a credential');
     expect(calls('requests_list').length).toBe(before + 1);
     expect(q('[data-openapi-run]')).toBeNull();
+  });
+
+  it('brings the Requests panel to front, opens the first imported request and says what to do', async () => {
+    const id = dataStore.panels.find((p) => p.kind === 'requests')!.id;
+    // Another panel is opened and the Requests panel is hidden, minimized and behind it.
+    dataStore.hidePanel(id);
+    dataStore.toggleMinimize(id);
+    dataStore.bringToFront(id);
+    const other = dataStore.openServicesPanel('Local services');
+    expect(dataStore.panels.find((p) => p.id === other)!.zIndex).toBeGreaterThan(dataStore.panels.find((p) => p.id === id)!.zIndex);
+    importImpl = async () => ({ created: ['products/list-products', 'products/get-product'], updated: [], failed: [], baseUrl: preview().baseUrl, variables: [], notes: [] });
+    invoke.mockImplementation(async (cmd: string, args: Record<string, unknown>) => {
+      switch (cmd) {
+        case 'requests_projects': return [project];
+        case 'requests_list': return [{ id: 'products/list-products', name: 'list-products', method: 'GET', url: '{{baseUrl}}/products', transport: 'http', summary: '' }];
+        case 'requests_recents': return [];
+        case 'requests_get': return req(String(args.id));
+        case 'requests_openapi_preview': return preview();
+        case 'requests_openapi_import': return importImpl();
+        default: return null;
+      }
+    });
+    await click('[data-openapi-run]');
+    const reqPanel = dataStore.panels.find((p) => p.id === id)!;
+    expect(reqPanel.hidden).toBeFalsy();
+    expect(reqPanel.minimized).toBe(false);
+    expect(reqPanel.zIndex).toBeGreaterThan(dataStore.panels.find((p) => p.id === other)!.zIndex);
+    expect(focusedPanelId()).toBe(id);
+    expect(q('[data-openapi-done]')!.textContent).toBe('Imported 2 requests into shop (2 new). Pick one on the left and press Send.');
+    expect(calls('requests_get')).toEqual([{ project: '/work/shop', id: 'products/list-products' }]);
+    expect(store.requestsDraft().id).toBe('products/list-products');
+    expect(q('[data-requests-folder="products"]')).not.toBeNull();
   });
 
   it('shows an import refusal', async () => {
@@ -349,6 +383,34 @@ describe('the page offer', () => {
     expect(q('[data-openapi-offer]')!.textContent).toContain('links an API description');
   });
 
+  it('offers a Swagger UI page on loopback with an empty log, without fetching anything', async () => {
+    await mountOffer('http://127.0.0.1:4555/docs', 'API docs (Swagger UI) | DevLab');
+    await waitDetect();
+    expect(calls('requests_openapi_preview')).toEqual([]);
+    expect(q('[data-openapi-offer]')!.textContent).toContain('This looks like API documentation.');
+    invoke.mockClear();
+    await click('[data-openapi-offer-import]');
+    expect(calls('requests_openapi_preview')).toEqual([{ url: 'http://127.0.0.1:4555/openapi.json', fallbackOrigin: 'http://127.0.0.1:4555', project: '/work/shop' }]);
+  });
+
+  it('offers a Scalar page on loopback with an empty log', async () => {
+    await mountOffer('http://127.0.0.1:4555/scalar', 'API docs (Scalar) | DevLab');
+    await waitDetect();
+    expect(q('[data-openapi-offer]')!.textContent).toContain('This looks like API documentation.');
+  });
+
+  it('offers a loopback docs page whose title is not set yet', async () => {
+    await mountOffer('http://127.0.0.1:4555/docs', '127.0.0.1');
+    await waitDetect();
+    expect(q('[data-openapi-offer]')).not.toBeNull();
+  });
+
+  it('says a raw spec page is an API description', async () => {
+    await mountOffer('http://127.0.0.1:4555/openapi.json');
+    await waitDetect();
+    expect(q('[data-openapi-offer]')!.textContent).toContain('This page is an API description (OpenAPI).');
+  });
+
   it('opens the Requests panel on a preview when clicked', async () => {
     await mountOffer('http://127.0.0.1:4565/openapi.json');
     await waitDetect();
@@ -356,6 +418,7 @@ describe('the page offer', () => {
     await click('[data-openapi-offer-import]');
     expect(calls('requests_openapi_preview')).toEqual([{ url: 'http://127.0.0.1:4565/openapi.json', fallbackOrigin: 'http://127.0.0.1:4565', project: '/work/shop' }]);
     expect(dataStore.panels.some((p) => p.kind === 'requests')).toBe(true);
+    expect(focusedPanelId()).toBe(dataStore.panels.find((p) => p.kind === 'requests')!.id);
     expect(q('[data-openapi-offer]')).toBeNull();
   });
 

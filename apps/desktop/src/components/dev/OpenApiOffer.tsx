@@ -41,7 +41,13 @@ export const OpenApiOffer: Component<{ tabId: string; url: string | null; title?
             style={{ display: 'flex', 'align-items': 'center', gap: '8px', 'flex-wrap': 'wrap', padding: '6px 10px', 'font-size': 'var(--font-caption)', color: 'var(--text-primary)', background: 'var(--surface-2)', 'border-bottom': '1px solid var(--border-subtle)', 'line-height': '1.4' }}
           >
             <span style={{ flex: '1', 'min-width': '160px', 'overflow-wrap': 'anywhere' }}>
-              {o().count === null ? t('openapi.offer_unknown') : t('openapi.offer', { n: String(o().count) })}
+              {o().count !== null
+                ? t('openapi.offer', { n: String(o().count) })
+                : o().self
+                  ? t('openapi.offer_self')
+                  : o().guess
+                    ? t('openapi.offer_docs')
+                    : t('openapi.offer_unknown')}
             </span>
             <button
               type="button"
