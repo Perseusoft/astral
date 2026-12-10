@@ -502,6 +502,8 @@ fn main() {
             commands::requests::requests_run_get,
             commands::requests::requests_export_evidence,
             commands::requests::requests_var_set_secret,
+            commands::requests::requests_openapi_preview,
+            commands::requests::requests_openapi_import,
             devmcp::devmcp_disconnect,
             devmcp::devmcp_status,
             devmcp::background::devmcp_background_status,

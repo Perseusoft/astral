@@ -7,6 +7,7 @@
 //! | [`model`] | the saved request, its ids and limits, validation, literal-secret check |
 //! | [`vars`] | `{{variables}}`: precedence, built-ins, secret resolution, substitution, masking |
 //! | [`import`] | curl, JSON, HAR entry or `{method,url,headers,body}` object into a request; secrets become variables |
+//! | [`openapi`] | an OpenAPI 3.x / Swagger 2.0 document into one request per operation (#210) |
 //! | [`expect`] | assertions on a response: status, `maxMs`, `contains`, headers, a `jsonPath` subset |
 //! | [`recents`] | the page's recent calls per endpoint (loopback and project env origins only) |
 //! | [`stats`] | min / median / p95 / max over repeated runs |
@@ -22,6 +23,7 @@ pub mod expect;
 pub mod history;
 pub mod import;
 pub mod model;
+pub mod openapi;
 pub mod plan;
 pub mod recents;
 pub mod stats;

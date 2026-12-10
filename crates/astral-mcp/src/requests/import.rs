@@ -17,7 +17,7 @@ use super::model::{header_is_credential, is_webhook_url, looks_secret_value, Bod
 use super::vars::{placeholders, strip_placeholders};
 
 /// A variable the request now refers to and the user must define.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct NewVar {
     pub name: String,
     pub hint: String,
@@ -508,7 +508,7 @@ impl Vars {
 }
 
 /// `x-auth-token` → `authToken`, `api_key` → `apiKey`, `accessToken` stays.
-fn camel(s: &str) -> String {
+pub(crate) fn camel(s: &str) -> String {
     let s = s.trim();
     let s = s.strip_prefix("x-").or_else(|| s.strip_prefix("X-")).unwrap_or(s);
     let mut out = String::new();

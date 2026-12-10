@@ -211,6 +211,8 @@ fn main() {
                 "requests_run_get",
                 "requests_export_evidence",
                 "requests_var_set_secret",
+                "requests_openapi_preview",
+                "requests_openapi_import",
                 "devmcp_status",
                 "devmcp_background_status",
                 "devmcp_background_restart",

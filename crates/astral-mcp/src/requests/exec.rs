@@ -883,6 +883,73 @@ pub fn is_json_body(b: &Body) -> bool {
     matches!(b, Body::Json { .. })
 }
 
+/// How long fetching an API description may take.
+const SPEC_FETCH_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Fetch an API description (`OpenAPI` / Swagger JSON) for the importer (#210).
+///
+/// It goes through the same rules as a `direct` request: a GET, no cookies,
+/// no redirects, the allowlist (loopback, or the `baseUrl` origin of an env of
+/// a project in `trusted_roots`) and, on loopback, the once-per-port
+/// confirmation. In addition `page_origin` (the origin of the page the user is
+/// looking at) is a target, as if it were an env: the spec of the page itself.
+/// The body is at most [`MAX_RESPONSE_BODY`] bytes.
+///
+/// # Errors
+///
+/// A target the rules refuse, a declined confirmation, a timeout, a status
+/// other than 2xx, a redirect, a body that is cut or not text.
+pub async fn fetch_spec<H: Host>(host: &H, url: &str, trusted_roots: &[PathBuf], page_origin: Option<&str>) -> Result<String, String> {
+    let target = Url::parse(url.trim()).map_err(|_| "the spec URL does not parse".to_owned())?;
+    let mut trusted = Vec::new();
+    let mut complete = true;
+    for r in trusted_roots {
+        match project::load_config(r) {
+            Ok(Some(c)) => trusted.push(c),
+            Ok(None) => {}
+            Err(_) => complete = false,
+        }
+    }
+    if let Some(o) = page_origin.and_then(|o| Url::parse(o).ok()).filter(|u| matches!(u.scheme(), "http" | "https") && u.host().is_some()) {
+        let raw = json!({"envs": {"page": {"baseUrl": project::origin_of(&o)}}}).to_string();
+        trusted.push(project::parse_config(&raw)?);
+    }
+    let targets = Targets::new(trusted, Vec::new(), complete);
+    let req = vars::ResolvedRequest {
+        method: "GET".into(),
+        url: target.to_string(),
+        query: BTreeMap::new(),
+        headers: [("accept".to_owned(), "application/json, */*;q=0.5".to_owned())].into_iter().collect(),
+        body: Body::None,
+        transport: Transport::Direct,
+    };
+    let planned = plan::plan(&req, &targets, PlanOpts { repeat: 1, repeat_writes: false, insecure_tls: false }, Vec::new())?;
+    if planned.mode == Mode::Loopback {
+        check_loopback_port(host, Caller::Interactive, &targets, &planned, &[], Some("OpenAPI import")).await?;
+    }
+    let mode = planned.mode;
+    let sample = tokio::time::timeout(SPEC_FETCH_TIMEOUT, host.http_request(planned.request))
+        .await
+        .map_err(|_| "fetching the spec timed out".to_owned())??
+        .into_iter()
+        .next()
+        .ok_or("no answer")?;
+    let r = sample.map_err(|e| capture::clean_text(&e, 300, false))?;
+    if let Some(ip) = r.remote_ip {
+        plan::check_addr(mode, ip)?;
+    }
+    if (300..400).contains(&r.status) {
+        return Err("the spec URL redirects: use the URL it redirects to".into());
+    }
+    if !(200..300).contains(&r.status) {
+        return Err(format!("the spec URL answered HTTP {}", r.status));
+    }
+    if r.truncated {
+        return Err(format!("the spec is larger than {} KB, the most Astral fetches: paste it instead", MAX_RESPONSE_BODY / 1024));
+    }
+    String::from_utf8(r.body).map_err(|_| "the spec is not text".to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use std::net::IpAddr;
@@ -1311,6 +1378,38 @@ mod tests {
         let r = o.render(100);
         let block = r.split("<<<UNTRUSTED_PAGE_CONTENT").nth(1).expect("an untrusted block");
         assert!(block.contains("error: connection refused"), "{r}");
+    }
+
+    #[tokio::test]
+    async fn a_spec_on_the_page_origin_is_fetched_with_a_plain_get_and_no_dialog() {
+        let host = Fake::new(false, vec![resp(200, r#"{"openapi":"3.1.0"}"#)]);
+        let text = fetch_spec(&host, "http://127.0.0.1:4565/openapi.json", &[], Some("http://127.0.0.1:4565/docs")).await.unwrap();
+        assert_eq!(text, r#"{"openapi":"3.1.0"}"#);
+        let sent = host.sent.lock().unwrap();
+        assert_eq!((sent[0].method(), sent[0].url().path(), sent[0].body()), ("GET", "/openapi.json", None));
+        assert!(host.confirms.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_spec_off_every_allowlist_is_refused_without_sending() {
+        let host = Fake::new(true, vec![resp(200, "{}")]);
+        let e = fetch_spec(&host, "https://api.elsewhere.example.test/openapi.json", &[], Some("http://127.0.0.1:4565")).await.unwrap_err();
+        assert!(e.contains("not an allowed target"), "{e}");
+        let e = fetch_spec(&host, "http://169.254.169.254/openapi.json", &[], None).await.unwrap_err();
+        assert!(e.starts_with("refused"), "{e}");
+        assert_eq!(host.sent(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_spec_on_the_origin_of_an_env_is_allowed_and_a_cut_or_failed_answer_is_an_error() {
+        let (_d, root) = project(CONFIG);
+        let host = Fake::new(false, vec![resp(200, "{}")]);
+        assert!(fetch_spec(&host, "https://api.prod.example.test/openapi.json", std::slice::from_ref(&root), None).await.is_ok());
+        let host = Fake::new(false, vec![resp(404, "no")]);
+        assert!(fetch_spec(&host, "http://127.0.0.1:4555/openapi.json", std::slice::from_ref(&root), None).await.unwrap_err().contains("HTTP 404"));
+        let cut = Ok(HttpResponse { status: 200, truncated: true, body: vec![b'{'], size: 2_000_000, ..HttpResponse::default() });
+        let host = Fake::new(false, vec![cut]);
+        assert!(fetch_spec(&host, "http://127.0.0.1:4555/openapi.json", std::slice::from_ref(&root), None).await.unwrap_err().contains("larger"));
     }
 
     #[tokio::test]

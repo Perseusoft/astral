@@ -28,6 +28,7 @@ use astral_mcp::requests::exec::{self, Caller, RunInput};
 use astral_mcp::requests::history::{self, HistoryEntry, StoredRun};
 use astral_mcp::requests::import::{self, ImportOptions};
 use astral_mcp::requests::model::{Expect, SavedRequest, Transport};
+use astral_mcp::requests::openapi::{self, BaseUrl, OpenApiOperation, OpenApiOptions, OpenApiPreview};
 use astral_mcp::requests::recents::{self, RecentEntry};
 use astral_mcp::requests::{evidence, tools};
 use astral_mcp::server::{now_ms, Host};
@@ -423,6 +424,120 @@ pub async fn requests_from_net(webview: tauri::Webview, args: NetArgs) -> Result
     .map_err(join_err)?
 }
 
+// ── OpenAPI import (#210) ────────────────────────────────────────────────────
+
+/// A spec given as pasted text, or fetched by Astral from `url`.
+async fn load_spec(host: &Arc<DevMcp>, text: Option<String>, url: Option<String>, fallback_origin: Option<String>) -> Result<OpenApiPreview, String> {
+    let text = match (text.filter(|t| !t.trim().is_empty()), url.filter(|u| !u.trim().is_empty())) {
+        (Some(_), Some(_)) => return Err("give the spec as text or as a url, not both".into()),
+        (None, None) => return Err("give the spec as text or as a url".into()),
+        (Some(t), None) => t,
+        (None, Some(u)) => exec::fetch_spec(host.as_ref(), &u, &host.user_projects(), fallback_origin.as_deref()).await?,
+    };
+    if text.len() > openapi::MAX_DOC_BYTES {
+        return Err(format!("the spec is larger than {} MB", openapi::MAX_DOC_BYTES / (1024 * 1024)));
+    }
+    tokio::task::spawn_blocking(move || openapi::parse(&text, &OpenApiOptions { fallback_origin: fallback_origin.as_deref() })).await.map_err(join_err)?
+}
+
+/// What an OpenAPI / Swagger document would become.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenApiPreviewOut {
+    #[serde(flatten)]
+    pub preview: OpenApiPreview,
+    /// Ids of the operations that already exist as saved requests in `project`
+    /// (importing replaces them). Empty when no `project` was given.
+    pub existing: Vec<String>,
+}
+
+/// Read an OpenAPI 3.x / Swagger 2.0 JSON document (pasted as `text`, or
+/// fetched by Astral from `url`) and list one draft request per operation.
+/// Nothing is saved. A fetch is a GET with no cookies, only to loopback, to
+/// the origin of an env of a project you added, or to the origin in
+/// `fallbackOrigin` (the page's own); the first request to an unknown loopback
+/// port asks you, as a run does. `project` marks which ids already exist.
+///
+/// # Errors
+///
+/// Not the main window, Developer mode off, neither or both of `text` and
+/// `url`, a URL the safety rules refuse or that does not answer 2xx with a
+/// document under 1 MB, a document over 5 MB, not JSON, not OpenAPI/Swagger,
+/// an unknown project.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned values
+pub async fn requests_openapi_preview(webview: tauri::Webview, text: Option<String>, url: Option<String>, fallback_origin: Option<String>, project: Option<String>) -> Result<OpenApiPreviewOut, String> {
+    let host = enter(&webview)?;
+    let root = project.as_deref().map(|p| user_root(&host, p)).transpose()?;
+    let preview = load_spec(&host, text, url, fallback_origin).await?;
+    let existing = match root {
+        None => Vec::new(),
+        Some(root) => {
+            let ids: Vec<String> = preview.operations.iter().map(|o| o.id.clone()).collect();
+            tokio::task::spawn_blocking(move || -> Result<Vec<String>, String> {
+                let have = tools::saved_ids(&root, None)?;
+                Ok(ids.into_iter().filter(|i| have.contains(i)).collect())
+            })
+            .await
+            .map_err(join_err)??
+        }
+    };
+    Ok(OpenApiPreviewOut { preview, existing })
+}
+
+/// What an import wrote.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenApiImported {
+    /// New saved requests (ids).
+    pub created: Vec<String>,
+    /// Existing ones that were replaced.
+    pub updated: Vec<String>,
+    /// Operations that could not be saved, each with why.
+    pub failed: Vec<openapi::SaveFailure>,
+    pub base_url: BaseUrl,
+    /// Variables to define before the requests can run.
+    pub variables: Vec<import::NewVar>,
+    pub notes: Vec<String>,
+}
+
+/// Save operations of an OpenAPI / Swagger document into `project`, in a
+/// folder per tag. `operations` are ids from [`requests_openapi_preview`]
+/// (omitted: all of them). The document is read again (`text`, or fetched from
+/// `url`), the same way as in the preview. A saved request with the same id is
+/// replaced. A request that would hold a credential literal is never written.
+///
+/// # Errors
+///
+/// As [`requests_openapi_preview`]; an id that is not in the document; more
+/// than 500 ids. One operation failing to save is reported in `failed`, not an error.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned values
+pub async fn requests_openapi_import(webview: tauri::Webview, project: String, text: Option<String>, url: Option<String>, fallback_origin: Option<String>, operations: Option<Vec<String>>) -> Result<OpenApiImported, String> {
+    let host = enter(&webview)?;
+    let root = user_root(&host, &project)?;
+    let preview = load_spec(&host, text, url, fallback_origin).await?;
+    tokio::task::spawn_blocking(move || select_and_save(&root, preview, operations.as_deref())).await.map_err(join_err)?
+}
+
+fn select_and_save(root: &Path, preview: OpenApiPreview, wanted: Option<&[String]>) -> Result<OpenApiImported, String> {
+    if wanted.is_some_and(|w| w.len() > openapi::MAX_OPERATIONS) {
+        return Err(format!("at most {} operations can be imported at once", openapi::MAX_OPERATIONS));
+    }
+    let chosen: Vec<&OpenApiOperation> = match wanted {
+        None => preview.operations.iter().collect(),
+        Some(w) => {
+            let missing: Vec<String> = w.iter().filter(|id| !preview.operations.iter().any(|o| &o.id == *id)).take(5).map(|m| tidy(m, 80)).collect();
+            if !missing.is_empty() {
+                return Err(format!("not in the document: {}", missing.join(", ")));
+            }
+            preview.operations.iter().filter(|o| w.contains(&o.id)).collect()
+        }
+    };
+    let report = openapi::save(root, &chosen);
+    Ok(OpenApiImported { created: report.created, updated: report.updated, failed: report.failed, base_url: preview.base_url, variables: preview.variables, notes: preview.notes })
+}
+
 // ── recents ──────────────────────────────────────────────────────────────────
 
 /// The page's recent API calls Astral remembered (last 5 per `METHOD /path/{id}`;
@@ -768,6 +883,23 @@ mod tests {
         assert_eq!((r.version, r.name.as_str()), (1, "Draft"));
         assert!(request_from(json!({"method": "GET", "url": "/x", "bogus": 1}), Some("Draft")).is_err());
         assert!(request_from(json!([1]), None).is_err());
+    }
+
+    const SPEC: &str = r#"{"openapi":"3.0.0","info":{"title":"T","version":"1"},"paths":{
+        "/a":{"get":{"operationId":"a","tags":["T"]},"post":{"operationId":"b"}}}}"#;
+
+    #[test]
+    fn an_import_saves_the_chosen_operations_replaces_by_id_and_refuses_unknown_ones() {
+        let d = tempfile::tempdir().unwrap();
+        let parse = || openapi::parse(SPEC, &OpenApiOptions { fallback_origin: Some("http://127.0.0.1:1") }).unwrap();
+        let first = select_and_save(d.path(), parse(), Some(&["t/a".to_owned()])).unwrap();
+        assert_eq!((first.created.as_slice(), first.updated.len()), (&["t/a".to_owned()][..], 0));
+        let second = select_and_save(d.path(), parse(), None).unwrap();
+        assert_eq!(second.created, ["a/b"]);
+        assert_eq!(second.updated, ["t/a"]);
+        assert!(select_and_save(d.path(), parse(), Some(&["nope".to_owned()])).unwrap_err().contains("not in the document"));
+        let json = serde_json::to_value(&second).unwrap();
+        assert!(json.get("baseUrl").is_some() && json["created"].is_array());
     }
 
     #[test]

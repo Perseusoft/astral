@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-requests-openapi-preview"
+description = "Enables the requests_openapi_preview command without any pre-configured scope."
+commands.allow = ["requests_openapi_preview"]
+
+[[permission]]
+identifier = "deny-requests-openapi-preview"
+description = "Denies the requests_openapi_preview command without any pre-configured scope."
+commands.deny = ["requests_openapi_preview"]

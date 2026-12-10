@@ -129,6 +129,8 @@
     "allow-requests-run-get",
     "allow-requests-export-evidence",
     "allow-requests-var-set-secret",
+    "allow-requests-openapi-preview",
+    "allow-requests-openapi-import",
     "allow-devmcp-set-settings",
     "allow-devmcp-set-tab-shared",
     "allow-devmcp-get-auto-share",
