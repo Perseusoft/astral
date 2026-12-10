@@ -1,6 +1,10 @@
-# Landing: cómo evitar que parezca "vibecodeada"
+# Landing: diseño sin aspecto "vibecodeado", ancho completo y SEO
 
-Guía de diseño de `apps/landing` (astrallab.dev). Recoge los rasgos que delatan una página generada por IA sin dirección de diseño, lo que ya quitamos de la web (PR #198 y #199) y las reglas para que no vuelvan.
+Guía de `apps/landing` (astrallab.dev), pensada también para aplicarla a otras webs de PerseuSoft. Tiene tres partes:
+
+1. Los rasgos que delatan una página generada por IA sin dirección de diseño, lo que ya quitamos (PR #198 y #199) y las reglas para que no vuelvan (secciones 1 a 3).
+2. El sistema de ancho completo, al estilo de apple.com, que aprovecha pantallas grandes (sección 4, PR #206).
+3. La lista de comprobación de metadatos y SEO (sección 5, PR #206 y #207).
 
 La idea de fondo: si a un modelo le pides "una landing" sin más contexto, te da la landing media de internet. Cada elemento tiene que estar ahí por una razón concreta de Astral, no porque "las landings llevan eso".
 
@@ -61,6 +65,139 @@ La idea de fondo: si a un modelo le pides "una landing" sin más contexto, te da
 7. **Textos en los 12 idiomas:** nada de texto suelto en el marcado. Las cadenas van en `src/i18n/site/<idioma>.ts` y las pruebas estrictas comprueban que no falte ninguna.
 8. **Capturas reales del producto** en vez de ilustraciones genéricas, grabadas en inglés.
 9. **Revisa la página como un visitante:** a 390, 1280 y 1920 px, en claro y en oscuro, y en árabe.
+
+## 4. Ancho completo y responsive (al estilo de apple.com)
+
+**Objetivo:** que la página use toda la pantalla, desde un móvil de 360 px hasta un monitor de 2560 px, sin quedarse en una columna estrecha en el centro. Solo el menú queda fijo arriba.
+
+### La idea
+
+- **Bandas a sangre:** el fondo, los bordes y los efectos de cada sección (`<section>`) van de borde a borde de la pantalla.
+- **Una sola rejilla de contenido** dentro de cada banda, compartida por el menú, todas las secciones y el pie, para que los bordes izquierdos de todo coincidan.
+- **Márgenes que crecen con la pantalla:** 16 px en un móvil y hasta 96 px en un monitor grande.
+- **Tamaños fluidos con `clamp()`:** los títulos y el texto crecen sin saltos entre puntos de corte.
+- **Los párrafos no se estiran:** aunque el contenedor mida 1920 px, cada párrafo se queda en unos 68–75 caracteres por línea para poder leerse.
+- **Más columnas cuanto más ancha es la pantalla**, en vez de columnas más anchas.
+
+### Las piezas (copiables a otra web)
+
+```css
+:root {
+  --page-max: 1920px;                        /* ancho máximo del contenido, márgenes incluidos */
+  --gutter: clamp(16px, 5vw, 96px);          /* margen lateral fluido */
+  --edge: max(var(--gutter), calc((100% - var(--page-max)) / 2 + var(--gutter)));
+                                             /* padding de una banda a sangre que alinea con la rejilla */
+  --nav-h: 4.5rem;                           /* alto del menú fijo */
+  --fs-display: clamp(2.75rem, 1.5rem + 3vw, 6.25rem);  /* titular del hero */
+  --fs-h1: clamp(2.25rem, 1.25rem + 2.8vw, 5rem);
+  --fs-h2: clamp(1.75rem, 1.15rem + 1.6vw, 3.5rem);
+  --fs-lead: clamp(1.0625rem, 0.95rem + 0.4vw, 1.5rem); /* párrafo de entrada */
+  --measure: 68ch;                           /* ancho de lectura */
+}
+
+/* El texto y los espacios en rem crecen un poco en pantallas enormes. */
+html { font-size: clamp(16px, 0.5vw + 6.4px, 22px); scroll-padding-top: calc(var(--nav-h) + 1.5rem); }
+[id] { scroll-margin-top: calc(var(--nav-h) + 1.5rem); }   /* los anclajes no quedan bajo el menú */
+
+.page-wrap   { width: 100%; max-width: var(--page-max); margin-inline: auto; padding-inline: var(--gutter); }
+.page-narrow { width: 100%; max-width: calc(46rem + 2 * var(--gutter)); margin-inline: auto; padding-inline: var(--gutter); }
+:where(.page-wrap, .page-narrow) p { max-width: 75ch; }
+.lead { font-size: var(--fs-lead); line-height: 1.65; max-width: var(--measure); }
+.t-display { font-size: var(--fs-display); line-height: 1.04; letter-spacing: -0.035em; }
+.t-h1 { font-size: var(--fs-h1); line-height: 1.08; letter-spacing: -0.03em; }
+.t-h2 { font-size: var(--fs-h2); line-height: 1.15; letter-spacing: -0.025em; }
+
+/* Rejilla que añade columnas sola según el ancho. */
+.auto-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: clamp(24px, 3vw, 64px); }
+```
+
+### Cómo se usa
+
+```html
+<nav class="fixed top-0 w-full"><div class="page-wrap">…</div></nav>
+
+<section class="border-b">                <!-- banda a sangre: fondo y borde de lado a lado -->
+  <div class="page-wrap">                 <!-- contenido alineado con el menú -->
+    <h2 class="t-h2">…</h2>
+    <p class="lead">…</p>
+    <div class="auto-grid">…</div>
+  </div>
+</section>
+```
+
+- **Sustituye los `max-w-4xl`, `max-w-5xl` y `max-w-6xl`** de cada sección por `.page-wrap`. Quedan solo en piezas que deben ser estrechas (un formulario, un aviso).
+- **El hero va a dos columnas**, texto y producto, con `grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr)`. Su maqueta se dimensiona en `em` con un `font-size: clamp(…)`, así crece entera en pantallas grandes.
+- **Una banda que no usa `.page-wrap`**, como una tira de logos, lleva `padding-inline: var(--edge)` para alinearse igual.
+- **Imágenes y vídeos:** `max-width: 100%`, y `min-width: 0` en los hijos de grid y flex, para que nada empuje el ancho.
+- **Solo propiedades lógicas** (`margin-inline`, `padding-inline`, `inset-inline`), así el árabe sale en espejo sin reglas aparte.
+
+### Cómo se comprueba
+
+- **Anchos a probar:** 360, 390, 768, 1024, 1280, 1440, 1920 y 2560 px.
+- **En cada ancho:** `document.documentElement.scrollWidth <= innerWidth`, es decir, sin scroll horizontal. En astrallab.dev lo comprueba un script de Playwright.
+- **Mira las capturas:**
+  - que no haya líneas de texto kilométricas ni una isla pequeña en el centro de un monitor grande;
+  - que el menú no tape los títulos al seguir un enlace con `#`;
+  - con un idioma largo (alemán, ruso) y uno de derecha a izquierda (árabe).
+
+## 5. Metadatos y SEO: lista de comprobación
+
+Cada punto es lo que revisamos y corregimos en astrallab.dev. `apps/landing/src/seo.test.ts` comprueba casi todos en las 228 páginas generadas cada vez que se construye la web.
+
+### Por página
+- [ ] **`<title>` único**, de unos 60 caracteres como máximo (40 en chino y japonés), traducido en cada idioma.
+- [ ] **`<meta name="description">` única**, de unos 120–160 caracteres (40–100 en chino y japonés), traducida. Describe lo que hay en la página, sin prometer funciones que no existen.
+- [ ] **Un solo `<h1>`** y títulos en orden (h2, h3…). En `<html>`, el `lang` y el `dir` correctos.
+- [ ] **Imágenes** con `alt`, `width` y `height`. Las decorativas con `alt=""`.
+- [ ] **`<meta name="robots">`:** `index, follow, max-image-preview:large` en las páginas públicas y `noindex` en la 404, que además no declara canonical ni `og:url`.
+- [ ] **Nada de `<meta name="keywords">`.** Google lo ignora desde hace años.
+
+### Dirección canónica e idiomas
+- [ ] **`<link rel="canonical">` absoluto** que apunta a la propia página en su idioma, con la misma política de `/` final que sirve el servidor. Nunca un canonical que redirige.
+- [ ] **`hreflang`** de todos los idiomas, recíproco (cada versión apunta a todas), con los códigos correctos (`zh-CN`, `pt-BR`) y `x-default` apuntando a la versión por defecto.
+- [ ] **Redirección por idioma del navegador** (si la hay):
+  - solo en la primera visita a la versión por defecto;
+  - nunca a robots: se salta si `navigator.webdriver` está activo o si el user agent es un bot, crawler o navegador headless;
+  - la elección guardada del usuario siempre gana.
+- [ ] **Sitemap:** todas las páginas indexables, en su forma canónica, con sus alternativas `xhtml:link` y `x-default`, sin páginas `noindex`. `robots.txt` lo enlaza.
+
+### Al compartir (Open Graph y X/Twitter)
+- [ ] **Etiquetas Open Graph:** `og:title`, `og:description`, `og:url` (igual al canonical), `og:type`, `og:locale` y `og:locale:alternate`.
+- [ ] **`og:image` de 1200×630 de verdad**, comprobado en el archivo y no solo en la etiqueta, con su `og:image:alt`. Una imagen cuadrada sale recortada.
+- [ ] **X/Twitter:** `twitter:card = summary_large_image` y `twitter:image:alt`.
+
+### Datos estructurados (JSON-LD)
+- [ ] **En todas las páginas:** `Organization` (la empresa) y `WebSite`.
+- [ ] **`SoftwareApplication` solo en la portada**, con precio 0 si es gratis, `operatingSystem` y una descripción igual a la meta description.
+- [ ] **`BreadcrumbList`** en las subpáginas.
+- [ ] **`FAQPage` solo donde las preguntas se ven en la página.**
+- [ ] **Sin afirmaciones falsas:** nada de "open source" si el repo es privado, nada de valoraciones inventadas y ningún `sameAs` a cuentas personales.
+
+### Iconos y manifiesto
+- [ ] **Iconos:** `favicon.ico`, que los rastreadores piden aunque haya SVG, y además `favicon.svg`, `apple-touch-icon` de 180 px, iconos de 192 y 512 px y `site.webmanifest`.
+- [ ] **Color del tema:** dos `theme-color` con `media`, uno para claro y otro para oscuro.
+
+### Servidor (nginx detrás de Cloudflare)
+- [ ] **`absolute_redirect off`**, para que las redirecciones no salgan con el puerto o el esquema internos del contenedor (`http://dominio:58420/…`).
+- [ ] **Página eliminada:** 301 a la página más cercana, en todos los idiomas, con y sin `/` final.
+- [ ] **Caché:**
+  - `immutable` de un año solo para los archivos con hash (`/_astro/`);
+  - el logo, los iconos y la imagen para compartir, unas horas o un día, para que un cambio se vea.
+- [ ] **Versiones alternativas** de una página (por ejemplo, `.md` para agentes): una cabecera `Link: <url html>; rel="canonical"` para que no compitan con la HTML.
+- [ ] **Dos despliegues que actualizan la misma copia del repo en el servidor** comparten grupo de concurrencia en GitHub Actions, para que no choquen.
+
+### Rendimiento que afecta al SEO
+- [ ] **Fuentes:** que no bloqueen el render, con `display=swap` y la hoja cargada como `media="print"` y cambiada a `all` al terminar de cargar.
+- [ ] **Scripts:** los del `<head>` (idioma, tema), pequeños y en línea. Ningún bundle de JS para efectos decorativos.
+- [ ] **Movimiento:** solo `transform` y `opacity`, pausado fuera de pantalla.
+
+### Lo que se verifica fuera del código
+- La prueba de resultados enriquecidos de Google (Rich Results) para el JSON-LD.
+- Search Console: el sitemap enviado y las páginas indexadas por idioma.
+- Lighthouse en móvil (rendimiento y SEO).
+- La vista previa del enlace en WhatsApp, X y LinkedIn.
+- Una revisión de las traducciones por hablantes nativos.
+
 
 ## Fuentes
 
