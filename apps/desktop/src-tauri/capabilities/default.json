@@ -116,6 +116,7 @@
     "allow-devmcp-get-settings",
     "allow-local-services-scan",
     "allow-local-services-probe",
+    "allow-local-services-stop",
     "allow-requests-projects",
     "allow-requests-list",
     "allow-requests-get",

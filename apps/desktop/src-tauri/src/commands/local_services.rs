@@ -71,6 +71,38 @@ pub async fn local_services_probe(webview: tauri::Webview, key: String) -> Resul
     crate::localsvc::probe_key(&key, &health).await
 }
 
+/// Stops the process listening on a `p:<port>` row, after a native
+/// confirmation (Unix only). The pid is looked up here, never taken from the
+/// webview. `force` allows a SIGKILL, behind a second confirmation, when the
+/// process survived SIGTERM.
+///
+/// # Errors
+///
+/// From a window other than main, with Developer mode off, for a container, a
+/// process that is not the user's or is Astral's, a port nobody listens on, or
+/// on Windows (not supported yet).
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned values
+pub async fn local_services_stop(
+    webview: tauri::Webview,
+    app: tauri::AppHandle,
+    key: String,
+    force: Option<bool>,
+) -> Result<crate::localsvc::stop::StopResult, String> {
+    crate::devmcp::main_only(&webview)?;
+    gate(crate::devmcp::developer_mode_on())?;
+    #[cfg(unix)]
+    {
+        let host = crate::localsvc::stop::RealHost { app };
+        crate::localsvc::stop::stop_with(&host, &key, force.unwrap_or(false)).await
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (app, key, force);
+        Err("stopping a service is not supported on this OS yet".to_owned())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -489,6 +489,7 @@ fn main() {
             devmcp::devmcp_set_auto_share,
             commands::local_services::local_services_scan,
             commands::local_services::local_services_probe,
+            commands::local_services::local_services_stop,
             commands::requests::requests_projects,
             commands::requests::requests_list,
             commands::requests::requests_get,

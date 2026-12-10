@@ -1748,12 +1748,12 @@ fn the_tab_window_chrome_is_granted_only_its_own_commands() {
     }
 }
 
-/// Local services (#172): the two commands are granted to the main window
+/// Local services (#172): the three commands are granted to the main window
 /// only, and each one checks the caller's label first and the Developer-mode
 /// gate second, both in Rust (the panel hiding itself is not a guard).
 #[test]
 fn the_local_services_commands_are_main_window_only_and_gated_by_developer_mode() {
-    let commands = ["local-services-scan", "local-services-probe"];
+    let commands = ["local-services-scan", "local-services-probe", "local-services-stop"];
     let default = granted_by("capabilities/default.json");
     for cmd in commands {
         assert!(default.contains(cmd), "default.json must grant {cmd}");
@@ -1762,7 +1762,7 @@ fn the_local_services_commands_are_main_window_only_and_gated_by_developer_mode(
     }
     let source = std::fs::read_to_string(src_tauri().join("src/commands/local_services.rs")).expect("commands/local_services.rs");
     let code = strip_comments(&source);
-    for name in ["local_services_scan", "local_services_probe"] {
+    for name in ["local_services_scan", "local_services_probe", "local_services_stop"] {
         let at = code.find(&format!("pub async fn {name}")).unwrap_or_else(|| panic!("{name} not found"));
         let body = &code[at..];
         let end = body.find("#[tauri::command]").unwrap_or(body.len());
@@ -1771,7 +1771,7 @@ fn the_local_services_commands_are_main_window_only_and_gated_by_developer_mode(
         let gate = body.find("gate(crate::devmcp::developer_mode_on())?;").unwrap_or_else(|| panic!("{name} must check the Developer-mode gate"));
         assert!(main < gate, "{name} checks the caller before the gate");
     }
-    assert_eq!(code.matches("main_only(&webview)?;").count(), 2, "every local services command re-checks the caller's label");
+    assert_eq!(code.matches("main_only(&webview)?;").count(), 3, "every local services command re-checks the caller's label");
 }
 
 /// Saved requests (#173): the commands are granted to the main window only,
