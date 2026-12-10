@@ -58,14 +58,14 @@ const faqStructuredData = {
     <!-- Hero glow -->
     <div class="relative overflow-hidden">
 
-      <div class="mx-auto max-w-4xl py-20 px-6 lg:px-8 text-center">
+      <div class="page-wrap py-20 text-center">
         <!-- Badge -->
 
-        <h1 class="text-4xl font-extrabold tracking-tight sm:text-5xl lg:text-6xl text-fg">
+        <h1 class="t-h1 font-extrabold text-fg">
           <Fragment set:html={rich(tx.t.agenticBankingYourFinancesOne2)} />
         </h1>
 
-        <p class="mt-6 text-lg leading-relaxed text-fg-muted max-w-2xl mx-auto">
+        <p class="mt-6 lead text-fg-muted mx-auto">
           {tx.t.seeBalancesMoveMoneyCategorize2}
         </p>
 
@@ -90,9 +90,9 @@ const faqStructuredData = {
     </div>
 
     <!-- Section: Why banking needs an agentic layer -->
-    <section class="mx-auto max-w-4xl py-20 px-6 lg:px-8">
+    <section class="page-wrap py-20">
       <div class="rounded-2xl border border-ink/[0.06] bg-ink/[0.02] p-8 lg:p-10">
-        <h2 class="text-2xl font-bold text-fg mb-4">
+        <h2 class="t-h2 font-bold text-fg mb-4">
           {tx.t.whyBankingNeedsAnAgentic}
         </h2>
         <p class="text-fg-muted leading-relaxed mb-4">
@@ -105,8 +105,8 @@ const faqStructuredData = {
     </section>
 
     <!-- Section: What your agent can do -->
-    <section class="mx-auto max-w-4xl py-4 px-6 lg:px-8">
-      <h2 class="text-2xl font-bold text-fg mb-8">
+    <section class="page-wrap py-4">
+      <h2 class="t-h2 font-bold text-fg mb-8">
         {tx.t.whatYourAgentCanDo}
       </h2>
       <div class="grid gap-4 sm:grid-cols-2">
@@ -145,8 +145,8 @@ const faqStructuredData = {
     </section>
 
     <!-- Section: Security model -->
-    <section class="mx-auto max-w-4xl py-20 px-6 lg:px-8">
-      <h2 class="text-2xl font-bold text-fg mb-8">{tx.t.securityModel}</h2>
+    <section class="page-wrap py-20">
+      <h2 class="t-h2 font-bold text-fg mb-8">{tx.t.securityModel}</h2>
       <div class="rounded-2xl border border-horizon-line/10 bg-horizon/[0.03] p-8 lg:p-10">
         <div class="grid gap-6 sm:grid-cols-2">
           {[
@@ -177,8 +177,8 @@ const faqStructuredData = {
     </section>
 
     <!-- Section: Example conversations -->
-    <section class="mx-auto max-w-4xl py-4 px-6 lg:px-8">
-      <h2 class="text-2xl font-bold text-fg mb-10">{tx.t.exampleConversations}</h2>
+    <section class="page-wrap py-4">
+      <h2 class="t-h2 font-bold text-fg mb-10">{tx.t.exampleConversations}</h2>
 
       <div class="space-y-6">
         <!-- Conversation 1 -->
@@ -226,8 +226,8 @@ const faqStructuredData = {
     </section>
 
     <!-- Section: FAQ -->
-    <section class="mx-auto max-w-4xl py-20 px-6 lg:px-8">
-      <h2 class="text-2xl font-bold text-fg mb-8">{tx.t.frequentlyAskedQuestions}</h2>
+    <section class="page-wrap py-20">
+      <h2 class="t-h2 font-bold text-fg mb-8">{tx.t.frequentlyAskedQuestions}</h2>
       <div class="space-y-4">
         {[
           {
@@ -261,7 +261,7 @@ const faqStructuredData = {
     </section>
 
     <!-- Internal links -->
-    <section class="mx-auto max-w-4xl px-6 lg:px-8 pb-20">
+    <section class="page-wrap pb-20">
       <h2 class="text-sm font-semibold uppercase tracking-wider text-fg-subtle mb-5">{tx.t.exploreAstral}</h2>
       <div class="flex flex-wrap gap-3">
         {[

@@ -4,8 +4,8 @@ const { s: S, l: lnk } = useSite(Astro);
 const tx = S.footer;
 ---
 
-<footer class="site-footer border-t border-ink/[0.06] px-6 py-16 lg:px-8">
-  <div class="mx-auto max-w-6xl">
+<footer class="site-footer border-t border-ink/[0.06] py-16">
+  <div class="page-wrap">
     <!-- Top: brand + grid nav -->
     <div class="grid grid-cols-2 gap-10 sm:grid-cols-3 lg:grid-cols-5 lg:gap-8 mb-12">
       <!-- Brand column (spans 2 on small, 1 on lg) -->
@@ -16,7 +16,7 @@ const tx = S.footer;
             {tx.t.astral2}
           </span>
         </div>
-        <p class="text-xs text-fg-subtle leading-relaxed max-w-[200px]">
+        <p class="text-xs text-fg-subtle leading-relaxed max-w-[16rem]">
           {tx.t.theAgenticBrowserForThe}
         </p>
         <div class="mt-4 flex items-center gap-2">

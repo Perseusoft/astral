@@ -83,15 +83,15 @@ const articleJsonLd = {
   <main class="pt-20 bg-bg text-fg">
 
     <!-- Header -->
-    <section class="px-6 py-24 lg:px-8">
-      <div class="mx-auto max-w-4xl">
+    <section class="px-6 py-24">
+      <div class="page-wrap">
 
-        <h1 class="text-4xl font-extrabold tracking-tight sm:text-6xl leading-tight mb-6">
+        <h1 class="t-h1 font-extrabold mb-6">
           {tx.t.the}{" "}
           <Fragment set:html={rich(tx.t.agenticWebManifesto)} />
         </h1>
 
-        <p class="text-xl text-fg-soft leading-relaxed max-w-2xl">
+        <p class="lead text-fg-muted">
           {tx.t.theWebWasDesignedFor}
         </p>
 
@@ -99,8 +99,8 @@ const articleJsonLd = {
     </section>
 
     <!-- Theses -->
-    <section class="px-6 pb-24 lg:px-8">
-      <div class="mx-auto max-w-4xl space-y-16">
+    <section class="px-6 pb-24">
+      <div class="page-wrap space-y-16">
         {theses.map((thesis, i) => (
           <article>
             <div>
@@ -120,8 +120,8 @@ const articleJsonLd = {
     </section>
 
     <!-- Closing statement -->
-    <section class="py-20 px-6 lg:px-8 border-t border-ink/[0.06]">
-      <div class="mx-auto max-w-4xl">
+    <section class="py-20 border-t border-ink/[0.06]">
+      <div class="page-wrap">
         <div class="rounded-2xl border border-tangerine-line/15 p-8 sm:p-12">
           <p class="text-lg sm:text-xl text-fg-soft leading-relaxed mb-6">
             {tx.t.theseArenTPredictionsThey}
@@ -137,9 +137,9 @@ const articleJsonLd = {
     </section>
 
     <!-- CTA -->
-    <section class="py-24 px-6 lg:px-8">
-      <div class="mx-auto max-w-2xl text-center">
-        <h2 class="text-3xl font-bold text-fg mb-4">{tx.t.readyToBrowseDifferently}</h2>
+    <section class="py-24">
+      <div class="page-narrow text-center">
+        <h2 class="t-h2 font-bold text-fg mb-4">{tx.t.readyToBrowseDifferently}</h2>
         <p class="text-fg-muted mb-8">
           {tx.t.astralIsWhereTheManifesto}
         </p>

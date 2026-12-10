@@ -35,7 +35,7 @@ const alternates = LOCALES.map((l) => ({ hreflang: LOCALE_INFO[l].hreflang, path
   markdownPath={markdownPath}
 >
   <Navigation currentPage="docs" />
-  <div class="mx-auto flex max-w-6xl flex-col gap-6 px-5 pb-20 pt-24 lg:flex-row lg:gap-12 lg:px-8 lg:pt-28">
+  <div class="page-wrap flex flex-col gap-6 pb-20 pt-24 lg:flex-row lg:gap-[clamp(2rem,4vw,6rem)] lg:pt-28">
     <div class="lg:hidden">
       <LanguageSwitcher locale={locale} slug={slug} label={ui.language} />
     </div>
@@ -63,7 +63,7 @@ const alternates = LOCALES.map((l) => ({ hreflang: LOCALE_INFO[l].hreflang, path
     </details>
 
     <!-- Desktop: sticky sidebar -->
-    <aside class="hidden w-56 flex-shrink-0 lg:block">
+    <aside class="hidden w-56 flex-shrink-0 lg:block xl:w-64 2xl:w-80">
       <div class="sticky top-28">
         <p class="mb-2 text-xs font-semibold uppercase tracking-wider text-fg-subtle">{ui.language}</p>
         <div class="mb-6">
@@ -88,7 +88,7 @@ const alternates = LOCALES.map((l) => ({ hreflang: LOCALE_INFO[l].hreflang, path
       </div>
     </aside>
 
-    <main class="min-w-0 flex-1">
+    <main class="min-w-0 max-w-[72rem] flex-1">
       <p class="mb-4 text-xs">
         <a
           href={markdownPath}
@@ -119,11 +119,12 @@ const alternates = LOCALES.map((l) => ({ hreflang: LOCALE_INFO[l].hreflang, path
 </BaseLayout>
 
 <style is:global>
-  .doc-prose { color: var(--fg-soft); font-size: 0.95rem; line-height: 1.75; overflow-wrap: anywhere; }
-  .doc-prose h1 { font-size: 2rem; line-height: 1.2; font-weight: 700; color: var(--fg); margin-bottom: 0.75rem; }
-  .doc-prose h2 { font-size: 1.4rem; font-weight: 600; color: var(--fg); margin: 2.5rem 0 0.75rem; scroll-margin-top: 6rem; }
-  .doc-prose h3 { font-size: 1.05rem; font-weight: 600; color: var(--fg); margin: 1.75rem 0 0.5rem; scroll-margin-top: 6rem; }
-  .doc-prose p:not(.not-prose *) { margin: 0.75rem 0; }
+  .doc-prose { color: var(--fg-soft); font-size: clamp(0.95rem, 0.88rem + 0.25vw, 1.2rem); line-height: 1.75; overflow-wrap: anywhere; }
+  .doc-prose h1 { font-size: clamp(2rem, 1.4rem + 1.6vw, 3.25rem); line-height: 1.2; font-weight: 700; color: var(--fg); margin-bottom: 0.75rem; }
+  .doc-prose h2 { font-size: clamp(1.4rem, 1.1rem + 0.9vw, 2.1rem); font-weight: 600; color: var(--fg); margin: 2.5rem 0 0.75rem; scroll-margin-top: calc(var(--nav-h) + 1.5rem); }
+  .doc-prose h3 { font-size: clamp(1.05rem, 0.95rem + 0.4vw, 1.4rem); font-weight: 600; color: var(--fg); margin: 1.75rem 0 0.5rem; scroll-margin-top: 6rem; }
+  .doc-prose p:not(.not-prose *) { margin: 0.75rem 0; max-width: 75ch; }
+  .doc-prose li { max-width: 75ch; }
   .doc-prose .lead { font-size: 1.1rem; color: var(--fg-muted); }
   .doc-prose ul, .doc-prose ol { margin: 0.75rem 0; padding-inline-start: 1.4rem; }
   .doc-prose ul { list-style: disc; }

@@ -58,14 +58,14 @@ const faqJsonLd = {
   <main class="pt-20 bg-bg text-fg">
 
     <!-- Hero section -->
-    <section class="relative overflow-hidden px-6 py-24 lg:px-8">
+    <section class="relative overflow-hidden py-24">
       <div class="absolute inset-0 -z-10">
         <div class="absolute inset-0 hero-grid opacity-[0.03]"></div>
       </div>
 
-      <div class="mx-auto max-w-4xl text-center">
+      <div class="page-wrap text-center">
 
-        <h1 class="text-4xl font-extrabold tracking-tight sm:text-6xl">
+        <h1 class="t-h1 font-extrabold">
           {tx.t.whatIsAn}{" "}
           <span class="text-accent-ink">
             {tx.t.agenticBrowser}
@@ -79,9 +79,9 @@ const faqJsonLd = {
     </section>
 
     <!-- Section 1: Traditional browser is dead weight -->
-    <section class="py-20 px-6 lg:px-8">
-      <div class="mx-auto max-w-4xl">
-        <h2 class="text-3xl font-bold text-fg mb-6">{tx.t.theTraditionalBrowserIsDead}</h2>
+    <section class="py-20">
+      <div class="page-wrap">
+        <h2 class="t-h2 font-bold text-fg mb-6">{tx.t.theTraditionalBrowserIsDead}</h2>
         <div class="space-y-4 text-fg-muted leading-relaxed">
           <p>
             {tx.t.theWebBrowserWasDesigned}
@@ -97,9 +97,9 @@ const faqJsonLd = {
     </section>
 
     <!-- Section 2: How agentic browser differs -->
-    <section class="py-20 px-6 lg:px-8 border-t border-ink/[0.06]">
-      <div class="mx-auto max-w-4xl">
-        <h2 class="text-3xl font-bold text-fg mb-6">{tx.t.howAnAgenticBrowserIs}</h2>
+    <section class="py-20 border-t border-ink/[0.06]">
+      <div class="page-wrap">
+        <h2 class="t-h2 font-bold text-fg mb-6">{tx.t.howAnAgenticBrowserIs}</h2>
         <p class="text-fg-muted leading-relaxed mb-10">
           {tx.t.anAiAgentBrowserDoesn}
         </p>
@@ -134,9 +134,9 @@ const faqJsonLd = {
     </section>
 
     <!-- Section 3: How Astral works -->
-    <section class="py-20 px-6 lg:px-8 border-t border-ink/[0.06]">
-      <div class="mx-auto max-w-4xl">
-        <h2 class="text-3xl font-bold text-fg mb-6">{tx.t.howAstralWorks}</h2>
+    <section class="py-20 border-t border-ink/[0.06]">
+      <div class="page-wrap">
+        <h2 class="t-h2 font-bold text-fg mb-6">{tx.t.howAstralWorks}</h2>
         <p class="text-fg-muted leading-relaxed mb-10">
           {tx.t.astralSArchitectureHasFour}
         </p>
@@ -176,9 +176,9 @@ const faqJsonLd = {
     </section>
 
     <!-- Section 4: Why UADP matters -->
-    <section class="py-20 px-6 lg:px-8 border-t border-ink/[0.06]">
-      <div class="mx-auto max-w-4xl">
-        <h2 class="text-3xl font-bold text-fg mb-6">{tx.t.whyUadpMatters}</h2>
+    <section class="py-20 border-t border-ink/[0.06]">
+      <div class="page-wrap">
+        <h2 class="t-h2 font-bold text-fg mb-6">{tx.t.whyUadpMatters}</h2>
         <div class="space-y-4 text-fg-muted leading-relaxed">
           <p>
             <Fragment set:html={rich(tx.t.uadpUniversalAgenticDataProtocol)} />
@@ -194,9 +194,9 @@ const faqJsonLd = {
     </section>
 
     <!-- Section 5: Agentic browser vs AI chatbot -->
-    <section class="py-20 px-6 lg:px-8 border-t border-ink/[0.06]">
-      <div class="mx-auto max-w-4xl">
-        <h2 class="text-3xl font-bold text-fg mb-6">{tx.t.agenticBrowserVsAiChatbot}</h2>
+    <section class="py-20 border-t border-ink/[0.06]">
+      <div class="page-wrap">
+        <h2 class="t-h2 font-bold text-fg mb-6">{tx.t.agenticBrowserVsAiChatbot}</h2>
         <p class="text-fg-muted leading-relaxed mb-8">
           {tx.t.thisDistinctionMattersAnAi}
         </p>
@@ -212,9 +212,9 @@ const faqJsonLd = {
     </section>
 
     <!-- Section 6: FAQ -->
-    <section class="py-20 px-6 lg:px-8 border-t border-ink/[0.06]">
-      <div class="mx-auto max-w-4xl">
-        <h2 class="text-3xl font-bold text-fg mb-10">{tx.t.frequentlyAskedQuestions}</h2>
+    <section class="py-20 border-t border-ink/[0.06]">
+      <div class="page-wrap">
+        <h2 class="t-h2 font-bold text-fg mb-10">{tx.t.frequentlyAskedQuestions}</h2>
         <div class="space-y-6">
           {faqItems.map((item) => (
             <div class="rounded-2xl border border-ink/[0.06] bg-ink/[0.02] p-6">
@@ -227,8 +227,8 @@ const faqJsonLd = {
     </section>
 
     <!-- Internal links / related pages -->
-    <section class="py-12 px-6 lg:px-8 border-t border-ink/[0.06]">
-      <div class="mx-auto max-w-4xl">
+    <section class="py-12 border-t border-ink/[0.06]">
+      <div class="page-wrap">
         <p class="text-sm text-fg-subtle mb-4">{tx.t.keepExploring}</p>
         <div class="flex flex-wrap gap-3">
           {[
@@ -249,9 +249,9 @@ const faqJsonLd = {
     </section>
 
     <!-- CTA -->
-    <section class="py-24 px-6 lg:px-8">
-      <div class="mx-auto max-w-2xl text-center">
-        <h2 class="text-3xl font-bold text-fg mb-4">{tx.t.seeAgentDrivenBrowsingIn}</h2>
+    <section class="py-24">
+      <div class="page-narrow text-center">
+        <h2 class="t-h2 font-bold text-fg mb-4">{tx.t.seeAgentDrivenBrowsingIn}</h2>
         <p class="text-fg-muted mb-8">
           {tx.t.downloadAstralAndAskIts}
         </p>

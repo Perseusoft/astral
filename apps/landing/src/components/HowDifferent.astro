@@ -44,13 +44,13 @@ const adds = [
 ];
 ---
 
-<section id="compare" class="scroll-mt-24 px-6 py-20 lg:px-8" aria-labelledby="compare-title">
-  <div class="mx-auto max-w-5xl">
-    <div class="mb-10 max-w-2xl">
-      <h2 id="compare-title" class="text-2xl font-bold text-fg sm:text-3xl">
+<section id="compare" class="scroll-mt-24 py-20" aria-labelledby="compare-title">
+  <div class="page-wrap">
+    <div class="mb-10 max-w-4xl">
+      <h2 id="compare-title" class="t-h2 font-bold text-fg">
         {tx.t.howIsAstralDifferentFrom}
       </h2>
-      <p class="mt-4 text-fg-muted">
+      <p class="mt-4 lead text-fg-muted">
         {tx.t.bothAreGoodToolsAnd}
       </p>
     </div>
@@ -66,7 +66,7 @@ const adds = [
 
     <div class="mt-6 rounded-2xl border border-accent-line/15 p-6 sm:p-8">
       <h3 class="text-base font-semibold text-accent-ink">{tx.t.whatAstralAdds}</h3>
-      <dl class="mt-5 grid gap-x-8 gap-y-5 sm:grid-cols-2 lg:grid-cols-3">
+      <dl class="mt-5 grid gap-x-8 gap-y-5 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5">
         {adds.map((a) => (
           <div>
             <dt class="text-sm font-semibold text-fg">{a.title}</dt>
