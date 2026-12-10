@@ -13,6 +13,7 @@ import { createSignal } from 'solid-js';
 import {
   localServicesProbe,
   localServicesScan,
+  localServicesStop,
   type LocalServiceProbe,
   type LocalServicesSnapshot,
 } from '../lib/commands';
@@ -28,6 +29,86 @@ const [error, setError] = createSignal<string | null>(null);
 const [probes, setProbes] = createSignal<Record<string, LocalServiceProbe>>({});
 const [checking, setChecking] = createSignal<ReadonlySet<string>>(new Set());
 const [showAll, setShowAllSignal] = createSignal(false);
+
+// Collapsed groups and hidden rows or groups live in localStorage (tolerant: a throwing or absent storage means
+// "nothing remembered"). Hiding stops nothing; it only filters the list.
+const COLLAPSED_KEY = 'astral.localServices.collapsed';
+const HIDDEN_KEY = 'astral.localServices.hidden';
+
+function readList(key: string): Set<string> {
+  try {
+    const raw = localStorage.getItem(key);
+    const v: unknown = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+  } catch {
+    return new Set();
+  }
+}
+function writeList(key: string, v: ReadonlySet<string>): void {
+  try {
+    localStorage.setItem(key, JSON.stringify([...v]));
+  } catch {
+    /* storage refused: the choice lasts until the panel closes */
+  }
+}
+
+const [collapsed, setCollapsed] = createSignal<ReadonlySet<string>>(readList(COLLAPSED_KEY));
+const [hidden, setHidden] = createSignal<ReadonlySet<string>>(readList(HIDDEN_KEY));
+const [showHidden, setShowHiddenSignal] = createSignal(false);
+
+export const localServicesCollapsed = collapsed;
+export const localServicesShowHidden = showHidden;
+export const setLocalServicesShowHidden = setShowHiddenSignal;
+/** Hidden entries: a row is `r:<hide key>`, a group is `g:<project root>`. */
+export const localServicesHidden = hidden;
+
+function toggleIn(set: ReadonlySet<string>, id: string, on: boolean): Set<string> {
+  const next = new Set(set);
+  if (on) next.add(id);
+  else next.delete(id);
+  return next;
+}
+export function toggleLocalServicesGroup(groupId: string): void {
+  const next = toggleIn(collapsed(), groupId, !collapsed().has(groupId));
+  setCollapsed(next);
+  writeList(COLLAPSED_KEY, next);
+}
+export function setLocalServicesHidden(id: string, on: boolean): void {
+  const next = toggleIn(hidden(), id, on);
+  setHidden(next);
+  writeList(HIDDEN_KEY, next);
+}
+
+export type StopState = { phase: 'stopping' | 'still' } | { phase: 'error'; message: string };
+const [stops, setStops] = createSignal<Readonly<Record<string, StopState>>>({});
+export const localServicesStops = stops;
+function setStop(key: string, st: StopState | null) {
+  const next = { ...stops() };
+  if (st) next[key] = st;
+  else delete next[key];
+  setStops(next);
+}
+
+/**
+ * Stop the process behind a row. Rust asks for a native confirmation; declining is silent. After a confirmed stop the
+ * list is rescanned, and a process that survived SIGTERM shows "Still running" so the user can force it. A refusal
+ * (not your process, Astral itself, a container, Windows) shows inline on the row. Never throws.
+ */
+export async function stopLocalService(key: string, force = false): Promise<void> {
+  if (stops()[key]?.phase === 'stopping') return;
+  setStop(key, { phase: 'stopping' });
+  try {
+    const r = await localServicesStop(key, force);
+    if (!r.confirmed) {
+      setStop(key, null);
+      return;
+    }
+    await refreshLocalServices();
+    setStop(key, r.stillRunning ? { phase: 'still' } : null);
+  } catch (e) {
+    setStop(key, { phase: 'error', message: String(e) });
+  }
+}
 
 export const localServicesSnapshot = snapshot;
 export const localServicesError = error;
@@ -96,6 +177,12 @@ export async function refreshLocalServices(): Promise<void> {
       }
     }
     for (const k of Object.keys(nextProbes)) if (!live.has(k)) delete nextProbes[k];
+    const staleStops = Object.keys(stops()).filter((k) => !live.has(k));
+    if (staleStops.length > 0) {
+      const next = { ...stops() };
+      for (const k of staleStops) delete next[k];
+      setStops(next);
+    }
     for (const k of [...seen]) if (!live.has(k)) seen.delete(k);
     setProbes(nextProbes);
     scanning = false;
@@ -150,6 +237,10 @@ export function resetLocalServicesForTests(): void {
   setProbes({});
   setChecking(new Set<string>());
   setShowAllSignal(false);
+  setCollapsed(readList(COLLAPSED_KEY));
+  setHidden(readList(HIDDEN_KEY));
+  setShowHiddenSignal(false);
+  setStops({});
 }
 
 /** Open (or bring forward) the Local services panel. Developer mode only; returns '' when off. */

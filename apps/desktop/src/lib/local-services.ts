@@ -5,7 +5,7 @@
  * untrusted page text; these helpers never build markup from it.
  */
 
-import type { LocalService, LocalServiceProbe } from './commands';
+import type { LocalService, LocalServiceProbe, LocalServiceProject } from './commands';
 import type { PasswordEntry } from './passwords';
 
 export type HealthTone = 'ok' | 'redirect' | 'client' | 'server' | 'unknown';
@@ -111,6 +111,49 @@ export function matchesFilter(svc: LocalService, probe: LocalServiceProbe | null
     svc.container?.image ?? '',
     svc.container?.composeProject ?? '',
     svc.agent ?? '',
+    svc.project?.name ?? '',
   ];
   return hay.some((h) => h.toLowerCase().includes(n));
+}
+
+/** Group id of the rows that have no project. */
+export const OTHER_GROUP = '';
+
+export interface ServiceGroup {
+  /** The project root, or `OTHER_GROUP`. */
+  id: string;
+  project: LocalServiceProject | null;
+  rows: LocalService[];
+}
+
+/** Astral projects first, then the others by name, then the rows without a project. Row order inside a group is kept. */
+export function groupServices(rows: readonly LocalService[]): ServiceGroup[] {
+  const byId = new Map<string, ServiceGroup>();
+  for (const svc of rows) {
+    const id = svc.project?.root ?? OTHER_GROUP;
+    let g = byId.get(id);
+    if (!g) {
+      g = { id, project: svc.project ?? null, rows: [] };
+      byId.set(id, g);
+    }
+    g.rows.push(svc);
+  }
+  const rank = (g: ServiceGroup) => (g.project === null ? 2 : g.project.kind === 'astral' ? 0 : 1);
+  return [...byId.values()].sort((a, b) => {
+    const r = rank(a) - rank(b);
+    if (r !== 0) return r;
+    const n = (a.project?.name ?? '').localeCompare(b.project?.name ?? '', undefined, { sensitivity: 'base' });
+    return n !== 0 ? n : a.id.localeCompare(b.id);
+  });
+}
+
+/** Persisted identity of a row: project root, process (or container) name and port. A group is identified by its root. */
+export function rowHideKey(svc: LocalService): string {
+  const name = svc.process?.name ?? svc.container?.name ?? svc.key;
+  return `${svc.project?.root ?? ''}\u0000${name}\u0000${svc.port ?? ''}`;
+}
+
+/** Can the Stop action be offered? Only process rows; the backend still decides and its refusals show inline. */
+export function canStop(svc: LocalService): boolean {
+  return svc.key.startsWith('p:') && svc.process !== null && svc.container === null;
 }

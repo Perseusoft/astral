@@ -2711,6 +2711,25 @@ export interface LocalService {
   agent: string | null;
   /** Looks like a developer's service, not a system or GUI-app listener. */
   relevant: boolean;
+  /** The project the process runs in; omitted by Rust when there is none. */
+  project?: LocalServiceProject;
+}
+
+export interface LocalServiceProject {
+  root: string;
+  name: string;
+  kind: 'git' | 'compose' | 'astral';
+}
+
+export interface LocalServiceStopResult {
+  key: string;
+  pid: number;
+  name: string;
+  port: number | null;
+  /** False when the user declined the native confirmation. */
+  confirmed: boolean;
+  signal: 'SIGTERM' | 'SIGKILL' | null;
+  stillRunning: boolean;
 }
 
 export interface LocalServicesDocker {
@@ -2741,6 +2760,13 @@ export const localServicesScan = (options: LocalServicesScanOptions = {}): Promi
 /** `key` must be in the last scan; rejects otherwise, and when Developer mode is off. */
 export const localServicesProbe = (key: string): Promise<LocalServiceProbe> =>
   invoke('local_services_probe', { key });
+
+/**
+ * Stop the process behind a `p:` row after a native confirmation. Rejects (string) for a refusal: not your process,
+ * Astral itself, a container, Windows. `force` sends SIGKILL.
+ */
+export const localServicesStop = (key: string, force = false): Promise<LocalServiceStopResult> =>
+  invoke('local_services_stop', force ? { key, force } : { key });
 
 // ── Saved API requests (#173) ───────────────────────────────────────────────
 // Main window only, and only while Developer mode is on (each rejects otherwise).

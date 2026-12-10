@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { LocalService, LocalServiceProbe } from './commands';
-import { baseName, healthTone, loginChip, matchesFilter, serviceUrl, urlFor } from './local-services';
+import { baseName, canStop, groupServices, healthTone, loginChip, matchesFilter, rowHideKey, serviceUrl, urlFor } from './local-services';
 
 const probe = (over: Partial<LocalServiceProbe>): LocalServiceProbe => ({
   scheme: 'http', status: 200, title: null, ms: 3, redirect: null, error: null, ...over,
@@ -60,5 +60,31 @@ describe('helpers', () => {
     expect(baseName('/Users/me/dev/astral/')).toBe('astral');
     expect(matchesFilter(svc({ process: { pid: 1, name: 'node', cwd: null, startedTs: null } }), null, 'NODE')).toBe(true);
     expect(matchesFilter(svc(), null, 'postgres')).toBe(false);
+  });
+});
+
+describe('groupServices and rowHideKey', () => {
+  const mk = (port: number, project?: LocalService['project']): LocalService => ({
+    key: `p:${port}`, port, addrs: [], url: null, process: { pid: 1, name: 'node', cwd: null, startedTs: null },
+    container: null, probe: null, agent: null, relevant: true, ...(project ? { project } : {}),
+  });
+  it('orders astral, then by name, then the rows without a project', () => {
+    const g = groupServices([
+      mk(1), mk(2, { root: '/b', name: 'Beta', kind: 'git' }), mk(3, { root: '/z', name: 'zed', kind: 'astral' }),
+      mk(4, { root: '/a', name: 'alpha', kind: 'compose' }), mk(5, { root: '/b', name: 'Beta', kind: 'git' }),
+    ]);
+    expect(g.map((x) => x.id)).toEqual(['/z', '/a', '/b', '']);
+    expect(g[2].rows.map((r) => r.port)).toEqual([2, 5]);
+  });
+  it('identifies a row by project root, process name and port', () => {
+    expect(rowHideKey(mk(3000, { root: '/a', name: 'a', kind: 'git' }))).not.toBe(rowHideKey(mk(3000)));
+    expect(rowHideKey(mk(3000))).not.toBe(rowHideKey(mk(3001)));
+  });
+  it('offers Stop only on process rows', () => {
+    expect(canStop(mk(1))).toBe(true);
+    expect(canStop({ ...mk(1), key: 'c:abc', process: null })).toBe(false);
+  });
+  it('matches the project name in the filter', () => {
+    expect(matchesFilter(mk(1, { root: '/a', name: 'Checkout', kind: 'git' }), null, 'check')).toBe(true);
   });
 });
