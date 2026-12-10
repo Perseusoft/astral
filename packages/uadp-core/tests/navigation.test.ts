@@ -45,11 +45,11 @@ describe('Navigation — reference manifest', () => {
     expect(r.success, JSON.stringify(r.success ? null : r.error.issues)).toBe(true);
   });
 
-  it('exposes all eleven pages of the landing, plus two structural groups', () => {
+  it('exposes all eight pages of the landing, plus one structural group', () => {
     const n = nav();
     const fetchable = n.nodes.filter((x) => x.endpoint);
-    expect(fetchable).toHaveLength(11);
-    expect(n.nodes.filter((x) => !x.endpoint).map((x) => x.id).sort()).toEqual(['use-cases', 'vs']);
+    expect(fetchable).toHaveLength(8);
+    expect(n.nodes.filter((x) => !x.endpoint).map((x) => x.id).sort()).toEqual(['vs']);
     expect(n.home).toBe('index');
   });
 
@@ -117,7 +117,7 @@ describe('Navigation — reference manifest', () => {
 
   it('builds breadcrumbs from parent pointers', () => {
     const n = nav();
-    expect(nodeAncestors(n, 'use-cases/banking').map((x) => x.id)).toEqual(['use-cases', 'index']);
+    expect(nodeAncestors(n, 'vs/chrome').map((x) => x.id)).toEqual(['vs', 'index']);
     expect(nodeChildren(n, 'vs').map((x) => x.id)).toEqual(['vs/chrome', 'vs/arc', 'vs/dia']);
     expect(nodeAncestors(n, 'index')).toEqual([]);
   });
@@ -370,7 +370,7 @@ describe('Menu — reference manifest (§21)', () => {
     const n = nav();
     const primaryNodes = new Set(n.primary!.map((p) => p.node));
     expect(primaryNodes).toEqual(new Set(['index', 'agentic-browser', 'uadp', 'docs']));
-    expect(n.nodes).toHaveLength(13);
+    expect(n.nodes).toHaveLength(9);
     for (const node of n.nodes) expect(node.endpoint !== undefined || nodeChildren(n, node.id).length > 0).toBe(true);
   });
 
@@ -384,7 +384,6 @@ describe('Menu — reference manifest (§21)', () => {
     // The footer's words for the pages the top menu does not carry.
     expect(byId.get('manifesto')?.short_label).toBe('Manifesto');
     expect(byId.get('vs/chrome')?.short_label).toBe('vs Chrome');
-    expect(byId.get('use-cases/banking')?.short_label).toBe('Banking');
     expect(byId.get('vs')?.short_label).toBe('Compare');
   });
 
@@ -394,7 +393,7 @@ describe('Menu — reference manifest (§21)', () => {
     expect(menu.entries.map((e) => e.label)).toEqual(['Desarrolladores', 'Características', 'Por qué Astral', 'UADP', 'Docs', 'Descargas']);
     // A tab or a breadcrumb for a non-primary node gets the translated short word, never the title.
     const byId = new Map(nav().nodes.map((n) => [n.id, n] as const));
-    expect(nodeShortLabel(byId.get('use-cases/banking')!, es.navigation?.['use-cases/banking'])).toBe('Banca');
+    expect(nodeShortLabel(byId.get('vs')!, es.navigation?.['vs'])).toBe('Comparar');
     expect(nodeShortLabel(byId.get('vs/chrome')!, es.navigation?.['vs/chrome'])).toBe('vs Chrome');
   });
 

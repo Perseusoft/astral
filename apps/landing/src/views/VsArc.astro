@@ -9,40 +9,11 @@ const tx = S.vsArc;
 const faqJsonLd = {
   "@context": "https://schema.org",
   "@type": "FAQPage",
-  mainEntity: [
-    {
-      "@type": "Question",
-      name: tx.faqJsonLd.mainEntity[0].name,
-      acceptedAnswer: {
-        "@type": "Answer",
-        text: tx.faqJsonLd.mainEntity[0].acceptedAnswer.text,
-      },
-    },
-    {
-      "@type": "Question",
-      name: tx.faqJsonLd.mainEntity[1].name,
-      acceptedAnswer: {
-        "@type": "Answer",
-        text: tx.faqJsonLd.mainEntity[1].acceptedAnswer.text,
-      },
-    },
-    {
-      "@type": "Question",
-      name: tx.faqJsonLd.mainEntity[2].name,
-      acceptedAnswer: {
-        "@type": "Answer",
-        text: tx.faqJsonLd.mainEntity[2].acceptedAnswer.text,
-      },
-    },
-    {
-      "@type": "Question",
-      name: tx.faqJsonLd.mainEntity[3].name,
-      acceptedAnswer: {
-        "@type": "Answer",
-        text: tx.faqJsonLd.mainEntity[3].acceptedAnswer.text,
-      },
-    },
-  ],
+  mainEntity: tx.faqJsonLd.mainEntity.map((item) => ({
+    "@type": "Question",
+    name: item.name,
+    acceptedAnswer: { "@type": "Answer", text: item.acceptedAnswer.text },
+  })),
 };
 ---
 
@@ -56,9 +27,9 @@ const faqJsonLd = {
 
   <main class="pt-24">
     <!-- Hero -->
-    <section class="relative overflow-hidden px-6 py-20 lg:px-8">
+    <section class="relative overflow-hidden py-20">
 
-      <div class="mx-auto max-w-5xl">
+      <div class="page-wrap">
         <!-- Breadcrumb -->
         <nav class="mb-8 flex items-center gap-2 text-sm text-fg-subtle" aria-label={tx.t.breadcrumb}>
           <a href={lnk("/")} class="hover:text-accent-ink transition">{tx.t.astral}</a>
@@ -68,7 +39,7 @@ const faqJsonLd = {
 
         <!-- Badge -->
 
-        <h1 class="text-4xl font-extrabold tracking-tight sm:text-5xl lg:text-6xl text-fg">
+        <h1 class="t-h1 font-extrabold text-fg">
           <Fragment set:html={rich(tx.t.astralVsArcTheAgentic2)} />
         </h1>
 
@@ -83,9 +54,9 @@ const faqJsonLd = {
     </section>
 
     <!-- Comparison Table -->
-    <section class="py-20 px-6 lg:px-8">
-      <div class="mx-auto max-w-5xl">
-        <h2 class="text-2xl font-bold text-fg mb-10">
+    <section class="py-20">
+      <div class="page-wrap">
+        <h2 class="t-h2 font-bold text-fg mb-10">
           {tx.t.sideBySideAgenticAlternative}
         </h2>
 
@@ -100,48 +71,7 @@ const faqJsonLd = {
             <div class="hidden sm:block px-6 py-4 text-sm font-bold text-fg-muted">{tx.t.arc}</div>
           </div>
 
-          {[
-            {
-              feature: tx.data.list1[0].feature,
-              astral: tx.data.list1[0].astral,
-              arc: tx.data.list1[0].arc,
-            },
-            {
-              feature: tx.data.list1[1].feature,
-              astral: tx.data.list1[1].astral,
-              arc: tx.data.list1[1].arc,
-            },
-            {
-              feature: tx.data.list1[2].feature,
-              astral: tx.data.list1[2].astral,
-              arc: tx.data.list1[2].arc,
-            },
-            {
-              feature: tx.data.list1[3].feature,
-              astral: tx.data.list1[3].astral,
-              arc: tx.data.list1[3].arc,
-            },
-            {
-              feature: tx.data.list1[4].feature,
-              astral: tx.data.list1[4].astral,
-              arc: tx.data.list1[4].arc,
-            },
-            {
-              feature: tx.data.list1[5].feature,
-              astral: tx.data.list1[5].astral,
-              arc: tx.data.list1[5].arc,
-            },
-            {
-              feature: tx.data.list1[6].feature,
-              astral: tx.data.list1[6].astral,
-              arc: tx.data.list1[6].arc,
-            },
-            {
-              feature: tx.data.list1[7].feature,
-              astral: tx.data.list1[7].astral,
-              arc: tx.data.list1[7].arc,
-            },
-          ].map((row, i) => (
+          {tx.data.list1.map((row, i) => (
             <div class={`grid grid-cols-1 sm:grid-cols-3 ${i % 2 === 0 ? "bg-ink/[0.01]" : ""} border-b border-ink/[0.04] last:border-0`}>
               <div class="px-6 py-4 text-xs font-semibold uppercase tracking-wider text-fg-subtle sm:text-sm sm:font-medium sm:normal-case sm:tracking-normal sm:text-fg-muted border-b sm:border-b-0 border-ink/[0.04]">
                 {row.feature}
@@ -159,29 +89,16 @@ const faqJsonLd = {
     </section>
 
     <!-- If you loved Arc -->
-    <section class="py-20 px-6 lg:px-8 border-t border-ink/[0.06]">
-      <div class="mx-auto max-w-5xl">
-        <h2 class="text-2xl font-bold text-fg mb-4">
+    <section class="py-20 border-t border-ink/[0.06]">
+      <div class="page-wrap">
+        <h2 class="t-h2 font-bold text-fg mb-4">
           {tx.t.ifYouLovedArcYou}
         </h2>
         <p class="text-fg-muted mb-10 max-w-2xl">
           {tx.t.arcUsersTendToShare}
         </p>
         <div class="grid gap-6 sm:grid-cols-3">
-          {[
-            {
-              title: tx.data.list2[0].title,
-              body: tx.data.list2[0].body,
-            },
-            {
-              title: tx.data.list2[1].title,
-              body: tx.data.list2[1].body,
-            },
-            {
-              title: tx.data.list2[2].title,
-              body: tx.data.list2[2].body,
-            },
-          ].map((card) => (
+          {tx.data.list2.map((card) => (
             <div class="border-t border-ink/[0.12] pt-5">
               <h3 class="text-base font-semibold text-fg mb-2">{card.title}</h3>
               <p class="text-sm text-fg-muted leading-relaxed">{card.body}</p>
@@ -192,30 +109,13 @@ const faqJsonLd = {
     </section>
 
     <!-- FAQ -->
-    <section class="py-20 px-6 lg:px-8 border-t border-ink/[0.06]">
-      <div class="mx-auto max-w-5xl">
-        <h2 class="text-2xl font-bold text-fg mb-10">
+    <section class="py-20 border-t border-ink/[0.06]">
+      <div class="page-wrap">
+        <h2 class="t-h2 font-bold text-fg mb-10">
           {tx.t.frequentlyAskedQuestions}
         </h2>
         <div class="space-y-4 max-w-3xl mx-auto">
-          {[
-            {
-              q: tx.data.list3[0].q,
-              a: tx.data.list3[0].a,
-            },
-            {
-              q: tx.data.list3[1].q,
-              a: tx.data.list3[1].a,
-            },
-            {
-              q: tx.data.list3[2].q,
-              a: tx.data.list3[2].a,
-            },
-            {
-              q: tx.data.list3[3].q,
-              a: tx.data.list3[3].a,
-            },
-          ].map((item) => (
+          {tx.data.list3.map((item) => (
             <details class="group rounded-2xl border border-ink/[0.06] bg-ink/[0.02] p-6 cursor-pointer hover:border-ink/[0.10] transition">
               <summary class="flex items-center justify-between text-base font-semibold text-fg list-none">
                 {item.q}
@@ -233,8 +133,8 @@ const faqJsonLd = {
     </section>
 
     <!-- Internal links -->
-    <section class="py-12 px-6 lg:px-8">
-      <div class="mx-auto max-w-5xl">
+    <section class="py-12">
+      <div class="page-wrap">
         <div class="flex flex-wrap gap-3 justify-center text-sm">
           <a href={lnk("/agentic-browser")} class="rounded-lg border border-ink/[0.06] bg-ink/[0.02] px-4 py-2 text-fg-muted hover:text-accent-ink hover:border-accent-line/20 transition">
             {tx.t.whatIsAnAgenticBrowser}
@@ -253,9 +153,9 @@ const faqJsonLd = {
     </section>
 
     <!-- CTA -->
-    <section class="py-20 px-6 lg:px-8 border-t border-ink/[0.06]">
-      <div class="mx-auto max-w-5xl text-center">
-        <h2 class="text-3xl font-bold text-fg mb-4">
+    <section class="py-20 border-t border-ink/[0.06]">
+      <div class="page-wrap text-center">
+        <h2 class="t-h2 font-bold text-fg mb-4">
           {tx.t.takeTheNextStepBeyond}
         </h2>
         <p class="text-fg-muted mb-8 max-w-xl mx-auto">

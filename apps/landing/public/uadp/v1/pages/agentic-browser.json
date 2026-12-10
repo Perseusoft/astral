@@ -5,7 +5,7 @@
   "service_id": "astral",
   "node": "agentic-browser",
   "lang": "en",
-  "total": 15,
+  "total": 12,
   "links": [
     {
       "rel": "canonical",
@@ -26,7 +26,7 @@
       "label": "What is an Agentic Browser?",
       "heading": "What is an Agentic Browser?",
       "level": 1,
-      "body_md": "An agentic browser replaces tabs and forms with an AI agent that accesses your data through structured protocols. Learn how Astral and UADP make agent-driven browsing real.",
+      "body_md": "A browser where AI agents work in the same real tabs you do, inside permissions you set, with every action visible to you.",
       "links": [
         {
           "rel": "up",
@@ -54,12 +54,6 @@
           "node": "vs/arc",
           "href": "/uadp/v1/pages/vs/arc",
           "label": "Astral vs Arc"
-        },
-        {
-          "rel": "related",
-          "node": "use-cases/email",
-          "href": "/uadp/v1/pages/use-cases/email",
-          "label": "Use case: Email"
         }
       ],
       "ext": {
@@ -74,64 +68,14 @@
       }
     },
     {
-      "uadp_type": "uadp:content_section",
-      "uadp_version": "1.0",
-      "id": "ab_dead_weight",
-      "ts": 1790380800,
-      "label": "The traditional browser is dead weight for AI",
-      "heading": "The traditional browser is dead weight for AI",
-      "level": 2,
-      "body_md": "The web browser was designed in 1991 for humans reading hyperlinked documents. It renders HTML, runs JavaScript, and paints pixels. That was the right design for 1994. It is the wrong design for 2026.\n\nWhen an AI agent tries to use a traditional browser, it's doing one of two things: either scraping the rendered HTML (fragile, breaks constantly, produces noise) or using a browser automation framework like Playwright (slow, resource-intensive, brittle). Neither approach is sustainable at scale.\n\nThe fundamental mismatch is this: agents don't need pixels. They need structured data. A traditional browser gives them a wall of HTML when all they need is a JSON object.",
-      "links": [
-        {
-          "rel": "up",
-          "node": "agentic-browser",
-          "href": "/uadp/v1/pages/agentic-browser"
-        }
-      ],
-      "ext": {
-        "astral": {
-          "page": "agentic-browser",
-          "section": "dead_weight",
-          "order": 0,
-          "accent": "#FF7A3D"
-        }
-      }
-    },
-    {
-      "uadp_type": "uadp:content_section",
-      "uadp_version": "1.0",
-      "id": "ab_different",
-      "ts": 1790380800,
-      "label": "How an agentic browser is different",
-      "heading": "How an agentic browser is different",
-      "level": 2,
-      "body_md": "An AI agent browser doesn't render HTML at all. It communicates with services through a protocol that returns structured data — typed, versioned, and ready for agents to act on. The result is an interface where you talk, and the agent handles everything else.\n\n**Traditional browser**\n\n- You navigate to each service manually\n- You fill out forms, click buttons\n- Data is locked inside rendered HTML\n- AI must scrape or automate clicks\n- Dozens of tabs, zero memory\n\n**Agentic browser (Astral)**\n\n- You tell the agent what you want\n- Agent fetches, filters, and acts across services\n- Data arrives as typed JSON via UADP\n- AI reads structured objects, not HTML noise\n- One interface for every service you use",
-      "links": [
-        {
-          "rel": "up",
-          "node": "agentic-browser",
-          "href": "/uadp/v1/pages/agentic-browser"
-        }
-      ],
-      "ext": {
-        "astral": {
-          "page": "agentic-browser",
-          "section": "different",
-          "order": 0,
-          "accent": "#FFB84D"
-        }
-      }
-    },
-    {
       "uadp_type": "uadp:flow_step",
       "uadp_version": "1.0",
       "id": "ab_step_01",
       "ts": 1790380800,
-      "label": "01 — You speak or type",
+      "label": "01 — Real tabs",
       "step": 1,
-      "title": "You speak or type",
-      "body": "\"Show me my last three bank transactions over $200\" or \"Reply to all unread emails from my team.\" Natural language, not URLs.",
+      "title": "Real tabs",
+      "body": "Astral is a desktop browser built on Tauri and Solid.js. Pages load in real tabs, and what an agent does there is what you see.",
       "next_id": "ab_step_02",
       "links": [
         {
@@ -151,7 +95,7 @@
           "section": "how_astral_works",
           "order": 0,
           "accent": "#FFB84D",
-          "icon": "speech"
+          "icon": "window"
         }
       }
     },
@@ -160,10 +104,10 @@
       "uadp_version": "1.0",
       "id": "ab_step_02",
       "ts": 1790380800,
-      "label": "02 — The agent plans",
+      "label": "02 — Your agent connects over MCP",
       "step": 2,
-      "title": "The agent plans",
-      "body": "Astral's agent runtime (Claude claude-sonnet-4-6 via Anthropic API) classifies your intent, determines which services to query, and plans the sequence of UADP calls.",
+      "title": "Your agent connects over MCP",
+      "body": "Claude Code, Cursor, VS Code or any MCP client drives the tabs you share with it, inside permissions you choose, and every call lands in an audit log.",
       "next_id": "ab_step_03",
       "links": [
         {
@@ -183,7 +127,7 @@
           "section": "how_astral_works",
           "order": 1,
           "accent": "#FF7A3D",
-          "icon": "brain"
+          "icon": "plug"
         }
       }
     },
@@ -192,21 +136,15 @@
       "uadp_version": "1.0",
       "id": "ab_step_03",
       "ts": 1790380800,
-      "label": "03 — UADP fetches structured data",
+      "label": "03 — Browse mode in the chat",
       "step": 3,
-      "title": "UADP fetches structured data",
-      "body": "The UADP client issues signed requests using your passkey token. Services return typed JSON — not HTML. The agent reads schema types like uadp:transaction or uadp:email directly.",
-      "next_id": "ab_step_04",
+      "title": "Browse mode in the chat",
+      "body": "With Browse on, Astral’s chat can open, read and click through a tab on your own model key. It asks before it submits, pays or deletes anything.",
       "links": [
         {
           "rel": "up",
           "node": "agentic-browser",
           "href": "/uadp/v1/pages/agentic-browser"
-        },
-        {
-          "rel": "next",
-          "href": "/uadp/v1/pages/agentic-browser",
-          "id": "ab_step_04"
         }
       ],
       "ext": {
@@ -215,33 +153,7 @@
           "section": "how_astral_works",
           "order": 2,
           "accent": "#00C9DB",
-          "icon": "globe"
-        }
-      }
-    },
-    {
-      "uadp_type": "uadp:flow_step",
-      "uadp_version": "1.0",
-      "id": "ab_step_04",
-      "ts": 1790380800,
-      "label": "04 — The UI renders from config",
-      "step": 4,
-      "title": "The UI renders from config",
-      "body": "ComponentConfig — serializable JSON you can customize by voice — tells the Solid.js render engine how to display the results. No hardcoded layouts, no per-site CSS.",
-      "links": [
-        {
-          "rel": "up",
-          "node": "agentic-browser",
-          "href": "/uadp/v1/pages/agentic-browser"
-        }
-      ],
-      "ext": {
-        "astral": {
-          "page": "agentic-browser",
-          "section": "how_astral_works",
-          "order": 3,
-          "accent": "#FFB84D",
-          "icon": "panels"
+          "icon": "chat"
         }
       }
     },
@@ -253,7 +165,7 @@
       "label": "Why UADP matters",
       "heading": "Why UADP matters",
       "level": 2,
-      "body_md": "[UADP (Universal Agentic Data Protocol)](/uadp) is the contract between services and agents. Without a shared protocol, every agentic browser would implement its own scraping adapter for every website — a maintenance nightmare that makes agent-driven browsing fragile by definition.\n\nUADP defines 52 canonical schema types across 10 service categories: social posts, financial transactions, articles, calendar events, messages, products, and more. When a service speaks UADP, an agent can query it reliably, compare data across services, and take actions — all without reading a single line of HTML.\n\nServices that don't yet support UADP are handled by scraping adapters that normalize HTML into UADP schema types. The agent always sees structured data. The protocol is open — [explore it on GitHub](https://github.com/joseespana/uadp-protocol).",
+      "body_md": "[UADP (Universal Agentic Data Protocol)](/uadp) is a specification for how services describe their data to agents. Without a shared contract, every agent has to learn each site its own way.\n\nUADP defines 52 canonical schema types across 10 service categories: social posts, financial transactions, articles, calendar events, messages, products, and more. When a service speaks UADP, an agent can query it reliably, compare data across services, and take actions — all without reading a single line of HTML.\n\nUADP is published as an open specification: [explore it on GitHub](https://github.com/joseespana/uadp-protocol).",
       "links": [
         {
           "rel": "up",
@@ -284,7 +196,7 @@
       "label": "Agentic browser vs AI chatbot",
       "heading": "Agentic browser vs AI chatbot",
       "level": 2,
-      "body_md": "This distinction matters. An AI chatbot like ChatGPT or Claude.ai generates answers from its training data. It doesn't connect to your live bank account, your actual inbox, or your real calendar. It can't take actions in the world.\n\nAn AI-first browser like Astral is different. It authenticates to real services using your passkeys, fetches live data, and executes actions — send that email, pay that bill, place that order — on your behalf. The LLM is the reasoning layer, but the browser is the execution layer. Both are required.\n\n> The simplest test: can it check your actual bank balance right now? An agentic browser can. A chatbot cannot.",
+      "body_md": "A chatbot answers from its training data inside a chat window. An agentic browser gives the agent a real browser to work in.\n\nIn Astral, an agent reads and clicks through real tabs you can see, within the permissions you set, and you can stop it at any moment. The model reasons; the browser is where the work happens.",
       "links": [
         {
           "rel": "up",
@@ -309,7 +221,7 @@
       "label": "What is an agentic browser?",
       "heading": "What is an agentic browser?",
       "level": 2,
-      "body_md": "An agentic browser replaces the traditional point-and-click interface with an AI agent that acts on your behalf. Instead of you navigating websites, the agent fetches data, fills forms, and orchestrates services — all through a conversational interface. Astral is the first browser built around this model.",
+      "body_md": "An agentic browser is a browser where an AI agent works alongside you in the same real tabs, instead of in a hidden session. Astral is built around this model: coding agents connect over MCP and you watch each action.",
       "links": [
         {
           "rel": "up",
@@ -335,7 +247,7 @@
       "label": "How is an agentic browser different from a regular AI chatbot?",
       "heading": "How is an agentic browser different from a regular AI chatbot?",
       "level": 2,
-      "body_md": "An AI chatbot answers questions using its training data. An agentic browser actually connects to live services — your email, bank, calendar, shopping history — using signed passkey tokens and the UADP protocol. It takes real actions, not just provides information.",
+      "body_md": "A chatbot answers from its training data. An agentic browser gives the agent tabs to open, read and click through, so it can check a flow or look something up on a live site while you watch.",
       "links": [
         {
           "rel": "up",
@@ -361,7 +273,7 @@
       "label": "Is an agentic browser safe?",
       "heading": "Is an agentic browser safe?",
       "level": 2,
-      "body_md": "Astral's security model is device-first: private keys never leave your hardware. Authentication uses WebAuthn passkeys backed by your device's Secure Enclave or TPM. The agent only acts on what you explicitly authorize, and all network calls are signed.",
+      "body_md": "Astral is local-first: bookmarks and passwords stay on your device, and credentials and your own model keys live in the OS keychain, never shown to the agent. You choose which tabs and tools an agent may use, and every call is logged.",
       "links": [
         {
           "rel": "up",
@@ -387,7 +299,7 @@
       "label": "Does Astral replace my current browser?",
       "heading": "Does Astral replace my current browser?",
       "level": 2,
-      "body_md": "Astral is a complement and eventual replacement for routine browsing tasks. For reading structured data from services you've connected — email, banking, social feeds — Astral is faster and more capable than any traditional browser.",
+      "body_md": "No. Astral is a complementary browser for working with AI agents, such as building and testing web apps with a coding agent. It renders ordinary web pages, so you can also use it for everyday browsing, and you can keep your current browser alongside it.",
       "links": [
         {
           "rel": "up",

@@ -1,5 +1,5 @@
 {
-  "$comment": "Astral's own landing site as a UADP service. The landing is a static Astro site served by nginx, so every endpoint below is a JSON file on disk (apps/landing/public/uadp/v1/**/*.json, plus /uadp/v1/page.json and /uadp/v1/site.json assembled at build time). There is no backend, no auth and no server-side filtering: /uadp/v1/search returns the whole site for any q and the agent filters client-side. The site has eleven pages; `navigation` maps them, one endpoint each. Content exists in English only; `languages` says so, and nginx negotiates Accept-Language over files on disk (<path>.<lang>.json next to <path>.json) so that a translation, when one exists, is a file drop and nothing else. That is legitimate UADP — a manifest plus UADP+JSON responses — and it is stated here rather than pretended otherwise.",
+  "$comment": "Astral's own landing site as a UADP service. The landing is a static Astro site served by nginx, so every endpoint below is a JSON file on disk (apps/landing/public/uadp/v1/**/*.json, plus /uadp/v1/page.json and /uadp/v1/site.json assembled at build time). There is no backend, no auth and no server-side filtering: /uadp/v1/search returns the whole site for any q and the agent filters client-side. The site has eight pages; `navigation` maps them, one endpoint each. Content exists in English only; `languages` says so, and nginx negotiates Accept-Language over files on disk (<path>.<lang>.json next to <path>.json) so that a translation, when one exists, is a file drop and nothing else. That is legitimate UADP — a manifest plus UADP+JSON responses — and it is stated here rather than pretended otherwise.",
 
   "service_id": "astral",
   "service_name": "Astral",
@@ -34,7 +34,7 @@
   },
 
   "navigation": {
-    "$comment": "UADP_Flexibility.md §18. Every page of astrallab.dev as a node; `index` is the home. `use-cases` and `vs` are structural (no endpoint, children only). Node languages are inherited from `languages.content` and therefore not repeated per node: when a page gains Spanish, that node lists [\"en\", \"es\"] and nothing else changes. `sections` are the values of ext.astral.section inside each page, in page order. `focus_when` and `tags` are the routing surface, alongside `intents` below. `primary` (§21) is the site's own top menu, Navigation.astro, entry for entry and in its order: Developers, Features and Downloads are sections of the index page (the web's /#developers, /#features and /#download), the other three (Why Astral, UADP, Docs) are pages. The site has no menu entry for the manifesto, the use cases or the comparisons; they stay in the tree, reachable and not primary, which is the truth of the page. `short_label` is the word the site itself uses for each page, in its menu or its footer (Footer.astro): a menu bar, a tab or a breadcrumb shows it; the page title stays `label`. `index` takes the word of the site's own home link, the ASTRAL wordmark. `use-cases` has none because its title already is the footer's word. `emphasis` (§22) says which of the six the site draws as its button rather than as a link: Downloads is the call to action, set apart on the right of the real bar; the other five say nothing and are therefore plain. That is a fact about the menu, not a style — how a client sets a call to action apart is its own — and there is exactly one because the site has exactly one.",
+    "$comment": "UADP_Flexibility.md §18. Every page of astrallab.dev as a node; `index` is the home. `vs` is structural (no endpoint, children only). Node languages are inherited from `languages.content` and therefore not repeated per node: when a page gains Spanish, that node lists [\"en\", \"es\"] and nothing else changes. `sections` are the values of ext.astral.section inside each page, in page order. `focus_when` and `tags` are the routing surface, alongside `intents` below. `primary` (§21) is the site's own top menu, Navigation.astro, entry for entry and in its order: Developers, Features and Downloads are sections of the index page (the web's /#developers, /#features and /#download), the other three (Why Astral, UADP, Docs) are pages. The site has no menu entry for the manifesto or the comparisons; they stay in the tree, reachable and not primary, which is the truth of the page. `short_label` is the word the site itself uses for each page, in its menu or its footer (Footer.astro): a menu bar, a tab or a breadcrumb shows it; the page title stays `label`. `index` takes the word of the site's own home link, the ASTRAL wordmark. `emphasis` (§22) says which of the six the site draws as its button rather than as a link: Downloads is the call to action, set apart on the right of the real bar; the other five say nothing and are therefore plain. That is a fact about the menu, not a style — how a client sets a call to action apart is its own — and there is exactly one because the site has exactly one.",
     "home": "index",
     "primary": [
       { "node": "index", "section": "developers" },
@@ -94,7 +94,7 @@
         "id": "uadp",
         "label": "UADP — Universal Agentic Data Protocol",
         "short_label": "UADP",
-        "description": "What UADP is, the problem it solves, what the protocol defines (autodiscovery, schema registry, ai_hints, scraping adapters), and a FAQ.",
+        "description": "What UADP is, the problem it solves, what the protocol defines (autodiscovery, schema registry, ai_hints), and a FAQ.",
         "endpoint": "/uadp/v1/pages/uadp",
         "canonical": "/uadp",
         "parent": "index",
@@ -107,22 +107,20 @@
           { "id": "why_protocol", "label": "Why agents need a protocol" },
           { "id": "faq", "label": "FAQ" }
         ],
-        "focus_when": "the user asks what UADP is, how autodiscovery, schema types, ai_hints or passkey tokens work, or whether UADP is open source",
+        "focus_when": "the user asks what UADP is, how autodiscovery, schema types or ai_hints work, or whether the UADP specification is public",
         "tags": ["uadp", "protocol", "manifest", "autodiscovery", "schema", "ai_hints", "well-known", "protocolo"]
       },
       {
         "id": "agentic-browser",
         "label": "What is an Agentic Browser?",
         "short_label": "Why Astral",
-        "description": "The pillar guide: why the traditional browser is dead weight for AI, how an agentic browser differs, Astral's four layers, agentic browser vs chatbot, and a FAQ.",
+        "description": "The pillar guide: what an agentic browser is, how Astral works (real tabs, MCP agents, chat Browse mode), why UADP matters, agentic browser vs chatbot, and a FAQ.",
         "endpoint": "/uadp/v1/pages/agentic-browser",
         "canonical": "/agentic-browser",
         "parent": "index",
         "returns": ["uadp:content_section", "uadp:flow_step"],
         "sections": [
           { "id": "intro", "label": "Introduction" },
-          { "id": "dead_weight", "label": "The traditional browser is dead weight for AI" },
-          { "id": "different", "label": "How an agentic browser is different" },
           { "id": "how_astral_works", "label": "How Astral works" },
           { "id": "why_uadp", "label": "Why UADP matters" },
           { "id": "vs_chatbot", "label": "Agentic browser vs AI chatbot" },
@@ -143,75 +141,6 @@
         "sections": [{ "id": "intro", "label": "Introduction" }],
         "focus_when": "the user asks how to connect an agent to Astral, which MCP tools exist, or how to write, save or run tests",
         "tags": ["docs", "documentation", "mcp", "tools", "reference", "test runs", "saved tests", "ci", "astral-test", "documentación"]
-      },
-      {
-        "id": "use-cases",
-        "label": "Use cases",
-        "description": "What the Astral agent does for a specific kind of service: banking, email, shopping.",
-        "parent": "index",
-        "focus_when": "the user asks what Astral can do for a particular kind of task; pick the child that matches",
-        "tags": ["use case", "use cases", "casos de uso"]
-      },
-      {
-        "id": "use-cases/banking",
-        "label": "Agentic Banking — Your Finances, One Conversation Away",
-        "short_label": "Banking",
-        "description": "Balances, transfers, recurring charges, bill payment, the security model (passkey per transaction), example conversations and a FAQ.",
-        "endpoint": "/uadp/v1/pages/use-cases/banking",
-        "canonical": "/use-cases/banking",
-        "parent": "use-cases",
-        "returns": ["uadp:content_section", "uadp:feature"],
-        "sections": [
-          { "id": "intro", "label": "Introduction" },
-          { "id": "why", "label": "Why banking needs an agentic layer" },
-          { "id": "capabilities", "label": "What your agent can do" },
-          { "id": "security", "label": "Security model" },
-          { "id": "conversations", "label": "Example conversations" },
-          { "id": "faq", "label": "FAQ" }
-        ],
-        "focus_when": "the user asks about banks, balances, transfers, bills, suspicious charges, or whether the agent can move money",
-        "tags": ["banking", "bank", "balance", "transfer", "bills", "finance", "banca", "banco", "saldo", "transferencia"]
-      },
-      {
-        "id": "use-cases/email",
-        "label": "AI Agent for Email — Stop Managing Your Inbox",
-        "short_label": "Email",
-        "description": "Triage, drafting, unsubscribing, scheduling from threads, how it works in three steps, privacy by design, example conversations and a FAQ.",
-        "endpoint": "/uadp/v1/pages/use-cases/email",
-        "canonical": "/use-cases/email",
-        "parent": "use-cases",
-        "returns": ["uadp:content_section", "uadp:feature", "uadp:flow_step"],
-        "sections": [
-          { "id": "intro", "label": "Introduction" },
-          { "id": "why", "label": "The inbox is a broken interface" },
-          { "id": "capabilities", "label": "What your agent can do" },
-          { "id": "how_it_works", "label": "How it works" },
-          { "id": "conversations", "label": "Example conversations" },
-          { "id": "privacy", "label": "Privacy by design" },
-          { "id": "faq", "label": "FAQ" }
-        ],
-        "focus_when": "the user asks about email, inbox, Gmail, Outlook, drafts, replies, unsubscribing, or whether the AI provider reads their mail",
-        "tags": ["email", "inbox", "gmail", "outlook", "fastmail", "unsubscribe", "correo", "bandeja de entrada"]
-      },
-      {
-        "id": "use-cases/shopping",
-        "label": "AI Shopping Agent — Describe It, Your Agent Buys It",
-        "short_label": "Shopping",
-        "description": "Cross-store search, price tracking, cart bundling, review verification, how purchases happen in four steps, example conversations and a FAQ.",
-        "endpoint": "/uadp/v1/pages/use-cases/shopping",
-        "canonical": "/use-cases/shopping",
-        "parent": "use-cases",
-        "returns": ["uadp:content_section", "uadp:feature", "uadp:flow_step"],
-        "sections": [
-          { "id": "intro", "label": "Introduction" },
-          { "id": "why", "label": "The shopping tab hell" },
-          { "id": "capabilities", "label": "What your agent can do" },
-          { "id": "conversations", "label": "Example conversations" },
-          { "id": "how_purchases_happen", "label": "How purchases happen" },
-          { "id": "faq", "label": "FAQ" }
-        ],
-        "focus_when": "the user asks about shopping, prices, Amazon, eBay, carts, returns, or whether the agent buys without asking",
-        "tags": ["shopping", "buy", "price", "amazon", "ebay", "cart", "returns", "compras", "comprar", "precio"]
       },
       {
         "id": "vs",
@@ -289,10 +218,6 @@
         "uadp": { "label": "UADP — Universal Agentic Data Protocol" },
         "agentic-browser": { "label": "¿Qué es un navegador agéntico?", "short_label": "Por qué Astral" },
         "docs": { "label": "Documentación de Astral: conecta un agente y pruébalo", "short_label": "Docs" },
-        "use-cases": { "label": "Casos de uso" },
-        "use-cases/banking": { "label": "Banca agéntica", "short_label": "Banca" },
-        "use-cases/email": { "label": "Agente de correo", "short_label": "Correo" },
-        "use-cases/shopping": { "label": "Agente de compras", "short_label": "Compras" },
         "vs": { "label": "Comparativas", "short_label": "Comparar" },
         "vs/chrome": { "label": "Astral frente a Chrome" },
         "vs/arc": { "label": "Astral frente a Arc" },
@@ -392,27 +317,6 @@
       "returns": ["uadp:content_section"]
     },
     {
-      "path": "/uadp/v1/pages/use-cases/banking",
-      "method": "GET",
-      "description": "Navigation node `use-cases/banking`: agentic banking — capabilities as uadp:feature, security model, example conversations and FAQ as uadp:content_section.",
-      "auth_required": false,
-      "returns": ["uadp:content_section", "uadp:feature"]
-    },
-    {
-      "path": "/uadp/v1/pages/use-cases/email",
-      "method": "GET",
-      "description": "Navigation node `use-cases/email`: the email agent — capabilities, a three-step flow, example conversations, privacy, FAQ.",
-      "auth_required": false,
-      "returns": ["uadp:content_section", "uadp:feature", "uadp:flow_step"]
-    },
-    {
-      "path": "/uadp/v1/pages/use-cases/shopping",
-      "method": "GET",
-      "description": "Navigation node `use-cases/shopping`: the shopping agent — capabilities, example conversations, a four-step purchase flow, FAQ.",
-      "auth_required": false,
-      "returns": ["uadp:content_section", "uadp:feature", "uadp:flow_step"]
-    },
-    {
       "path": "/uadp/v1/pages/vs/chrome",
       "method": "GET",
       "description": "Navigation node `vs/chrome`: Astral vs Chrome — side-by-side table (Markdown in body_md), when each wins, FAQ.",
@@ -456,15 +360,15 @@
   },
 
   "ai_hints": {
-    "hints_version": "1.7.0",
-    "persona": "Astral is the agentic browser by PerseuSoft, and this service is Astral describing itself through its own protocol. Use it whenever the user asks what Astral is, how Astral or UADP works, what Astral can do, how it compares with Chrome, Arc or Dia, what it does for banking, email or shopping, what its manifesto says, or how to download it — in any language (qué es Astral, cómo funciona UADP, qué puede hacer Astral, descargar Astral). The site has eleven pages, mapped in `navigation`: fetch the node whose focus_when matches the question rather than the index, and follow links[rel=related] when the user asks for more. Every object here is a claim the product makes about itself on astrallab.dev; do not add capabilities that are not in the data.",
+    "hints_version": "1.8.0",
+    "persona": "Astral is the agentic browser by PerseuSoft, and this service is Astral describing itself through its own protocol. Use it whenever the user asks what Astral is, how Astral or UADP works, what Astral can do, how it compares with Chrome, Arc or Dia, what its manifesto says, or how to download it — in any language (qué es Astral, cómo funciona UADP, qué puede hacer Astral, descargar Astral). The site has eight pages, mapped in `navigation`: fetch the node whose focus_when matches the question rather than the index, and follow links[rel=related] when the user asks for more. Every object here is a claim the product makes about itself on astrallab.dev; do not add capabilities that are not in the data.",
     "language": "en",
     "locale_notes": "Deprecated field kept for v1 readers; `languages` at the top level is the source of truth. All content is English copy from the landing site and is served as English whatever the Accept-Language (there is no other language yet). Reply in the user's language; quote labels, commands, paths and code verbatim. The client, not this service, labels anything it machine-translates.",
 
     "versioning": {
-      "hints_version": "1.7.0",
+      "hints_version": "1.8.0",
       "last_updated": 1794312000,
-      "changelog": "1.7.0: the hosted Playground is gone: its navigation node, endpoint, cache entry and the playground_url extension are removed, and the menu's one call to action is now Downloads (index#downloads), not a page. 1.6.0: the menu the site draws now opens with Developers (index#developers) and says Downloads; the index page gains the developer sections it shows (developers, tests, ci, integrations, compare, devtools, chat, bookmarks, plugins; /uadp/v1/developers) and a developer_tools section that mirrors the landing's developer tools list (astral-test, astral-mcp, the VS Code extension, the Claude Code plugin, Lightpanda), with ext.astral.available saying what is published today; downloads carry the landing's per-platform note as description. 1.5.0: the shape of the menu, not only its content. The site's bar draws four plain links and one button, Playground, set apart on the right; `navigation.primary` now says so with `emphasis: call_to_action` on that one entry (§22). The other four carry nothing and are plain by the rule. A client that ignores the field draws the same five entries it drew before; one that honours it draws the bar the site draws. Nothing on the page changed. 1.4.0: the menu the site actually draws. `navigation.primary` names its five entries in its order, two of them sections of the index page; every node but `use-cases` carries `short_label`, the word the site's menu or footer uses for it, translated in i18n.es where the word changes. Nothing else about the tree moved: thirteen nodes, all reachable. And the brand mark is published as a raster, /logo-icon.png, so the mark proxy, which rightly refuses SVG, can serve it; the website keeps its SVG. 1.3.0: declared what the page has always had and the vocabulary could not say - the brand ramp per scheme (palette.*.ramp), gradient ink on titles and section headings (ink), the ASTRAL wordmark, the square logo mark and its glow-and-rings halo (brand), and the four ambient loops as intent (ambient: mark breathes, halo pulses, wordmark shimmers, connectors flow). Nothing on the page changed; the manifest caught up with it. 1.2.1: darkened the light-scheme accent and accent_secondary, and flipped light accent_ink to white, so the declared palette clears the 4.5:1 text floor in both schemes without the client having to correct it. 1.2.0: exposed all eleven pages of the site through `navigation` (one endpoint per node), added links[] on every object and response, declared content language in `languages` (English only) and user-facing Spanish labels in `i18n`; /uadp/v1/search now returns the whole site. 1.1.0: declared visual identity in ai_hints.rendering.theme (palette per scheme, typography, shape, motion). 1.0.0: landing page content as five UADP types with ext.astral extensions."
+      "changelog": "1.8.0: the three use-case pages (banking, email, shopping) are gone, with their nodes, endpoints, cache entries and intents; the agentic-browser, uadp, manifesto and vs pages and the index feed (features, flow, protocol) no longer describe passkey signing, scraping adapters, a conversational UI that replaces tabs or cross-service orchestration, none of which Astral does today. 1.7.0: the hosted Playground is gone: its navigation node, endpoint, cache entry and the playground_url extension are removed, and the menu's one call to action is now Downloads (index#downloads), not a page. 1.6.0: the menu the site draws now opens with Developers (index#developers) and says Downloads; the index page gains the developer sections it shows (developers, tests, ci, integrations, compare, devtools, chat, bookmarks, plugins; /uadp/v1/developers) and a developer_tools section that mirrors the landing's developer tools list (astral-test, astral-mcp, the VS Code extension, the Claude Code plugin, Lightpanda), with ext.astral.available saying what is published today; downloads carry the landing's per-platform note as description. 1.5.0: the shape of the menu, not only its content. The site's bar draws four plain links and one button, Playground, set apart on the right; `navigation.primary` now says so with `emphasis: call_to_action` on that one entry (§22). The other four carry nothing and are plain by the rule. A client that ignores the field draws the same five entries it drew before; one that honours it draws the bar the site draws. Nothing on the page changed. 1.4.0: the menu the site actually draws. `navigation.primary` names its five entries in its order, two of them sections of the index page; every node but `use-cases` carries `short_label`, the word the site's menu or footer uses for it, translated in i18n.es where the word changes. Nothing else about the tree moved: thirteen nodes, all reachable. And the brand mark is published as a raster, /logo-icon.png, so the mark proxy, which rightly refuses SVG, can serve it; the website keeps its SVG. 1.3.0: declared what the page has always had and the vocabulary could not say - the brand ramp per scheme (palette.*.ramp), gradient ink on titles and section headings (ink), the ASTRAL wordmark, the square logo mark and its glow-and-rings halo (brand), and the four ambient loops as intent (ambient: mark breathes, halo pulses, wordmark shimmers, connectors flow). Nothing on the page changed; the manifest caught up with it. 1.2.1: darkened the light-scheme accent and accent_secondary, and flipped light accent_ink to white, so the declared palette clears the 4.5:1 text floor in both schemes without the client having to correct it. 1.2.0: exposed all eleven pages of the site through `navigation` (one endpoint per node), added links[] on every object and response, declared content language in `languages` (English only) and user-facing Spanish labels in `i18n`; /uadp/v1/search now returns the whole site. 1.1.0: declared visual identity in ai_hints.rendering.theme (palette per scheme, typography, shape, motion). 1.0.0: landing page content as five UADP types with ext.astral extensions."
     },
 
     "rendering": {
@@ -525,7 +429,7 @@
           "hover": "lift"
         },
         "ink": {
-          "$comment": "Every page's h1 clips the three-stop ramp to its glyphs (bg-clip-text text-transparent): the hero's ASTRAL, and the title span on manifesto, uadp, agentic-browser, vs/* and use-cases/*. Section h2s ('A new paradigm for browsing' in Features.astro, 'How Astral works' in HowItWorks.astro) clip a two-stop subset, #FFB84D to #00C9DB. The vocabulary carries one ramp per scheme, so `section` declares the same ramp and a client paints all three stops; the subset is the page's, not the protocol's. UadpDetail.astro's heading uses a second, purple-led ramp (#C084FC, #FFB84D, #00C9DB) that has no home here and is left out rather than approximated.",
+          "$comment": "Every page's h1 clips the three-stop ramp to its glyphs (bg-clip-text text-transparent): the hero's ASTRAL, and the title span on manifesto, uadp, agentic-browser and vs/*. Section h2s ('A new paradigm for browsing' in Features.astro, 'How Astral works' in HowItWorks.astro) clip a two-stop subset, #FFB84D to #00C9DB. The vocabulary carries one ramp per scheme, so `section` declares the same ramp and a client paints all three stops; the subset is the page's, not the protocol's. UadpDetail.astro's heading uses a second, purple-led ramp (#C084FC, #FFB84D, #00C9DB) that has no home here and is left out rather than approximated.",
           "title": "gradient",
           "section": "gradient"
         },
@@ -731,7 +635,7 @@
       "ext.astral.section": "Which section of its page the object belongs to. The vocabulary per page is navigation.nodes[].sections. Use it to group a page feed.",
       "ext.astral.order": "Zero-based position inside its section. Sort ascending; never reorder flow steps.",
       "ext.astral.kind": "On content sections: intro | thesis | faq | comparison | conversation | closing. Chooses the presentation (see render_components).",
-      "ext.astral.eyebrow": "On intro sections: the small badge text the page shows above its title (e.g. 'Use Case · Banking'). Prose; declared translatable.",
+      "ext.astral.eyebrow": "On intro sections: the small badge text the page shows above its title (e.g. 'Comparison · Agentic Browser vs Chrome'). Prose; declared translatable.",
       "ext.astral.numeral": "On manifesto theses: the Roman numeral the page prints beside the thesis (I…IX). Literal.",
       "ext.astral.accent": "Hex colour the landing page uses for this item. Use it as the tint for icons, eyebrows and connectors.",
       "ext.astral.icon": "Name of the glyph the landing page shows for this item (speech, brain, globe, key, panels, sparkles, link, fingerprint, globe-alt, feather, devices, download).",
@@ -754,7 +658,6 @@
       "Learn what UADP is and how Astral uses it",
       "Find out what Astral can do",
       "Read the Agentic Web Manifesto",
-      "See what the agent does for banking, email or shopping",
       "Compare Astral with Chrome, Arc or Dia",
       "Download Astral for my operating system and get past the unsigned-build warning",
       "Saber qué es Astral",
@@ -775,7 +678,7 @@
       "After explaining what Astral is, offer the downloads section if the user has not asked for it.",
       "When the user's platform is known, put the matching uadp:download first and mention its install_hint.",
       "When the user asks about UADP, point out that this very answer was fetched from /.well-known/uadp.json on astrallab.dev.",
-      "When a question is about banking, email, shopping, or names Chrome, Arc or Dia, fetch that node instead of the index and offer the node's related links afterwards.",
+      "When a question names Chrome, Arc or Dia, fetch that node instead of the index and offer the node's related links afterwards.",
       "When the user asks what else the site covers, list navigation.nodes by label — do not fetch every page."
     ],
 
@@ -804,11 +707,11 @@
       "meta": ["$.ext.astral.page", "$.ext.astral.section"]
     },
     "domain_tags": [
-      "astral", "uadp", "agentic", "browser", "protocol", "manifest", "passkey",
+      "astral", "uadp", "agentic", "browser", "protocol", "manifest",
       "download", "install", "installer",
-      "manifesto", "banking", "email", "shopping", "chrome", "arc", "dia", "comparison",
+      "manifesto", "chrome", "arc", "dia", "comparison",
       "navegador", "protocolo", "descargar", "descarga", "instalar",
-      "manifiesto", "banca", "correo", "compras", "comparativa"
+      "manifiesto", "comparativa"
     ],
     "relevance_weight": 0.6
   },
@@ -830,9 +733,6 @@
     "/uadp/v1/pages/manifesto": { "max_age_seconds": 300, "offline_safe": true },
     "/uadp/v1/pages/uadp": { "max_age_seconds": 300, "offline_safe": true },
     "/uadp/v1/pages/agentic-browser": { "max_age_seconds": 300, "offline_safe": true },
-    "/uadp/v1/pages/use-cases/banking": { "max_age_seconds": 300, "offline_safe": true },
-    "/uadp/v1/pages/use-cases/email": { "max_age_seconds": 300, "offline_safe": true },
-    "/uadp/v1/pages/use-cases/shopping": { "max_age_seconds": 300, "offline_safe": true },
     "/uadp/v1/pages/vs/chrome": { "max_age_seconds": 300, "offline_safe": true },
     "/uadp/v1/pages/vs/arc": { "max_age_seconds": 300, "offline_safe": true },
     "/uadp/v1/pages/vs/dia": { "max_age_seconds": 300, "offline_safe": true },
@@ -843,18 +743,18 @@
   "security_tier": "standard",
 
   "versioning": {
-    "hints_version": "1.7.0",
+    "hints_version": "1.8.0",
     "last_updated": 1794312000,
     "changelog": "1.7.0: Playground removed (node, endpoint, cache entry); the call to action moves to the Downloads entry. 1.6.0: navigation.primary gains Developers (six entries), Download section reads Downloads; developer sections on the index page (/uadp/v1/developers); developer_tools section on the index page (ext.astral.available); download notes as description. 1.5.0: navigation.primary marks Playground as the menu's one call to action (emphasis); the other four entries are plain. 1.4.0: navigation.primary (the site menu, five entries) and short_label on every node but one, translated in i18n; brand mark published as PNG. 1.3.0: brand ramp, ink treatments, wordmark, mark, halo and ambient motion declared in ai_hints.rendering.theme. 1.2.1: light-scheme accents darkened to clear the text contrast floor unaided. 1.2.0: navigation (eleven pages), links, languages, i18n. 1.1.0: added ai_hints.rendering.theme."
   },
 
   "content_stats": {
-    "total_items": 159,
+    "total_items": 91,
     "types": {
       "uadp:knowledge_panel": 1,
-      "uadp:flow_step": 16,
-      "uadp:feature": 36,
-      "uadp:content_section": 101,
+      "uadp:flow_step": 7,
+      "uadp:feature": 14,
+      "uadp:content_section": 64,
       "uadp:download": 5
     },
     "update_frequency": "on release",
@@ -863,7 +763,7 @@
 
   "content_taxonomy": [
     "overview", "how_it_works", "features", "protocol", "downloads",
-    "manifesto", "agentic_browser", "use_cases", "comparisons", "faq"
+    "manifesto", "agentic_browser", "comparisons", "faq"
   ],
 
   "intents": {
@@ -898,21 +798,6 @@
       "endpoints": ["/uadp/v1/pages/manifesto"],
       "nodes": ["manifesto"]
     },
-    "use_case_banking": {
-      "description": "What does the agent do for banking — balances, transfers, bills, security? / Banca",
-      "endpoints": ["/uadp/v1/pages/use-cases/banking"],
-      "nodes": ["use-cases/banking"]
-    },
-    "use_case_email": {
-      "description": "What does the agent do for email — triage, drafts, unsubscribe, privacy? / Correo",
-      "endpoints": ["/uadp/v1/pages/use-cases/email"],
-      "nodes": ["use-cases/email"]
-    },
-    "use_case_shopping": {
-      "description": "What does the agent do for shopping — search, price tracking, purchases, returns? / Compras",
-      "endpoints": ["/uadp/v1/pages/use-cases/shopping"],
-      "nodes": ["use-cases/shopping"]
-    },
     "compare_chrome": {
       "description": "Astral vs Chrome — side by side, when each wins / Comparar con Chrome",
       "endpoints": ["/uadp/v1/pages/vs/chrome"],
@@ -937,8 +822,8 @@
 
   "featured": [
     { "uadp_type": "uadp:knowledge_panel", "label": "ASTRAL : The Agentic Browser", "section": "overview" },
-    { "uadp_type": "uadp:feature", "label": "Passkey Security", "section": "features" },
-    { "uadp_type": "uadp:content_section", "label": "Browsing is a chore, not a goal.", "section": "theses", "page": "manifesto" },
+    { "uadp_type": "uadp:feature", "label": "Agents in your real tabs", "section": "features" },
+    { "uadp_type": "uadp:content_section", "label": "Agents should work where you can see them.", "section": "theses", "page": "manifesto" },
     { "uadp_type": "uadp:content_section", "label": "Side-by-side: Agentic browser vs Chrome", "section": "comparison", "page": "vs/chrome" },
     { "uadp_type": "uadp:download", "label": "Astral for macOS · Apple Silicon (.dmg)", "section": "downloads" }
   ],
@@ -950,8 +835,5 @@
     "content_rating": "general"
   },
 
-  "relationships": [
-    { "service": "orbit", "relation": "demonstrated_in", "description": "The how-it-works example fetches a bank balance from Orbit." },
-    { "service": "nova", "relation": "demonstrated_in", "description": "The how-it-works example fetches latest tweets from Nova." }
-  ]
+  "relationships": []
 }

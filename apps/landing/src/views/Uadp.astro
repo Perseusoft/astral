@@ -6,28 +6,7 @@ import { useSite } from "../i18n/site";
 const { s: S, l: lnk, r: rich } = useSite(Astro);
 const tx = S.uadp;
 
-const faqItems = [
-  {
-    q: tx.faqItems[0].q,
-    a: tx.faqItems[0].a,
-  },
-  {
-    q: tx.faqItems[1].q,
-    a: tx.faqItems[1].a,
-  },
-  {
-    q: tx.faqItems[2].q,
-    a: tx.faqItems[2].a,
-  },
-  {
-    q: tx.faqItems[3].q,
-    a: tx.faqItems[3].a,
-  },
-  {
-    q: tx.faqItems[4].q,
-    a: tx.faqItems[4].a,
-  },
-];
+const faqItems = tx.faqItems.map((item) => ({ q: item.q, a: item.a }));
 
 const faqJsonLd = {
   "@context": "https://schema.org",
@@ -67,14 +46,14 @@ const serviceCategories = [
   <main class="pt-20 bg-bg text-fg">
 
     <!-- Hero section with glow -->
-    <section class="relative overflow-hidden px-6 py-24 lg:px-8">
+    <section class="relative overflow-hidden py-24">
       <div class="absolute inset-0 -z-10">
         <div class="absolute inset-0 hero-grid opacity-[0.03]"></div>
       </div>
 
-      <div class="mx-auto max-w-4xl text-center">
+      <div class="page-wrap text-center">
 
-        <h1 class="text-4xl font-extrabold tracking-tight sm:text-6xl">
+        <h1 class="t-h1 font-extrabold">
           <span class="text-accent-ink">
             {tx.t.uadp}
           </span>
@@ -109,9 +88,9 @@ const serviceCategories = [
     </section>
 
     <!-- Section 1: The problem with HTML -->
-    <section class="py-20 px-6 lg:px-8 border-t border-ink/[0.06]">
-      <div class="mx-auto max-w-4xl">
-        <h2 class="text-3xl font-bold text-fg mb-6">{tx.t.theProblemWithHtmlFor}</h2>
+    <section class="py-20 border-t border-ink/[0.06]">
+      <div class="page-wrap">
+        <h2 class="t-h2 font-bold text-fg mb-6">{tx.t.theProblemWithHtmlFor}</h2>
         <div class="space-y-4 text-fg-muted leading-relaxed">
           <p>
             {tx.t.everyWebsiteOnTheInternet}
@@ -127,24 +106,11 @@ const serviceCategories = [
     </section>
 
     <!-- Section 2: UADP in 60 seconds -->
-    <section class="py-20 px-6 lg:px-8 border-t border-ink/[0.06]">
-      <div class="mx-auto max-w-4xl">
-        <h2 class="text-3xl font-bold text-fg mb-6">{tx.t.uadpIn60Seconds}</h2>
-        <div class="grid gap-6 sm:grid-cols-3 mb-10">
-          {[
-            {
-              title: tx.data.list1[0].title,
-              body: tx.data.list1[0].body,
-            },
-            {
-              title: tx.data.list1[1].title,
-              body: tx.data.list1[1].body,
-            },
-            {
-              title: tx.data.list1[2].title,
-              body: tx.data.list1[2].body,
-            },
-          ].map((item) => (
+    <section class="py-20 border-t border-ink/[0.06]">
+      <div class="page-wrap">
+        <h2 class="t-h2 font-bold text-fg mb-6">{tx.t.uadpIn60Seconds}</h2>
+        <div class="grid gap-6 sm:grid-cols-2 mb-10">
+          {tx.data.list1.map((item) => (
             <div class="border-t border-ink/[0.12] pt-5">
               <h3 class="font-semibold text-fg mb-2">{item.title}</h3>
               <p class="text-sm text-fg-muted leading-relaxed">{item.body}</p>
@@ -155,12 +121,12 @@ const serviceCategories = [
     </section>
 
     <!-- Section 3: What the protocol defines -->
-    <section class="py-20 px-6 lg:px-8 border-t border-ink/[0.06]">
-      <div class="mx-auto max-w-4xl">
-        <h2 class="text-3xl font-bold text-fg mb-10">{tx.t.whatTheProtocolDefines}</h2>
+    <section class="py-20 border-t border-ink/[0.06]">
+      <div class="page-wrap">
+        <h2 class="t-h2 font-bold text-fg mb-10">{tx.t.whatTheProtocolDefines}</h2>
 
         <!-- Autodiscovery manifest example -->
-        <div class="mb-12">
+        <div class="mb-12 lg:grid lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:content-start lg:gap-x-12 lg:[&>pre]:col-start-2 lg:[&>pre]:row-start-1 lg:[&>pre]:row-span-3">
           <h3 class="text-xl font-semibold text-fg mb-4"><Fragment set:html={rich(tx.t.autodiscoveryWellKnownUadpJson)} /></h3>
           <p class="text-fg-muted leading-relaxed mb-5">
             {tx.t.anyServiceThatSupportsUadp}
@@ -174,7 +140,7 @@ const serviceCategories = [
           <p class="text-fg-muted leading-relaxed mb-5">
             <Fragment set:html={rich(tx.t.everyUadpObjectCarriesGuaranteed)} />
           </p>
-          <div class="grid gap-3 sm:grid-cols-2">
+          <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {serviceCategories.map((cat) => (
               <div class="flex items-start gap-3 rounded-xl border border-ink/[0.06] bg-ink/[0.02] px-4 py-3">
                 <span class="mt-0.5 h-2 w-2 flex-shrink-0 rounded-full bg-tangerine/60"></span>
@@ -188,7 +154,7 @@ const serviceCategories = [
         </div>
 
         <!-- ai_hints -->
-        <div class="mb-12">
+        <div class="mb-12 lg:grid lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:content-start lg:gap-x-12 lg:[&>pre]:col-start-2 lg:[&>pre]:row-start-1 lg:[&>pre]:row-span-3">
           <h3 class="text-xl font-semibold text-fg mb-4">{tx.t.aiHintsContextForAgents}</h3>
           <p class="text-fg-muted leading-relaxed mb-5">
             <Fragment set:html={rich(tx.t.uadpManifestsAndResponsesInclude)} />
@@ -196,20 +162,13 @@ const serviceCategories = [
           <pre data-theme="dark" class="overflow-x-auto rounded-xl border border-ink/[0.06] bg-code-panel p-4 text-sm text-horizon-ink">{"/* ai_hints on a uadp:transaction response */\n\"ai_hints\": {\n  \"summary\": \"User's primary checking account. High-frequency transactions.\",\n  \"stale_after\": \"PT5M\",\n  \"common_actions\": [\"filter_by_merchant\", \"export_csv\", \"flag_unusual\"]\n}"}</pre>
         </div>
 
-        <!-- Graceful degradation -->
-        <div>
-          <h3 class="text-xl font-semibold text-fg mb-4">{tx.t.gracefulDegradationScrapingAdapters}</h3>
-          <p class="text-fg-muted leading-relaxed">
-            {tx.t.servicesThatDonTNatively}
-          </p>
-        </div>
       </div>
     </section>
 
     <!-- Section 4: Why agents need a protocol -->
-    <section class="py-20 px-6 lg:px-8 border-t border-ink/[0.06]">
-      <div class="mx-auto max-w-4xl">
-        <h2 class="text-3xl font-bold text-fg mb-6">{tx.t.whyAgentsNeedAProtocol}</h2>
+    <section class="py-20 border-t border-ink/[0.06]">
+      <div class="page-wrap">
+        <h2 class="t-h2 font-bold text-fg mb-6">{tx.t.whyAgentsNeedAProtocol}</h2>
         <div class="space-y-4 text-fg-muted leading-relaxed">
           <p>
             {tx.t.theHistoryOfTheWeb}
@@ -225,9 +184,9 @@ const serviceCategories = [
     </section>
 
     <!-- Section 5: FAQ -->
-    <section class="py-20 px-6 lg:px-8 border-t border-ink/[0.06]">
-      <div class="mx-auto max-w-4xl">
-        <h2 class="text-3xl font-bold text-fg mb-10">{tx.t.frequentlyAskedQuestions}</h2>
+    <section class="py-20 border-t border-ink/[0.06]">
+      <div class="page-wrap">
+        <h2 class="t-h2 font-bold text-fg mb-10">{tx.t.frequentlyAskedQuestions}</h2>
         <div class="space-y-6">
           {faqItems.map((item) => (
             <div class="border-t border-ink/[0.12] pt-5">
@@ -240,16 +199,13 @@ const serviceCategories = [
     </section>
 
     <!-- Internal links -->
-    <section class="py-12 px-6 lg:px-8 border-t border-ink/[0.06]">
-      <div class="mx-auto max-w-4xl">
+    <section class="py-12 border-t border-ink/[0.06]">
+      <div class="page-wrap">
         <p class="text-sm text-fg-subtle mb-4">{tx.t.relatedPages}</p>
         <div class="flex flex-wrap gap-3">
           {[
             { href: "/agentic-browser", label: tx.data.list2[0].label },
-            { href: "/use-cases/email", label: tx.data.list2[1].label },
-            { href: "/use-cases/banking", label: tx.data.list2[2].label },
-            { href: "/use-cases/shopping", label: tx.data.list2[3].label },
-            { href: "/manifesto", label: tx.data.list2[4].label },
+            { href: "/manifesto", label: tx.data.list2[1].label },
           ].map((link) => (
             <a
               href={link.href}
@@ -263,9 +219,9 @@ const serviceCategories = [
     </section>
 
     <!-- CTA -->
-    <section class="py-24 px-6 lg:px-8">
-      <div class="mx-auto max-w-2xl text-center">
-        <h2 class="text-3xl font-bold text-fg mb-4">{tx.t.talkToAnAgentThat}</h2>
+    <section class="py-24">
+      <div class="page-narrow text-center">
+        <h2 class="t-h2 font-bold text-fg mb-4">{tx.t.talkToAnAgentThat}</h2>
         <p class="text-fg-muted mb-8">
           {tx.t.astralSAgentWorksOn}
         </p>

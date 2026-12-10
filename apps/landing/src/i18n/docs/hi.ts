@@ -22,7 +22,7 @@ export const hi: DocsDict = {
       connect: {
         title: "अपना एजेंट जोड़ें",
         blurb: "Claude Code, Codex, Copilot, Cursor, Windsurf और अन्य: एक कमांड या मैन्युअल कॉन्फ़िग।",
-        description: "Astral के लोकल MCP सर्वर को Claude Code, Codex, VS Code और Copilot, Cursor, Windsurf, Antigravity, Gemini CLI, JetBrains, Orca, OpenCode या किसी भी अन्य MCP क्लाइंट से जोड़ें।",
+        description: "Astral के लोकल MCP सर्वर को Claude Code, Codex, Copilot, Cursor, Windsurf, Gemini CLI, JetBrains या किसी भी अन्य MCP क्लाइंट से जोड़ें।",
       },
       tools: {
         title: "टूल रेफ़रेंस",
@@ -37,7 +37,7 @@ export const hi: DocsDict = {
       "saved-tests": {
         title: "सहेजे गए टेस्ट",
         blurb: "वातावरण, क्रेडेंशियल और रीप्ले।",
-        description: "परखे हुए फ़्लो को दोहराए जा सकने वाले टेस्ट के रूप में सहेजें: .astral/config.json के वातावरण, सिस्टम कीचेन में रखे क्रेडेंशियल, सुरक्षित वातावरण, व्यूपोर्ट और लेआउट जाँच।",
+        description: "टेस्ट किए गए फ़्लो को दोहराए जा सकने वाले टेस्ट के रूप में सहेजें: .astral/config.json में एनवायरनमेंट, सिस्टम कीचेन में क्रेडेंशियल, व्यूपोर्ट और लेआउट जाँच।",
       },
       ci: {
         title: "CI में चलाएँ",
@@ -47,7 +47,7 @@ export const hi: DocsDict = {
       guides: {
         title: "गाइड मोड",
         blurb: "वॉकथ्रू को यूज़र गाइड में बदलें।",
-        description: "0.2.4 से उपलब्ध: एजेंट किसी भी वेब ऐप में एक फ़्लो से गुज़रता है और Astral क्रमांकित स्टेप, हर कार्रवाई के लिए एक स्क्रीनशॉट और रिकॉर्डिंग के साथ यूज़र गाइड लिखता है।",
+        description: "0.2.4 से उपलब्ध: एजेंट एक फ़्लो से गुज़रता है और Astral क्रमांकित स्टेप, हर कार्रवाई के स्क्रीनशॉट और रिकॉर्डिंग के साथ यूज़र गाइड लिखता है।",
       },
       platforms: {
         title: "प्लेटफ़ॉर्म",

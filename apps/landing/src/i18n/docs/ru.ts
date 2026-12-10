@@ -22,7 +22,7 @@ export const ru: DocsDict = {
       connect: {
         title: `Подключение агента`,
         blurb: `Claude Code, Codex, Copilot, Cursor, Windsurf и другие: одна команда или ручная настройка.`,
-        description: `Подключите локальный MCP-сервер Astral к Claude Code, Codex, VS Code и Copilot, Cursor, Windsurf, Antigravity, Gemini CLI, JetBrains, Orca, OpenCode или любому другому MCP-клиенту.`,
+        description: "Подключите локальный MCP-сервер Astral к Claude Code, Codex, Copilot, Cursor, Windsurf, Gemini CLI, JetBrains или любому другому MCP-клиенту.",
       },
       tools: {
         title: `Справочник инструментов`,
@@ -37,7 +37,7 @@ export const ru: DocsDict = {
       "saved-tests": {
         title: `Сохранённые тесты`,
         blurb: `Окружения, учётные данные и воспроизведение.`,
-        description: `Сохраните проверенный сценарий как воспроизводимый тест: окружения в .astral/config.json, учётные данные в системной связке ключей, защищённые окружения, вьюпорты и проверка вёрстки.`,
+        description: "Сохраните проверенный сценарий как воспроизводимый тест: окружения в .astral/config.json, учётные данные в связке ключей, вьюпорты и проверка вёрстки.",
       },
       ci: {
         title: `Запуск в CI`,
@@ -47,7 +47,7 @@ export const ru: DocsDict = {
       guides: {
         title: `Режим руководства`,
         blurb: `Превратите прохождение сценария в руководство пользователя.`,
-        description: `Доступно с 0.2.4: агент проходит сценарий в любом веб-приложении, а Astral пишет руководство пользователя с пронумерованными шагами, снимком экрана на каждое действие и записью.`,
+        description: "Доступно с 0.2.4: агент проходит сценарий, а Astral пишет руководство с пронумерованными шагами, снимком экрана на каждое действие и записью.",
       },
       platforms: {
         title: `Платформы`,

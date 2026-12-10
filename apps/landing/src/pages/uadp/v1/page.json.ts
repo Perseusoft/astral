@@ -7,9 +7,9 @@
  * aggregate here, from those same files, keeps a single source of truth: the
  * section files are the data, this file only concatenates them in page order.
  *
- * This is navigation node `index` — the manifest's `navigation.home`. The
- * other ten pages are static files under `public/uadp/v1/pages/**`, and
- * `site.json.ts` concatenates all eleven for `/uadp/v1/search`.
+ * This is navigation node `index` — the manifest's `navigation.home`.
+ * The other seven pages are static files under `public/uadp/v1/pages/**`, and
+ * `site.json.ts` concatenates all eight for `/uadp/v1/search`.
  */
 import overview from "../../../../public/uadp/v1/overview.json";
 import developers from "../../../../public/uadp/v1/developers.json";
@@ -42,9 +42,6 @@ export function GET() {
       { rel: "collection", node: "manifesto", href: "/uadp/v1/pages/manifesto", label: "The Agentic Web Manifesto" },
       { rel: "collection", node: "uadp", href: "/uadp/v1/pages/uadp", label: "UADP — Universal Agentic Data Protocol" },
       { rel: "collection", node: "agentic-browser", href: "/uadp/v1/pages/agentic-browser", label: "What is an Agentic Browser?" },
-      { rel: "collection", node: "use-cases/banking", href: "/uadp/v1/pages/use-cases/banking", label: "Use case: Banking" },
-      { rel: "collection", node: "use-cases/email", href: "/uadp/v1/pages/use-cases/email", label: "Use case: Email" },
-      { rel: "collection", node: "use-cases/shopping", href: "/uadp/v1/pages/use-cases/shopping", label: "Use case: Shopping" },
       { rel: "collection", node: "vs/chrome", href: "/uadp/v1/pages/vs/chrome", label: "Astral vs Chrome" },
       { rel: "collection", node: "vs/arc", href: "/uadp/v1/pages/vs/arc", label: "Astral vs Arc" },
       { rel: "collection", node: "vs/dia", href: "/uadp/v1/pages/vs/dia", label: "Astral vs Dia" },

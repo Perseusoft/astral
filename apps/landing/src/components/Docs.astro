@@ -38,19 +38,19 @@ const topics = [
 ];
 ---
 
-<section id="docs" class="relative overflow-hidden scroll-mt-24 px-6 py-24 lg:px-8" aria-labelledby="docs-title">
+<section id="docs" class="relative overflow-hidden scroll-mt-24 py-24" aria-labelledby="docs-title">
 
-  <div class="mx-auto max-w-6xl">
-    <div class="mb-12 max-w-2xl">
-      <h2 id="docs-title" class="text-3xl font-bold sm:text-4xl">
+  <div class="page-wrap">
+    <div class="mb-12 max-w-4xl">
+      <h2 id="docs-title" class="t-h2 font-bold">
         {tx.t.docs}
       </h2>
-      <p class="mt-4 text-lg text-fg-muted max-w-2xl">
+      <p class="mt-4 lead text-fg-muted">
         {tx.t.fromTheFirstInstallTo}
       </p>
     </div>
 
-    <ul class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3" role="list">
+    <ul class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5" role="list">
       {topics.map((t) => (
         <li>
           <a

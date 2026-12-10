@@ -1,6 +1,6 @@
 # Catálogos de textos del sitio (landing)
 
-Textos de las páginas de marketing (`/`, `/agentic-browser`, `/manifesto`, `/uadp`, `/use-cases/*`,
+Textos de las páginas de marketing (`/`, `/agentic-browser`, `/manifesto`, `/uadp`,
 `/vs/*`, `/404`), de sus componentes (cabecera, pie, descargas) y del layout (title, descripción,
 OG). Los textos de la documentación están en `../docs/<código>.ts` (otro catálogo, otras reglas de
 validación en `../docs/docs.test.ts`).
@@ -68,3 +68,11 @@ sustituye ese valor por el objeto traducido, con las mismas claves que `src/i18n
 - Página nueva: vista en `src/views/<Nombre>.astro`, ruta fina en `src/pages/` y en
   `src/pages/[lang]/` (con `getStaticPaths = langStaticPaths`), y una entrada en `../routes.ts`
   (`SITE_PAGES`). `../routes.test.ts` comprueba que existe en los 12 idiomas.
+
+## Título y descripción (SEO)
+
+`src/seo.test.ts` recorre `dist/` y exige, por página y por idioma: título de 60 caracteres como
+máximo y descripción de 70 a 160 (en `zh` y `ja`: 40 y 40 a 100), únicos dentro del idioma y distintos
+del inglés (salvo el título de `/uadp`, que es el nombre del protocolo). Al traducir, ajusta la
+longitud en el propio idioma; no copies el inglés. Política de URLs: sin barra final, salvo la raíz de
+cada idioma (`/`, `/es/`); el canonical, el hreflang y el sitemap dicen lo mismo.

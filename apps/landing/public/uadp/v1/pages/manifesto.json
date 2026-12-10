@@ -5,7 +5,7 @@
   "service_id": "astral",
   "node": "manifesto",
   "lang": "en",
-  "total": 11,
+  "total": 7,
   "links": [
     {
       "rel": "canonical",
@@ -60,10 +60,10 @@
       "uadp_version": "1.0",
       "id": "manifesto_thesis_01",
       "ts": 1776384000,
-      "label": "Browsing is a chore, not a goal.",
-      "heading": "Browsing is a chore, not a goal.",
+      "label": "Agents should work where you can see them.",
+      "heading": "Agents should work where you can see them.",
       "level": 2,
-      "body_md": "Nobody wants to browse. People want to know their balance, send a message, track a package, read the news. The browser is the overhead between intention and result. Astral eliminates the overhead.",
+      "body_md": "A hidden automation session is hard to trust. An agent should act in a real tab, with its steps visible, its permissions set by you and a stop button within reach.",
       "links": [
         {
           "rel": "up",
@@ -114,10 +114,10 @@
       "uadp_version": "1.0",
       "id": "manifesto_thesis_03",
       "ts": 1776384000,
-      "label": "Centralize intent, not data.",
-      "heading": "Centralize intent, not data.",
+      "label": "Secrets stay out of the model.",
+      "heading": "Secrets stay out of the model.",
       "level": 2,
-      "body_md": "Your data stays where it is — on your bank's servers, your email provider, your calendar. What Astral centralizes is the interface: one conversation, one agent, every service. Centralization at the experience layer, not the storage layer.",
+      "body_md": "Credentials belong in the OS keychain. Astral types a saved credential itself and masks it in every result, so the agent can use a login without ever reading it.",
       "links": [
         {
           "rel": "up",
@@ -141,60 +141,6 @@
       "uadp_version": "1.0",
       "id": "manifesto_thesis_04",
       "ts": 1776384000,
-      "label": "Your passkeys. Your device. Your keys.",
-      "heading": "Your passkeys. Your device. Your keys.",
-      "level": 2,
-      "body_md": "Private keys belong in hardware — your Secure Enclave, your TPM, your StrongBox. They never transit a network, never touch a server, never live in a database someone can breach. Authentication is a local operation. Everything else is just verification.",
-      "links": [
-        {
-          "rel": "up",
-          "node": "manifesto",
-          "href": "/uadp/v1/pages/manifesto"
-        }
-      ],
-      "ext": {
-        "astral": {
-          "page": "manifesto",
-          "section": "theses",
-          "order": 3,
-          "kind": "thesis",
-          "accent": "#FFB84D",
-          "numeral": "IV"
-        }
-      }
-    },
-    {
-      "uadp_type": "uadp:content_section",
-      "uadp_version": "1.0",
-      "id": "manifesto_thesis_05",
-      "ts": 1776384000,
-      "label": "The UI should render itself from a protocol, not be hand-coded per site.",
-      "heading": "The UI should render itself from a protocol, not be hand-coded per site.",
-      "level": 2,
-      "body_md": "ComponentConfig is serializable JSON. The render engine reads it and produces your interface. You customize it by voice. It syncs across devices. No designer needed for every new service — the protocol specifies the shape, the config specifies the presentation.",
-      "links": [
-        {
-          "rel": "up",
-          "node": "manifesto",
-          "href": "/uadp/v1/pages/manifesto"
-        }
-      ],
-      "ext": {
-        "astral": {
-          "page": "manifesto",
-          "section": "theses",
-          "order": 4,
-          "kind": "thesis",
-          "accent": "#FF7A3D",
-          "numeral": "V"
-        }
-      }
-    },
-    {
-      "uadp_type": "uadp:content_section",
-      "uadp_version": "1.0",
-      "id": "manifesto_thesis_06",
-      "ts": 1776384000,
       "label": "Agents need hints, not guesses.",
       "heading": "Agents need hints, not guesses.",
       "level": 2,
@@ -210,17 +156,17 @@
         "astral": {
           "page": "manifesto",
           "section": "theses",
-          "order": 5,
+          "order": 3,
           "kind": "thesis",
           "accent": "#00C9DB",
-          "numeral": "VI"
+          "numeral": "IV"
         }
       }
     },
     {
       "uadp_type": "uadp:content_section",
       "uadp_version": "1.0",
-      "id": "manifesto_thesis_07",
+      "id": "manifesto_thesis_05",
       "ts": 1776384000,
       "label": "Open protocols beat closed gardens.",
       "heading": "Open protocols beat closed gardens.",
@@ -237,64 +183,10 @@
         "astral": {
           "page": "manifesto",
           "section": "theses",
-          "order": 6,
+          "order": 4,
           "kind": "thesis",
           "accent": "#FFB84D",
-          "numeral": "VII"
-        }
-      }
-    },
-    {
-      "uadp_type": "uadp:content_section",
-      "uadp_version": "1.0",
-      "id": "manifesto_thesis_08",
-      "ts": 1776384000,
-      "label": "The browser of tomorrow doesn't show pages — it answers questions.",
-      "heading": "The browser of tomorrow doesn't show pages — it answers questions.",
-      "level": 2,
-      "body_md": "A URL is a location. A question is an intent. Astral routes intents, not locations. When you ask \"what did I spend last month?\", the right answer is not a URL — it's a number, sourced, verified, and acted on if you say so.",
-      "links": [
-        {
-          "rel": "up",
-          "node": "manifesto",
-          "href": "/uadp/v1/pages/manifesto"
-        }
-      ],
-      "ext": {
-        "astral": {
-          "page": "manifesto",
-          "section": "theses",
-          "order": 7,
-          "kind": "thesis",
-          "accent": "#FF7A3D",
-          "numeral": "VIII"
-        }
-      }
-    },
-    {
-      "uadp_type": "uadp:content_section",
-      "uadp_version": "1.0",
-      "id": "manifesto_thesis_09",
-      "ts": 1776384000,
-      "label": "One inbox for all your services.",
-      "heading": "One inbox for all your services.",
-      "level": 2,
-      "body_md": "Email, messages, notifications, transactions, social mentions — they all compete for your attention in separate apps with separate logins and separate notification systems. Astral aggregates them through UADP into a single stream your agent can triage, prioritize, and respond to on your behalf.",
-      "links": [
-        {
-          "rel": "up",
-          "node": "manifesto",
-          "href": "/uadp/v1/pages/manifesto"
-        }
-      ],
-      "ext": {
-        "astral": {
-          "page": "manifesto",
-          "section": "theses",
-          "order": 8,
-          "kind": "thesis",
-          "accent": "#00C9DB",
-          "numeral": "IX"
+          "numeral": "V"
         }
       }
     },
@@ -306,7 +198,7 @@
       "label": "These aren't predictions.",
       "heading": "These aren't predictions.",
       "level": 2,
-      "body_md": "These aren't predictions. They're the design constraints we're building Astral around today. The agentic web isn't a feature of some distant future browser — it's a different kind of software, built on different assumptions, with a different protocol at its foundation.\n\nIf you think these constraints are right, read the [UADP protocol spec](/uadp), download [Astral](/#download), and build on top of it. The protocol is open. The browser is coming.\n\n— PerseuSoft, April 2026",
+      "body_md": "These aren't predictions. They're the design constraints we're building Astral around today. The agentic web isn't a feature of some distant future browser — it's a different kind of software, built on different assumptions, with a different protocol at its foundation.\n\nIf you think these constraints are right, read the [UADP protocol spec](/uadp), download [Astral](/#download), and build on top of it. The protocol is open.\n\n— PerseuSoft, April 2026",
       "links": [
         {
           "rel": "up",

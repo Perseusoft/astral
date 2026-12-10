@@ -35,13 +35,13 @@ const facts = [
 ];
 ---
 
-<section id="plugins" class="scroll-mt-24 px-6 py-24 lg:px-8" aria-labelledby="plugins-title">
-  <div class="mx-auto max-w-6xl">
-    <div class="mb-12 max-w-2xl">
-      <h2 id="plugins-title" class="text-3xl font-bold sm:text-4xl">
+<section id="plugins" class="scroll-mt-24 py-24" aria-labelledby="plugins-title">
+  <div class="page-wrap">
+    <div class="mb-12 max-w-4xl">
+      <h2 id="plugins-title" class="t-h2 font-bold">
         {tx.t.yourLocalAppsInsideAstral}
       </h2>
-      <p class="mt-4 text-lg text-fg-muted max-w-2xl">
+      <p class="mt-4 lead text-fg-muted">
         {tx.t.pluginsLetTheAppsAlready}
       </p>
       <ul class="mt-8 flex flex-wrap gap-x-5 gap-y-1 text-sm text-fg-muted" role="list" aria-label={tx.t.pluginTypes}>
@@ -53,7 +53,7 @@ const facts = [
       </ul>
     </div>
 
-    <div class="grid gap-6 sm:grid-cols-2">
+    <div class="grid gap-6 sm:grid-cols-2 xl:grid-cols-4">
       {facts.map((f, i) => (
         <div class="border-t border-ink/[0.12] pt-5">
           <h3 class="text-lg font-semibold text-fg">{f.title}</h3>

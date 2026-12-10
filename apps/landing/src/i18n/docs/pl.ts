@@ -22,7 +22,7 @@ export const pl: DocsDict = {
       connect: {
         title: `Połącz swojego agenta`,
         blurb: `Claude Code, Codex, Copilot, Cursor, Windsurf i inne: jedno polecenie lub ręczna konfiguracja.`,
-        description: `Połącz lokalny serwer MCP Astral z Claude Code, Codex, VS Code i Copilotem, Cursorem, Windsurfem, Antigravity, Gemini CLI, JetBrains, Orca, OpenCode lub dowolnym innym klientem MCP.`,
+        description: "Połącz lokalny serwer MCP Astral z Claude Code, Codex, Copilotem, Cursorem, Windsurf, Gemini CLI, JetBrains lub dowolnym innym klientem MCP.",
       },
       tools: {
         title: `Opis narzędzi`,
@@ -32,12 +32,12 @@ export const pl: DocsDict = {
       "test-runs": {
         title: `Przebiegi testów`,
         blurb: `Kroki, oczekiwania, nagrania i dowody.`,
-        description: `Jak agent zamienia scenariusz w przebieg testu w Astral: astral.test, kroki, oczekiwania, tryby nagrywania oraz dowody, które każdy przebieg zostawia dla zgłoszenia.`,
+        description: "Jak agent zamienia przepływ w przebieg testu w Astral: astral.test, kroki, oczekiwania, tryby nagrywania i dowody zostawiane przez każdy przebieg.",
       },
       "saved-tests": {
         title: `Zapisane testy`,
         blurb: `Środowiska, dane logowania i odtwarzanie.`,
-        description: `Zapisz przetestowany scenariusz jako powtarzalny test: środowiska w .astral/config.json, dane logowania w systemowym pęku kluczy, chronione środowiska, viewporty i kontrola układu.`,
+        description: "Zapisz przetestowany przepływ jako powtarzalny test: środowiska w .astral/config.json, dane logowania w pęku kluczy systemu, viewporty i kontrola układu.",
       },
       ci: {
         title: `Uruchamianie w CI`,
@@ -47,12 +47,12 @@ export const pl: DocsDict = {
       guides: {
         title: `Tryb przewodnika`,
         blurb: `Zamień przejście przez scenariusz w instrukcję dla użytkownika.`,
-        description: `Dostępny od 0.2.4: agent przechodzi przez scenariusz w dowolnej aplikacji webowej, a Astral pisze instrukcję dla użytkownika z numerowanymi krokami, zrzutem ekranu dla każdej akcji i nagraniem.`,
+        description: "Od wersji 0.2.4: agent przechodzi przepływ, a Astral pisze instrukcję z numerowanymi krokami, zrzutem ekranu każdej akcji i nagraniem.",
       },
       platforms: {
         title: `Platformy`,
         blurb: `Co jest zweryfikowane na macOS, Linuksie i Windows.`,
-        description: `Na jakich platformach zweryfikowano narzędzia deweloperskie Astral: dziś macOS i Linux; Windows jest dostarczany, ale nie został zweryfikowany na prawdziwym komputerze.`,
+        description: "Na jakich platformach narzędzia deweloperskie Astral są zweryfikowane: dziś macOS i Linux; Windows jest dostarczany, ale niezweryfikowany na sprzęcie.",
       },
     },
   },

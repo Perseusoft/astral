@@ -5,7 +5,7 @@
   "service_id": "astral",
   "node": "uadp",
   "lang": "en",
-  "total": 15,
+  "total": 11,
   "links": [
     {
       "rel": "canonical",
@@ -42,24 +42,6 @@
           "node": "agentic-browser",
           "href": "/uadp/v1/pages/agentic-browser",
           "label": "What is an agentic browser?"
-        },
-        {
-          "rel": "related",
-          "node": "use-cases/email",
-          "href": "/uadp/v1/pages/use-cases/email",
-          "label": "Use case: Email"
-        },
-        {
-          "rel": "related",
-          "node": "use-cases/banking",
-          "href": "/uadp/v1/pages/use-cases/banking",
-          "label": "Use case: Banking"
-        },
-        {
-          "rel": "related",
-          "node": "use-cases/shopping",
-          "href": "/uadp/v1/pages/use-cases/shopping",
-          "label": "Use case: Shopping"
         },
         {
           "rel": "related",
@@ -156,31 +138,6 @@
       }
     },
     {
-      "uadp_type": "uadp:feature",
-      "uadp_version": "1.0",
-      "id": "uadp_60s_signed_tokens",
-      "ts": 1790380800,
-      "label": "Signed tokens",
-      "title": "Signed tokens",
-      "body": "Requests are signed with your passkey. The service validates the signature. No passwords transit the network. Your private key never leaves your device.",
-      "links": [
-        {
-          "rel": "up",
-          "node": "uadp",
-          "href": "/uadp/v1/pages/uadp"
-        }
-      ],
-      "ext": {
-        "astral": {
-          "page": "uadp",
-          "section": "in_60_seconds",
-          "order": 2,
-          "accent": "#00C9DB",
-          "icon": "fingerprint"
-        }
-      }
-    },
-    {
       "uadp_type": "uadp:content_section",
       "uadp_version": "1.0",
       "id": "uadp_defines_autodiscovery",
@@ -272,31 +229,6 @@
     {
       "uadp_type": "uadp:content_section",
       "uadp_version": "1.0",
-      "id": "uadp_defines_degradation",
-      "ts": 1790380800,
-      "label": "Graceful degradation — scraping adapters",
-      "heading": "Graceful degradation — scraping adapters",
-      "level": 2,
-      "body_md": "Services that don't natively speak UADP are handled by scraping adapters: YAML-configured normalizers that extract data from HTML and map it to the appropriate schema types. The agent always receives a typed UADP object. Native UADP support is always preferred; adapters are the practical bridge while adoption grows.",
-      "links": [
-        {
-          "rel": "up",
-          "node": "uadp",
-          "href": "/uadp/v1/pages/uadp"
-        }
-      ],
-      "ext": {
-        "astral": {
-          "page": "uadp",
-          "section": "protocol_defines",
-          "order": 3,
-          "accent": "#00C9DB"
-        }
-      }
-    },
-    {
-      "uadp_type": "uadp:content_section",
-      "uadp_version": "1.0",
       "id": "uadp_why_protocol",
       "ts": 1790380800,
       "label": "Why agents need a protocol",
@@ -376,10 +308,10 @@
       "uadp_version": "1.0",
       "id": "uadp_faq_3",
       "ts": 1790380800,
-      "label": "What happens if a service doesn't support UADP?",
-      "heading": "What happens if a service doesn't support UADP?",
+      "label": "Is the UADP specification public?",
+      "heading": "Is the UADP specification public?",
       "level": 2,
-      "body_md": "Astral includes scraping adapters — YAML-configured normalizers that parse a service's HTML and map it to the appropriate UADP schema types. The agent always receives structured data, even from non-native UADP services. Native support is always preferable; adapters are the fallback.",
+      "body_md": "Yes. The UADP specification is published on GitHub under the MIT license, so any service can implement it without licensing fees. Astral itself is a free download and its source code is not public.",
       "links": [
         {
           "rel": "up",
@@ -392,58 +324,6 @@
           "page": "uadp",
           "section": "faq",
           "order": 2,
-          "kind": "faq",
-          "accent": "#00C9DB"
-        }
-      }
-    },
-    {
-      "uadp_type": "uadp:content_section",
-      "uadp_version": "1.0",
-      "id": "uadp_faq_4",
-      "ts": 1790380800,
-      "label": "Is UADP open source?",
-      "heading": "Is UADP open source?",
-      "level": 2,
-      "body_md": "Yes. The protocol specification and reference implementation are available on GitHub at github.com/joseespana/uadp-protocol. Any service can implement UADP endpoints without licensing fees.",
-      "links": [
-        {
-          "rel": "up",
-          "node": "uadp",
-          "href": "/uadp/v1/pages/uadp"
-        }
-      ],
-      "ext": {
-        "astral": {
-          "page": "uadp",
-          "section": "faq",
-          "order": 3,
-          "kind": "faq",
-          "accent": "#00C9DB"
-        }
-      }
-    },
-    {
-      "uadp_type": "uadp:content_section",
-      "uadp_version": "1.0",
-      "id": "uadp_faq_5",
-      "ts": 1790380800,
-      "label": "How does authentication work with UADP?",
-      "heading": "How does authentication work with UADP?",
-      "level": 2,
-      "body_md": "UADP uses passkey-signed tokens. When you authenticate, your device signs a challenge using a private key that never leaves the hardware (Secure Enclave, TPM, or StrongBox). The resulting token is attached to UADP requests. Services validate the token without ever seeing your credentials.",
-      "links": [
-        {
-          "rel": "up",
-          "node": "uadp",
-          "href": "/uadp/v1/pages/uadp"
-        }
-      ],
-      "ext": {
-        "astral": {
-          "page": "uadp",
-          "section": "faq",
-          "order": 4,
           "kind": "faq",
           "accent": "#00C9DB"
         }

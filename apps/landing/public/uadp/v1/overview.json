@@ -86,24 +86,6 @@
         },
         {
           "rel": "collection",
-          "node": "use-cases/banking",
-          "href": "/uadp/v1/pages/use-cases/banking",
-          "label": "Use case: Banking"
-        },
-        {
-          "rel": "collection",
-          "node": "use-cases/email",
-          "href": "/uadp/v1/pages/use-cases/email",
-          "label": "Use case: Email"
-        },
-        {
-          "rel": "collection",
-          "node": "use-cases/shopping",
-          "href": "/uadp/v1/pages/use-cases/shopping",
-          "label": "Use case: Shopping"
-        },
-        {
-          "rel": "collection",
           "node": "vs/chrome",
           "href": "/uadp/v1/pages/vs/chrome",
           "label": "Astral vs Chrome"

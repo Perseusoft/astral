@@ -6,44 +6,7 @@ import { useSite } from "../i18n/site";
 const { s: S, l: lnk, r: rich } = useSite(Astro);
 const tx = S.manifesto;
 
-const theses = [
-  {
-    title: tx.theses[0].title,
-    body: tx.theses[0].body,
-  },
-  {
-    title: tx.theses[1].title,
-    body: tx.theses[1].body,
-  },
-  {
-    title: tx.theses[2].title,
-    body: tx.theses[2].body,
-  },
-  {
-    title: tx.theses[3].title,
-    body: tx.theses[3].body,
-  },
-  {
-    title: tx.theses[4].title,
-    body: tx.theses[4].body,
-  },
-  {
-    title: tx.theses[5].title,
-    body: tx.theses[5].body,
-  },
-  {
-    title: tx.theses[6].title,
-    body: tx.theses[6].body,
-  },
-  {
-    title: tx.theses[7].title,
-    body: tx.theses[7].body,
-  },
-  {
-    title: tx.theses[8].title,
-    body: tx.theses[8].body,
-  },
-];
+const theses = tx.theses.map((t) => ({ title: t.title, body: t.body }));
 
 const articleJsonLd = {
   "@context": "https://schema.org",
@@ -83,15 +46,15 @@ const articleJsonLd = {
   <main class="pt-20 bg-bg text-fg">
 
     <!-- Header -->
-    <section class="px-6 py-24 lg:px-8">
-      <div class="mx-auto max-w-4xl">
+    <section class="px-6 py-24">
+      <div class="page-wrap">
 
-        <h1 class="text-4xl font-extrabold tracking-tight sm:text-6xl leading-tight mb-6">
+        <h1 class="t-h1 font-extrabold mb-6">
           {tx.t.the}{" "}
           <Fragment set:html={rich(tx.t.agenticWebManifesto)} />
         </h1>
 
-        <p class="text-xl text-fg-soft leading-relaxed max-w-2xl">
+        <p class="lead text-fg-muted">
           {tx.t.theWebWasDesignedFor}
         </p>
 
@@ -99,8 +62,8 @@ const articleJsonLd = {
     </section>
 
     <!-- Theses -->
-    <section class="px-6 pb-24 lg:px-8">
-      <div class="mx-auto max-w-4xl space-y-16">
+    <section class="px-6 pb-24">
+      <div class="page-wrap space-y-16">
         {theses.map((thesis, i) => (
           <article>
             <div>
@@ -120,8 +83,8 @@ const articleJsonLd = {
     </section>
 
     <!-- Closing statement -->
-    <section class="py-20 px-6 lg:px-8 border-t border-ink/[0.06]">
-      <div class="mx-auto max-w-4xl">
+    <section class="py-20 border-t border-ink/[0.06]">
+      <div class="page-wrap">
         <div class="rounded-2xl border border-tangerine-line/15 p-8 sm:p-12">
           <p class="text-lg sm:text-xl text-fg-soft leading-relaxed mb-6">
             {tx.t.theseArenTPredictionsThey}
@@ -137,9 +100,9 @@ const articleJsonLd = {
     </section>
 
     <!-- CTA -->
-    <section class="py-24 px-6 lg:px-8">
-      <div class="mx-auto max-w-2xl text-center">
-        <h2 class="text-3xl font-bold text-fg mb-4">{tx.t.readyToBrowseDifferently}</h2>
+    <section class="py-24">
+      <div class="page-narrow text-center">
+        <h2 class="t-h2 font-bold text-fg mb-4">{tx.t.readyToBrowseDifferently}</h2>
         <p class="text-fg-muted mb-8">
           {tx.t.astralIsWhereTheManifesto}
         </p>

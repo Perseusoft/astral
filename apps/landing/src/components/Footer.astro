@@ -4,19 +4,19 @@ const { s: S, l: lnk } = useSite(Astro);
 const tx = S.footer;
 ---
 
-<footer class="site-footer border-t border-ink/[0.06] px-6 py-16 lg:px-8">
-  <div class="mx-auto max-w-6xl">
+<footer class="site-footer border-t border-ink/[0.06] py-16">
+  <div class="page-wrap">
     <!-- Top: brand + grid nav -->
-    <div class="grid grid-cols-2 gap-10 sm:grid-cols-3 lg:grid-cols-5 lg:gap-8 mb-12">
+    <div class="grid grid-cols-2 gap-10 sm:grid-cols-3 lg:grid-cols-4 lg:gap-8 mb-12">
       <!-- Brand column (spans 2 on small, 1 on lg) -->
       <div class="col-span-2 sm:col-span-3 lg:col-span-1">
         <div class="flex items-center gap-2.5 mb-3">
-          <img src="/logo-mark.svg" alt={tx.t.astral} class="h-6 w-6" />
+          <img src="/logo-mark.svg" alt={tx.t.astral} width="24" height="24" class="h-6 w-6" />
           <span class="text-lg font-bold text-fg">
             {tx.t.astral2}
           </span>
         </div>
-        <p class="text-xs text-fg-subtle leading-relaxed max-w-[200px]">
+        <p class="text-xs text-fg-subtle leading-relaxed max-w-[16rem]">
           {tx.t.theAgenticBrowserForThe}
         </p>
         <div class="mt-4 flex items-center gap-2">
@@ -90,15 +90,6 @@ const tx = S.footer;
         </ul>
       </div>
 
-      <!-- Use Cases -->
-      <div>
-        <h3 class="text-xs font-semibold uppercase tracking-wider text-fg-muted mb-4">{tx.t.useCases}</h3>
-        <ul class="space-y-2.5 text-sm text-fg-subtle">
-          <li><a href={lnk("/use-cases/email")} class="hover:text-accent-ink transition">{tx.t.email}</a></li>
-          <li><a href={lnk("/use-cases/banking")} class="hover:text-accent-ink transition">{tx.t.banking}</a></li>
-          <li><a href={lnk("/use-cases/shopping")} class="hover:text-accent-ink transition">{tx.t.shopping}</a></li>
-        </ul>
-      </div>
     </div>
 
     <!-- Bottom bar -->
