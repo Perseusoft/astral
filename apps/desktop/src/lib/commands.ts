@@ -2768,6 +2768,27 @@ export const localServicesProbe = (key: string): Promise<LocalServiceProbe> =>
 export const localServicesStop = (key: string, force = false): Promise<LocalServiceStopResult> =>
   invoke('local_services_stop', force ? { key, force } : { key });
 
+export interface LocalServiceStopManyEntry {
+  key: string;
+  pid: number;
+  name: string;
+  port: number | null;
+  signal: 'SIGTERM' | 'SIGKILL' | null;
+  stillRunning: boolean;
+  error?: string;
+}
+
+export interface LocalServicesStopManyResult {
+  /** False when the user declined the single native confirmation (nothing was signalled). */
+  confirmed: boolean;
+  results: LocalServiceStopManyEntry[];
+  refused: { key: string; error: string }[];
+}
+
+/** Stop several `p:` rows with ONE native confirmation. `force` sends SIGKILL. Rejects (string) when the call itself fails. */
+export const localServicesStopMany = (keys: string[], force = false): Promise<LocalServicesStopManyResult> =>
+  invoke('local_services_stop_many', force ? { keys, force } : { keys });
+
 // ── Saved API requests (#173) ───────────────────────────────────────────────
 // Main window only, and only while Developer mode is on (each rejects otherwise).
 // They run the same code as the `request_*` MCP tools. No command returns a secret:

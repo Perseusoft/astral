@@ -14,10 +14,12 @@ import {
   localServicesProbe,
   localServicesScan,
   localServicesStop,
+  localServicesStopMany,
   type LocalServiceProbe,
   type LocalServicesSnapshot,
 } from '../lib/commands';
 import { t } from '../i18n';
+import { emptyLayout, parseLayout, serializeLayout, summarizeStopMany, type Layout, type StopManyOutcome } from '../lib/local-services';
 import { dataStore } from './data';
 import { devmcpEnabled } from './devmcp';
 
@@ -79,6 +81,29 @@ export function setLocalServicesHidden(id: string, on: boolean): void {
   writeList(HIDDEN_KEY, next);
 }
 
+// The manual layout (custom groups, assignments, order): one JSON value, tolerant of a throwing storage.
+const LAYOUT_KEY = 'astral.localServices.layout';
+function readLayout(): Layout {
+  try {
+    return parseLayout(localStorage.getItem(LAYOUT_KEY));
+  } catch {
+    return emptyLayout();
+  }
+}
+const [layout, setLayout] = createSignal<Layout>(readLayout());
+export const localServicesLayout = layout;
+/** Apply a pure layout reducer and persist the result. */
+export function updateLocalServicesLayout(fn: (l: Layout) => Layout): void {
+  const next = fn(layout());
+  if (next === layout()) return;
+  setLayout(next);
+  try {
+    localStorage.setItem(LAYOUT_KEY, serializeLayout(next));
+  } catch {
+    /* storage refused: the arrangement lasts until the panel closes */
+  }
+}
+
 export type StopState = { phase: 'stopping' | 'still' } | { phase: 'error'; message: string };
 const [stops, setStops] = createSignal<Readonly<Record<string, StopState>>>({});
 export const localServicesStops = stops;
@@ -108,6 +133,43 @@ export async function stopLocalService(key: string, force = false): Promise<void
   } catch (e) {
     setStop(key, { phase: 'error', message: String(e) });
   }
+}
+
+export type GroupStopState =
+  | { phase: 'stopping' }
+  | { phase: 'done'; outcome: StopManyOutcome }
+  | { phase: 'error'; message: string };
+const [groupStops, setGroupStops] = createSignal<Readonly<Record<string, GroupStopState>>>({});
+export const localServicesGroupStops = groupStops;
+function setGroupStop(id: string, st: GroupStopState | null) {
+  const next = { ...groupStops() };
+  if (st) next[id] = st;
+  else delete next[id];
+  setGroupStops(next);
+}
+
+/**
+ * Stop several process rows of a group with ONE native confirmation (`local_services_stop_many`). Declining is silent.
+ * After a confirmed call the list is rescanned and the group shows a summary; the survivors are kept so "Force stop"
+ * can call again with `force` and only those keys. Never throws.
+ */
+export async function stopLocalServicesMany(groupId: string, keys: string[], force = false): Promise<void> {
+  if (keys.length === 0 || groupStops()[groupId]?.phase === 'stopping') return;
+  setGroupStop(groupId, { phase: 'stopping' });
+  try {
+    const r = await localServicesStopMany(keys, force);
+    if (!r.confirmed) {
+      setGroupStop(groupId, null);
+      return;
+    }
+    await refreshLocalServices();
+    setGroupStop(groupId, { phase: 'done', outcome: summarizeStopMany(r) });
+  } catch (e) {
+    setGroupStop(groupId, { phase: 'error', message: String(e) });
+  }
+}
+export function dismissGroupStop(groupId: string): void {
+  setGroupStop(groupId, null);
 }
 
 export const localServicesSnapshot = snapshot;
@@ -241,6 +303,8 @@ export function resetLocalServicesForTests(): void {
   setHidden(readList(HIDDEN_KEY));
   setShowHiddenSignal(false);
   setStops({});
+  setGroupStops({});
+  setLayout(readLayout());
 }
 
 /** Open (or bring forward) the Local services panel. Developer mode only; returns '' when off. */
