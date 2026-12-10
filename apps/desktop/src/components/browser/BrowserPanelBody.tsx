@@ -10,6 +10,7 @@ import { occlusionLog, occluderKind, type HideReason } from '../../store/occlusi
 import { type TabProfile } from '../../lib/commands';
 import { followPanelMotion, isPanelTransformAnimating, panelFrameOf, type PanelMotion } from '../../lib/panel-motion';
 import { DevtoolsButton } from '../dev/DevtoolsButton';
+import { OpenApiOffer } from '../dev/OpenApiOffer';
 import { drawerHeight, forgetTab, isDrawerOpen } from '../../store/devtools-activity';
 import { BookmarkStar } from '../bookmarks/BookmarkStar';
 import { ZoomDial } from './ZoomDial';
@@ -629,6 +630,7 @@ export const BrowserPanelBody: Component<Props> = (props) => {
       {/* Stays mounted while minimised (hidden): the offer lives in the component. */}
       <PasswordOfferBanner tabId={props.panelId} url={panelState()?.history[panelState()!.current] ?? null} hidden={props.minimized} />
       <PasswordCopyBanner tabId={props.panelId} url={panelState()?.history[panelState()!.current] ?? null} hidden={props.minimized} />
+      <OpenApiOffer tabId={props.panelId} url={panelState()?.history[panelState()!.current] ?? null} title={panelState()?.title} loading={panelState()?.isLoading} hidden={props.minimized} />
 
       <Show when={!props.minimized && panelState()?.error}>
         <div

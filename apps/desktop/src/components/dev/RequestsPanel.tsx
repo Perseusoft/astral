@@ -22,7 +22,6 @@ import {
   openRecent,
   openRequest,
   openRun,
-  importRequestText,
   requestsBriefs,
   requestsDemo,
   requestsDraft,
@@ -44,6 +43,8 @@ import {
   setRequestsEnv,
   setSecretVar,
 } from '../../store/requests';
+import { importOpenApiUrl, importPastedText } from '../../store/requests-openapi';
+import OpenApiImport from './OpenApiImport';
 import RequestEditor from './RequestEditor';
 import RequestResponse from './RequestResponse';
 import { buttonStyle, chipStyle, fitButtonStyle, inputStyle, monoInputStyle, sectionLabelStyle } from './requests-ui';
@@ -100,6 +101,8 @@ export const RequestsPanel: Component = () => {
   const [needle, setNeedle] = createSignal('');
   const [pasting, setPasting] = createSignal(false);
   const [pasted, setPasted] = createSignal('');
+  const [openApiUrl, setOpenApiUrl] = createSignal('');
+  const [urlError, setUrlError] = createSignal(false);
 
   onMount(() => {
     void loadRequestsProjects();
@@ -174,6 +177,8 @@ export const RequestsPanel: Component = () => {
         </div>
       </Show>
 
+      <OpenApiImport />
+
       <Show
         when={requestsProjectsList().length > 0}
         fallback={
@@ -219,7 +224,7 @@ export const RequestsPanel: Component = () => {
                       data-requests-import
                       disabled={pasted().trim() === ''}
                       onClick={async () => {
-                        if (await importRequestText(pasted())) {
+                        if (await importPastedText(pasted())) {
                           setPasted('');
                           setPasting(false);
                         }
@@ -228,6 +233,36 @@ export const RequestsPanel: Component = () => {
                     >
                       {t('requests.import')}
                     </button>
+                    <div style={{ display: 'flex', gap: '4px' }}>
+                      <input
+                        type="url"
+                        data-requests-openapi-url
+                        aria-label={t('openapi.url_label')}
+                        placeholder={t('openapi.url_placeholder')}
+                        value={openApiUrl()}
+                        onInput={(e) => { setOpenApiUrl(e.currentTarget.value); setUrlError(false); }}
+                        style={{ ...monoInputStyle, flex: '1' }}
+                      />
+                      <button
+                        type="button"
+                        data-requests-openapi-url-import
+                        disabled={openApiUrl().trim() === ''}
+                        onClick={async () => {
+                          if (await importOpenApiUrl(openApiUrl())) {
+                            setOpenApiUrl('');
+                            setPasting(false);
+                          } else {
+                            setUrlError(true);
+                          }
+                        }}
+                        style={buttonStyle}
+                      >
+                        {t('openapi.url_import')}
+                      </button>
+                    </div>
+                    <Show when={urlError()}>
+                      <div data-requests-openapi-url-error role="alert" style={{ color: 'var(--red)', 'font-size': 'var(--font-caption)' }}>{t('openapi.url_invalid')}</div>
+                    </Show>
                     <Show when={requestsImportError()}>
                       <div data-requests-import-error role="alert" style={{ color: 'var(--red)', 'font-size': 'var(--font-caption)', 'white-space': 'pre-wrap' }}>{requestsImportError()}</div>
                     </Show>

@@ -1,0 +1,138 @@
+/**
+ * The "this page describes an API" offer (#210). Developer mode only.
+ *
+ * `detectOpenApi` runs once per finished page load (the component debounces it). Only a page that is
+ * a spec URL or looks like a docs page (Swagger UI, Scalar, Redoc) does anything: it reads the
+ * tab's network log (read-only, no watch) for the spec URL, then confirms a candidate with
+ * `requests_openapi_preview` to get the operation count. A candidate on the page's own origin is
+ * previewed at once (that skips the native loopback confirmation); a candidate elsewhere is
+ * offered without a count and previewed when the user clicks. Counts are cached per URL, and a
+ * dismissal is remembered per origin until the app restarts.
+ */
+
+import { createSignal } from 'solid-js';
+
+import { devtoolsNetworkList, requestsOpenApiPreview, type NetRequest } from '../lib/commands';
+import { isDocsPage, isSpecUrl, specCandidates, type SpecCandidate } from '../lib/openapi-detect';
+import { devmcpEnabled } from './devmcp';
+
+export interface OpenApiOffer {
+  /** The spec URL. */
+  url: string;
+  /** The page's origin, sent as `fallbackOrigin`. */
+  origin: string;
+  /** Operations, or null when not previewed yet (a URL on another origin). */
+  count: number | null;
+}
+
+const LOG_LIMIT = 300;
+
+const [offers, setOffers] = createSignal<ReadonlyMap<string, OpenApiOffer>>(new Map());
+const dismissed = new Set<string>();
+/** Spec URL → operation count, or null when it is not a spec. */
+const counts = new Map<string, number | null>();
+const runs = new Map<string, number>();
+
+/** The offer for a tab, if any. Reactive. */
+export const openApiOfferOf = (tabId: string): OpenApiOffer | null => offers().get(tabId) ?? null;
+
+function put(tabId: string, offer: OpenApiOffer | null): void {
+  const map = new Map(offers());
+  if (offer) map.set(tabId, offer);
+  else map.delete(tabId);
+  setOffers(map);
+}
+
+const originOf = (url: string): string | null => {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return null;
+  }
+};
+
+async function readLog(tabId: string): Promise<NetRequest[]> {
+  try {
+    const page = await devtoolsNetworkList(tabId, undefined, LOG_LIMIT);
+    return Array.isArray(page?.requests) ? page.requests : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Look at the page the tab has loaded. Never throws. */
+export async function detectOpenApi(tabId: string, pageUrl: string | null | undefined, title?: string): Promise<void> {
+  const run = (runs.get(tabId) ?? 0) + 1;
+  runs.set(tabId, run);
+  const stale = (): boolean => runs.get(tabId) !== run;
+
+  const origin = pageUrl ? originOf(pageUrl) : null;
+  if (!devmcpEnabled() || !origin || origin === 'null' || dismissed.has(origin)) {
+    put(tabId, null);
+    return;
+  }
+  // Only a spec URL or a docs page is looked at. A spec URL needs no log; a docs page loaded its
+  // spec through the page, so the log (read-only, newest 300 requests) says where it is.
+  const direct = !!pageUrl && isSpecUrl(pageUrl);
+  if (!direct && !(pageUrl && isDocsPage(pageUrl, title))) {
+    put(tabId, null);
+    return;
+  }
+  let requests: NetRequest[] = [];
+  if (!direct) {
+    requests = await readLog(tabId);
+    if (stale()) return;
+  }
+  const candidates = specCandidates({ pageUrl, title, requests });
+  if (candidates.length === 0) {
+    put(tabId, null);
+    return;
+  }
+
+  let unconfirmed: SpecCandidate | undefined;
+  for (const c of candidates) {
+    if (!c.sameOrigin) {
+      if (!unconfirmed && !c.guess) unconfirmed = c;
+      continue;
+    }
+    if (!counts.has(c.url)) {
+      try {
+        counts.set(c.url, (await requestsOpenApiPreview({ url: c.url, fallbackOrigin: origin })).totalOperations);
+      } catch {
+        counts.set(c.url, null);
+      }
+      if (stale()) return;
+    }
+    const n = counts.get(c.url);
+    if (typeof n === 'number' && n > 0) {
+      put(tabId, { url: c.url, origin, count: n });
+      return;
+    }
+  }
+  put(tabId, unconfirmed ? { url: unconfirmed.url, origin, count: null } : null);
+}
+
+/** Hide the offer for this origin until the app restarts. */
+export function dismissOpenApiOffer(tabId: string): void {
+  const o = openApiOfferOf(tabId);
+  if (o) dismissed.add(o.origin);
+  put(tabId, null);
+}
+
+/** The user took the offer: it goes away without being remembered as a dismissal. */
+export function consumeOpenApiOffer(tabId: string): void {
+  put(tabId, null);
+}
+
+/** The tab is gone. */
+export function forgetOpenApiTab(tabId: string): void {
+  runs.delete(tabId);
+  put(tabId, null);
+}
+
+export function resetOpenApiOfferForTests(): void {
+  setOffers(new Map());
+  dismissed.clear();
+  counts.clear();
+  runs.clear();
+}

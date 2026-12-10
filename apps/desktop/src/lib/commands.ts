@@ -3088,3 +3088,68 @@ export interface RequestRecent {
 
 /** Recent calls of loopback and your projects' env origins, newest first; `origin` narrows it. */
 export const requestsRecents = (origin?: string): Promise<RequestRecent[]> => invoke('requests_recents', { origin });
+
+/** Where `{{baseUrl}}` of an imported OpenAPI document comes from (`astral_mcp::requests::openapi::BaseUrl`). */
+export interface OpenApiBaseUrl {
+  /** Empty when `source` is `none`. */
+  value: string;
+  source: 'servers' | 'host' | 'fallback' | 'none';
+}
+
+export interface OpenApiOperation {
+  /** The id it will be saved under: `folder/name`. */
+  id: string;
+  /** Upper case. */
+  method: string;
+  /** The path template, `/products/{id}`. */
+  path: string;
+  operationId?: string;
+  summary: string;
+  tag?: string;
+  folder?: string;
+  deprecated: boolean;
+  request: SavedRequest;
+}
+
+/** `requests_openapi_preview`: what a document would become. Nothing is saved. */
+export interface OpenApiPreview {
+  title: string;
+  version: string;
+  /** `openapi 3.1.0` or `swagger 2.0`. */
+  spec: string;
+  baseUrl: OpenApiBaseUrl;
+  operations: OpenApiOperation[];
+  /** Operations the document has, before the cap and drops. */
+  totalOperations: number;
+  truncated: boolean;
+  variables: RequestNewVariable[];
+  notes?: string[];
+  /** Ids that already exist in the given `project` (importing replaces them). */
+  existing: string[];
+}
+
+/** `requests_openapi_import`. One operation failing is in `failed`, not an error. */
+export interface OpenApiImported {
+  created: string[];
+  updated: string[];
+  failed: Array<{ id: string; error: string }>;
+  baseUrl: OpenApiBaseUrl;
+  variables: RequestNewVariable[];
+  notes?: string[];
+}
+
+/** A spec given as pasted `text`, or fetched by Astral from `url` (exactly one). */
+export interface OpenApiSource {
+  text?: string;
+  url?: string;
+  /** The page's origin: lets the fetch skip the loopback confirmation and fills a relative `servers`. */
+  fallbackOrigin?: string;
+}
+
+/** Developer mode, main window. JSON only; a URL fetch is capped at 1 MB. */
+export const requestsOpenApiPreview = (source: OpenApiSource, project?: string): Promise<OpenApiPreview> =>
+  invoke('requests_openapi_preview', { ...source, project });
+
+/** Re-reads the document: send the same source as the preview. `operations` omitted = all. */
+export const requestsOpenApiImport = (project: string, source: OpenApiSource, operations?: string[]): Promise<OpenApiImported> =>
+  invoke('requests_openapi_import', { project, ...source, operations });
