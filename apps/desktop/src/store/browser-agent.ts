@@ -42,6 +42,7 @@ import { t } from '../i18n';
 import { browserStore } from './browser';
 import { chatStore } from './chat';
 import { dataStore, frontmostBrowserPanelId } from './data';
+import { chatEnabled } from './chat-enabled';
 
 /** Rust's `TAB_ID` rule for the ids it accepts. */
 const TAB_ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -115,6 +116,9 @@ export const privacyNoticePending = (): boolean => noticeFor() === chatId();
  */
 export function setBrowseMode(on: boolean): boolean {
   const id = chatId();
+  // Its steps render in the chat. With the agentic chat off there is nowhere to
+  // show them, so turning the mode on does nothing (Settings → General has the switch).
+  if (on && !chatEnabled()) return false;
   if (!on) {
     if (noticeFor() === id) setNoticeFor(null);
     patch(id, { enabled: false });
@@ -152,6 +156,7 @@ export function setAttachFocused(on: boolean): void {
 /** Ask the shell to show the chat sidebar, where the steps render. */
 export const SHOW_CHAT_EVENT = 'astral:show-chat';
 function showChat(): void {
+  if (!chatEnabled()) return;
   if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(SHOW_CHAT_EVENT));
 }
 

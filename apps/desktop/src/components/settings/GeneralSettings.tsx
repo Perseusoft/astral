@@ -30,6 +30,8 @@ import HistoryCard from './HistoryCard';
 import AdblockCard from './AdblockCard';
 import ErrorReportsCard from './ErrorReportsCard';
 import { SettingsCallout, SettingsGroup, SettingsPage, SettingsRow } from './SettingsLayout';
+import { chatEnabled, setChatEnabled } from '../../store/chat-enabled';
+import { STARTUP_MODES, setStartupMode, startupMode } from '../../store/startup';
 import { openBookmarksImportDialog } from '../../store/bookmarks';
 
 interface SegmentedRowProps<T extends string> {
@@ -165,6 +167,16 @@ const GeneralSettings: Component = () => {
       </SettingsGroup>
 
       <SettingsGroup label={t('settings.group.navigation')}>
+        {/* What launching does with the last session's tabs and panels (#209). */}
+        <SegmentedRow
+          title={t('settings.startup')}
+          hint={t('settings.startup.hint')}
+          options={STARTUP_MODES}
+          value={startupMode}
+          onSelect={setStartupMode}
+          keyPrefix="settings.startup"
+        />
+
         {/* Web search engine and optional suggestions (#120). */}
         <SearchEngineRow />
 
@@ -219,6 +231,21 @@ const GeneralSettings: Component = () => {
           onSelect={setTranslateContent}
           keyPrefix="settings.translate_content"
         />
+
+        {/* The agentic chat is opt-in (#209). Saving a BYOK key turns it on too. */}
+        <SettingsRow
+          labelId="agentic-chat-label"
+          label={t('settings.agentic_chat.title')}
+          description={t('settings.agentic_chat.summary')}
+          details={t('settings.agentic_chat.hint')}
+        >
+          <Switch
+            checked={chatEnabled()}
+            onChange={setChatEnabled}
+            title={t(chatEnabled() ? 'settings.agentic_chat.off_hint' : 'settings.agentic_chat.on_hint')}
+            aria-labelledby="agentic-chat-label"
+          />
+        </SettingsRow>
 
         <SettingsRow
           labelId="demo-mode-label"

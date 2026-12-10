@@ -20,6 +20,7 @@ vi.mock('@tauri-apps/api/event', () => ({
 
 const ba = await import('./browser-agent');
 const { chatStore } = await import('./chat');
+const { setChatEnabled } = await import('./chat-enabled');
 const { dataStore } = await import('./data');
 import type { BrowserTurnResult } from '../lib/commands';
 
@@ -50,6 +51,7 @@ function deferTurn(): { resolve: (r: BrowserTurnResult) => void; reject: (e: unk
 const lastAssistant = () => [...chatStore.messages].reverse().find((m) => m.role === 'assistant')!;
 
 beforeEach(() => {
+  setChatEnabled(true); // browser mode needs the agentic chat (#209)
   invoke.mockReset();
   invoke.mockResolvedValue(null);
   handlers.clear();
@@ -252,5 +254,16 @@ describe('restored history', () => {
       },
     ]);
     expect(chatStore.messages[0].browser).toMatchObject({ status: 'stopped', errorCode: 'stopped', steps: [{ status: 'error', errorCode: 'not_run' }] });
+  });
+
+  it('does nothing while the agentic chat is off: no mode, no event', () => {
+    setChatEnabled(false);
+    const shown = vi.fn();
+    window.addEventListener(ba.SHOW_CHAT_EVENT, shown);
+    expect(ba.setBrowseMode(true)).toBe(false);
+    expect(ba.browseEnabled()).toBe(false);
+    expect(ba.privacyNoticePending()).toBe(false);
+    expect(shown).not.toHaveBeenCalled();
+    window.removeEventListener(ba.SHOW_CHAT_EVENT, shown);
   });
 });
