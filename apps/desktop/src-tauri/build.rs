@@ -198,6 +198,7 @@ fn main() {
                 "local_services_scan",
                 "local_services_probe",
                 "local_services_stop",
+                "local_services_stop_many",
                 // Saved API requests (#173), main window only, Developer mode only.
                 "requests_projects",
                 "requests_list",

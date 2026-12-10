@@ -490,6 +490,7 @@ fn main() {
             commands::local_services::local_services_scan,
             commands::local_services::local_services_probe,
             commands::local_services::local_services_stop,
+            commands::local_services::local_services_stop_many,
             commands::requests::requests_projects,
             commands::requests::requests_list,
             commands::requests::requests_get,

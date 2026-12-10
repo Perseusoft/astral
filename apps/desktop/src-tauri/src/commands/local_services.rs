@@ -103,6 +103,37 @@ pub async fn local_services_stop(
     }
 }
 
+/// Stops several `p:<port>` rows with ONE native confirmation (Unix only).
+/// Each key goes through the same checks as `local_services_stop`; a key that
+/// fails them comes back in `refused` and is not in the dialog. `force` adds a
+/// second confirmation for the survivors before SIGKILL. At most 50 keys.
+///
+/// # Errors
+///
+/// From a window other than main, with Developer mode off, with no keys or more
+/// than 50, or on Windows (not supported yet).
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned values
+pub async fn local_services_stop_many(
+    webview: tauri::Webview,
+    app: tauri::AppHandle,
+    keys: Vec<String>,
+    force: Option<bool>,
+) -> Result<crate::localsvc::stop::StopManyResult, String> {
+    crate::devmcp::main_only(&webview)?;
+    gate(crate::devmcp::developer_mode_on())?;
+    #[cfg(unix)]
+    {
+        let host = crate::localsvc::stop::RealHost { app };
+        crate::localsvc::stop::stop_many_with(&host, &keys, force.unwrap_or(false)).await
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (app, keys, force);
+        Err("stopping a service is not supported yet".to_owned())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

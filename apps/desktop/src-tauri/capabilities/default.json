@@ -117,6 +117,7 @@
     "allow-local-services-scan",
     "allow-local-services-probe",
     "allow-local-services-stop",
+    "allow-local-services-stop-many",
     "allow-requests-projects",
     "allow-requests-list",
     "allow-requests-get",
