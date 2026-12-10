@@ -79,6 +79,7 @@ All project specs live in `docs/`. The release procedure is `RELEASE.md` at the 
 | `docs/Astral_Streaming_DRM.md` | Why DRM streaming services (Widevine) cannot play inside Astral |
 | `docs/UADP_Channel.md` | `uadp:channel`, `playback` and `uadp:schedule_entry` (UADP_Flexibility §25) |
 | `docs/astral-sentinel.md` | `astral-sentinel`: identity, account and sync service, data schema, UADP API |
+| `docs/Astral_Landing_Design.md` | Landing design rules: what makes a page look AI-generated, what was removed, rules for new sections |
 | `docs/Astral_Demo_Videos.md` | Production guide for the demo videos |
 | `docs/SIGNING.md` | Code-signing setup: Apple Developer, SignPath, Tauri updater keys |
 | `docs/TASKS.md` | Milestone task board (M1–M11), prefix tags `[RUST]` `[TS]` `[PROTO]` `[INFRA]` `[DOC]` |
