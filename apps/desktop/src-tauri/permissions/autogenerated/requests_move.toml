@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-requests-move"
+description = "Enables the requests_move command without any pre-configured scope."
+commands.allow = ["requests_move"]
+
+[[permission]]
+identifier = "deny-requests-move"
+description = "Denies the requests_move command without any pre-configured scope."
+commands.deny = ["requests_move"]

@@ -708,7 +708,7 @@ fn finish(mut raw: Raw, opts: &ImportOptions<'_>) -> Result<Imported, String> {
     let path = path_of(&url_text);
     let mut name = format!("{method} {path}");
     name.truncate(name.char_indices().nth(120).map_or(name.len(), |(i, _)| i));
-    let mut request = SavedRequest { version: 1, name, ticket: None, method, url: url_text, query, headers, body, transport: Transport::Auto, expect: Expect::default(), notes: None };
+    let mut request = SavedRequest { version: 1, name, ticket: None, method, url: url_text, query, headers, body, transport: Transport::Auto, expect: Expect::default(), notes: None, scenarios: Vec::new() };
     request.normalize()?;
     Ok(Imported { request, variables: vars.0, missing, notes })
 }

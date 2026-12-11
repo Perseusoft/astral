@@ -170,7 +170,7 @@ Reglas:
 | `astral.fill({tabId?, locator \| ref, credential, field?})` | `{typed: true, masked: true, credential, field, …}` |
 | `astral.fill({tabId?, locator \| ref, fromEval})` | `{typed: true, masked: true, …}`: escribe un valor calculado en la página, que no vuelve al script (#139) |
 | `astral.fetch(url, init?)` | `{status, ok, headers, body, …}`: petición del mismo origen con la sesión de la pestaña, registrada en Network (#138) |
-| `astral.request(id \| {from}, {env?, vars?, repeat?, expect?})` | `{status, ok, ms, size, headers, body, expects, headline, runId, …}`: una petición guardada (o un curl, sin guardarla) enviada por Astral, sin cookies, siempre depurada (#173) |
+| `astral.request(id \| {from}, {env?, scenario?, vars?, repeat?, expect?})` | `{status, ok, ms, size, headers, body, expects, headline, runId, …}`: una petición guardada (o un curl, sin guardarla) enviada por Astral, sin cookies, siempre depurada (#173) |
 
 `astral.type` acepta lo mismo. `field` por defecto es `"password"`; también
 `"username"`, `"otp"` (el código TOTP actual, calculado de `otpSecret`) o una

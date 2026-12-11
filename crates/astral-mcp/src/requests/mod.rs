@@ -9,6 +9,8 @@
 //! | [`import`] | curl, JSON, HAR entry or `{method,url,headers,body}` object into a request; secrets become variables |
 //! | [`openapi`] | an OpenAPI 3.x / Swagger 2.0 document into one request per operation (#210) |
 //! | [`expect`] | assertions on a response: status, `maxMs`, `contains`, headers, a `jsonPath` subset |
+//! | [`folders`] | folders, the saved order and moves of requests (#212) |
+//! | [`collections`] | request collections: an ordered list of requests (and scenarios) run in sequence (#212) |
 //! | [`recents`] | the page's recent calls per endpoint (loopback and project env origins only) |
 //! | [`stats`] | min / median / p95 / max over repeated runs |
 //! | [`plan`] | the safety rules of the `direct` transport: allowlist, addresses, headers, caps, writes |
@@ -17,9 +19,11 @@
 //! | [`tools`] | the MCP tools and `astral.request` |
 //! | [`exec`] | run a request: variables, secrets, protected-env confirmation, `direct` or `tab`, repeats, assertions |
 
+pub mod collections;
 pub mod exec;
 pub mod evidence;
 pub mod expect;
+pub mod folders;
 pub mod history;
 pub mod import;
 pub mod model;
@@ -36,3 +40,8 @@ pub const MAX_REQUESTS: usize = 500;
 pub const MAX_FILE_BYTES: usize = 512 * 1024;
 /// Repeats per run: 1..=this.
 pub const MAX_REPEAT: u32 = 50;
+
+/// At most `max` characters of `s`, for a message that quotes a name.
+pub(crate) fn cap_chars(s: &str, max: usize) -> String {
+    s.chars().take(max).collect()
+}

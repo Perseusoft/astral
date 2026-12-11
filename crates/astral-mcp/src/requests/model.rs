@@ -129,6 +129,36 @@ pub struct SavedRequest {
     pub expect: Expect,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
+    /// Named variants of this request (#212). The request's own fields are the
+    /// implicit `Default` scenario; see [`SavedRequest::resolve`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scenarios: Vec<Scenario>,
+}
+
+/// At most this many scenarios per request.
+pub const MAX_SCENARIOS: usize = 50;
+/// A scenario name is 1 to this many characters.
+pub const MAX_SCENARIO_NAME: usize = 80;
+/// The name of the implicit scenario (the request's own fields).
+pub const DEFAULT_SCENARIO: &str = "Default";
+
+/// A named variant of a request, like an example of a Swagger operation: a
+/// field that is present REPLACES the request's field wholesale (no merging),
+/// an absent one inherits it.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Scenario {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub query: Option<BTreeMap<String, String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub headers: Option<BTreeMap<String, String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<Body>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expect: Option<Expect>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
 }
 
 // ── ids ──────────────────────────────────────────────────────────────────────
@@ -221,18 +251,91 @@ impl SavedRequest {
         if self.url.trim().is_empty() {
             return Err("url is empty".into());
         }
-        let headers = std::mem::take(&mut self.headers);
-        for (k, v) in headers {
-            let k = k.trim().to_ascii_lowercase();
-            if k.is_empty() || k.len() > 128 || !k.bytes().all(is_token_byte) {
-                return Err(format!("header name {k:?} is not valid"));
-            }
-            if v.contains(['\r', '\n']) {
-                return Err(format!("header {k} has a line break in its value"));
-            }
-            self.headers.insert(k, v);
+        self.headers = normalize_headers(std::mem::take(&mut self.headers))?;
+        self.expect.validate()?;
+        self.normalize_scenarios()
+    }
+
+    fn normalize_scenarios(&mut self) -> Result<(), String> {
+        if self.scenarios.len() > MAX_SCENARIOS {
+            return Err(format!("a request has at most {MAX_SCENARIOS} scenarios"));
         }
-        self.expect.validate()
+        let mut seen: Vec<String> = Vec::new();
+        for sc in &mut self.scenarios {
+            let name = sc.name.trim().to_owned();
+            if name.is_empty() || name.chars().count() > MAX_SCENARIO_NAME || name.chars().any(char::is_control) {
+                return Err(format!("a scenario name is 1-{MAX_SCENARIO_NAME} characters with no control characters"));
+            }
+            let key = name.to_lowercase();
+            if key == DEFAULT_SCENARIO.to_lowercase() {
+                return Err(format!("{DEFAULT_SCENARIO:?} is the request itself: choose another scenario name"));
+            }
+            if seen.contains(&key) {
+                return Err(format!("two scenarios are called {name:?} (names are compared ignoring case)"));
+            }
+            seen.push(key);
+            sc.name = name;
+            if let Some(h) = sc.headers.take() {
+                sc.headers = Some(normalize_headers(h)?);
+            }
+            if let Some(e) = &sc.expect {
+                e.validate().map_err(|e| format!("scenario {:?}: {e}", sc.name))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The scenario names, in file order (not counting the implicit `Default`).
+    #[must_use]
+    pub fn scenario_names(&self) -> Vec<String> {
+        self.scenarios.iter().map(|s| s.name.clone()).collect()
+    }
+
+    /// The request to send for a scenario: a copy without `scenarios`, in
+    /// which every field the scenario sets replaces the request's own. `None`,
+    /// an empty name or `Default` is the request as it is. Names match ignoring
+    /// case. Every place that sends a saved request goes through this.
+    ///
+    /// # Errors
+    ///
+    /// The scenario does not exist; the message lists the ones that do.
+    pub fn resolve(&self, scenario: Option<&str>) -> Result<SavedRequest, String> {
+        self.resolve_named(scenario).map(|(r, _)| r)
+    }
+
+    /// [`SavedRequest::resolve`], and the scenario's name as the request
+    /// stores it (`None` for the request itself), which a run records.
+    ///
+    /// # Errors
+    ///
+    /// As [`SavedRequest::resolve`].
+    pub fn resolve_named(&self, scenario: Option<&str>) -> Result<(SavedRequest, Option<String>), String> {
+        let mut out = self.clone();
+        out.scenarios.clear();
+        let wanted = scenario.map(str::trim).filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case(DEFAULT_SCENARIO));
+        let Some(wanted) = wanted else { return Ok((out, None)) };
+        let sc = self.scenarios.iter().find(|s| s.name == wanted).or_else(|| self.scenarios.iter().find(|s| s.name.eq_ignore_ascii_case(wanted)));
+        let Some(sc) = sc else {
+            let mut have = vec![DEFAULT_SCENARIO.to_owned()];
+            have.extend(self.scenario_names());
+            return Err(format!("no scenario {:?} in this request; available: {}", super::cap_chars(wanted, MAX_SCENARIO_NAME), have.join(", ")));
+        };
+        if let Some(q) = &sc.query {
+            out.query.clone_from(q);
+        }
+        if let Some(h) = &sc.headers {
+            out.headers.clone_from(h);
+        }
+        if let Some(b) = &sc.body {
+            out.body = b.clone();
+        }
+        if let Some(e) = &sc.expect {
+            out.expect = e.clone();
+        }
+        if let Some(n) = &sc.notes {
+            out.notes = Some(n.clone());
+        }
+        Ok((out, Some(sc.name.clone())))
     }
 
     /// Where this request holds a literal that looks like a credential
@@ -269,6 +372,14 @@ impl SavedRequest {
         if let Some(n) = &self.notes {
             text_secret_literals(n, "notes", &mut out);
         }
+        // A scenario is checked as the request it makes; what it inherits was checked above.
+        for sc in &self.scenarios {
+            if let Ok(eff) = self.resolve(Some(&sc.name)) {
+                let base = out.clone();
+                let shown = super::cap_chars(&sc.name, MAX_SCENARIO_NAME);
+                out.extend(eff.secret_literals().into_iter().filter(|p| !base.contains(p)).map(|p| format!("scenario {shown:?}: {p}")));
+            }
+        }
         out
     }
 
@@ -283,6 +394,22 @@ impl SavedRequest {
         }
         s
     }
+}
+
+/// Lower-case, trim and check header names and values.
+fn normalize_headers(headers: BTreeMap<String, String>) -> Result<BTreeMap<String, String>, String> {
+    let mut out = BTreeMap::new();
+    for (k, v) in headers {
+        let k = k.trim().to_ascii_lowercase();
+        if k.is_empty() || k.len() > 128 || !k.bytes().all(is_token_byte) {
+            return Err(format!("header name {k:?} is not valid"));
+        }
+        if v.contains(['\r', '\n']) {
+            return Err(format!("header {k} has a line break in its value"));
+        }
+        out.insert(k, v);
+    }
+    Ok(out)
 }
 
 /// A literal that looks generated, as [`crate::redact::looks_secret`], but
@@ -372,6 +499,14 @@ fn has_variable_after_scheme(v: &str) -> bool {
         Some((scheme, rest)) => scheme.bytes().all(|b| b.is_ascii_alphabetic()) && is_only_variables(rest),
         None => false,
     }
+}
+
+/// The places in free text (`at` names it) that look like a credential.
+#[must_use]
+pub fn text_secret_places(text: &str, at: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    text_secret_literals(text, at, &mut out);
+    out
 }
 
 /// A text body or the notes: JSON is checked key by key; `a=b&c=d` pairs by
@@ -554,6 +689,118 @@ mod tests {
         // A secret-looking value in the query map, whatever its key.
         let q = SavedRequest::parse(r#"{"version":1,"name":"n","method":"GET","url":"u","query":{"s":"fakeZ9y8X7w6V5u4T3s2","page":"2"}}"#).unwrap();
         assert_eq!(q.secret_literals(), vec!["query s"]);
+    }
+
+    const WITH_SCENARIOS: &str = r#"{
+      "version": 1, "name": "Create order", "method": "POST", "url": "{{baseUrl}}/api/orders",
+      "query": { "dryRun": "true" },
+      "headers": { "content-type": "application/json" },
+      "body": { "type": "json", "json": { "sku": "A" } },
+      "expect": { "status": 201 },
+      "notes": "base",
+      "scenarios": [
+        { "name": "Empty cart", "body": { "type": "json", "json": { "items": [] } }, "expect": { "status": 422 } },
+        { "name": "No query", "query": {}, "notes": "drops dryRun" },
+        { "name": "Other headers", "headers": { "X-Trace": "1" } }
+      ]
+    }"#;
+
+    #[test]
+    fn a_scenario_field_replaces_the_base_field_and_an_absent_one_inherits() {
+        let r = SavedRequest::parse(WITH_SCENARIOS).unwrap();
+        assert_eq!(r.scenario_names(), ["Empty cart", "No query", "Other headers"]);
+        // Default: the request itself, whatever the spelling.
+        for none in [None, Some(""), Some("default"), Some(" DEFAULT ")] {
+            let d = r.resolve(none).unwrap();
+            assert!(d.scenarios.is_empty());
+            assert_eq!((d.body.clone(), d.expect.clone(), d.query.len()), (r.body.clone(), r.expect.clone(), 1));
+        }
+        assert_eq!(r.resolve_named(None).unwrap().1, None);
+        // Replace: body and expect; inherit: query, headers, notes, method, url.
+        let (e, name) = r.resolve_named(Some("empty cart")).unwrap();
+        assert_eq!(name.as_deref(), Some("Empty cart"), "stored spelling, matched ignoring case");
+        assert_eq!(e.body, Body::Json { json: serde_json::json!({"items": []}) });
+        assert_eq!(e.expect.status, Some(StatusSpec::One(StatusItem::Code(422))));
+        assert_eq!((e.query.len(), e.headers.len(), e.notes.as_deref(), e.url.as_str()), (1, 1, Some("base"), "{{baseUrl}}/api/orders"));
+        // Wholesale, never merged: an empty map replaces the base query.
+        let n = r.resolve(Some("No query")).unwrap();
+        assert!(n.query.is_empty() && n.notes.as_deref() == Some("drops dryRun"));
+        assert_eq!(n.body, r.body);
+        // Headers are normalised like the base ones and replace them all.
+        let h = r.resolve(Some("Other headers")).unwrap();
+        assert_eq!(h.headers.keys().collect::<Vec<_>>(), ["x-trace"]);
+        // The scenario list never travels with the request that is sent.
+        assert!(h.scenarios.is_empty());
+    }
+
+    #[test]
+    fn an_unknown_scenario_lists_the_available_ones() {
+        let r = SavedRequest::parse(WITH_SCENARIOS).unwrap();
+        let e = r.resolve(Some("nope")).unwrap_err();
+        assert_eq!(e, r#"no scenario "nope" in this request; available: Default, Empty cart, No query, Other headers"#);
+        let plain = SavedRequest::parse(r#"{"version":1,"name":"n","method":"GET","url":"u"}"#).unwrap();
+        assert!(plain.resolve(Some("x")).unwrap_err().ends_with("available: Default"));
+        assert!(plain.resolve(Some("Default")).is_ok());
+    }
+
+    #[test]
+    fn scenario_names_and_counts_are_validated() {
+        let with = |scenarios: Value| SavedRequest::parse(&serde_json::json!({"version": 1, "name": "n", "method": "GET", "url": "u", "scenarios": scenarios}).to_string());
+        assert!(with(serde_json::json!([{"name": "  Spaced  "}])).unwrap().scenario_names() == ["Spaced"], "trimmed");
+        let long = "x".repeat(MAX_SCENARIO_NAME);
+        assert!(with(serde_json::json!([{ "name": long }])).is_ok());
+        let too_long = "x".repeat(MAX_SCENARIO_NAME + 1);
+        for bad in [
+            serde_json::json!([{"name": ""}]),
+            serde_json::json!([{"name": "   "}]),
+            serde_json::json!([{ "name": too_long }]),
+            serde_json::json!([{"name": "Default"}]),
+            serde_json::json!([{"name": "default"}]),
+            serde_json::json!([{"name": "A"}, {"name": "a"}]),
+            serde_json::json!([{"name": "A\nB"}]),
+            serde_json::json!([{"name": "A", "bogus": 1}]),
+            serde_json::json!([{"name": "A", "headers": {"bad name": "x"}}]),
+            serde_json::json!([{"name": "A", "headers": {"x": "a\r\nb: c"}}]),
+            serde_json::json!([{"name": "A", "expect": {"status": "2x"}}]),
+            serde_json::json!([{"name": "A", "body": {"type": "nope"}}]),
+        ] {
+            assert!(with(bad.clone()).is_err(), "{bad}");
+        }
+        let fifty: Vec<Value> = (0..MAX_SCENARIOS).map(|i| serde_json::json!({"name": format!("s{i}")})).collect();
+        assert!(with(Value::Array(fifty.clone())).is_ok());
+        let mut over = fifty;
+        over.push(serde_json::json!({"name": "one more"}));
+        assert!(with(Value::Array(over)).unwrap_err().contains("at most 50"));
+    }
+
+    #[test]
+    fn a_request_file_without_scenarios_loads_and_round_trips_byte_identical() {
+        // The shape Astral wrote before scenarios existed.
+        let old = "{\n  \"version\": 1,\n  \"name\": \"Create order\",\n  \"ticket\": \"Perseusoft/astral#173\",\n  \"method\": \"POST\",\n  \"url\": \"{{baseUrl}}/api/orders\",\n  \"query\": {\n    \"dryRun\": \"true\"\n  },\n  \"headers\": {\n    \"content-type\": \"application/json\"\n  },\n  \"body\": {\n    \"type\": \"json\",\n    \"json\": {\n      \"qty\": 2\n    }\n  },\n  \"transport\": \"direct\",\n  \"expect\": {\n    \"status\": 201\n  },\n  \"notes\": \"n\"\n}\n";
+        let r = SavedRequest::parse(old).unwrap();
+        assert!(r.scenarios.is_empty());
+        let mut again = serde_json::to_string_pretty(&r).unwrap();
+        again.push('\n');
+        assert_eq!(again, old, "no `scenarios` key appears when there are none");
+        // And a file with scenarios round-trips too.
+        let with = SavedRequest::parse(WITH_SCENARIOS).unwrap();
+        assert_eq!(SavedRequest::parse(&serde_json::to_string(&with).unwrap()).unwrap(), with);
+    }
+
+    #[test]
+    fn a_credential_literal_in_a_scenario_is_named_and_never_shown() {
+        let r = SavedRequest::parse(
+            r#"{"version":1,"name":"n","method":"POST","url":"{{baseUrl}}/x",
+                "headers":{"authorization":"Bearer {{apiToken}}"},
+                "scenarios":[
+                  {"name":"Bad header","headers":{"authorization":"Bearer fake-literal-9"}},
+                  {"name":"Bad body","body":{"type":"json","json":{"password":"fake-literal-8"}}},
+                  {"name":"Fine","body":{"type":"json","json":{"qty":1}}}]}"#,
+        )
+        .unwrap();
+        let found = r.secret_literals();
+        assert_eq!(found, vec!["scenario \"Bad header\": header authorization", "scenario \"Bad body\": body.password"]);
+        assert!(!found.join(" ").contains("fake-literal"));
     }
 
     #[test]

@@ -537,6 +537,8 @@ impl<H: Host> Handler<H> {
                 "request_save" => self.request_save(args).await,
                 "request_history" => self.request_history(args).await,
                 "request_evidence" => self.request_evidence(args).await,
+                "request_collections" => self.request_collections(args).await,
+                "request_collection_run" => self.request_collection_run(args).await,
                 "test_run_get" => self.test_run_get(args, settings).await,
                 "guide_export" => self.guide_export_tool(args).await,
                 "test_run_export" => self.test_run_export_tool(args).await,

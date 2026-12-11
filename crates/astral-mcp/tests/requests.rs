@@ -331,6 +331,83 @@ async fn astral_request_in_a_script_returns_the_result_and_no_secret() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_scenario_replaces_fields_is_recorded_and_a_collection_runs_in_order() {
+    let Rig { host, mut c, root, _dir, _server } = connect(Groups { script: true, ..Groups::default() }).await;
+    let mut order = create_order();
+    order["request"]["query"] = json!({"dryRun": "false"});
+    order["request"]["scenarios"] = json!([
+        {"name": "Dry run", "query": {"dryRun": "true", "mode": "x"}},
+        {"name": "Strict", "expect": {"status": 422}}
+    ]);
+    let saved = c.call("request_save", order).await;
+    assert_ne!(saved["isError"], true, "{}", text(&saved));
+    // A literal credential inside a scenario is refused like one in the request.
+    let mut bad = create_order();
+    bad["name"] = json!("Bad scenario");
+    bad["request"]["scenarios"] = json!([{"name": "Leaky", "headers": {"authorization": format!("Bearer {SECRET}")}}]);
+    let r = c.call("request_save", bad).await;
+    assert_eq!(r["isError"], true);
+    assert!(text(&r).contains("scenario") && !text(&r).contains(SECRET), "{}", text(&r));
+
+    let listed = c.call("request_list", json!({})).await;
+    assert!(text(&listed).contains("scenarios=2"), "{}", text(&listed));
+    let via_script = text(&c.call("run_script", json!({"code": "const r = await astral.requestList(); return r.requests[0].scenarios;"})).await);
+    assert!(via_script.contains("Dry run") && via_script.contains("Strict"), "{via_script}");
+
+    // The base request, then a scenario that replaces the query, then one that replaces the expect.
+    let r = c.call("request_run", json!({"id": "orders/create-order"})).await;
+    assert!(text(&r).contains("expects 2/2 PASS"), "{}", text(&r));
+    let r = c.call("request_run", json!({"id": "orders/create-order", "scenario": "dry run"})).await;
+    assert!(text(&r).contains("expects 2/2 PASS"), "{}", text(&r));
+    let r = c.call("request_run", json!({"id": "orders/create-order", "scenario": "Strict"})).await;
+    assert!(text(&r).contains("expects 0/1 FAIL"), "{}", text(&r));
+    let urls: Vec<String> = host.sent.lock().unwrap().iter().map(|s| s.1.clone()).collect();
+    assert!(urls[0].ends_with("?dryRun=false"), "{urls:?}");
+    assert!(urls[1].contains("dryRun=true") && urls[1].contains("mode=x") && !urls[1].contains("dryRun=false"), "replaced, not merged: {urls:?}");
+    assert!(urls[2].ends_with("?dryRun=false"), "inherited: {urls:?}");
+    // An unknown scenario sends nothing and lists the names.
+    let before = host.sent.lock().unwrap().len();
+    let r = c.call("request_run", json!({"id": "orders/create-order", "scenario": "nope"})).await;
+    assert_eq!(r["isError"], true);
+    assert!(text(&r).contains("available: Default, Dry run, Strict"), "{}", text(&r));
+    assert_eq!(host.sent.lock().unwrap().len(), before);
+    // The history says which scenario ran.
+    let hist = text(&c.call("request_history", json!({"id": "orders/create-order"})).await);
+    assert!(hist.contains("[Dry run]") && hist.contains("[Strict]"), "{hist}");
+
+    // A collection: pass, pass (scenario), fail (assertion), missing request, then a skipped one.
+    let coll = json!({"version": 1, "name": "Checkout smoke", "stopOnFailure": true, "items": [
+        {"id": "orders/create-order"}, {"id": "orders/create-order", "scenario": "Dry run"},
+        {"id": "orders/create-order", "scenario": "Strict"}, {"id": "orders/ghost"}, {"id": "orders/create-order"}]});
+    write(&root.join(".astral/requests/_collections/smoke.json"), coll.to_string().as_bytes());
+    let l = c.call("request_collections", json!({})).await;
+    assert!(text(&l).contains("smoke") && text(&l).contains("5 items") && text(&l).contains("stopOnFailure"), "{}", text(&l));
+    let sent_before = host.sent.lock().unwrap().len();
+    let r = c.call("request_collection_run", json!({"id": "smoke"})).await;
+    let t = text(&r);
+    assert_ne!(r["isError"], true, "{t}");
+    assert!(t.contains("PASS orders/create-order 201") && t.contains("PASS orders/create-order [Dry run] 201"), "{t}");
+    assert!(t.contains("FAIL orders/create-order [Strict] 201"), "{t}");
+    assert!(t.contains("SKIP orders/ghost") && t.contains("2 passed, 1 failed, 2 skipped"), "{t}");
+    assert_eq!(host.sent.lock().unwrap().len() - sent_before, 3, "the skipped items sent nothing");
+    assert!(t.contains("FAIL orders/create-order [Strict] 201 ") && t.contains("failed: status 422"), "{t}");
+
+    // Without stopOnFailure the missing request fails on its own and the run goes on.
+    let mut go_on = coll.clone();
+    go_on["stopOnFailure"] = json!(false);
+    write(&root.join(".astral/requests/_collections/smoke.json"), go_on.to_string().as_bytes());
+    let r = c.call("request_collection_run", json!({"id": "smoke"})).await;
+    let t = text(&r);
+    assert!(t.contains("3 passed, 2 failed, 0 skipped"), "{t}");
+    assert!(t.contains("FAIL orders/ghost") && t.contains("no saved request"), "{t}");
+    assert!(!t.contains("SKIP"), "{t}");
+    // A script may list collections but never run one.
+    let r = c.call("run_script", json!({"code": "return await astral.requestCollectionRun({id: 'smoke'});"})).await;
+    assert!(text(&r).contains("cannot run inside a script"), "{}", text(&r));
+    assert!(!text(&r).contains(SECRET));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_group_off_hides_the_tools_and_refuses_them_by_name_and_in_scripts() {
     let Rig { host, mut c, _dir, _server, .. } = connect(Groups { requests: false, script: true, ..Groups::default() }).await;
     let list = c.request("tools/list", json!({})).await.to_string();

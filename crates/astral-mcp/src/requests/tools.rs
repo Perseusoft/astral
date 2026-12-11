@@ -23,10 +23,11 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Map, Value};
 
+use super::collections;
 use super::exec::{self, Caller, RunInput, RunOutcome};
 use super::history::{self, RunMeta};
 use super::import::{self, ImportOptions};
-use super::model::{self, SavedRequest, Transport, REQUESTS_REL};
+use super::model::{self, SavedRequest, Transport, MAX_SCENARIO_NAME, REQUESTS_REL};
 use super::{evidence, MAX_FILE_BYTES, MAX_REPEAT, MAX_REQUESTS};
 use crate::capture::clean_text;
 use crate::policy;
@@ -49,7 +50,7 @@ const DEFAULT_HISTORY: usize = 20;
 
 /// `<root>/.astral/requests[/folder]`, with no symlink on the way. A part that
 /// does not exist yet is fine. Messages carry relative paths only.
-fn plain_dir(root: &Path, folder: Option<&str>) -> Result<PathBuf, String> {
+pub(crate) fn plain_dir(root: &Path, folder: Option<&str>) -> Result<PathBuf, String> {
     let mut p = root.to_path_buf();
     let mut shown = String::new();
     for part in [".astral", "requests"].into_iter().chain(folder) {
@@ -236,13 +237,13 @@ pub fn base_url_for(root: &Path, env: Option<&str>) -> Result<Option<String>, St
 /// # Errors
 ///
 /// The blocking task failed to join; a failed write is the note, not an error.
-pub async fn record_run<H: Host>(host: &H, outcome: &RunOutcome, req: &SavedRequest, id: Option<&str>, root: Option<&Path>, at: i64) -> Result<(Option<String>, Option<String>), String> {
+pub async fn record_run<H: Host>(host: &H, outcome: &RunOutcome, req: &SavedRequest, id: Option<&str>, scenario: Option<&str>, root: Option<&Path>, at: i64) -> Result<(Option<String>, Option<String>), String> {
     match host.request_runs_dir() {
         Some(runs) => {
             let keep = host.settings().request_runs_keep();
-            let (o2, t2, id2, root2) = (outcome.clone(), req.clone(), id.map(str::to_owned), root.map(Path::to_path_buf));
+            let (o2, t2, id2, root2, sc2) = (outcome.clone(), req.clone(), id.map(str::to_owned), root.map(Path::to_path_buf), scenario.map(str::to_owned));
             let stored = tokio::task::spawn_blocking(move || {
-                history::record(&runs, &RunMeta { request_id: id2.as_deref(), template: Some(&t2), project_root: root2.as_deref(), at }, &o2, &[], keep)
+                history::record(&runs, &RunMeta { request_id: id2.as_deref(), template: Some(&t2), project_root: root2.as_deref(), at, scenario: sc2.as_deref() }, &o2, &[], keep)
             })
             .await
             .map_err(|e| e.to_string())?;
@@ -358,6 +359,18 @@ fn script_data(outcome: &RunOutcome, run_id: Option<&str>) -> Value {
     v
 }
 
+/// A run that was sent and recorded.
+struct Ran {
+    outcome: RunOutcome,
+    run_id: Option<String>,
+    /// Why the run was not recorded, if so.
+    note: Option<String>,
+    /// The scenario that was run (`None`: the request itself).
+    scenario: Option<String>,
+    /// The request's name.
+    name: String,
+}
+
 // ── the tools ────────────────────────────────────────────────────────────────
 
 impl<H: Host> Handler<H> {
@@ -390,10 +403,13 @@ impl<H: Host> Handler<H> {
         for (r, id) in &listed {
             match r {
                 Ok(req) => {
-                    lines.push(tidy(&req.summary(id), 300));
+                    let n = req.scenarios.len();
+                    let more = if n == 0 { String::new() } else { format!(" scenarios={n}") };
+                    lines.push(tidy(&format!("{}{more}", req.summary(id)), 300));
+                    let scenarios: Vec<String> = req.scenario_names().iter().map(|s| tidy(s, 80)).collect();
                     data.push(json!({
                         "id": id, "name": tidy(&req.name, 120), "method": req.method, "url": tidy(&req.url, 300),
-                        "ticket": req.ticket, "transport": req.transport, "expect": req.expect,
+                        "ticket": req.ticket, "transport": req.transport, "expect": req.expect, "scenarios": scenarios,
                     }));
                 }
                 Err(e) => {
@@ -450,8 +466,28 @@ impl<H: Host> Handler<H> {
     }
 
     /// `request_run` / `astral.request`.
-    #[allow(clippy::too_many_lines)] // arguments, the request, the tab rules, the run, the record, the answer
     pub(crate) async fn request_run(&self, args: &Map<String, Value>, caller: Caller) -> ToolOut {
+        let ran = self.run_once(args, caller).await?;
+        let body_chars = usize::try_from(arg_u64(args, "bodyChars").unwrap_or(DEFAULT_BODY_CHARS as u64)).unwrap_or(MAX_BODY_CHARS).min(MAX_BODY_CHARS);
+        let mut text = ran.outcome.render(body_chars);
+        if let Some(r) = &ran.run_id {
+            let _ = write!(text, "\nrun {r} · request_evidence({{runId: \"{r}\"}}) writes the markdown for a ticket");
+        }
+        if let Some(n) = ran.note {
+            text.push('\n');
+            text.push_str(&n);
+        }
+        // The scenario's name is text a file chose: it goes in the data, never in a line of ours.
+        let mut data = script_data(&ran.outcome, ran.run_id.as_deref());
+        if let (Some(sc), Some(o)) = (&ran.scenario, data.as_object_mut()) {
+            o.insert("scenario".into(), json!(tidy(sc, MAX_SCENARIO_NAME)));
+        }
+        Ok(Out::Rendered { text, data })
+    }
+
+    /// Everything `request_run` does up to and including recording the run.
+    #[allow(clippy::too_many_lines)] // arguments, the request, the tab rules, the run, the record
+    async fn run_once(&self, args: &Map<String, Value>, caller: Caller) -> Result<Ran, String> {
         let host = &*self.shared.host;
         let id = arg_str(args, "id").map(str::to_owned);
         let from = arg_str(args, "from").map(str::to_owned);
@@ -469,7 +505,6 @@ impl<H: Host> Handler<H> {
             None | Some(Value::Null) => None,
             Some(v) => Some(serde_json::from_value::<model::Expect>(v.clone()).map_err(|e| format!("expect is not valid: {e}"))?),
         };
-        let body_chars = usize::try_from(arg_u64(args, "bodyChars").unwrap_or(DEFAULT_BODY_CHARS as u64)).unwrap_or(MAX_BODY_CHARS).min(MAX_BODY_CHARS);
 
         // The people's projects widen the allowlist; the client's roots only protect.
         if self.session != 0 {
@@ -479,7 +514,7 @@ impl<H: Host> Handler<H> {
         let protect = self.shared.all_client_roots();
 
         // The request, and the project its secrets and env come from.
-        let (req, root, imported_vars) = if let Some(id) = &id {
+        let (saved, root, imported_vars) = if let Some(id) = &id {
             let projects = self.projects().await;
             let hint = match arg_str(args, "project") {
                 Some(_) => self.pick_project(arg_str(args, "project")).await?.map(|(p, _)| p),
@@ -515,6 +550,9 @@ impl<H: Host> Handler<H> {
             }
             (imported.request, picked, imported.variables.into_iter().map(|v| v.name).collect::<Vec<_>>())
         };
+
+        // A scenario replaces fields of the request; what is sent and recorded is the result.
+        let (req, scenario) = saved.resolve_named(arg_str(args, "scenario"))?;
 
         // `tab`: the same rules as page_fetch (the fetch group, scope, the share, another agent's tab).
         let effective = transport.unwrap_or(req.transport);
@@ -552,18 +590,8 @@ impl<H: Host> Handler<H> {
         })?;
 
         // The run is kept: request_history, request_evidence.
-        let (run_id, note) = record_run(host, &outcome, &req, id.as_deref(), root.as_deref(), at).await?;
-
-        let mut text = outcome.render(body_chars);
-        if let Some(r) = &run_id {
-            let _ = write!(text, "\nrun {r} · request_evidence({{runId: \"{r}\"}}) writes the markdown for a ticket");
-        }
-        if let Some(n) = note {
-            text.push('\n');
-            text.push_str(&n);
-        }
-        let data = script_data(&outcome, run_id.as_deref());
-        Ok(Out::Rendered { text, data })
+        let (run_id, note) = record_run(host, &outcome, &req, id.as_deref(), scenario.as_deref(), root.as_deref(), at).await?;
+        Ok(Ran { outcome, run_id, note, scenario, name: req.name.clone() })
     }
 
     /// [`base_url_for`] off the async threads.
@@ -668,6 +696,99 @@ impl<H: Host> Handler<H> {
                 "jsonPath": exported.json_path, "files": exported.files, "bytes": exported.bytes,
             }),
         })
+    }
+
+    /// `request_collections`.
+    pub(crate) async fn request_collections(&self, args: &Map<String, Value>) -> ToolOut {
+        let root = self.request_project(args).await?;
+        let listed = tokio::task::spawn_blocking(move || collections::collection_ids(&root).map(|ids| ids.into_iter().map(|id| (collections::read_collection(&root, &id), id)).collect::<Vec<_>>()))
+            .await
+            .map_err(|e| e.to_string())??;
+        let mut lines = Vec::new();
+        let mut data = Vec::new();
+        for (c, id) in &listed {
+            match c {
+                Ok(c) => {
+                    lines.push(tidy(&format!("{id}  {}  {} items{}", c.name, c.items.len(), if c.stop_on_failure { "  stopOnFailure" } else { "" }), 300));
+                    data.push(json!({ "id": id, "name": tidy(&c.name, 120), "items": c.items.len(), "stopOnFailure": c.stop_on_failure }));
+                }
+                Err(e) => {
+                    lines.push(format!("{id} (not valid: {})", tidy(e, 160)));
+                    data.push(json!({ "id": id, "error": tidy(e, 200) }));
+                }
+            }
+        }
+        let body = if lines.is_empty() { "(no request collections: the Requests panel in Astral makes them)".to_owned() } else { lines.join("\n") };
+        Ok(Out::Lines {
+            what: "the request collections of the project (names come from files)".into(),
+            body,
+            trailer: format!("{} shown · request_collection_run({{id}}) runs one in order.", lines.len()),
+            data: json!({ "collections": data }),
+        })
+    }
+
+    /// `request_collection_run`: each item goes through [`Self::run_once`], the
+    /// path `request_run` takes, so every rule and confirmation applies per item.
+    pub(crate) async fn request_collection_run(&self, args: &Map<String, Value>) -> ToolOut {
+        let id = require(args, "id")?.to_owned();
+        let root = self.request_project(args).await?;
+        let env = arg_str(args, "env").map(str::to_owned);
+        let (r2, id2) = (root.clone(), id.clone());
+        let coll = tokio::task::spawn_blocking(move || collections::read_collection(&r2, &id2)).await.map_err(|e| e.to_string())??;
+        let (this, env_ref, root_text) = (self, env.as_deref(), root.display().to_string());
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let run = collections::run(
+            &id,
+            &coll,
+            env_ref,
+            &cancel,
+            |item| {
+                let root_text = &root_text;
+                async move {
+                    let mut a = Map::new();
+                    a.insert("id".into(), json!(item.id));
+                    a.insert("project".into(), json!(root_text));
+                    if let Some(s) = &item.scenario {
+                        a.insert("scenario".into(), json!(s));
+                    }
+                    if let Some(e) = env_ref {
+                        a.insert("env".into(), json!(e));
+                    }
+                    match this.run_once(&a, Caller::Interactive).await {
+                        Ok(ran) => collections::ItemOutcome::from_run(&ran.outcome, Some(ran.name), ran.run_id),
+                        Err(e) => collections::ItemOutcome { error: Some(tidy(&e, 300)), ..collections::ItemOutcome::default() },
+                    }
+                }
+            },
+            |_, _, _| {},
+        )
+        .await;
+        let mut lines = Vec::new();
+        for i in &run.items {
+            let verdict = if i.skipped { "SKIP" } else if i.passed { "PASS" } else { "FAIL" };
+            let sc = i.scenario.as_deref().map(|s| format!(" [{s}]")).unwrap_or_default();
+            let st = i.status.map_or_else(String::new, |s| format!(" {s}"));
+            let ms = i.ms.map_or_else(String::new, |m| format!(" {m:.0} ms"));
+            let er = i.error.as_deref().map(|e| format!(" · {e}")).unwrap_or_default();
+            lines.push(tidy(&format!("{verdict} {}{sc}{st}{ms}{er}", i.id), 400));
+        }
+        let mut data = serde_json::to_value(&run).map_err(|e| e.to_string())?;
+        scrub_json(&mut data);
+        Ok(Out::Lines {
+            what: "the items of a request collection run (names, scenarios and errors come from files and servers)".into(),
+            body: lines.join("\n"),
+            trailer: format!("{} · request_history({{id}}) and request_evidence({{runId}}) work per item.", run.headline()),
+            data,
+        })
+    }
+}
+
+fn scrub_json(v: &mut Value) {
+    match v {
+        Value::String(s) => *s = crate::redact::scrub_literals(s),
+        Value::Array(a) => a.iter_mut().for_each(scrub_json),
+        Value::Object(m) => m.values_mut().for_each(scrub_json),
+        _ => {}
     }
 }
 

@@ -127,7 +127,13 @@ pub fn markdown(run: &StoredRun) -> String {
     let title = run.request_id.as_deref().unwrap_or(&run.name);
     let _ = writeln!(m, "# Request run: {}\n", cell(&run.name, 120));
     let _ = writeln!(m, "- **Result:** {}", if run.passed { "PASS" } else { "FAIL" });
-    let _ = writeln!(m, "- **Request:** `{}`{}", cell(title, 120), run.ticket.as_deref().map(|t| format!(" · {}", cell(t, 80))).unwrap_or_default());
+    let _ = writeln!(
+        m,
+        "- **Request:** `{}`{}{}",
+        cell(title, 120),
+        run.scenario.as_deref().map(|s| format!(" · scenario {}", cell(s, 80))).unwrap_or_default(),
+        run.ticket.as_deref().map(|t| format!(" · {}", cell(t, 80))).unwrap_or_default()
+    );
     let _ = writeln!(
         m,
         "- **Env:** {} · **Transport:** {} · **Target:** {}",
@@ -253,7 +259,8 @@ pub fn markdown(run: &StoredRun) -> String {
     if let Some(id) = &run.request_id {
         let env = s(o, "/env").map_or_else(String::new, |e| format!(", \"env\": {}", Value::String(e.to_owned())));
         m.push_str("With Astral's MCP:\n\n");
-        m.push_str(&fenced("", &format!("request_run({{\"id\": {}{env}}})", Value::String(id.clone()))));
+        let scenario = run.scenario.as_ref().map_or_else(String::new, |sc| format!(", \"scenario\": {}", Value::String(sc.clone())));
+        m.push_str(&fenced("", &format!("request_run({{\"id\": {}{scenario}{env}}})", Value::String(id.clone()))));
     } else {
         m.push_str("This request was not saved, so it has no id to replay by.\n");
     }
@@ -381,7 +388,7 @@ mod tests {
     fn stored(d: &Path, body: &str, secrets: &[String]) -> (PathBuf, String) {
         let root = history::runs_root(d);
         let t = template();
-        let m = RunMeta { request_id: Some("orders/create-order"), template: Some(&t), project_root: Some(&project(d)), at: T0 };
+        let m = RunMeta { request_id: Some("orders/create-order"), template: Some(&t), project_root: Some(&project(d)), at: T0, scenario: None };
         let r = history::record(&root, &m, &outcome(body), secrets, 50).unwrap();
         (root, r.run_id)
     }

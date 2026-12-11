@@ -1260,7 +1260,7 @@ Sólo con Developer mode. A la izquierda: buscador, árbol carpeta/petición, «
 
 **Modo demo** (casilla «Modo demo» en la cabecera): tipografía grande y sólo la petición y su respuesta (se ocultan la lista y el historial); pensado para grabar y presentar.
 
-Los comandos Tauri del panel (`requests_projects`, `requests_list`, `requests_get`, `requests_save`, `requests_delete`, `requests_import`, `requests_from_net`, `requests_recents`, `requests_run`, `requests_history`, `requests_run_get`, `requests_export_evidence`, `requests_var_set_secret`) sólo responden a la ventana principal y con Developer mode activo, usan los proyectos que añadió el usuario (nunca las raíces de un cliente MCP) y no devuelven nunca un secreto.
+Los comandos Tauri del panel (`requests_projects`, `requests_list`, `requests_get`, `requests_save`, `requests_delete`, `requests_import`, `requests_from_net`, `requests_recents`, `requests_run`, `requests_history`, `requests_run_get`, `requests_export_evidence`, `requests_var_set_secret`, y los de carpetas, orden y colecciones de la sección «Escenarios, carpetas y colecciones») sólo responden a la ventana principal y con Developer mode activo, usan los proyectos que añadió el usuario (nunca las raíces de un cliente MCP) y no devuelven nunca un secreto.
 
 ### Herramientas MCP (grupo `requests`)
 
@@ -1268,11 +1268,13 @@ Todas están en el grupo `requests` (activado por defecto; interruptor «Peticio
 
 | Herramienta | Argumentos | Hace |
 |---|---|---|
-| `request_list` | `project?`, `folder?`, `recent?`, `origin?` | Lista las guardadas; con `recent: true`, las llamadas recientes de la página |
-| `request_run` | `id` o `from`, `project?`, `env?`, `vars?`, `repeat?` (1 a 50), `repeatWrites?`, `expect?`, `transport?` (`auto`\|`direct`\|`tab`), `tabId?`, `insecureTls?`, `bodyChars?` (por defecto 4000, máx. 12000) | Envía una guardada (`id`) o una pegada sin guardarla (`from`) |
+| `request_list` | `project?`, `folder?`, `recent?`, `origin?` | Lista las guardadas (con `scenarios=N` y los nombres en `data`); con `recent: true`, las llamadas recientes de la página |
+| `request_run` | `id` o `from`, `scenario?`, `project?`, `env?`, `vars?`, `repeat?` (1 a 50), `repeatWrites?`, `expect?`, `transport?` (`auto`\|`direct`\|`tab`), `tabId?`, `insecureTls?`, `bodyChars?` (por defecto 4000, máx. 12000) | Envía una guardada (`id`) o una pegada sin guardarla (`from`) |
 | `request_save` | `name`, `from` o `request`, `id?`, `folder?`, `ticket?`, `project?`, `env?`, `replace?` | Guarda en `.astral/requests/`; rechaza literales que parecen credenciales |
 | `request_history` | `id?`, `limit?` (1 a 200, por defecto 20) | Las últimas ejecuciones en este equipo |
 | `request_evidence` | `runId`, `project?` | Escribe `evidence.md` y `evidence.json` y devuelve la carpeta y un resumen |
+| `request_collections` | `project?` | Lista las colecciones de peticiones (`id`, nombre, número de elementos) |
+| `request_collection_run` | `id`, `project?`, `env?` | Ejecuta una colección en orden y devuelve una línea por elemento (`PASS\|FAIL\|SKIP id [escenario] estado ms`) y los totales |
 
 Salida de `request_run` (en inglés; el cuerpo va en un bloque no confiable, redactado y de hasta `bodyChars`):
 
@@ -1290,7 +1292,15 @@ orders/create-order POST {{baseUrl}}/api/orders expect=201,<800ms
 
 `request_history` (una línea por ejecución): `runId PASS|FAIL estado mediana-ms entorno id-de-la-petición`.
 
-Cada `request_run` guarda la ejecución, y de ahí salen `request_history` y `request_evidence`. `request_save` y `request_evidence` no se pueden llamar desde `run_script`.
+Cada `request_run` guarda la ejecución, y de ahí salen `request_history` y `request_evidence`. `request_save`, `request_evidence` y `request_collection_run` no se pueden llamar desde `run_script` (`request_collections` sí).
+
+### Escenarios, carpetas y colecciones (#212)
+
+**Escenarios.** Una petición puede llevar variantes con nombre, como los ejemplos de una operación en Swagger: `scenarios: [{ name, query?, headers?, body?, expect?, notes? }]`. Los campos de la propia petición son el escenario implícito `Default`. Un campo que el escenario trae **reemplaza** al de la petición entero (sin mezclar: un `query: {}` vacía la query); el que no trae, se hereda. El nombre tiene de 1 a 80 caracteres, es único en la petición sin distinguir mayúsculas, no puede ser `Default`, y hay como mucho 50 por petición. Un archivo sin `scenarios` se lee y se escribe byte a byte igual que antes. Un literal que parezca una credencial dentro de un escenario se rechaza igual que en la petición (usa una `{{variable}}`). Todo lo que envía una petición guardada (el panel, `request_run`, `astral.request` y las colecciones) pasa por una sola función, `SavedRequest::resolve`; un escenario que no existe es un error que lista los que sí hay. La ejecución guarda el nombre del escenario en el historial y en la evidencia (`request_run({id, scenario})` en el Replay). `request_run` y `astral.request(id, {scenario})` aceptan `scenario`, y `request_save` acepta `scenarios` dentro de `request`. Al importar un OpenAPI, si un tipo de medio trae un mapa `examples` con más de un elemento, el primero queda como cuerpo base y **cada** elemento se convierte en un escenario (nombrado por su `summary` o su clave; sin duplicados, 80 caracteres como mucho), dentro del presupuesto de ejemplos y con las mismas reglas de credenciales.
+
+**Carpetas y orden.** Una carpeta es un directorio de `.astral/requests/` (un nivel). Comandos: `requests_folder_create`, `requests_folder_rename` (mueve todos los archivos; se niega si el destino existe), `requests_folder_delete` (se niega si tiene peticiones, salvo `deleteRequests`) y `requests_move` (devuelve el id nuevo; se niega si ya hay una con ese nombre). El orden que muestra el panel está en `.astral/requests/_order.json`: `{ "version": 1, "folders": [...], "items": { "": [...], "orders": ["orders/create", ...] } }`, con los ids completos por carpeta (`""` es el nivel superior). `requests_order_get` lo devuelve siempre coherente con los archivos (lo que ya no existe se ignora, lo nuevo se añade al final, también las carpetas vacías) y `requests_order_set` lo guarda. Renombrar, mover y borrar mantienen el orden al día; el archivo sólo se toca si ya existía. `_order.json` y `_collections/` no son ids válidos, así que ningún listado los ve.
+
+**Colecciones.** `.astral/requests/_collections/<id>.json`: `{ "version": 1, "name": "Checkout smoke", "items": [{ "id": "orders/create", "scenario": "Empty cart" }], "stopOnFailure": false, "notes": "…" }`, de 1 a 80 caracteres de nombre y hasta 200 elementos. Guarda ids, no peticiones. Comandos: `requests_collections_list`, `requests_collection_get`, `requests_collection_save` (el id sale del nombre si no se da; `replace` para sobrescribir), `requests_collection_delete`, `requests_collection_run` y `requests_collection_cancel`. Al renombrar una carpeta o mover una petición, los elementos que apuntaban a ella se reescriben; al borrar, se quedan y fallan al ejecutar. La ejecución recorre los elementos **uno a uno por el mismo camino que `requests_run`** (mismo plan de seguridad, mismos secretos, misma confirmación nativa para una escritura en un entorno protegido o un puerto loopback nuevo —se pregunta por elemento— y mismo historial), no abre ninguna superficie de red nueva. Un elemento pasa si respondió y su `expect` efectivo se cumplió (sin `expect`: estado menor que 400). Una petición o un escenario que falta hace fallar ese elemento y la ejecución sigue, salvo con `stopOnFailure`: entonces el resto se marca `skipped`. Tras cada elemento la ventana principal recibe el evento `requests:collection-progress` (`{collection, index, total, item}`); `requests_collection_cancel` se comprueba entre elementos. No hay dos ejecuciones a la vez de la misma colección.
 
 ### `astral.request` en el modo código y en pruebas guardadas
 

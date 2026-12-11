@@ -2835,6 +2835,22 @@ export interface SavedRequest {
   transport?: RequestTransport;
   expect?: RequestExpect;
   notes?: string;
+  /** Named variants (#212). The request's own fields are the implicit `Default`. */
+  scenarios?: RequestScenario[];
+}
+
+/**
+ * A named variant of a request. A field that is present REPLACES the request's field wholesale (an empty `query` or
+ * `headers` object empties it, no merging); an absent one inherits it. The name is 1-80 characters, unique per request
+ * ignoring case, never `Default`; at most 50 scenarios.
+ */
+export interface RequestScenario {
+  name: string;
+  query?: Record<string, string>;
+  headers?: Record<string, string>;
+  body?: RequestBody;
+  expect?: RequestExpect;
+  notes?: string;
 }
 
 /** A variable of the config. Never its value. */
@@ -2879,6 +2895,8 @@ export interface RequestBrief {
   transport: RequestTransport;
   /** `orders/create-order POST {{baseUrl}}/api/orders expect=201,<800ms` */
   summary: string;
+  /** Names of the request's scenarios (the request itself is the implicit `Default`). Rust always sends it. */
+  scenarios?: string[];
   /** The file is not a valid request: why (the other fields are empty). */
   error?: string;
 }
@@ -2908,6 +2926,8 @@ export interface RequestImported {
 export interface RequestRunArgs {
   project: string;
   id?: string;
+  /** A scenario of the request by name (absent or `Default`: the request itself). Works for a draft too. */
+  scenario?: string;
   request?: Partial<SavedRequest> & Pick<SavedRequest, 'method' | 'url'>;
   env?: string;
   /** This run's variables (highest precedence), plain text. */
@@ -2978,6 +2998,8 @@ export interface RequestRunOutcome {
 }
 
 export interface RequestRunResult {
+  /** The scenario that was run, as the request names it; absent for the request itself. */
+  scenario?: string;
   /** Absent when the run could not be recorded (see `note`). */
   runId?: string;
   headline: string;
@@ -2994,6 +3016,8 @@ export interface RequestHistoryEntry {
   /** Canonical root of the project the run was made in. */
   project?: string;
   name: string;
+  /** The scenario that was run; absent for the request itself. */
+  scenario?: string;
   env?: string;
   /** Epoch ms. */
   at: number;
@@ -3013,6 +3037,8 @@ export interface RequestStoredRun {
   project?: string;
   name: string;
   ticket?: string;
+  /** The scenario that was run; absent for the request itself. */
+  scenario?: string;
   at: number;
   astralVersion: string;
   git?: { head?: string; dirty: boolean; changed?: number };
@@ -3206,3 +3232,134 @@ export const requestsOpenApiImport = (
   specSha256: string,
   operations?: string[],
 ): Promise<OpenApiImported> => invoke('requests_openapi_import', { project, ...source, specSha256, operations });
+
+// ── Request folders, order and collections (#212) ───────────────────────────
+
+/** Create an empty folder (one level, `a-z 0-9 -`, 1-64). */
+export const requestsFolderCreate = (project: string, folder: string): Promise<void> =>
+  invoke('requests_folder_create', { project, folder });
+
+/** Rename a folder: its requests' ids change (`from/x` to `to/x`); the order and collection items follow. Refused if `to` exists. */
+export const requestsFolderRename = (project: string, from: string, to: string): Promise<void> =>
+  invoke('requests_folder_rename', { project, from, to });
+
+/** Delete a folder; refused when it holds requests unless `deleteRequests`. Resolves to how many requests were deleted. */
+export const requestsFolderDelete = (project: string, folder: string, deleteRequests = false): Promise<number> =>
+  invoke('requests_folder_delete', { project, folder, deleteRequests });
+
+/** Move a request into `folder` (`null`: the top level). Resolves to the NEW id. Refused on a name collision. */
+export const requestsMove = (project: string, id: string, folder: string | null): Promise<string> =>
+  invoke('requests_move', { project, id, folder });
+
+/**
+ * The saved order. `folders` lists every folder (also empty ones); `items` is keyed by folder name (`""` is the top
+ * level) with full request ids. Always consistent with the files: unknown ids are dropped, new ones appended.
+ */
+export interface RequestsOrder {
+  version: 1;
+  folders: string[];
+  items: Record<string, string[]>;
+}
+
+export const requestsOrderGet = (project: string): Promise<RequestsOrder> => invoke('requests_order_get', { project });
+
+/** Save the arranged order; resolves to what was stored (reconciled with the files). */
+export const requestsOrderSet = (project: string, order: RequestsOrder): Promise<RequestsOrder> =>
+  invoke('requests_order_set', { project, order });
+
+export interface RequestCollectionItem {
+  /** A saved request id. */
+  id: string;
+  /** A scenario of that request; absent is the request itself. */
+  scenario?: string;
+}
+
+/** `.astral/requests/_collections/<id>.json`: name 1-80, at most 200 items. */
+export interface RequestCollection {
+  version: number;
+  name: string;
+  items: RequestCollectionItem[];
+  /** After a failed item, skip the rest. */
+  stopOnFailure: boolean;
+  notes?: string;
+}
+
+export interface RequestCollectionBrief {
+  id: string;
+  name: string;
+  itemCount: number;
+  stopOnFailure: boolean;
+  /** The file is not a valid collection: why. */
+  error?: string;
+}
+
+export const requestsCollectionsList = (project: string): Promise<RequestCollectionBrief[]> =>
+  invoke('requests_collections_list', { project });
+
+export const requestsCollectionGet = (project: string, id: string): Promise<RequestCollection> =>
+  invoke('requests_collection_get', { project, id });
+
+/** Save a collection. Without `id` it is the slug of the name; an existing id needs `replace`. */
+export const requestsCollectionSave = (
+  project: string,
+  collection: Pick<RequestCollection, 'name'> & Partial<Omit<RequestCollection, 'name'>>,
+  opts: { id?: string; replace?: boolean } = {},
+): Promise<RequestSaved> => invoke('requests_collection_save', { project, collection, id: opts.id, replace: opts.replace });
+
+export const requestsCollectionDelete = (project: string, id: string): Promise<void> =>
+  invoke('requests_collection_delete', { project, id });
+
+/** One item of a collection run. `skipped` is absent unless true (an earlier failure with `stopOnFailure`, or a cancel). */
+export interface RequestCollectionItemResult {
+  id: string;
+  /** The request's name; the id when the request could not be read. */
+  name: string;
+  scenario?: string;
+  runId?: string;
+  status?: number;
+  passed: boolean;
+  skipped?: boolean;
+  /** Median ms. */
+  ms?: number;
+  error?: string;
+}
+
+export interface RequestCollectionRun {
+  /** The collection's id. */
+  collection: string;
+  name: string;
+  env?: string | null;
+  /** Epoch ms. */
+  startedAt: number;
+  totalMs: number;
+  passed: number;
+  failed: number;
+  skipped: number;
+  /** Present (true) when the run was cancelled. */
+  cancelled?: boolean;
+  items: RequestCollectionItemResult[];
+}
+
+/** Payload of the `requests:collection-progress` event, emitted to the main window after each item (skipped ones too). */
+export interface RequestCollectionProgress {
+  /** The collection's id. */
+  collection: string;
+  /** 0-based index of the item that just finished. */
+  index: number;
+  total: number;
+  item: RequestCollectionItemResult;
+}
+
+export const REQUESTS_COLLECTION_PROGRESS_EVENT = 'requests:collection-progress';
+
+/**
+ * Run a collection in order through the same path as `requestsRun` (a protected write or a new loopback port asks
+ * the user per item). Resolves when it is over; failed items are in the result, not a rejection. Listen to
+ * `REQUESTS_COLLECTION_PROGRESS_EVENT` for live progress.
+ */
+export const requestsCollectionRun = (project: string, id: string, env?: string): Promise<RequestCollectionRun> =>
+  invoke('requests_collection_run', { project, id, env });
+
+/** Stop a running collection after the item in flight. Resolves to whether it was running. */
+export const requestsCollectionCancel = (project: string, id: string): Promise<boolean> =>
+  invoke('requests_collection_cancel', { project, id });

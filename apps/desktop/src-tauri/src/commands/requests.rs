@@ -24,7 +24,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use astral_mcp::project::{self, EnvInfo, KeychainEntry, SecretRef, VarValue};
-use astral_mcp::requests::exec::{self, Caller, RunInput};
+use astral_mcp::requests::collections::{self, Collection, CollectionItem, CollectionRun, ItemOutcome};
+use astral_mcp::requests::exec::{self, Caller, RunInput, RunOutcome};
+use astral_mcp::requests::folders::{self, Order};
 use astral_mcp::requests::history::{self, HistoryEntry, StoredRun};
 use astral_mcp::requests::import::{self, ImportOptions};
 use astral_mcp::requests::model::{Expect, SavedRequest, Transport};
@@ -34,6 +36,7 @@ use astral_mcp::requests::{evidence, tools};
 use astral_mcp::server::{now_ms, Host};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
+use tauri::{Emitter, EventTarget};
 
 use crate::devmcp::DevMcp;
 
@@ -187,6 +190,8 @@ pub struct RequestBrief {
     pub transport: Transport,
     /// `orders/create-order POST {{baseUrl}}/api/orders expect=201,<800ms`.
     pub summary: String,
+    /// Names of the request's scenarios (the request itself is the implicit `Default`).
+    pub scenarios: Vec<String>,
     /// The file is not a valid request: why.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -215,6 +220,7 @@ pub async fn requests_list(webview: tauri::Webview, project: String) -> Result<V
                     ticket: r.ticket.clone(),
                     transport: r.transport,
                     summary: tidy(&r.summary(&id), 300),
+                    scenarios: r.scenario_names().iter().map(|n| tidy(n, 80)).collect(),
                     error: None,
                     id,
                 },
@@ -225,6 +231,7 @@ pub async fn requests_list(webview: tauri::Webview, project: String) -> Result<V
                     ticket: None,
                     transport: Transport::Auto,
                     summary: id.clone(),
+                    scenarios: Vec::new(),
                     error: Some(tidy(&e, 200)),
                     id,
                 },
@@ -309,7 +316,12 @@ pub async fn requests_save(webview: tauri::Webview, project: String, request: Va
 pub async fn requests_delete(webview: tauri::Webview, project: String, id: String) -> Result<(), String> {
     let host = enter(&webview)?;
     let root = user_root(&host, &project)?;
-    tokio::task::spawn_blocking(move || tools::delete_saved(&root, &id)).await.map_err(join_err)?
+    tokio::task::spawn_blocking(move || {
+        tools::delete_saved(&root, &id)?;
+        folders::forget_id(&root, &id)
+    })
+    .await
+    .map_err(join_err)?
 }
 
 // ── import ───────────────────────────────────────────────────────────────────
@@ -571,6 +583,8 @@ pub async fn requests_recents(webview: tauri::Webview, origin: Option<String>) -
 pub struct RunArgs {
     pub project: String,
     pub id: Option<String>,
+    /// A scenario of the request (by name; absent or `Default` is the request itself).
+    pub scenario: Option<String>,
     /// An unsaved request (the editor's draft). Same shape as a saved file.
     pub request: Option<Value>,
     pub env: Option<String>,
@@ -591,6 +605,9 @@ pub struct RunArgs {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunResult {
+    /// The scenario that was run, as the request names it; absent for the request itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scenario: Option<String>,
     /// The stored run (`requests_run_get`, `requests_export_evidence`); absent when it could not be recorded.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub run_id: Option<String>,
@@ -642,7 +659,7 @@ pub async fn requests_run(webview: tauri::Webview, args: RunArgs) -> Result<RunR
     };
 
     // The request: from its file, or the editor's draft (which gets the same credential check as a save).
-    let (req, request_id) = if let Some(id) = args.id.clone() {
+    let (saved, request_id) = if let Some(id) = args.id.clone() {
         let r2 = root.clone();
         let req = tokio::task::spawn_blocking(move || tools::read_saved(&r2, &id)).await.map_err(join_err)??;
         (req, args.id.clone())
@@ -652,33 +669,13 @@ pub async fn requests_run(webview: tauri::Webview, args: RunArgs) -> Result<RunR
         tools::refuse_secret_literals(&req)?;
         (req, None)
     };
-    if transport.unwrap_or(req.transport) == Transport::Tab {
-        return Err("this request uses the tab transport, which is for agents: choose direct to send it from here".into());
-    }
-
-    // The people's projects widen the allowlist; connected agents' roots only protect.
-    let trusted = host.user_projects();
-    let protect: Vec<PathBuf> = crate::devmcp::client_roots_named().await.into_iter().map(|(_, p)| p).collect();
-    let input = RunInput {
-        request: &req,
-        root: Some(&root),
-        trusted_roots: &trusted,
-        protect_roots: &protect,
-        env: args.env.as_deref(),
-        vars,
-        expect,
-        repeat,
-        repeat_writes: args.repeat_writes,
-        transport,
-        tab_id: None,
-        insecure_tls: args.insecure_tls,
-        caller: Caller::Interactive,
-    };
-    let at = now_ms();
-    let outcome = exec::run(host.as_ref(), input).await?;
-    let (run_id, note) = tools::record_run(host.as_ref(), &outcome, &req, request_id.as_deref(), Some(&root), at).await?;
+    // A scenario replaces fields of the request; what is sent and recorded is the result.
+    let (req, scenario) = saved.resolve_named(args.scenario.as_deref())?;
+    let opts = RunOpts { env: args.env.as_deref(), vars, expect, repeat, repeat_writes: args.repeat_writes, transport, insecure_tls: args.insecure_tls };
+    let (outcome, run_id, note) = execute(&host, &root, &req, request_id.as_deref(), scenario.as_deref(), opts).await?;
     let scrubbed = outcome.for_script();
     Ok(RunResult {
+        scenario: scenario.map(|s| tidy(&s, 80)),
         run_id,
         headline: astral_mcp::redact::scrub_literals(&outcome.headline()),
         repeat_line: outcome.repeat_line().map(|l| astral_mcp::redact::scrub_literals(&l)),
@@ -686,6 +683,366 @@ pub async fn requests_run(webview: tauri::Webview, args: RunArgs) -> Result<RunR
         outcome: scrubbed,
         note,
     })
+}
+
+/// What a run may override. The panel's collection runs use the defaults.
+#[derive(Default)]
+struct RunOpts<'a> {
+    env: Option<&'a str>,
+    vars: BTreeMap<String, String>,
+    expect: Option<Expect>,
+    repeat: Option<u32>,
+    repeat_writes: bool,
+    transport: Option<Transport>,
+    insecure_tls: bool,
+}
+
+/// The one way the panel sends a request, for a single run and for each item
+/// of a collection: the request is already resolved for its scenario. The
+/// people's projects widen the allowlist, connected agents' roots only protect;
+/// the caller is interactive, so a protected write or a new loopback port opens
+/// the native confirmation; the run is recorded. `(outcome, run id, note)`.
+async fn execute(host: &Arc<DevMcp>, root: &Path, req: &SavedRequest, request_id: Option<&str>, scenario: Option<&str>, o: RunOpts<'_>) -> Result<(RunOutcome, Option<String>, Option<String>), String> {
+    if o.transport.unwrap_or(req.transport) == Transport::Tab {
+        return Err("this request uses the tab transport, which is for agents: choose direct to send it from here".into());
+    }
+    let trusted = host.user_projects();
+    let protect: Vec<PathBuf> = crate::devmcp::client_roots_named().await.into_iter().map(|(_, p)| p).collect();
+    let input = RunInput {
+        request: req,
+        root: Some(root),
+        trusted_roots: &trusted,
+        protect_roots: &protect,
+        env: o.env,
+        vars: o.vars,
+        expect: o.expect,
+        repeat: o.repeat,
+        repeat_writes: o.repeat_writes,
+        transport: o.transport,
+        tab_id: None,
+        insecure_tls: o.insecure_tls,
+        caller: Caller::Interactive,
+    };
+    let at = now_ms();
+    let outcome = exec::run(host.as_ref(), input).await?;
+    let (run_id, note) = tools::record_run(host.as_ref(), &outcome, req, request_id, scenario, Some(root), at).await?;
+    Ok((outcome, run_id, note))
+}
+
+// ── folders and order (#212) ─────────────────────────────────────────────────
+
+/// Create an empty request folder (one level, `a-z`, `0-9`, `-`).
+///
+/// # Errors
+///
+/// Not the main window, Developer mode off, an unknown project, a bad or
+/// existing name, 100 folders already, a link in `.astral/requests`.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned values
+pub async fn requests_folder_create(webview: tauri::Webview, project: String, folder: String) -> Result<(), String> {
+    let host = enter(&webview)?;
+    let root = user_root(&host, &project)?;
+    tokio::task::spawn_blocking(move || folders::folder_create(&root, &folder)).await.map_err(join_err)?
+}
+
+/// Rename a folder: its requests move with it (their ids change from
+/// `from/x` to `to/x`), and the saved order and the items of request
+/// collections follow. Refused when `to` exists.
+///
+/// # Errors
+///
+/// Not the main window, Developer mode off, an unknown project, a bad name, a
+/// missing `from`, an existing `to`, a link in `.astral/requests`.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned values
+pub async fn requests_folder_rename(webview: tauri::Webview, project: String, from: String, to: String) -> Result<(), String> {
+    let host = enter(&webview)?;
+    let root = user_root(&host, &project)?;
+    tokio::task::spawn_blocking(move || folders::folder_rename(&root, &from, &to)).await.map_err(join_err)?
+}
+
+/// Delete a folder. A folder with requests is refused unless
+/// `deleteRequests` is true (the panel asks the user first). Returns how
+/// many requests were deleted. Collection items that pointed at them stay and
+/// fail when the collection runs.
+///
+/// # Errors
+///
+/// Not the main window, Developer mode off, an unknown project, a missing
+/// folder, a non-empty folder without `deleteRequests`, files in it that are
+/// not saved requests, a link in `.astral/requests`.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned values
+pub async fn requests_folder_delete(webview: tauri::Webview, project: String, folder: String, delete_requests: Option<bool>) -> Result<usize, String> {
+    let host = enter(&webview)?;
+    let root = user_root(&host, &project)?;
+    tokio::task::spawn_blocking(move || folders::folder_delete(&root, &folder, delete_requests.unwrap_or(false))).await.map_err(join_err)?
+}
+
+/// Move a request into `folder` (`null`: the top level). Returns the new
+/// id; collection items and the saved order follow. Refused when a request
+/// of that name is already there.
+///
+/// # Errors
+///
+/// Not the main window, Developer mode off, an unknown project, a bad id or
+/// folder, a missing request, a collision, a link in `.astral/requests`.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned values
+pub async fn requests_move(webview: tauri::Webview, project: String, id: String, folder: Option<String>) -> Result<String, String> {
+    let host = enter(&webview)?;
+    let root = user_root(&host, &project)?;
+    tokio::task::spawn_blocking(move || folders::move_request(&root, &id, folder.as_deref())).await.map_err(join_err)?
+}
+
+/// The order of folders and requests the panel shows: `{version, folders, items}`
+/// with `items` keyed by folder (`""` is the top level) and holding full ids.
+/// Always consistent with the files: unknown names are dropped, new ones appended.
+///
+/// # Errors
+///
+/// Not the main window, Developer mode off, an unknown project, a link in `.astral/requests`.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned values
+pub async fn requests_order_get(webview: tauri::Webview, project: String) -> Result<Order, String> {
+    let host = enter(&webview)?;
+    let root = user_root(&host, &project)?;
+    tokio::task::spawn_blocking(move || folders::order_get(&root)).await.map_err(join_err)?
+}
+
+/// Save the order the panel arranged; returns what was stored (as `requestsOrderGet` would).
+///
+/// # Errors
+///
+/// Not the main window, Developer mode off, an unknown project, a name that
+/// is not a valid folder or id, too many entries, a link in `.astral/requests`.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned values
+pub async fn requests_order_set(webview: tauri::Webview, project: String, order: Order) -> Result<Order, String> {
+    let host = enter(&webview)?;
+    let root = user_root(&host, &project)?;
+    tokio::task::spawn_blocking(move || folders::order_set(&root, &order)).await.map_err(join_err)?
+}
+
+// ── request collections (#212) ───────────────────────────────────────────────
+
+/// One row of the collection list.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CollectionBrief {
+    pub id: String,
+    pub name: String,
+    pub item_count: usize,
+    pub stop_on_failure: bool,
+    /// The file is not a valid collection: why.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// The request collections of a project, sorted by id.
+///
+/// # Errors
+///
+/// Not the main window, Developer mode off, an unknown project, a link in `.astral/requests`.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned values
+pub async fn requests_collections_list(webview: tauri::Webview, project: String) -> Result<Vec<CollectionBrief>, String> {
+    let host = enter(&webview)?;
+    let root = user_root(&host, &project)?;
+    tokio::task::spawn_blocking(move || -> Result<Vec<CollectionBrief>, String> {
+        Ok(collections::collection_ids(&root)?
+            .into_iter()
+            .map(|id| match collections::read_collection(&root, &id) {
+                Ok(c) => CollectionBrief { name: tidy(&c.name, 120), item_count: c.items.len(), stop_on_failure: c.stop_on_failure, error: None, id },
+                Err(e) => CollectionBrief { name: id.clone(), item_count: 0, stop_on_failure: false, error: Some(tidy(&e, 200)), id },
+            })
+            .collect())
+    })
+    .await
+    .map_err(join_err)?
+}
+
+/// One collection as its file holds it: `{version, name, items: [{id, scenario?}], stopOnFailure, notes?}`.
+///
+/// # Errors
+///
+/// Not the main window, Developer mode off, an unknown project, a missing or invalid collection.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned values
+pub async fn requests_collection_get(webview: tauri::Webview, project: String, id: String) -> Result<Collection, String> {
+    let host = enter(&webview)?;
+    let root = user_root(&host, &project)?;
+    tokio::task::spawn_blocking(move || collections::read_collection(&root, &id)).await.map_err(join_err)?
+}
+
+/// A collection value from the panel: `version` defaults to 1 and unknown keys are refused.
+fn collection_from(v: Value) -> Result<Collection, String> {
+    let Value::Object(mut o) = v else { return Err("collection must be an object: {name, items, stopOnFailure, notes}".into()) };
+    o.entry("version").or_insert_with(|| json!(1));
+    serde_json::from_value::<Collection>(Value::Object(o)).map_err(|e| format!("collection is not valid: {e}"))
+}
+
+/// Save a collection. `id` picks the file; without it the id is the slug of the
+/// name. An existing id is overwritten only with `replace: true`.
+///
+/// # Errors
+///
+/// Not the main window, Developer mode off, an unknown project, an invalid
+/// collection (name over 80 characters, over 200 items, an item that is not a
+/// request id), an existing id without `replace`, a link in `.astral/requests`.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned values
+pub async fn requests_collection_save(webview: tauri::Webview, project: String, collection: Value, id: Option<String>, replace: Option<bool>) -> Result<Saved, String> {
+    let host = enter(&webview)?;
+    let root = user_root(&host, &project)?;
+    let mut c = collection_from(collection)?;
+    c.name = tidy(&c.name, collections::MAX_NAME + 1);
+    tokio::task::spawn_blocking(move || -> Result<Saved, String> {
+        c.normalize()?;
+        let id = id.unwrap_or_else(|| astral_mcp::requests::model::slug(&c.name));
+        let path = collections::write_collection(&root, &id, &c, replace.unwrap_or(false))?;
+        Ok(Saved { summary: tidy(&format!("{id}  {}  {} items", c.name, c.items.len()), 300), id, path })
+    })
+    .await
+    .map_err(join_err)?
+}
+
+/// Delete a collection file (the requests in it stay). The panel asks the user first.
+///
+/// # Errors
+///
+/// Not the main window, Developer mode off, an unknown project, a missing or non-plain file.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned values
+pub async fn requests_collection_delete(webview: tauri::Webview, project: String, id: String) -> Result<(), String> {
+    let host = enter(&webview)?;
+    let root = user_root(&host, &project)?;
+    tokio::task::spawn_blocking(move || collections::delete_collection(&root, &id)).await.map_err(join_err)?
+}
+
+/// The event [`requests_collection_run`] emits to the main window after each item.
+pub const EVENT_COLLECTION_PROGRESS: &str = "requests:collection-progress";
+
+/// `{collection, index, total, item}`: `item` is an element of the run's `items`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CollectionProgress<'a> {
+    collection: &'a str,
+    index: usize,
+    total: usize,
+    item: &'a collections::ItemResult,
+}
+
+/// Collections being run now: `<project>\0<id>` to their cancel flag.
+static RUNNING: std::sync::LazyLock<std::sync::Mutex<BTreeMap<String, Arc<std::sync::atomic::AtomicBool>>>> = std::sync::LazyLock::new(|| std::sync::Mutex::new(BTreeMap::new()));
+
+fn running() -> std::sync::MutexGuard<'static, BTreeMap<String, Arc<std::sync::atomic::AtomicBool>>> {
+    RUNNING.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn running_key(root: &Path, id: &str) -> String {
+    format!("{}\0{id}", root.display())
+}
+
+/// Takes a collection's place in [`RUNNING`] and gives it back on drop, however the run ends.
+#[derive(Debug)]
+struct RunGuard {
+    key: String,
+    cancel: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl RunGuard {
+    fn take(key: String) -> Result<Self, String> {
+        let mut r = running();
+        if r.contains_key(&key) {
+            return Err("this collection is already running".into());
+        }
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        r.insert(key.clone(), Arc::clone(&cancel));
+        Ok(Self { key, cancel })
+    }
+}
+
+impl Drop for RunGuard {
+    fn drop(&mut self) {
+        running().remove(&self.key);
+    }
+}
+
+/// Run a collection: its items in order, one at a time, each through the same
+/// run path as `requestsRun` (same safety plan, secrets, native confirmations
+/// and recorded history; a protected write asks the user per item). A missing
+/// request or scenario fails that item; the run goes on unless the collection
+/// has `stopOnFailure`, then the rest are `skipped`. After each item (skipped
+/// ones too) the main window gets the event `requests:collection-progress` with
+/// `{collection, index, total, item}`. An item passes when it answered and its
+/// effective `expect` held (no `expect`: status below 400).
+///
+/// # Errors
+///
+/// Not the main window, Developer mode off, an unknown project, a missing or
+/// invalid collection, the same collection already running. Failures of items
+/// are in the result, not errors.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned values
+pub async fn requests_collection_run(webview: tauri::Webview, app: tauri::AppHandle, project: String, id: String, env: Option<String>) -> Result<CollectionRun, String> {
+    let host = enter(&webview)?;
+    let root = user_root(&host, &project)?;
+    let (r2, id2) = (root.clone(), id.clone());
+    let coll = tokio::task::spawn_blocking(move || collections::read_collection(&r2, &id2)).await.map_err(join_err)??;
+    let guard = RunGuard::take(running_key(&root, &id))?;
+    let (host_ref, root_ref, env_ref) = (&host, root.as_path(), env.as_deref());
+    let run = collections::run(
+        &id,
+        &coll,
+        env_ref,
+        &guard.cancel,
+        |item| async move { run_item(host_ref, root_ref, env_ref, item).await },
+        |index, total, item| {
+            let _ = app.emit_to(EventTarget::webview(crate::commands::browser::MAIN_WINDOW), EVENT_COLLECTION_PROGRESS, CollectionProgress { collection: &id, index, total, item });
+        },
+    )
+    .await;
+    drop(guard);
+    Ok(run)
+}
+
+/// One item of a collection: read the request, resolve its scenario, send it as
+/// [`requests_run`] does. Never fails: a refusal is the item's `error`.
+async fn run_item(host: &Arc<DevMcp>, root: &Path, env: Option<&str>, item: CollectionItem) -> ItemOutcome {
+    let fail = |name: Option<String>, e: &str| ItemOutcome { name, error: Some(tidy(e, 300)), ..ItemOutcome::default() };
+    let (r2, id2) = (root.to_path_buf(), item.id.clone());
+    let saved = match tokio::task::spawn_blocking(move || tools::read_saved(&r2, &id2)).await {
+        Ok(Ok(r)) => r,
+        Ok(Err(e)) => return fail(None, &e),
+        Err(e) => return fail(None, &e.to_string()),
+    };
+    let name = Some(tidy(&saved.name, 120));
+    let (req, scenario) = match saved.resolve_named(item.scenario.as_deref()) {
+        Ok(r) => r,
+        Err(e) => return fail(name, &e),
+    };
+    match execute(host, root, &req, Some(&item.id), scenario.as_deref(), RunOpts { env, ..RunOpts::default() }).await {
+        Ok((outcome, run_id, _note)) => ItemOutcome::from_run(&outcome, name, run_id),
+        Err(e) => fail(name, &e),
+    }
+}
+
+/// Stop a running collection after the item that is in flight: the rest are
+/// skipped and the run's result says `cancelled`. `true` when it was running.
+///
+/// # Errors
+///
+/// Not the main window, Developer mode off, an unknown project.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned values
+pub async fn requests_collection_cancel(webview: tauri::Webview, project: String, id: String) -> Result<bool, String> {
+    let host = enter(&webview)?;
+    let root = user_root(&host, &project)?;
+    Ok(running().get(&running_key(&root, &id)).is_some_and(|c| {
+        c.store(true, std::sync::atomic::Ordering::SeqCst);
+        true
+    }))
 }
 
 // ── history and evidence ─────────────────────────────────────────────────────
@@ -964,6 +1321,49 @@ mod tests {
         let tok = v.vars.iter().find(|x| x.name == "tok").unwrap();
         assert_eq!((tok.source, tok.set), ("env", Some(false)));
         assert_eq!(v.vars.iter().find(|x| x.name == "sku").unwrap().source, "plain");
+    }
+
+    #[test]
+    fn run_args_take_a_scenario_and_a_brief_lists_the_names() {
+        let a: RunArgs = serde_json::from_str(r#"{"project":"/p","id":"a","scenario":"Empty cart"}"#).unwrap();
+        assert_eq!(a.scenario.as_deref(), Some("Empty cart"));
+        let b = RequestBrief { id: "a".into(), name: "A".into(), method: "GET".into(), url: "/".into(), ticket: None, transport: Transport::Auto, summary: "a".into(), scenarios: vec!["X".into()], error: None };
+        assert_eq!(serde_json::to_value(&b).unwrap()["scenarios"], json!(["X"]));
+    }
+
+    #[test]
+    fn a_collection_from_the_panel_gets_a_version_and_refuses_unknown_keys() {
+        let c = collection_from(json!({"name": "Smoke", "items": [{"id": "a", "scenario": "X"}], "stopOnFailure": true})).unwrap();
+        assert_eq!((c.version, c.items.len(), c.stop_on_failure), (1, 1, true));
+        assert!(collection_from(json!({"name": "n", "bogus": 1})).is_err() && collection_from(json!([1])).is_err());
+        let j = serde_json::to_value(&c).unwrap();
+        assert_eq!((j["stopOnFailure"].as_bool(), j["items"][0]["scenario"].as_str()), (Some(true), Some("X")));
+        let brief = CollectionBrief { id: "smoke".into(), name: "Smoke".into(), item_count: 1, stop_on_failure: false, error: None };
+        assert_eq!(serde_json::to_value(&brief).unwrap(), json!({"id": "smoke", "name": "Smoke", "itemCount": 1, "stopOnFailure": false}));
+    }
+
+    #[test]
+    fn a_collection_runs_once_at_a_time_and_a_cancel_reaches_its_flag() {
+        let root = Path::new("/p");
+        let g = RunGuard::take(running_key(root, "smoke")).unwrap();
+        assert!(RunGuard::take(running_key(root, "smoke")).unwrap_err().contains("already running"));
+        let other = RunGuard::take(running_key(root, "other")).unwrap();
+        assert!(!g.cancel.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(running().get(&running_key(root, "smoke")).is_some_and(|c| {
+            c.store(true, std::sync::atomic::Ordering::SeqCst);
+            true
+        }));
+        assert!(g.cancel.load(std::sync::atomic::Ordering::SeqCst) && !other.cancel.load(std::sync::atomic::Ordering::SeqCst));
+        drop(g);
+        assert!(RunGuard::take(running_key(root, "smoke")).is_ok(), "the place is free again after the run");
+    }
+
+    #[test]
+    fn the_progress_event_carries_the_collection_index_total_and_item() {
+        let item = collections::ItemResult { id: "a".into(), name: "A".into(), passed: true, status: Some(200), ..collections::ItemResult::default() };
+        let v = serde_json::to_value(CollectionProgress { collection: "smoke", index: 0, total: 3, item: &item }).unwrap();
+        assert_eq!((v["collection"].as_str(), v["index"].as_u64(), v["total"].as_u64()), (Some("smoke"), Some(0), Some(3)));
+        assert_eq!((v["item"]["id"].as_str(), v["item"]["passed"].as_bool(), v["item"]["status"].as_u64()), (Some("a"), Some(true), Some(200)));
     }
 
     #[test]

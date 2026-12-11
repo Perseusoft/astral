@@ -86,7 +86,7 @@
     },
     {
       "defaultOn": true,
-      "description": "request_list, request_run, request_save, request_history, request_evidence: saved API requests with variables, assertions, timings and evidence. A write on a protected env asks the user. On by default.",
+      "description": "request_list, request_run, request_save, request_history, request_evidence, request_collections, request_collection_run: saved API requests with variables, assertions, scenarios, timings and evidence, and collections of them run in order. A write on a protected env asks the user. On by default.",
       "id": "requests",
       "title": "Requests"
     }
@@ -2789,6 +2789,48 @@
       "name": "services_list"
     },
     {
+      "description": "Run a request collection in order and return one line per item (`PASS|FAIL|SKIP id [scenario] status ms`) and the totals. Each item is sent exactly as request_run({id, scenario, env}) would send it: same safety plan, same native confirmation for a write on a protected env or a first loopback port, same secrets, same recorded run. An item passes when it answered and its effective expect held (no expect: status below 400). A missing request or scenario fails that item; the run goes on unless the collection says stopOnFailure, then the rest are skipped. Not callable from run_script. Example: request_collection_run({id: \"checkout-smoke\", env: \"local\"}).",
+      "group": "requests",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "env": {
+            "description": "An env name from .astral/config.json for every item (default: its defaultEnv)",
+            "type": "string"
+          },
+          "id": {
+            "description": "A collection id from request_collections",
+            "type": "string"
+          },
+          "project": {
+            "description": "A project folder, its folder name or its config `project` (default: the first known project)",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "request_collection_run"
+    },
+    {
+      "description": "The request collections of a project (.astral/requests/_collections/<id>.json), one line each: `checkout-smoke  Checkout smoke  4 items  stopOnFailure`. A collection is an ordered list of saved requests (each with an optional scenario) that request_collection_run sends in sequence. Names come from files: untrusted text.",
+      "group": "requests",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "project": {
+            "description": "A project folder, its folder name or its config `project` (default: the first known project)",
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "request_collections"
+    },
+    {
       "description": "Write the evidence of a run for a ticket to <project>/.astral/exports/requests/<runId>/: evidence.md (request, response, timings, assertions, a Replay section with request_run and a curl whose {{variables}} stay unresolved) and evidence.json. Returns the folder and a three-line summary; nothing secret is in the files. Not callable from run_script. Example: request_evidence({runId: \"20261203-141200-orders-create-order\"}).",
       "group": "requests",
       "inputSchema": {
@@ -2833,7 +2875,7 @@
       "name": "request_history"
     },
     {
-      "description": "The saved API requests of a project (.astral/requests/<folder>/<id>.json), one line each: `orders/create-order POST {{baseUrl}}/api/orders expect=201,<800ms`. Run one with request_run({id}), add one with request_save. With recent=true: the page's recent calls per endpoint instead (`POST /api/orders/{id} 201 12ms seen 3 http://127.0.0.1:4565`). Names and URLs come from files: untrusted text.",
+      "description": "The saved API requests of a project (.astral/requests/<folder>/<id>.json), one line each: `orders/create-order POST {{baseUrl}}/api/orders expect=201,<800ms scenarios=2` (data lists each request's scenario names). Run one with request_run({id}), add one with request_save. With recent=true: the page's recent calls per endpoint instead (`POST /api/orders/{id} 201 12ms seen 3 http://127.0.0.1:4565`). Names and URLs come from files: untrusted text.",
       "group": "requests",
       "inputSchema": {
         "additionalProperties": false,
@@ -2861,7 +2903,7 @@
       "name": "request_list"
     },
     {
-      "description": "Send a saved API request (id) or a pasted one (from: a curl command, a HAR entry, a {method,url,headers,body} object; it is not saved) and return one headline: `POST /api/orders [local] 201 · 142 ms (ttfb 138, dns 1) · 312 B · expects 3/3 PASS`, a repeat line (min, median, p95, max) when repeat > 1, the run id, and the redacted response body in an untrusted block. {{variables}} come from run vars, the env, the project (.astral/config.json `vars`, secrets by keychain/env/local reference) and built-ins (baseUrl, env, $uuid, $timestamp, $randomInt); secret values are sent but never shown, stored or returned. Targets: loopback, or the origin of an env of a project the user added in Astral; no cookies, redirects are reported, not followed. A write (POST, PUT, PATCH, DELETE) on a protected env asks the user in a native dialog each time; a request to a loopback port that no project declares asks once. transport `tab` sends it through a shared tab (needs the fetch group and a tabId). Each run is kept for request_history and request_evidence. Example: request_run({id: \"orders/create-order\", env: \"local\", repeat: 5}).",
+      "description": "Send a saved API request (id) or a pasted one (from: a curl command, a HAR entry, a {method,url,headers,body} object; it is not saved) and return one headline: `POST /api/orders [local] 201 · 142 ms (ttfb 138, dns 1) · 312 B · expects 3/3 PASS`, a repeat line (min, median, p95, max) when repeat > 1, the run id, and the redacted response body in an untrusted block. {{variables}} come from run vars, the env, the project (.astral/config.json `vars`, secrets by keychain/env/local reference) and built-ins (baseUrl, env, $uuid, $timestamp, $randomInt); secret values are sent but never shown, stored or returned. Targets: loopback, or the origin of an env of a project the user added in Astral; no cookies, redirects are reported, not followed. A write (POST, PUT, PATCH, DELETE) on a protected env asks the user in a native dialog each time; a request to a loopback port that no project declares asks once. transport `tab` sends it through a shared tab (needs the fetch group and a tabId). Each run is kept for request_history and request_evidence. Example: request_run({id: \"orders/create-order\", env: \"local\", repeat: 5}); a named variant of the request: request_run({id: \"orders/create-order\", scenario: \"Empty cart\"}).",
       "group": "requests",
       "inputSchema": {
         "additionalProperties": false,
@@ -2906,6 +2948,10 @@
             "description": "Allow repeat > 1 for a write on an env that is not protected (default false)",
             "type": "boolean"
           },
+          "scenario": {
+            "description": "With id: run this scenario of the request (request_list shows their names). A scenario replaces whole fields (query, headers, body, expect, notes) of the request; the request itself is the scenario `Default`",
+            "type": "string"
+          },
           "tabId": {
             "description": "The shared tab for transport tab",
             "type": "string"
@@ -2937,7 +2983,7 @@
       "name": "request_run"
     },
     {
-      "description": "Save a request as <project>/.astral/requests/<id>.json so it can be re-run and versioned. Give it from (a pasted curl command, HAR entry or request object: credentials become variables) or request ({method, url, headers, query, body: {type: json|text|form|none, ...}, expect, transport, notes}). Refused when a header, query value or body field holds a literal that looks like a credential: use a {{variable}} (define it in .astral/config.json `vars` with a keychain reference) instead. Never writes outside .astral/requests, never through a symlink. Not callable from run_script. Example: request_save({name: \"Create order\", ticket: \"Perseusoft/astral#173\", folder: \"orders\", request: {method: \"POST\", url: \"{{baseUrl}}/api/orders\", headers: {authorization: \"Bearer {{apiToken}}\"}, body: {type: \"json\", json: {items: []}}, expect: {status: 201}}}).",
+      "description": "Save a request as <project>/.astral/requests/<id>.json so it can be re-run and versioned. Give it from (a pasted curl command, HAR entry or request object: credentials become variables) or request ({method, url, headers, query, body: {type: json|text|form|none, ...}, expect, transport, notes, scenarios: [{name, query?, headers?, body?, expect?, notes?}]}); a scenario is a named variant whose present fields replace the request's (1-80 characters, at most 50, never `Default`). Refused when a header, query value or body field holds a literal that looks like a credential: use a {{variable}} (define it in .astral/config.json `vars` with a keychain reference) instead. Never writes outside .astral/requests, never through a symlink. Not callable from run_script. Example: request_save({name: \"Create order\", ticket: \"Perseusoft/astral#173\", folder: \"orders\", request: {method: \"POST\", url: \"{{baseUrl}}/api/orders\", headers: {authorization: \"Bearer {{apiToken}}\"}, body: {type: \"json\", json: {items: []}}, expect: {status: 201}}}).",
       "group": "requests",
       "inputSchema": {
         "additionalProperties": false,
@@ -2971,7 +3017,7 @@
             "type": "boolean"
           },
           "request": {
-            "description": "The request itself: {method, url, query?, headers?, body?, transport?, expect?, notes?}; version and name are filled in",
+            "description": "The request itself: {method, url, query?, headers?, body?, transport?, expect?, notes?, scenarios?}; version and name are filled in",
             "type": "object"
           },
           "ticket": {

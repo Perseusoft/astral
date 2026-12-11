@@ -211,6 +211,25 @@ impl RunOutcome {
         self.error.is_none() && self.response.is_some() && self.expects.iter().all(|e| e.pass)
     }
 
+    /// The verdict of a collection step (#212): it answered and every assertion
+    /// held; a request with no assertions passes when the status is below 400.
+    #[must_use]
+    pub fn step_passed(&self) -> bool {
+        self.passed() && (!self.expects.is_empty() || self.response.as_ref().is_some_and(|r| r.status < 400))
+    }
+
+    /// Why [`RunOutcome::step_passed`] is false, in Astral's words (the status
+    /// and the names of the failed assertions; never a server's text). `None` when it passed.
+    #[must_use]
+    pub fn step_failure(&self) -> Option<String> {
+        if self.step_passed() {
+            return None;
+        }
+        let Some(r) = &self.response else { return Some("no answer: the request was not completed".to_owned()) };
+        let failed: Vec<&str> = self.expects.iter().filter(|e| !e.pass).map(|e| e.check.as_str()).collect();
+        Some(if failed.is_empty() { format!("status {} and the request has no expect (a status of 400 or more fails)", r.status) } else { format!("failed: {}", failed.join("; ")) })
+    }
+
     /// The time to show: the median of the repeats.
     #[must_use]
     pub fn ms(&self) -> Option<f64> {

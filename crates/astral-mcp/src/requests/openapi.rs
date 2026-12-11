@@ -31,7 +31,7 @@ use serde_json::{Map, Value};
 use url::Url;
 
 use super::import::{camel, NewVar};
-use super::model::{self, Body, Expect, SavedRequest, Transport};
+use super::model::{self, Body, Expect, SavedRequest, Scenario, Transport};
 use super::{plan, tools, MAX_FILE_BYTES};
 
 /// The document is at most this large.
@@ -412,6 +412,7 @@ impl<'d> Cx<'d> {
             transport: Transport::Direct,
             expect: Expect::default(),
             notes: op.get("description").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(|s| crate::capture::clean_text(s, 600, true)),
+            scenarios: Vec::new(),
         };
 
         let params = self.parameters(item, op);
@@ -525,6 +526,8 @@ impl<'d> Cx<'d> {
     fn body(&mut self, req: &mut SavedRequest, op: &'d Map<String, Value>, params: &[Param<'d>]) {
         let can = !matches!(req.method.as_str(), "GET" | "HEAD");
         let mut body = Body::None;
+        // The other named examples of the chosen media type: scenarios.
+        let mut extra: Vec<(String, Body)> = Vec::new();
         if self.v2 {
             if let Some(p) = params.iter().find(|p| p.loc == "body") {
                 let ex = p.node.pointer("/schema/example").and_then(|e| self.copy_example(e));
@@ -558,14 +561,10 @@ impl<'d> Cx<'d> {
                         let ex = media.get("example").and_then(|e| self.copy_example(e)).or_else(|| self.first_example(media.get("examples")));
                         let v = ex.unwrap_or_else(|| media.get("schema").map_or(Value::Null, |s| self.sample(s, 0, &mut Vec::new())));
                         let lmt = mt.to_ascii_lowercase();
-                        body = if lmt.contains("json") {
-                            Body::Json { json: v }
-                        } else if lmt.contains("x-www-form-urlencoded") {
-                            let form = v.as_object().map(|m| m.iter().map(|(k, x)| (k.clone(), scalar(x))).collect()).unwrap_or_default();
-                            Body::Form { form }
-                        } else {
-                            Body::Text { text: scalar(&v), content_type: Some(lmt) }
-                        };
+                        body = shape_body(&lmt, v);
+                        if can {
+                            extra = self.named_examples(media.get("examples"), &lmt);
+                        }
                     }
                 }
             }
@@ -577,7 +576,53 @@ impl<'d> Cx<'d> {
             self.note(&format!("the body of a {} operation was left out", req.method));
             return;
         }
-        match &mut body {
+        self.clean_body(&mut body);
+        req.body = body;
+        for (name, mut b) in extra {
+            self.clean_body(&mut b);
+            let sc = Scenario { name, body: Some(b), ..Scenario::default() };
+            // A request is at most one file: keep the scenarios that fit.
+            if json_size(req) + json_size(&sc) > MAX_FILE_BYTES {
+                self.note("some named examples were not imported: a saved request is at most 512 KB");
+                break;
+            }
+            req.scenarios.push(sc);
+        }
+    }
+
+    /// Every entry of an `examples` map (when it has more than one) as a
+    /// scenario body, named by its `summary`, else its key. Names are unique
+    /// ignoring case, 80 characters at most, never `Default`.
+    fn named_examples(&mut self, examples: Option<&'d Value>, media_type: &str) -> Vec<(String, Body)> {
+        let Some(map) = examples.and_then(Value::as_object).filter(|m| m.len() > 1) else { return Vec::new() };
+        let mut taken: BTreeSet<String> = BTreeSet::from([model::DEFAULT_SCENARIO.to_lowercase()]);
+        let mut out = Vec::new();
+        for (key, entry) in map {
+            if out.len() >= model::MAX_SCENARIOS {
+                self.note("a media type has more named examples than a request has scenarios: the rest were not imported");
+                break;
+            }
+            let Some(node) = self.deref(entry) else { continue };
+            let Some(value) = node.get("value") else { continue };
+            let Some(copy) = self.copy_example(value) else { continue };
+            let raw = node.get("summary").and_then(Value::as_str).map(|s| crate::capture::clean_text(s, model::MAX_SCENARIO_NAME, false)).filter(|s| !s.trim().is_empty());
+            let base: String = raw.unwrap_or_else(|| crate::capture::clean_text(key, model::MAX_SCENARIO_NAME, false)).trim().chars().take(model::MAX_SCENARIO_NAME).collect();
+            let base = if base.is_empty() { "example".to_owned() } else { base };
+            let mut name = base.clone();
+            let mut n = 2;
+            while !taken.insert(name.to_lowercase()) {
+                let suffix = format!(" ({n})");
+                name = format!("{}{suffix}", base.chars().take(model::MAX_SCENARIO_NAME - suffix.chars().count()).collect::<String>());
+                n += 1;
+            }
+            out.push((name, shape_body(media_type, copy)));
+        }
+        out
+    }
+
+    /// Credential-named fields become variables; used for a body and each scenario's.
+    fn clean_body(&mut self, body: &mut Body) {
+        match body {
             Body::Json { json } => {
                 let mut v = std::mem::take(json);
                 self.sanitize(&mut v);
@@ -596,7 +641,6 @@ impl<'d> Cx<'d> {
             }
             _ => {}
         }
-        req.body = body;
     }
 
     /// Credential-named keys become variables; generated-looking strings a placeholder.
@@ -771,6 +815,18 @@ impl<'d> Cx<'d> {
             out.insert(k.clone(), self.sample(p, depth + 1, stack));
         }
         Value::Object(out)
+    }
+}
+
+/// A body value of a media type (lower-case) as a saved request body.
+fn shape_body(media_type: &str, v: Value) -> Body {
+    if media_type.contains("json") {
+        Body::Json { json: v }
+    } else if media_type.contains("x-www-form-urlencoded") {
+        let form = v.as_object().map(|m| m.iter().map(|(k, x)| (k.clone(), scalar(x))).collect()).unwrap_or_default();
+        Body::Form { form }
+    } else {
+        Body::Text { text: scalar(&v), content_type: Some(media_type.to_owned()) }
     }
 }
 
@@ -1113,6 +1169,78 @@ mod tests {
         assert_eq!(json["nested"]["accessToken"], "{{accessToken}}");
         assert_eq!(json["nested"]["memo"], "string");
         assert_eq!(json["user"], "me");
+    }
+
+    fn media_examples(examples: Value) -> OpenApiPreview {
+        pv(&v3(json!({
+            "components": {"examples": {"shared": {"summary": "From a $ref", "value": {"name": "ref"}}}},
+            "paths": {"/pets": {
+                "post": {"operationId": "addPet", "requestBody": {"content": {"application/json": {"examples": examples}}}},
+                "get": {"operationId": "listPets", "requestBody": {"content": {"application/json": {"examples": {"a": {"value": {"x": 1}}, "b": {"value": {"x": 2}}}}}}}
+            }}
+        })))
+    }
+
+    #[test]
+    fn several_named_examples_become_scenarios_and_the_first_stays_the_base_body() {
+        let long = "L".repeat(120);
+        let p = media_examples(json!({
+            "first": {"summary": "Valid pet", "value": {"name": "Rex", "token": "fake-stripe-key-for-tests"}},
+            "empty": {"value": {"name": ""}},
+            "dup": {"summary": "valid PET", "value": {"name": "Dup"}},
+            "named_default": {"summary": "Default", "value": {"name": "d"}},
+            "viaref": {"$ref": "#/components/examples/shared"},
+            "long": {"summary": long, "value": {"name": "long"}},
+        }));
+        let o = op(&p, "pets/addpet");
+        // The map is ordered by key, so the base is the first key: `dup`.
+        let Body::Json { json: base } = &o.request.body else { panic!("{:?}", o.request.body) };
+        assert_eq!(base, &json!({"name": "Dup"}), "the first entry stays the base body");
+        let names: Vec<&str> = o.request.scenarios.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names.len(), 6, "{names:?}");
+        assert!(names.contains(&"empty") && names.contains(&"valid PET") && names.contains(&"From a $ref"));
+        assert!(names.contains(&"Valid pet (2)"), "a clash ignoring case gets a suffix: {names:?}");
+        assert!(names.contains(&"Default (2)"), "never the implicit name: {names:?}");
+        assert!(names.iter().all(|n| n.chars().count() <= model::MAX_SCENARIO_NAME));
+        assert!(names.iter().any(|n| n.starts_with("LLLL") && n.chars().count() == model::MAX_SCENARIO_NAME), "truncated to 80");
+        // Credential rules apply to scenarios too: nothing generated-looking is copied.
+        let valid = o.request.scenarios.iter().find(|s| s.name == "Valid pet (2)").unwrap();
+        let Some(Body::Json { json }) = &valid.body else { panic!() };
+        assert_eq!(json["token"], "{{token}}");
+        assert!(!all_text(&p).contains("sk_live_51H8"));
+        // A scenario only carries a body; the rest is inherited.
+        assert!(o.request.scenarios.iter().all(|s| s.query.is_none() && s.headers.is_none() && s.expect.is_none()));
+        let mut r = o.request.clone();
+        r.normalize().unwrap();
+        assert!(r.secret_literals().is_empty(), "{:?}", r.secret_literals());
+        assert_eq!(r.resolve(Some("valid pet (2)")).unwrap().body, valid.body.clone().unwrap());
+        // A GET drops its body, and so its scenarios; one example is no scenario.
+        assert!(op(&p, "pets/listpets").request.scenarios.is_empty());
+        let one = media_examples(json!({"only": {"value": {"name": "solo"}}}));
+        assert!(op(&one, "pets/addpet").request.scenarios.is_empty());
+    }
+
+    #[test]
+    fn scenarios_stop_at_the_size_of_a_request_file_and_a_cap_of_fifty() {
+        let big = "x".repeat(MAX_FILE_BYTES / 3);
+        let p = media_examples(json!({"a": {"value": {"n": big}}, "b": {"value": {"n": big}}, "c": {"value": {"n": big}}, "d": {"value": {"n": big}}}));
+        let o = op(&p, "pets/addpet");
+        assert!(json_size(&o.request) <= MAX_FILE_BYTES, "the operation is kept, with the scenarios that fit");
+        assert!(!o.request.scenarios.is_empty() && o.request.scenarios.len() < 4);
+        assert!(p.notes.iter().any(|n| n.contains("named examples")));
+        let many: Map<String, Value> = (0..60).map(|i| (format!("e{i:02}"), json!({"value": {"i": i}}))).collect();
+        let p = media_examples(Value::Object(many));
+        assert_eq!(op(&p, "pets/addpet").request.scenarios.len(), model::MAX_SCENARIOS);
+        assert!(p.notes.iter().any(|n| n.contains("more named examples than a request has scenarios")));
+    }
+
+    #[test]
+    fn imported_scenarios_are_saved_and_read_back() {
+        let d = tempfile::tempdir().unwrap();
+        let p = media_examples(json!({"a": {"summary": "One", "value": {"i": 1}}, "b": {"summary": "Two", "value": {"i": 2}}}));
+        let ops: Vec<&OpenApiOperation> = p.operations.iter().filter(|o| o.id == "pets/addpet").collect();
+        assert_eq!(save(d.path(), &ops).created, ["pets/addpet"]);
+        assert_eq!(tools::read_saved(d.path(), "pets/addpet").unwrap().scenario_names(), ["One", "Two"]);
     }
 
     #[test]

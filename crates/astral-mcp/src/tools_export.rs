@@ -28,7 +28,7 @@ const GROUPS: &[(&str, ToolGroup, &str, &str)] = &[
     ("script", ToolGroup::Script, "Scripts", "run_script: agent-written JavaScript in a sandbox that calls the other tools. Off by default."),
     ("tests", ToolGroup::Tests, "Tests", "Test runs and saved tests. Needs the Scripts group as well."),
     ("services", ToolGroup::Services, "Services", "services_list: the dev services listening on this computer and Docker containers that publish a port. Read only; on by default."),
-    ("requests", ToolGroup::Requests, "Requests", "request_list, request_run, request_save, request_history, request_evidence: saved API requests with variables, assertions, timings and evidence. A write on a protected env asks the user. On by default."),
+    ("requests", ToolGroup::Requests, "Requests", "request_list, request_run, request_save, request_history, request_evidence, request_collections, request_collection_run: saved API requests with variables, assertions, scenarios, timings and evidence, and collections of them run in order. A write on a protected env asks the user. On by default."),
 ];
 
 fn group_default_on(g: ToolGroup) -> bool {
