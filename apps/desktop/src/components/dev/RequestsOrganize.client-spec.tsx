@@ -43,8 +43,9 @@ let host: HTMLDivElement;
 const settle = async () => {
   for (let i = 0; i < 12; i++) await new Promise((r) => setTimeout(r, 0));
 };
-const q = <T extends Element = HTMLElement>(sel: string) => host.querySelector(sel) as T | null;
-const qa = (sel: string) => [...host.querySelectorAll<HTMLElement>(sel)];
+// The folder menus and the Save dialog are portaled to document.body, so lookups start at the document.
+const q = <T extends Element = HTMLElement>(sel: string) => document.querySelector(sel) as T | null;
+const qa = (sel: string) => [...document.querySelectorAll<HTMLElement>(sel)];
 const click = async (sel: string) => {
   const el = q<HTMLElement>(sel);
   if (!el) throw new Error(`no ${sel}`);
@@ -964,5 +965,228 @@ describe('collections', () => {
     collection = { ...collection, items: [{ id: 'gone/request' }] };
     await openSmoke();
     expect(q('[data-requests-collection-missing]')).not.toBeNull();
+  });
+});
+
+/** A rect as `getBoundingClientRect` returns it. */
+const rect = (left: number, top: number, width: number, height: number) =>
+  ({ x: left, y: top, left, top, width, height, right: left + width, bottom: top + height, toJSON: () => ({}) }) as DOMRect;
+
+describe('popover anchoring', () => {
+  const arranged: RequestsOrder = {
+    version: 1, folders: ['orders', 'archive'],
+    items: { '': ['ping'], orders: ['orders/list', 'orders/create-order'], archive: [] },
+  };
+  /** The folder button sits where `at` says; any popover (it has a role) is 224 x 120. */
+  const placeButton = (at: DOMRect) =>
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      if (this.hasAttribute('data-requests-folder-menu')) return at;
+      if (this.getAttribute('role') === 'menu' || this.getAttribute('role') === 'dialog') return rect(0, 0, 224, 120);
+      return rect(0, 0, 200, 30);
+    });
+
+  it('renders the folder menu in a portal on document.body, right-aligned under the button', async () => {
+    order = arranged;
+    placeButton(rect(276, 50, 22, 22));
+    await mount();
+    await click('[data-requests-folder-menu="orders"]');
+    const menu = q('[data-requests-folder-actions-menu="orders"]')!;
+    expect(menu.parentElement!.parentElement).toBe(document.body);
+    expect(host.contains(menu)).toBe(false);
+    // Right edge of the menu = right edge of the button (298); top = button bottom (72) + 6.
+    expect(menu.style.left).toBe(`${298 - 224}px`);
+    expect(menu.style.top).toBe('78px');
+    expect(menu.style.position).toBe('fixed');
+  });
+
+  it('flips the menu above the button when there is no room below, and keeps it in the window', async () => {
+    order = arranged;
+    placeButton(rect(276, 700, 22, 22));
+    await mount();
+    await click('[data-requests-folder-menu="orders"]');
+    const menu = q('[data-requests-folder-actions-menu="orders"]')!;
+    // 700 - 6 - 120
+    expect(menu.style.top).toBe('574px');
+    expect(Number.parseInt(menu.style.left, 10)).toBeGreaterThanOrEqual(8);
+  });
+
+  it('anchors the delete confirmation the same way and returns focus to the button on Escape', async () => {
+    order = arranged;
+    placeButton(rect(276, 50, 22, 22));
+    await mount();
+    await folderAct('orders', 'delete');
+    const menu = q('[data-requests-folder-actions-menu="orders"]')!;
+    expect(menu.parentElement!.parentElement).toBe(document.body);
+    expect(menu.querySelector('[data-requests-folder-delete-confirm]')).not.toBeNull();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await settle();
+    expect(q('[data-requests-folder-actions-menu]')).toBeNull();
+    expect(document.activeElement).toBe(q('[data-requests-folder-menu="orders"]'));
+  });
+});
+
+describe('save dialog', () => {
+  const nestedBriefs: RequestBrief[] = [
+    { id: 'ping', name: 'Ping', method: 'GET', url: '/', transport: 'auto', summary: 'ping', scenarios: [] },
+    { id: 'orders/admin/purge', name: 'Purge', method: 'POST', url: '/', transport: 'auto', summary: 'orders/admin/purge', scenarios: [] },
+    { id: 'orders/admin/audit/log', name: 'Audit log', method: 'GET', url: '/', transport: 'auto', summary: 'orders/admin/audit/log', scenarios: [] },
+    { id: 'archive/old', name: 'Old', method: 'GET', url: '/', transport: 'auto', summary: 'archive/old', scenarios: [] },
+  ];
+  const nestedOrder = (): RequestsOrder => ({
+    version: 1,
+    folders: ['orders', 'orders/admin', 'orders/admin/audit', 'archive'],
+    items: { '': ['ping'], orders: [], 'orders/admin': ['orders/admin/purge'], 'orders/admin/audit': ['orders/admin/audit/log'], archive: ['archive/old'] },
+  });
+  const saveCalls = () => invoke.mock.calls.filter((c) => c[0] === 'requests_save').map((c) => c[1] as { folder?: string; id?: string; request: SavedRequest });
+  const dialog = () => q('[data-requests-save-dialog]');
+  const folderIdsInDialog = () => qa('[data-requests-save-folder]').map((e) => e.dataset.requestsSaveFolder);
+  const startNew = async () => {
+    briefList = nestedBriefs;
+    order = nestedOrder();
+    await mount();
+    store.newRequest();
+    await settle();
+    await type('[data-requests-name]', 'Fresh one');
+  };
+
+  it('opens from Save on an unsaved request, in a portal, labelled, listing nested folders under Top level', async () => {
+    await startNew();
+    await click('[data-requests-save]');
+    expect(dialog()!.parentElement!.parentElement).toBe(document.body);
+    expect(dialog()!.getAttribute('role')).toBe('dialog');
+    expect(dialog()!.getAttribute('aria-label')).toBe('Save request');
+    expect(folderIdsInDialog()).toEqual(['(top)', 'orders', 'orders/admin', 'orders/admin/audit', 'archive']);
+    expect(q<HTMLInputElement>('[data-requests-as-name]')!.value).toBe('Fresh one');
+    expect(q('[data-requests-save-as-form]')).toBeNull();
+    expect(q('[data-requests-save-folder="(top)"]')!.getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('saves into the selected subfolder and shows its path as a breadcrumb', async () => {
+    await startNew();
+    await click('[data-requests-save-as]');
+    await click('[data-requests-save-folder="orders/admin"]');
+    expect(q('[data-requests-save-breadcrumb]')!.textContent).toBe('orders › admin');
+    await click('[data-requests-as-confirm]');
+    expect(saveCalls()).toHaveLength(1);
+    expect(saveCalls()[0].folder).toBe('orders/admin');
+    expect(saveCalls()[0].request.name).toBe('Fresh one');
+    expect(dialog()).toBeNull();
+    expect(localStorage.getItem('astral.requests.saveFolder./work/shop')).toBe('orders/admin');
+  });
+
+  it('collapses a folder and defaults to the last folder used next time', async () => {
+    localStorage.setItem('astral.requests.saveFolder./work/shop', 'archive');
+    await startNew();
+    await click('[data-requests-save-as]');
+    expect(q('[data-requests-save-folder="archive"]')!.getAttribute('aria-selected')).toBe('true');
+    await click('[data-requests-save-toggle="orders"]');
+    expect(folderIdsInDialog()).toEqual(['(top)', 'orders', 'archive']);
+  });
+
+  it('defaults to the folder of the open request for Save as', async () => {
+    briefList = nestedBriefs;
+    order = nestedOrder();
+    await mount();
+    await open('orders/admin/purge');
+    await click('[data-requests-save-as]');
+    expect(q('[data-requests-save-folder="orders/admin"]')!.getAttribute('aria-selected')).toBe('true');
+    expect(q('[data-requests-save-breadcrumb]')!.textContent).toBe('orders › admin');
+  });
+
+  it('plain Save on a saved request writes in place without opening the dialog', async () => {
+    briefList = nestedBriefs;
+    order = nestedOrder();
+    await mount();
+    await open('orders/admin/purge');
+    await type('[data-requests-name]', 'Purge v2');
+    await click('[data-requests-save]');
+    expect(dialog()).toBeNull();
+    expect(saveCalls()).toHaveLength(1);
+    expect(saveCalls()[0].id).toBe('orders/admin/purge');
+  });
+
+  it('creates a folder under the selected one, selects it, and saves there', async () => {
+    await startNew();
+    const base = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (cmd: string, args: Record<string, unknown>) => {
+      if (cmd === 'requests_folder_create') {
+        order = { ...order!, folders: [...order!.folders, args.folder as string], items: { ...order!.items, [args.folder as string]: [] } };
+        return null;
+      }
+      return base(cmd, args);
+    });
+    await click('[data-requests-save-as]');
+    await click('[data-requests-save-folder="archive"]');
+    await click('[data-requests-save-new-folder]');
+    await type('[data-requests-save-new-folder-name]', 'Old Stuff');
+    expect(q<HTMLInputElement>('[data-requests-save-new-folder-name]')!.value).toBe('old-stuff');
+    await key('[data-requests-save-new-folder-name]', 'Enter');
+    expect(calls('requests_folder_create')).toEqual([{ project: '/work/shop', folder: 'archive/old-stuff' }]);
+    expect(q('[data-requests-save-folder="archive/old-stuff"]')!.getAttribute('aria-selected')).toBe('true');
+    expect(q('[data-requests-save-breadcrumb]')!.textContent).toBe('archive › old-stuff');
+    await click('[data-requests-as-confirm]');
+    expect(saveCalls()[0].folder).toBe('archive/old-stuff');
+  });
+
+  it('shows a folder refusal inside the dialog', async () => {
+    await startNew();
+    const base = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (cmd: string, args: Record<string, unknown>) => {
+      if (cmd === 'requests_folder_create') throw 'folder "archive/dup" already exists';
+      return base(cmd, args);
+    });
+    await click('[data-requests-save-as]');
+    await click('[data-requests-save-folder="archive"]');
+    await click('[data-requests-save-new-folder]');
+    await type('[data-requests-save-new-folder-name]', 'dup');
+    await key('[data-requests-save-new-folder-name]', 'Enter');
+    expect(q('[data-requests-save-folder-error]')!.textContent).toContain('already exists');
+    expect(dialog()).not.toBeNull();
+  });
+
+  it('disables New folder at the third level, with the reason', async () => {
+    await startNew();
+    await click('[data-requests-save-as]');
+    await click('[data-requests-save-folder="orders/admin/audit"]');
+    const btn = q<HTMLButtonElement>('[data-requests-save-new-folder]')!;
+    expect(btn.disabled).toBe(true);
+    expect(btn.title).toBe('Folders nest at most 3 levels');
+  });
+
+  it('shows a save refusal in the dialog and keeps it open', async () => {
+    await startNew();
+    const base = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (cmd: string, args: Record<string, unknown>) => {
+      if (cmd === 'requests_save') throw 'a request named "fresh-one" already exists';
+      return base(cmd, args);
+    });
+    await click('[data-requests-save-as]');
+    await click('[data-requests-as-confirm]');
+    expect(q('[data-requests-save-error]')!.textContent).toContain('already exists');
+    expect(dialog()).not.toBeNull();
+  });
+
+  it('Enter in the name saves, Escape closes and focus goes back to the button', async () => {
+    await startNew();
+    await click('[data-requests-save-as]');
+    expect(document.activeElement).toBe(q('[data-requests-as-name]'));
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await settle();
+    expect(dialog()).toBeNull();
+    expect(document.activeElement).toBe(q('[data-requests-save-as]'));
+    expect(saveCalls()).toHaveLength(0);
+
+    await click('[data-requests-save-as]');
+    q<HTMLFormElement>('[data-requests-save-dialog] form')!.requestSubmit();
+    await settle();
+    expect(saveCalls()).toHaveLength(1);
+  });
+
+  it('Cancel closes without saving', async () => {
+    await startNew();
+    await click('[data-requests-save-as]');
+    await click('[data-requests-as-cancel]');
+    expect(dialog()).toBeNull();
+    expect(saveCalls()).toHaveLength(0);
   });
 });

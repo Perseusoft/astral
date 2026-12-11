@@ -111,6 +111,7 @@ export const requestsHistoryList = history;
 export const requestsImported = imported;
 export const requestsImportError = importError;
 export const requestsSaveError = saveError;
+export const clearRequestsSaveError = () => setSaveError(null);
 export const requestsSaveNote = saveNote;
 export const requestsEvidence = evidence;
 export const requestsEvidenceError = evidenceError;

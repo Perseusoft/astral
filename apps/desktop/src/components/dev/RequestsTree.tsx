@@ -31,6 +31,7 @@ import {
   toggleFolder,
 } from '../../store/requests-folders';
 import { openRequest, requestsBriefs, requestsDraft, requestsLoading, requestsOrder } from '../../store/requests';
+import { AnchoredPopover } from './AnchoredPopover';
 import { IconButton } from './IconButton';
 import { buttonStyle, chipStyle, inputStyle, sectionLabelStyle } from './requests-ui';
 
@@ -134,7 +135,7 @@ export const RequestsTree: Component<{ needle: string; creatingFolder?: boolean;
   const [renaming, setRenaming] = createSignal<string | null>(null);
   const [renameText, setRenameText] = createSignal('');
   /** The open `⋯` menu: which folder, and whether it shows the actions or the delete confirmation. */
-  const [actions, setActions] = createSignal<{ path: string; view: 'main' | 'confirm'; left: number; top: number } | null>(null);
+  const [actions, setActions] = createSignal<{ path: string; view: 'main' | 'confirm'; anchor: HTMLElement } | null>(null);
   const [subfolderOf, setSubfolderOf] = createSignal<string | null>(null);
 
   const clearDrag = () => {
@@ -255,17 +256,9 @@ export const RequestsTree: Component<{ needle: string; creatingFolder?: boolean;
         setActions(null);
       }
     };
-    const esc = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || actions() === null) return;
-      const path = actions()!.path;
-      setActions(null);
-      [...document.querySelectorAll<HTMLElement>('[data-requests-folder-menu]')].find((b) => b.dataset.requestsFolderMenu === path)?.focus();
-    };
     document.addEventListener('pointerdown', away);
-    document.addEventListener('keydown', esc);
     onCleanup(() => {
       document.removeEventListener('pointerdown', away);
-      document.removeEventListener('keydown', esc);
     });
   });
 
@@ -437,10 +430,10 @@ export const RequestsTree: Component<{ needle: string; creatingFolder?: boolean;
               label={t('requests.folder_actions')}
               onClick={(e) => {
                 if (actions()?.path === path()) return setActions(null);
-                const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                const anchor = e.currentTarget as HTMLElement;
                 setMoveMenu(null);
                 setFolderMenu(null);
-                setActions({ path: path(), view: 'main', left: Math.max(8, r.right - MENU_WIDTH), top: r.bottom + 2 });
+                setActions({ path: path(), view: 'main', anchor });
               }}
               attrs={{ 'data-requests-folder-menu': path(), 'aria-haspopup': 'menu', 'aria-expanded': String(actions()?.path === path()) }}
             >
@@ -450,11 +443,13 @@ export const RequestsTree: Component<{ needle: string; creatingFolder?: boolean;
           <span data-requests-folder-count style={{ ...chipStyle, 'flex-shrink': '0', 'margin-left': '2px' }}>{p.node.count}</span>
         </div>
         <Show when={actions()?.path === path()}>
-          <div
+          <AnchoredPopover
+            anchor={actions()!.anchor}
             role="menu"
-            aria-label={t('requests.folder_actions')}
-            data-requests-folder-actions-menu={path()}
-            style={{ position: 'fixed', left: `${actions()!.left}px`, top: `${actions()!.top}px`, width: `${MENU_WIDTH}px`, 'max-width': 'calc(100vw - 16px)', 'z-index': '10000', display: 'flex', 'flex-direction': 'column', padding: '2px', border: '1px solid var(--border)', 'border-radius': 'var(--radius-md)', background: 'var(--surface-1)', 'box-shadow': '0 8px 24px rgba(0,0,0,0.35)', 'box-sizing': 'border-box' }}
+            label={t('requests.folder_actions')}
+            width={MENU_WIDTH}
+            attrs={{ 'data-requests-folder-actions-menu': path() }}
+            onClose={() => setActions(null)}
           >
             <Show
               when={actions()!.view === 'main'}
@@ -504,7 +499,7 @@ export const RequestsTree: Component<{ needle: string; creatingFolder?: boolean;
                 <TrashIcon size={12} /><span class="rq-mi-text">{t('requests.folder_delete')}</span>
               </button>
             </Show>
-          </div>
+          </AnchoredPopover>
         </Show>
         <Show when={folderMenu() === path()}><MoveMenu id={path()} folder={true} /></Show>
         <Show when={subfolderOf() === path()}>

@@ -38,6 +38,7 @@ import {
   setRequestsRepeat,
   setRequestsRunVar,
 } from '../../store/requests';
+import { RequestSaveDialog } from './RequestSaveDialog';
 import { RequestScenarioBar, ScenarioOverrideNote } from './RequestScenarioBar';
 import { buttonStyle, chipStyle, inputStyle, monoInputStyle, primaryButtonStyle } from './requests-ui';
 
@@ -80,9 +81,9 @@ const KeyValueRows: Component<{ rows: Row[]; onChange: (rows: Row[]) => void; na
 
 export const RequestEditor: Component = () => {
   const [tab, setTab] = createSignal<Tab>('params');
-  const [saveAs, setSaveAs] = createSignal(false);
-  const [asName, setAsName] = createSignal('');
-  const [asFolder, setAsFolder] = createSignal('');
+  /** The button the open Save dialog hangs from; null while it is closed. */
+  const [saveAnchor, setSaveAnchor] = createSignal<HTMLElement | null>(null);
+  const toggleSaveDialog = (button: HTMLElement) => setSaveAnchor(saveAnchor() === button ? null : button);
   const [confirmDelete, setConfirmDelete] = createSignal(false);
   /** What the editor shows: the request with the selected scenario's overrides laid over it. Edits go through `patchDraft`. */
   const d = requestsEffective;
@@ -133,8 +134,8 @@ export const RequestEditor: Component = () => {
           <span data-requests-dirty style={chipStyle}>{t('requests.unsaved')}</span>
         </Show>
         <Show when={!requestsDemo()}>
-          <button type="button" data-requests-save disabled={!requestsDirty() && !!d().id} onClick={() => (d().id ? void saveDraft() : (setAsName(d().name), setSaveAs(true)))} style={buttonStyle}>{t('requests.save')}</button>
-          <button type="button" data-requests-save-as onClick={() => { setAsName(d().name); setAsFolder(''); setSaveAs(!saveAs()); }} style={buttonStyle}>{t('requests.save_as')}</button>
+          <button type="button" data-requests-save disabled={!requestsDirty() && !!d().id} onClick={(e) => (d().id ? void saveDraft() : toggleSaveDialog(e.currentTarget))} aria-haspopup={d().id ? undefined : 'dialog'} style={buttonStyle}>{t('requests.save')}</button>
+          <button type="button" data-requests-save-as onClick={(e) => toggleSaveDialog(e.currentTarget)} aria-haspopup="dialog" style={buttonStyle}>{t('requests.save_as')}</button>
           <Show when={d().id}>
             <button type="button" data-requests-delete onClick={() => setConfirmDelete(true)} style={{ ...buttonStyle, color: 'var(--red)' }}>{t('requests.delete')}</button>
           </Show>
@@ -146,23 +147,8 @@ export const RequestEditor: Component = () => {
           <span data-requests-save-note style={{ 'font-size': 'var(--font-caption)', color: 'var(--green)' }}>{requestsSaveNote()}</span>
         </Show>
 
-        <Show when={saveAs()}>
-          <div data-requests-save-as-form style={{ display: 'flex', gap: '4px', 'align-items': 'center', 'flex-wrap': 'wrap' }}>
-            <input data-requests-as-name aria-label={t('requests.name')} placeholder={t('requests.name_placeholder')} value={asName()} onInput={(e) => setAsName(e.currentTarget.value)} style={{ ...inputStyle, flex: '1' }} />
-            <input data-requests-as-folder aria-label={t('requests.folder')} placeholder={t('requests.folder_placeholder')} value={asFolder()} onInput={(e) => setAsFolder(e.currentTarget.value)} style={{ ...monoInputStyle, width: '130px' }} />
-            <button
-              type="button"
-              data-requests-as-confirm
-              disabled={asName().trim() === ''}
-              onClick={async () => {
-                if (await saveDraft({ name: asName().trim(), folder: asFolder().trim(), asNew: true })) setSaveAs(false);
-              }}
-              style={primaryButtonStyle}
-            >
-              {t('requests.save')}
-            </button>
-            <button type="button" onClick={() => setSaveAs(false)} style={buttonStyle}>{t('requests.cancel')}</button>
-          </div>
+        <Show when={saveAnchor()}>
+          {(anchor) => <RequestSaveDialog anchor={anchor()} onClose={() => setSaveAnchor(null)} />}
         </Show>
 
         <Show when={confirmDelete() && d().id}>
@@ -184,7 +170,7 @@ export const RequestEditor: Component = () => {
           </div>
         </Show>
 
-        <Show when={requestsSaveError()}>
+        <Show when={requestsSaveError() && !saveAnchor()}>
           <div data-requests-save-error role="alert" style={{ color: 'var(--red)', 'font-size': 'var(--font-small)' }}>{requestsSaveError()}</div>
         </Show>
       </Show>
