@@ -281,12 +281,13 @@ pub fn folder_create(root: &Path, folder: &str) -> Result<(), String> {
 ///
 /// A bad path, a missing `from`, an existing `to`, `to` inside `from`, a move
 /// that would put a subfolder deeper than 3 levels, the folder cap, a link on
-/// the way, I/O.
-pub fn folder_rename(root: &Path, from: &str, to: &str) -> Result<(), String> {
+/// the way, I/O on the rename itself. Once the folder has moved the rest is
+/// best effort: the `Ok` list says which collections or order could not follow.
+pub fn folder_rename(root: &Path, from: &str, to: &str) -> Result<Vec<String>, String> {
     check_folder(from)?;
     check_folder(to)?;
     if from == to {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let (src, dst) = (plain_dir(root, Some(from))?, plain_dir(root, Some(to))?);
     if !is_plain_dir(&src) {
@@ -311,8 +312,13 @@ pub fn folder_rename(root: &Path, from: &str, to: &str) -> Result<(), String> {
     }
     std::fs::rename(&src, &dst).map_err(|e| format!("could not rename the folder: {e}"))?;
     let moved = |id: &str| rebase(id, from, to);
-    collections::rewrite_ids(root, &moved)?;
-    update_order(root, |o| {
+    // The folder has moved: what follows is best effort, and what it could not do is reported.
+    let mut skipped = Vec::new();
+    match collections::rewrite_ids_report(root, &moved) {
+        Ok((_, s)) => skipped.extend(s),
+        Err(e) => skipped.push(format!("the collections were not updated: {}", super::cap_chars(&e, 160))),
+    }
+    let order = update_order(root, |o| {
         for f in &mut o.folders {
             if let Some(n) = rebase(f, from, to) {
                 *f = n;
@@ -322,7 +328,11 @@ pub fn folder_rename(root: &Path, from: &str, to: &str) -> Result<(), String> {
             .into_iter()
             .map(|(k, list)| (rebase(&k, from, to).unwrap_or(k), list.into_iter().map(|i| moved(&i).unwrap_or(i)).collect()))
             .collect();
-    })
+    });
+    if let Err(e) = order {
+        skipped.push(format!("the saved order was not updated: {}", super::cap_chars(&e, 160)));
+    }
+    Ok(skipped)
 }
 
 /// Delete a folder and its subfolders. A tree with requests is refused unless
@@ -337,6 +347,32 @@ pub fn folder_rename(root: &Path, from: &str, to: &str) -> Result<(), String> {
 /// A bad path, a missing folder, requests in the tree without `delete_requests`,
 /// files that are not requests left in it, a link on the way, I/O.
 pub fn folder_delete(root: &Path, folder: &str, delete_requests: bool) -> Result<usize, String> {
+    folder_delete_approved(root, folder, delete_requests, None)
+}
+
+/// Does the folder exist as a plain directory of the project?
+///
+/// # Errors
+///
+/// A bad path, a link on the way, no such folder.
+pub fn folder_exists(root: &Path, folder: &str) -> Result<(), String> {
+    check_folder(folder)?;
+    if is_plain_dir(&plain_dir(root, Some(folder))?) {
+        Ok(())
+    } else {
+        Err(format!("no folder {folder} in this project"))
+    }
+}
+
+/// [`folder_delete`] for a caller that asked the person first: `approved` are
+/// the request ids the person agreed to lose. If the tree holds other ids now
+/// (a request was added or removed while the dialog was open) nothing is
+/// deleted and the error says so.
+///
+/// # Errors
+///
+/// The errors of [`folder_delete`], and a tree that is not the approved one.
+pub fn folder_delete_approved(root: &Path, folder: &str, delete_requests: bool, approved: Option<&[String]>) -> Result<usize, String> {
     check_folder(folder)?;
     let dir = plain_dir(root, Some(folder))?;
     if !is_plain_dir(&dir) {
@@ -345,6 +381,14 @@ pub fn folder_delete(root: &Path, folder: &str, delete_requests: bool) -> Result
     let ids = saved_ids(root, Some(folder))?;
     if !ids.is_empty() && !delete_requests {
         return Err(format!("the folder {folder} (with its subfolders) holds {} saved request(s): move them out, or delete them with it (deleteRequests)", ids.len()));
+    }
+    if let Some(a) = approved {
+        let (mut a, mut now) = (a.to_vec(), ids.clone());
+        a.sort();
+        now.sort();
+        if a != now {
+            return Err(format!("refused: the folder {folder} changed while the user was being asked (they approved {} saved request(s), it holds {} now). Nothing was deleted: ask again", a.len(), now.len()));
+        }
     }
     for id in &ids {
         super::tools::delete_saved(root, id)?;
@@ -439,6 +483,31 @@ mod tests {
 
     fn item_ids(d: &Path) -> Vec<String> {
         collections::read_collection(d, "smoke").unwrap().items.into_iter().map(|i| i.id).collect()
+    }
+
+    #[test]
+    fn a_folder_delete_that_was_approved_for_other_requests_deletes_nothing() {
+        let d = project(&["a/x", "a/y"]);
+        assert!(folder_exists(d.path(), "a").is_ok() && folder_exists(d.path(), "nope").unwrap_err().contains("no folder"));
+        // The person approved one request; two are there now.
+        let e = folder_delete_approved(d.path(), "a", true, Some(&["a/x".to_owned()])).unwrap_err();
+        assert!(e.contains("changed while the user was being asked"), "{e}");
+        assert_eq!(saved_ids(d.path(), Some("a")).unwrap(), ["a/x", "a/y"]);
+        // The same set (in any order) goes through.
+        assert_eq!(folder_delete_approved(d.path(), "a", true, Some(&["a/y".to_owned(), "a/x".to_owned()])).unwrap(), 2);
+        assert!(!d.path().join(".astral/requests/a").exists());
+    }
+
+    #[test]
+    fn a_rename_that_cannot_update_a_collection_still_succeeds_and_says_which() {
+        let d = project(&["a/x"]);
+        collection(d.path(), &["a/x"]);
+        std::fs::write(d.path().join(".astral/requests/_collections/broken.json"), "not json").unwrap();
+        let skipped = folder_rename(d.path(), "a", "b").unwrap();
+        assert!(d.path().join(".astral/requests/b/x.json").is_file());
+        assert_eq!(item_ids(d.path()), ["b/x"], "the readable collection followed");
+        assert!(skipped.len() == 1 && skipped[0].contains("broken") && skipped[0].contains("not updated"), "{skipped:?}");
+        assert!(folder_rename(d.path(), "b", "c").unwrap().iter().any(|s| s.contains("broken")));
     }
 
     #[test]

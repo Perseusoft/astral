@@ -188,6 +188,15 @@ impl<H: Host> Handler<H> {
             return Ok(render_preview(&preview, &existing));
         }
         let sha = sha.unwrap_or_default();
+        // An import replaces a saved request with the same id: the person approves that, as for a delete.
+        let chosen: Vec<String> = preview.operations.iter().filter(|o| wanted.as_ref().is_none_or(|w| w.contains(&o.id))).map(|o| o.id.clone()).collect();
+        let r2 = root.clone();
+        let replaced = tokio::task::spawn_blocking(move || saved_ids(&r2, None).map(|have| chosen.into_iter().filter(|i| have.contains(i)).collect::<Vec<_>>())).await.map_err(|e| e.to_string())??;
+        if !replaced.is_empty() && preview.spec_sha256.eq_ignore_ascii_case(sha.trim()) {
+            let shown: Vec<String> = replaced.iter().take(5).map(|i| format!("{:?}", tidy(i, 80))).collect();
+            let more = if replaced.len() > 5 { format!(" and {} more", replaced.len() - 5) } else { String::new() };
+            self.approve_delete(&root, format!("the {} existing saved request(s) {}{more}, which importing this API description would overwrite", replaced.len(), shown.join(", "))).await.map_err(|e| e.replace("Nothing was deleted", "Nothing was imported"))?;
+        }
         let r2 = root.clone();
         let done = tokio::task::spawn_blocking(move || openapi::import_selected(&r2, preview, wanted.as_deref(), &sha)).await.map_err(|e| e.to_string())??;
         let (r3, kc) = (root.clone(), self.keychain());
@@ -204,23 +213,33 @@ impl<H: Host> Handler<H> {
         let folder = require(args, "folder")?.to_owned();
         let to = arg_str(args, "to").map(str::to_owned);
         let delete_requests = arg_bool(args, "deleteRequests");
+        let mut approved: Option<Vec<String>> = None;
         if action == "delete" {
             need_confirm(args, &format!("deleting the folder {}", tidy(&folder, 100)))?;
-            let ids = tools::saved_ids(&root, Some(&folder))?;
+            let (r2, f2) = (root.clone(), folder.clone());
+            let ids = tokio::task::spawn_blocking(move || folders::folder_exists(&r2, &f2).and_then(|()| tools::saved_ids(&r2, Some(&f2)))).await.map_err(|e| e.to_string())??;
             if !ids.is_empty() && !delete_requests {
                 return Err(format!("the folder {} (with its subfolders) holds {} saved request(s): move them out, or delete them with it (deleteRequests)", tidy(&folder, 100), ids.len()));
             }
             let what = if ids.is_empty() { format!("the empty folder {:?}", tidy(&folder, 100)) } else { format!("the folder {:?} and the {} saved request(s) in it, subfolders included", tidy(&folder, 100), ids.len()) };
             self.approve_delete(&root, what).await?;
+            approved = Some(ids);
         }
         let out = tokio::task::spawn_blocking(move || -> Result<Value, String> {
             match action.as_str() {
                 "create" => folders::folder_create(&root, &folder).map(|()| json!({ "created": folder })),
                 "rename" => {
                     let to = to.ok_or("rename needs `to`: the new folder path (it also moves the folder under another parent)")?;
-                    folders::folder_rename(&root, &folder, &to).map(|()| json!({ "renamed": folder, "to": to, "note": "request ids under it changed from <folder>/… to <to>/…; collection items and the order followed" }))
+                    folders::folder_rename(&root, &folder, &to).map(|skipped| {
+                        let mut v = json!({ "renamed": folder, "to": to, "note": "request ids under it changed from <folder>/… to <to>/…; collection items and the order followed" });
+                        if !skipped.is_empty() {
+                            v["note"] = json!("the folder was renamed, but not everything followed: see notFollowed");
+                            v["notFollowed"] = json!(skipped);
+                        }
+                        v
+                    })
                 }
-                "delete" => folders::folder_delete(&root, &folder, delete_requests).map(|n| json!({ "deleted": folder, "requestsDeleted": n, "note": "collection items that pointed at deleted requests stay and fail when the collection runs" })),
+                "delete" => folders::folder_delete_approved(&root, &folder, delete_requests, approved.as_deref()).map(|n| json!({ "deleted": folder, "requestsDeleted": n, "note": "collection items that pointed at deleted requests stay and fail when the collection runs" })),
                 _ => Err("action must be create, rename or delete".into()),
             }
         })
@@ -247,18 +266,26 @@ impl<H: Host> Handler<H> {
         let root = self.request_project(args).await?;
         let id = require(args, "id")?.to_owned();
         need_confirm(args, &format!("deleting the saved request {}", tidy(&id, 100)))?;
-        if !tools::saved_ids(&root, None)?.contains(&id) {
+        let (r2, id2) = (root.clone(), id.clone());
+        if !tokio::task::spawn_blocking(move || tools::saved_ids(&r2, None).map(|have| have.contains(&id2))).await.map_err(|e| e.to_string())?? {
             return Err(format!("no saved request {} in this project", tidy(&id, 100)));
         }
         self.approve_delete(&root, format!("the saved request {:?}", tidy(&id, 100))).await?;
         tokio::task::spawn_blocking(move || {
             tools::delete_saved(&root, &id)?;
-            folders::forget_id(&root, &id)?;
-            Ok::<_, String>(id)
+            // The request is gone: a failure to tidy the saved order is a note, not a failed delete.
+            let order_note = folders::forget_id(&root, &id).err();
+            Ok::<_, String>((id, order_note))
         })
         .await
         .map_err(|e| e.to_string())?
-        .map(|id| Out::Plain(json!({ "deleted": id, "note": "collection items that pointed at it stay and fail when the collection runs" })))
+        .map(|(id, order_note)| {
+            let mut v = json!({ "deleted": id, "note": "collection items that pointed at it stay and fail when the collection runs" });
+            if let Some(n) = order_note {
+                v["orderNotUpdated"] = json!(tidy(&n, 200));
+            }
+            Out::Plain(v)
+        })
     }
 
     // ── collections ──────────────────────────────────────────────────────────
@@ -269,7 +296,7 @@ impl<H: Host> Handler<H> {
         let c = Collection::from_value(args.get("collection").cloned().unwrap_or(Value::Null))?;
         let (id, replace) = (arg_str(args, "id").map(str::to_owned), arg_bool(args, "replace"));
         let out = tokio::task::spawn_blocking(move || -> Result<Value, String> {
-            let id = id.unwrap_or_else(|| model::slug(&c.name));
+            let id = id.unwrap_or_else(|| model::slug_or(&c.name, "collection"));
             let path = collections::write_collection(&root, &id, &c, replace)?;
             // Items are only names until they run: say which ones point at nothing yet.
             let have = saved_ids(&root, None)?;
@@ -331,7 +358,7 @@ impl<H: Host> Handler<H> {
         match require(args, "action")? {
             "list" => self.env_list(&root),
             "set" => self.env_set(&root, args).await,
-            "delete" => Self::env_delete(&root, args),
+            "delete" => self.env_delete(&root, args).await,
             _ => Err("action must be list, set or delete".into()),
         }
     }
@@ -426,6 +453,7 @@ impl<H: Host> Handler<H> {
                 }
             }
         }
+        self.confirm_secret_refs(root, &cfg, env.as_deref(), base_url.as_deref(), &vars).await?;
         let (r2, env2, vars2) = (root.to_path_buf(), env.clone(), vars.clone());
         let cfg = tokio::task::spawn_blocking(move || -> Result<project::ProjectConfig, String> {
             let mut cfg = None;
@@ -462,26 +490,93 @@ impl<H: Host> Handler<H> {
             })
             .collect();
         let mut out = json!({ "env": env, "saved": true, "envs": cfg.envs.keys().collect::<Vec<_>>(), "defaultEnv": cfg.default_env });
+        let mut lines = Vec::new();
         if let Some(name) = env.as_deref().and_then(|n| cfg.envs.get(n)) {
             out["baseUrl"] = json!(tidy(name.base_url.as_str(), 300));
             out["protected"] = json!(name.protected);
+            lines.push(tidy(&format!("env {}  {}{}", name.name, name.base_url, if name.protected { "  protected" } else { "" }), 400));
+        }
+        for v in &set {
+            lines.push(tidy(&format!("var {} ({})", v["name"].as_str().unwrap_or("?"), v["kind"].as_str().unwrap_or("?")), 200));
         }
         if !set.is_empty() {
             out["vars"] = json!(set);
         }
+        for n in &needs_value {
+            lines.push(tidy(&format!("needs a value: {} ({}: {})", n["name"].as_str().unwrap_or("?"), n["kind"].as_str().unwrap_or("?"), n["reference"].as_str().unwrap_or("?")), 300));
+        }
+        // The trailer is ours: counts only. The env's URL and the names are config text, so they sit in the wrapped body and in `data`.
+        let mut trailer = format!("saved: {} env(s) in the project, {} variable(s) set, {} secret(s) still to enter.", cfg.envs.len(), set.len(), needs_value.len());
         if !needs_value.is_empty() {
             out["needsValueFromUser"] = json!(needs_value);
             out["next"] = json!("Tell the user which secrets to enter: Astral → Requests → the variables of the project → set value. Never ask for the value in chat and never write it anywhere.");
+            trailer.push_str(" Tell the user to enter them in Astral → Requests → the variables of the project → set value. Never ask for the value in chat and never write it anywhere.");
         }
-        Ok(Out::Plain(out))
+        Ok(Out::Lines { what: "what request_env wrote to the project's .astral/config.json (the URL and names are config text)".into(), body: lines.join("\n"), trailer, data: out })
     }
 
-    fn env_delete(root: &Path, args: &Map<String, Value>) -> ToolOut {
+    /// In a project the user added, a secret reference that is new or points
+    /// elsewhere is not bound to an origin (`env` / `local`), so the person
+    /// approves it: which env, which origin(s) it will be sent to, and the names.
+    async fn confirm_secret_refs(&self, root: &Path, cfg: &project::ProjectConfig, env: Option<&str>, base_url: Option<&str>, vars: &[(String, Value)]) -> Result<(), String> {
+        let host = &*self.shared.host;
+        if vars.is_empty() || !host.user_projects().iter().any(|p| project::same_dir(p, root)) {
+            return Ok(());
+        }
+        let parsed = project::parse_config(&json!({ "vars": Value::Object(vars.iter().cloned().collect()) }).to_string())?.vars;
+        let have = match env {
+            Some(e) => cfg.env_vars.get(e),
+            None => Some(&cfg.vars),
+        };
+        let changed: Vec<String> = parsed
+            .iter()
+            .filter_map(|(n, v)| match v {
+                VarValue::Secret(r) if have.and_then(|m| m.get(n)) != Some(v) => Some(format!("{n} ({}: {})", r.kind(), tidy(r.reference(), 80))),
+                _ => None,
+            })
+            .collect();
+        if changed.is_empty() {
+            return Ok(());
+        }
+        let origins: Vec<String> = if let Some(e) = env {
+            base_url.and_then(|u| Url::parse(u).ok()).map(|u| project::origin_of(&u)).or_else(|| cfg.envs.get(e).map(|c| project::origin_of(&c.base_url))).into_iter().collect()
+        } else {
+            let mut o: Vec<String> = project::env_origins(cfg).into_iter().collect();
+            o.sort();
+            o
+        };
+        let origins = if origins.is_empty() { "(no env yet)".to_owned() } else { origins.iter().map(|o| tidy(o, 200)).collect::<Vec<_>>().join(", ") };
+        let what = match env {
+            Some(e) => format!("the env {:?}", tidy(e, 64)),
+            None => "every env".to_owned(),
+        };
+        let notice = ConfirmNotice {
+            kind: ConfirmKind::EnvSecretRef,
+            method: "ENV".into(),
+            target: tidy(&format!("{what} to read {} and send it to {origins}", changed.join(", ")), 900),
+            env: env.map(str::to_owned),
+            override_header: None,
+            body_bytes: 0,
+            port: None,
+            project: root.file_name().map(|n| tidy(&n.to_string_lossy(), 80)),
+        };
+        if host.confirm_request(notice).await {
+            Ok(())
+        } else {
+            Err(format!("refused: attaching secret reference(s) {} to {what} needs the user's confirmation (a native dialog in Astral), and it was not given (declined, closed, no answer in 60 s, or this host cannot ask). The user can set the variables in Astral → Requests", changed.join(", ")))
+        }
+    }
+
+    async fn env_delete(&self, root: &Path, args: &Map<String, Value>) -> ToolOut {
         let name = require(args, "env")?;
         need_confirm(args, &format!("deleting the env {} (and its variables)", tidy(name, 80)))?;
         let cfg = project::load_config(root)?.unwrap_or_default();
         if cfg.envs.get(name).is_some_and(|e| cfg.is_protected(e)) {
             return Err(format!("env {} is protected: an agent cannot delete it (that would lift the protection). Ask the user to do it in Astral → Tests → Environments", tidy(name, 80)));
+        }
+        let n_vars = cfg.env_vars.get(name).map_or(0, std::collections::BTreeMap::len);
+        if cfg.envs.contains_key(name) {
+            self.approve_delete(root, format!("the env {:?} and its {n_vars} variable(s)", tidy(name, 80))).await?;
         }
         let after = project::remove_env(root, name)?;
         Ok(Out::Plain(json!({ "deleted": name, "envs": after.envs.keys().collect::<Vec<_>>(), "defaultEnv": after.default_env })))
@@ -500,6 +595,9 @@ fn parse_env_vars(args: &Map<String, Value>) -> Result<Vec<(String, Value)>, Str
     }
     let mut out = Vec::new();
     for (name, v) in m {
+        if project::reserved_var_name(name) {
+            return Err(format!("{name} is a built-in variable (baseUrl, env, $uuid…): a variable cannot redefine it. Choose another name"));
+        }
         match v {
             Value::Object(_) | Value::Number(_) | Value::Bool(_) => {}
             Value::String(s) => {

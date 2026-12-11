@@ -309,6 +309,9 @@ pub fn parse_vars(args: &Map<String, Value>) -> Result<BTreeMap<String, String>,
         if !project::valid_name(k) {
             return Err(format!("{k:?} is not a variable name (1-64 of letters, digits, . _ -)"));
         }
+        if project::reserved_var_name(k) {
+            return Err(format!("{k} is a built-in variable (baseUrl, env, $uuid…): a run cannot override it"));
+        }
         let text = match v {
             Value::String(s) => s.clone(),
             Value::Number(n) => n.to_string(),
@@ -805,7 +808,7 @@ impl<H: Host> Handler<H> {
             |_, _, _| {},
         )
         .await;
-        let mut lines = Vec::new();
+        let mut lines = vec![tidy(&format!("collection {}", run.name), 200)];
         for i in &run.items {
             let verdict = if i.skipped { "SKIP" } else if i.passed { "PASS" } else { "FAIL" };
             let sc = i.scenario.as_deref().map(|s| format!(" [{s}]")).unwrap_or_default();
@@ -819,7 +822,7 @@ impl<H: Host> Handler<H> {
         Ok(Out::Lines {
             what: "the items of a request collection run (names, scenarios and errors come from files and servers)".into(),
             body: lines.join("\n"),
-            trailer: format!("{} · request_history({{id}}) and request_evidence({{runId}}) work per item.", run.headline()),
+            trailer: format!("{} · request_history({{id}}) and request_evidence({{runId}}) work per item.", run.counts()),
             data,
         })
     }

@@ -3346,6 +3346,8 @@ export interface RequestCollectionRun {
 
 /** Payload of the `requests:collection-progress` event, emitted to the main window after each item (skipped ones too). */
 export interface RequestCollectionProgress {
+  /** The project, as `requestsCollectionRun` was called with it. */
+  project: string;
   /** The collection's id. */
   collection: string;
   /** 0-based index of the item that just finished. */

@@ -4,7 +4,8 @@
 //! looked up again here, vetted, shown in a native confirmation the webview
 //! cannot answer, looked up a second time (the process may have changed while
 //! the dialog was open) and only then signalled. SIGTERM by default; SIGKILL
-//! only with `force`, after the process ignored SIGTERM and a second
+//! only with `force` (the row's "Force" after a stop left the process running):
+//! then there is no second Stop dialog and no new SIGTERM, only a force
 //! confirmation. The decision logic is generic over [`StopHost`] so tests run it
 //! with a fake host and never signal a real process.
 
@@ -152,6 +153,19 @@ pub async fn stop_with(h: &impl StopHost, key: &str, force: bool) -> Result<Stop
     let name = plain(&det.name);
     let mut result = StopResult { key: key.to_owned(), pid, name: name.clone(), port, confirmed: false, signal: None, still_running: false };
 
+    if force {
+        // The row already showed "still running" after a stop: no second Stop dialog and no second SIGTERM, only the force confirmation.
+        let msg = format!("Force {name} (pid {pid}) listening on :{port}{place} to quit with SIGKILL? Unsaved work in it is lost.");
+        if !h.confirm("Force quit local service", msg, "Force quit").await {
+            return Ok(result);
+        }
+        result.confirmed = true;
+        recheck(h, port, pid, started).await?;
+        h.signal(pid, true)?;
+        result.signal = Some("SIGKILL".to_owned());
+        result.still_running = !wait_gone(h, pid, KILL_WAIT).await;
+        return Ok(result);
+    }
     let msg = format!("Stop {name} (pid {pid}) listening on :{port}{place}?");
     if !h.confirm("Stop local service", msg, "Stop").await {
         return Ok(result);
@@ -162,18 +176,6 @@ pub async fn stop_with(h: &impl StopHost, key: &str, force: bool) -> Result<Stop
     h.signal(pid, false)?;
     result.signal = Some("SIGTERM".to_owned());
     result.still_running = !wait_gone(h, pid, TERM_WAIT).await;
-    if !result.still_running || !force {
-        return Ok(result);
-    }
-
-    let msg = format!("{name} (pid {pid}) did not exit after SIGTERM. Force it to quit with SIGKILL? Unsaved work in it is lost.");
-    if !h.confirm("Force quit local service", msg, "Force quit").await {
-        return Ok(result);
-    }
-    recheck(h, port, pid, started).await?;
-    h.signal(pid, true)?;
-    result.signal = Some("SIGKILL".to_owned());
-    result.still_running = !wait_gone(h, pid, KILL_WAIT).await;
     Ok(result)
 }
 
@@ -548,17 +550,20 @@ mod tests {
         assert!(r.still_running);
         assert_eq!(*f.sent.borrow(), vec![(500, false)], "no SIGKILL by default");
 
-        let mut f = Fake::new(vec![true, false]);
+        // Force goes straight to the force confirmation: one dialog, no SIGTERM first.
+        let mut f = Fake::new(vec![false]);
         f.stubborn = true;
         let r = run(&f, "p:3000", true).await.unwrap();
-        assert!(r.still_running);
-        assert_eq!(*f.sent.borrow(), vec![(500, false)], "second confirmation declined");
+        assert!(!r.confirmed && r.signal.is_none());
+        assert!(f.sent.borrow().is_empty(), "force confirmation declined");
 
-        let mut f = Fake::new(vec![true, true]);
+        let mut f = Fake::new(vec![true]);
         f.stubborn = true;
         let r = run(&f, "p:3000", true).await.unwrap();
         assert_eq!((r.signal.as_deref(), r.still_running), (Some("SIGKILL"), false));
-        assert_eq!(*f.sent.borrow(), vec![(500, false), (500, true)]);
+        assert_eq!(*f.sent.borrow(), vec![(500, true)], "no second SIGTERM");
+        assert_eq!(f.asked.borrow().len(), 1, "no second Stop dialog");
+        assert!(f.asked.borrow()[0].contains("SIGKILL"));
     }
 
     #[tokio::test]

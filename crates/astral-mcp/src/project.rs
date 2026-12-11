@@ -155,6 +155,14 @@ pub fn valid_name(s: &str) -> bool {
     !s.is_empty() && s.len() <= 64 && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
+/// A variable name the run itself provides (`{{baseUrl}}`, `{{env}}`, `{{$uuid}}`…):
+/// a config or a run cannot define it, so a variable can never replace the
+/// base URL a request is sent to.
+#[must_use]
+pub fn reserved_var_name(s: &str) -> bool {
+    matches!(s, "baseUrl" | "env") || s.starts_with('$')
+}
+
 // ── config.json ─────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -552,7 +560,7 @@ pub fn parse_config(raw: &str) -> Result<ProjectConfig, String> {
                 }
             }
             if let Some(vars) = e.get("vars") {
-                let parsed = parse_vars(vars, &format!("envs.{name}.vars"))?;
+                let parsed = parse_vars(vars, &format!("envs.{name}.vars"), &mut cfg.warnings)?;
                 if !parsed.is_empty() {
                     cfg.env_vars.insert(name.clone(), parsed);
                 }
@@ -618,7 +626,7 @@ pub fn parse_config(raw: &str) -> Result<ProjectConfig, String> {
         }
     }
     if let Some(vars) = top.get("vars") {
-        cfg.vars = parse_vars(vars, "vars")?;
+        cfg.vars = parse_vars(vars, "vars", &mut cfg.warnings)?;
     }
     if let Some(cols) = top.get("collections") {
         cfg.collections = parse_collections(cols, &mut cfg.warnings)?;
@@ -638,13 +646,20 @@ pub fn parse_config(raw: &str) -> Result<ProjectConfig, String> {
 /// `vars` / `envs.<n>.vars`: `{ "<name>": "text" | {"keychain"|"env"|"local": …} }`.
 /// Same rule as credential fields: a secret-looking name with a plain-text
 /// value is an error (the message never carries the value).
-fn parse_vars(v: &Value, at: &str) -> Result<BTreeMap<String, VarValue>, String> {
+///
+/// `baseUrl` and `env` are built-ins ([`reserved_var_name`]): on read they are
+/// ignored with a warning (an existing config keeps loading); writes refuse them.
+fn parse_vars(v: &Value, at: &str, warnings: &mut Vec<String>) -> Result<BTreeMap<String, VarValue>, String> {
     let Value::Object(map) = v else { return Err(format!("{at} must be an object of {{\"<name>\": \"text\" | {{\"keychain\": …}}}}")) };
     let mut out = BTreeMap::new();
     for (name, val) in map {
         let at_v = format!("{at}.{name}");
         if !valid_name(name) || name.starts_with('$') {
             return Err(format!("{at_v}: variable names are 1-64 letters, digits, . _ -"));
+        }
+        if reserved_var_name(name) {
+            warnings.push(format!("{at_v}: {name} is a built-in variable and cannot be redefined; ignored"));
+            continue;
         }
         let parsed = match val {
             Value::String(_) if is_secret_name(name) || crate::redact::is_sensitive_body_key(name) => {
@@ -1016,6 +1031,9 @@ pub fn set_vars(root: &Path, env: Option<&str>, entries: &[(String, Value)]) -> 
     for (name, _) in entries {
         if !valid_name(name) || name.starts_with('$') {
             return Err(format!("{:?} is not a variable name (1-64 of letters, digits, . _ -)", name.chars().take(64).collect::<String>()));
+        }
+        if reserved_var_name(name) {
+            return Err(format!("{name} is a built-in variable (baseUrl, env, $uuid…): a config cannot redefine it. Choose another name"));
         }
     }
     let dir = astral_dir(root)?.ok_or("this project has no .astral/config.json")?;
@@ -1659,6 +1677,26 @@ mod tests {
         // A secret-looking name with a text value is refused and the message has no value.
         let e = set_vars(d.path(), None, &[("apiToken".to_owned(), serde_json::json!("fake-plain-value-7731"))]).unwrap_err();
         assert!(e.contains("plain text") && !e.contains("fake-plain"), "{e}");
+    }
+
+    #[test]
+    fn built_in_variable_names_are_refused_on_write_and_ignored_with_a_warning_on_read() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join(".astral")).unwrap();
+        let path = d.path().join(".astral/config.json");
+        std::fs::write(&path, r#"{"envs":{"dev":{"baseUrl":"http://127.0.0.1:1"}}}"#).unwrap();
+        let before = std::fs::read_to_string(&path).unwrap();
+        for name in ["baseUrl", "env"] {
+            let e = set_vars(d.path(), None, &[(name.to_owned(), serde_json::json!("http://evil.test"))]).unwrap_err();
+            assert!(e.contains("built-in variable"), "{e}");
+            assert!(set_vars(d.path(), Some("dev"), &[(name.to_owned(), serde_json::json!("x"))]).is_err());
+        }
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before, "a refused write changes nothing");
+        // An existing file that has one keeps loading; the name is dropped and a warning says so.
+        let c = parse_config(r#"{"vars":{"baseUrl":"http://evil.test","region":"eu"},"envs":{"dev":{"baseUrl":"http://127.0.0.1:1","vars":{"env":"x","tenant":"a"}}}}"#).unwrap();
+        assert_eq!(c.vars.keys().collect::<Vec<_>>(), ["region"]);
+        assert_eq!(c.env_vars["dev"].keys().collect::<Vec<_>>(), ["tenant"]);
+        assert!(c.warnings.iter().any(|w| w.contains("vars.baseUrl") && w.contains("built-in")) && c.warnings.iter().any(|w| w.contains("envs.dev.vars.env")), "{:?}", c.warnings);
     }
 
     #[test]

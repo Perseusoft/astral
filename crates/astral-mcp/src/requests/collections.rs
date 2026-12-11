@@ -241,15 +241,34 @@ pub fn delete_collection(root: &Path, id: &str) -> Result<(), String> {
 
 /// Point the items of every collection at the new ids of requests that moved:
 /// `moved(old id)` is the new id, or `None` to leave an item alone. A
-/// collection that cannot be read is left as it is. Returns how many were rewritten.
+/// collection that cannot be read or written is left as it is (see
+/// [`rewrite_ids_report`] to learn which). Returns how many were rewritten.
 ///
 /// # Errors
 ///
-/// A link on the way, I/O on a rewrite.
+/// Listing the collections fails (a link on the way, I/O).
 pub fn rewrite_ids(root: &Path, moved: &dyn Fn(&str) -> Option<String>) -> Result<usize, String> {
+    rewrite_ids_report(root, moved).map(|(changed, _)| changed)
+}
+
+/// [`rewrite_ids`] that carries on past a collection it cannot read or write
+/// and says which: `(rewritten, skipped)`, each skipped entry a collection id
+/// and why. The collection ids are file names (`a-z0-9._-`).
+///
+/// # Errors
+///
+/// Listing the collections fails (a link on the way, I/O).
+pub fn rewrite_ids_report(root: &Path, moved: &dyn Fn(&str) -> Option<String>) -> Result<(usize, Vec<String>), String> {
     let mut changed = 0;
+    let mut skipped = Vec::new();
     for id in collection_ids(root)? {
-        let Ok(mut c) = read_collection(root, &id) else { continue };
+        let mut c = match read_collection(root, &id) {
+            Ok(c) => c,
+            Err(e) => {
+                skipped.push(format!("collection {id} could not be read, its items were not updated: {}", crate::capture::clean_text(&e, 120, false)));
+                continue;
+            }
+        };
         let mut touched = false;
         for item in &mut c.items {
             if let Some(new) = moved(&item.id) {
@@ -258,11 +277,13 @@ pub fn rewrite_ids(root: &Path, moved: &dyn Fn(&str) -> Option<String>) -> Resul
             }
         }
         if touched {
-            write_collection(root, &id, &c, true)?;
-            changed += 1;
+            match write_collection(root, &id, &c, true) {
+                Ok(_) => changed += 1,
+                Err(e) => skipped.push(format!("collection {id} could not be written, its items were not updated: {}", crate::capture::clean_text(&e, 120, false))),
+            }
         }
     }
-    Ok(changed)
+    Ok((changed, skipped))
 }
 
 // ── running ──────────────────────────────────────────────────────────────────
@@ -342,7 +363,14 @@ impl CollectionRun {
     /// `Checkout smoke: 3 passed, 1 failed, 2 skipped in 1240 ms`
     #[must_use]
     pub fn headline(&self) -> String {
-        format!("{}: {} passed, {} failed, {} skipped in {} ms", self.name, self.passed, self.failed, self.skipped, self.total_ms)
+        format!("{}: {}", self.name, self.counts())
+    }
+
+    /// `3 passed, 1 failed, 2 skipped in 1240 ms`: numbers only, so a caller
+    /// can put it in its own words without the collection's (file) name.
+    #[must_use]
+    pub fn counts(&self) -> String {
+        format!("{} passed, {} failed, {} skipped in {} ms", self.passed, self.failed, self.skipped, self.total_ms)
     }
 }
 

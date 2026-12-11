@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 use super::{expect, MAX_FILE_BYTES};
 
@@ -230,9 +231,17 @@ pub fn path_for(root: &Path, id: &str) -> Result<PathBuf, String> {
     Ok(root.join(REQUESTS_REL).join(format!("{id}.json")))
 }
 
-/// A readable id from a name: lower-case, other runs become `-`.
+/// A readable id from a name: lower-case, other runs become `-`. A name with
+/// no ASCII letter or digit (another script, only punctuation) becomes
+/// `request-<8 hex of its hash>`, so two such names do not collide.
 #[must_use]
 pub fn slug(name: &str) -> String {
+    slug_or(name, "request")
+}
+
+/// [`slug`] with the fallback word of the caller (`collection`).
+#[must_use]
+pub fn slug_or(name: &str, fallback: &str) -> String {
     let mut out = String::new();
     for c in name.chars().flat_map(char::to_lowercase) {
         if c.is_ascii_alphanumeric() {
@@ -243,7 +252,15 @@ pub fn slug(name: &str) -> String {
     }
     let t: String = out.trim_end_matches('-').chars().take(64).collect();
     let t = t.trim_end_matches('-').to_owned();
-    if t.is_empty() { "request".into() } else { t }
+    if !t.is_empty() {
+        return t;
+    }
+    let name = name.trim();
+    if name.is_empty() {
+        return fallback.to_owned();
+    }
+    let d = Sha256::digest(name.as_bytes());
+    format!("{fallback}-{:02x}{:02x}{:02x}{:02x}", d[0], d[1], d[2], d[3])
 }
 
 // ── parse and validate ───────────────────────────────────────────────────────
@@ -677,7 +694,10 @@ mod tests {
         assert!(p.ends_with(".astral/requests/orders/create-order.json"));
         assert!(path_for(Path::new("/p"), "../etc/passwd").is_err());
         assert_eq!(slug("Create  Order #2!"), "create-order-2");
-        assert_eq!(slug("!!!"), "request");
+        assert_eq!(slug("  "), "request");
+        let (a, b) = (slug("日本語"), slug("!!!"));
+        assert!(a.starts_with("request-") && valid_id(&a) && a != b && slug("日本語") == a, "{a} {b}");
+        assert!(slug_or("日本語", "collection").starts_with("collection-"));
         assert!(valid_id(&slug("Ünï Ñame")));
     }
 

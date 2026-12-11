@@ -723,7 +723,7 @@ pub async fn requests_folder_create(webview: tauri::Webview, project: String, fo
 pub async fn requests_folder_rename(webview: tauri::Webview, project: String, from: String, to: String) -> Result<(), String> {
     let host = enter(&webview)?;
     let root = user_root(&host, &project)?;
-    tokio::task::spawn_blocking(move || folders::folder_rename(&root, &from, &to)).await.map_err(join_err)?
+    tokio::task::spawn_blocking(move || folders::folder_rename(&root, &from, &to).map(|_| ())).await.map_err(join_err)?
 }
 
 /// Delete a folder and its subfolders. A tree with requests is refused unless
@@ -856,7 +856,7 @@ pub async fn requests_collection_save(webview: tauri::Webview, project: String, 
     let root = user_root(&host, &project)?;
     let c = Collection::from_value(collection)?;
     tokio::task::spawn_blocking(move || -> Result<Saved, String> {
-        let id = id.unwrap_or_else(|| astral_mcp::requests::model::slug(&c.name));
+        let id = id.unwrap_or_else(|| astral_mcp::requests::model::slug_or(&c.name, "collection"));
         let path = collections::write_collection(&root, &id, &c, replace.unwrap_or(false))?;
         Ok(Saved { summary: tidy(&format!("{id}  {}  {} items", c.name, c.items.len()), 300), id, path })
     })
@@ -880,10 +880,12 @@ pub async fn requests_collection_delete(webview: tauri::Webview, project: String
 /// The event [`requests_collection_run`] emits to the main window after each item.
 pub const EVENT_COLLECTION_PROGRESS: &str = "requests:collection-progress";
 
-/// `{collection, index, total, item}`: `item` is an element of the run's `items`.
+/// `{project, collection, index, total, item}`: `item` is an element of the run's `items`.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct CollectionProgress<'a> {
+    /// The project as the panel named it, so two projects with a collection of the same id do not mix.
+    project: &'a str,
     collection: &'a str,
     index: usize,
     total: usize,
@@ -932,7 +934,7 @@ impl Drop for RunGuard {
 /// request or scenario fails that item; the run goes on unless the collection
 /// has `stopOnFailure`, then the rest are `skipped`. After each item (skipped
 /// ones too) the main window gets the event `requests:collection-progress` with
-/// `{collection, index, total, item}`. An item passes when it answered and its
+/// `{project, collection, index, total, item}`. An item passes when it answered and its
 /// effective `expect` held (no `expect`: status below 400).
 ///
 /// # Errors
@@ -945,9 +947,10 @@ impl Drop for RunGuard {
 pub async fn requests_collection_run(webview: tauri::Webview, app: tauri::AppHandle, project: String, id: String, env: Option<String>) -> Result<CollectionRun, String> {
     let host = enter(&webview)?;
     let root = user_root(&host, &project)?;
+    // Take the place first: a cancel that arrives while the file is read still finds the run.
+    let guard = RunGuard::take(running_key(&root, &id))?;
     let (r2, id2) = (root.clone(), id.clone());
     let coll = tokio::task::spawn_blocking(move || collections::read_collection(&r2, &id2)).await.map_err(join_err)??;
-    let guard = RunGuard::take(running_key(&root, &id))?;
     let (host_ref, root_ref, env_ref) = (&host, root.as_path(), env.as_deref());
     let run = collections::run(
         &id,
@@ -956,7 +959,7 @@ pub async fn requests_collection_run(webview: tauri::Webview, app: tauri::AppHan
         &guard.cancel,
         |item| async move { run_item(host_ref, root_ref, env_ref, item).await },
         |index, total, item| {
-            let _ = app.emit_to(EventTarget::webview(crate::commands::browser::MAIN_WINDOW), EVENT_COLLECTION_PROGRESS, CollectionProgress { collection: &id, index, total, item });
+            let _ = app.emit_to(EventTarget::webview(crate::commands::browser::MAIN_WINDOW), EVENT_COLLECTION_PROGRESS, CollectionProgress { project: &project, collection: &id, index, total, item });
         },
     )
     .await;
@@ -1317,10 +1320,10 @@ mod tests {
     }
 
     #[test]
-    fn the_progress_event_carries_the_collection_index_total_and_item() {
+    fn the_progress_event_carries_the_project_collection_index_total_and_item() {
         let item = collections::ItemResult { id: "a".into(), name: "A".into(), passed: true, status: Some(200), ..collections::ItemResult::default() };
-        let v = serde_json::to_value(CollectionProgress { collection: "smoke", index: 0, total: 3, item: &item }).unwrap();
-        assert_eq!((v["collection"].as_str(), v["index"].as_u64(), v["total"].as_u64()), (Some("smoke"), Some(0), Some(3)));
+        let v = serde_json::to_value(CollectionProgress { project: "/w/shop", collection: "smoke", index: 0, total: 3, item: &item }).unwrap();
+        assert_eq!((v["project"].as_str(), v["collection"].as_str(), v["index"].as_u64(), v["total"].as_u64()), (Some("/w/shop"), Some("smoke"), Some(0), Some(3)));
         assert_eq!((v["item"]["id"].as_str(), v["item"]["passed"].as_bool(), v["item"]["status"].as_u64()), (Some("a"), Some(true), Some(200)));
     }
 

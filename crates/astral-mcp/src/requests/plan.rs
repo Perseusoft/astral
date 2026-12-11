@@ -539,6 +539,10 @@ pub enum ConfirmKind {
     /// user added: that origin becomes a target of the project's requests
     /// (#212).
     EnvBaseUrl,
+    /// An agent attaches a new or changed secret reference (`env` / `local` /
+    /// `keychain`) to an env, or to the whole project, in a project the user
+    /// added (#212). `target` says which references and where they would go.
+    EnvSecretRef,
     /// An agent deletes a saved request, a folder or a collection (#212).
     /// `target` says what, already bounded and quoted.
     Delete,
@@ -570,6 +574,7 @@ impl ConfirmNotice {
             ConfirmKind::ProtectedWrite => "Write on a protected env",
             ConfirmKind::LoopbackPort => "Request to a local port",
             ConfirmKind::EnvBaseUrl => "Point an env at a server",
+            ConfirmKind::EnvSecretRef => "Use a secret in an env",
             ConfirmKind::Delete => "Delete from Requests",
         }
     }
@@ -578,7 +583,7 @@ impl ConfirmNotice {
     #[must_use]
     pub fn ok_label(&self) -> &'static str {
         match self.kind {
-            ConfirmKind::EnvBaseUrl => "Allow",
+            ConfirmKind::EnvBaseUrl | ConfirmKind::EnvSecretRef => "Allow",
             ConfirmKind::Delete => "Delete",
             ConfirmKind::ProtectedWrite | ConfirmKind::LoopbackPort => "Send",
         }
@@ -593,6 +598,15 @@ impl ConfirmNotice {
                 let _ = write!(m, " from the project {p:?}");
             }
             m.push_str(".\n\nThe files are removed from disk; Astral cannot bring them back (in a git repo you can restore them from git). Only continue if you asked for it.");
+            return m;
+        }
+        if self.kind == ConfirmKind::EnvSecretRef {
+            let mut m = String::from("An agent asks to let ");
+            m.push_str(&self.target);
+            if let Some(p) = &self.project {
+                let _ = write!(m, " (project {p:?})");
+            }
+            m.push_str(".\n\nOnce it is saved, Astral resolves each reference (the keychain, an environment variable or .astral/secrets.local.json) and sends the value there with the project's requests. Only continue if you asked for it.");
             return m;
         }
         if self.kind == ConfirmKind::EnvBaseUrl {
