@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - The Requests panel layout (#210): the left column no longer overflows its edge, the save actions moved to the editor header, and the recent calls and the import notice read cleanly.
+- Panels no longer stick out past the window when it shrinks: free panels shrink and move back inside, a maximized panel follows the window, also for layouts restored at startup. The Requests panel adapts to its own width: the list becomes a drawer on narrow panels, Save turns into icon buttons, and Send stays visible (#212).
 
 ## [0.2.13] - 2026-12-08
 
