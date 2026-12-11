@@ -20,7 +20,8 @@
 //!   names, paths, notes, the server URL) sits in one [`crate::untrusted::wrap`]
 //!   block via [`Out::Lines`]; our own sentence after it holds only numbers, ids
 //!   made of `a-z0-9-` and a hash we computed.
-//! * **A delete needs `confirm: true`** (the rule of `test_delete` for a project
+//! * **A delete needs `confirm: true` and the person's approval in a native
+//!   dialog ([`ConfirmKind::Delete`])** (the rule of `test_delete` for a project
 //!   test); deleting requests together with a folder needs `deleteRequests`
 //!   as well.
 //! * **Envs are a trust decision.** Adding an env, or pointing one at another
@@ -79,6 +80,11 @@ fn need_confirm(args: &Map<String, Value>, what: &str) -> Result<(), String> {
     }
 }
 
+/// The refusal when the person does not approve a delete.
+fn delete_refused(what: &str) -> String {
+    format!("refused: deleting {what} needs the user's approval (a native dialog in Astral), and it was not given (declined, closed, no answer in 60 s, or this host cannot ask). Nothing was deleted")
+}
+
 /// How many ids sit in each folder, for a summary line.
 fn per_folder(ids: &[String]) -> Vec<(String, usize)> {
     let mut m: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
@@ -89,6 +95,26 @@ fn per_folder(ids: &[String]) -> Vec<(String, usize)> {
 }
 
 impl<H: Host> Handler<H> {
+    /// Ask the person, in a native dialog, to approve a delete an agent asked
+    /// for. `what` is Astral's own description, already bounded and quoted.
+    async fn approve_delete(&self, root: &Path, what: String) -> Result<(), String> {
+        let notice = ConfirmNotice {
+            kind: ConfirmKind::Delete,
+            method: "DELETE".into(),
+            target: what.clone(),
+            env: None,
+            override_header: None,
+            body_bytes: 0,
+            port: None,
+            project: root.file_name().map(|n| tidy(&n.to_string_lossy(), 80)),
+        };
+        if self.shared.host.confirm_request(notice).await {
+            Ok(())
+        } else {
+            Err(delete_refused(&what))
+        }
+    }
+
     // ── OpenAPI ──────────────────────────────────────────────────────────────
 
     /// The origin to allow for the spec URL's fetch (see the module notes), if any.
@@ -178,8 +204,14 @@ impl<H: Host> Handler<H> {
         let folder = require(args, "folder")?.to_owned();
         let to = arg_str(args, "to").map(str::to_owned);
         let delete_requests = arg_bool(args, "deleteRequests");
-        if delete_requests {
-            need_confirm(args, "deleting saved requests together with a folder")?;
+        if action == "delete" {
+            need_confirm(args, &format!("deleting the folder {}", tidy(&folder, 100)))?;
+            let ids = tools::saved_ids(&root, Some(&folder))?;
+            if !ids.is_empty() && !delete_requests {
+                return Err(format!("the folder {} (with its subfolders) holds {} saved request(s): move them out, or delete them with it (deleteRequests)", tidy(&folder, 100), ids.len()));
+            }
+            let what = if ids.is_empty() { format!("the empty folder {:?}", tidy(&folder, 100)) } else { format!("the folder {:?} and the {} saved request(s) in it, subfolders included", tidy(&folder, 100), ids.len()) };
+            self.approve_delete(&root, what).await?;
         }
         let out = tokio::task::spawn_blocking(move || -> Result<Value, String> {
             match action.as_str() {
@@ -215,6 +247,10 @@ impl<H: Host> Handler<H> {
         let root = self.request_project(args).await?;
         let id = require(args, "id")?.to_owned();
         need_confirm(args, &format!("deleting the saved request {}", tidy(&id, 100)))?;
+        if !tools::saved_ids(&root, None)?.contains(&id) {
+            return Err(format!("no saved request {} in this project", tidy(&id, 100)));
+        }
+        self.approve_delete(&root, format!("the saved request {:?}", tidy(&id, 100))).await?;
         tokio::task::spawn_blocking(move || {
             tools::delete_saved(&root, &id)?;
             folders::forget_id(&root, &id)?;
@@ -269,6 +305,21 @@ impl<H: Host> Handler<H> {
         let root = self.request_project(args).await?;
         let id = require(args, "id")?.to_owned();
         need_confirm(args, &format!("deleting the collection {}", tidy(&id, 100)))?;
+        let (r2, id2) = (root.clone(), id.clone());
+        let name = tokio::task::spawn_blocking(move || -> Result<Option<String>, String> {
+            if !collections::collection_ids(&r2)?.contains(&id2) {
+                return Err(format!("no collection {} in this project", tidy(&id2, 100)));
+            }
+            Ok(collections::read_collection(&r2, &id2).ok().map(|c| c.name))
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+        // The name is free text: bounded, quoted and after Astral's own words.
+        let what = match name {
+            Some(n) => format!("the collection {:?} (named {:?})", tidy(&id, 100), tidy(&n, 60)),
+            None => format!("the collection {:?}", tidy(&id, 100)),
+        };
+        self.approve_delete(&root, what).await?;
         tokio::task::spawn_blocking(move || collections::delete_collection(&root, &id).map(|()| id)).await.map_err(|e| e.to_string())?.map(|id| Out::Plain(json!({ "deleted": id, "note": "the requests in it stay" })))
     }
 

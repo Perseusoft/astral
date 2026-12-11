@@ -539,6 +539,9 @@ pub enum ConfirmKind {
     /// user added: that origin becomes a target of the project's requests
     /// (#212).
     EnvBaseUrl,
+    /// An agent deletes a saved request, a folder or a collection (#212).
+    /// `target` says what, already bounded and quoted.
+    Delete,
 }
 
 /// What a person is asked to confirm.
@@ -567,6 +570,7 @@ impl ConfirmNotice {
             ConfirmKind::ProtectedWrite => "Write on a protected env",
             ConfirmKind::LoopbackPort => "Request to a local port",
             ConfirmKind::EnvBaseUrl => "Point an env at a server",
+            ConfirmKind::Delete => "Delete from Requests",
         }
     }
 
@@ -575,6 +579,7 @@ impl ConfirmNotice {
     pub fn ok_label(&self) -> &'static str {
         match self.kind {
             ConfirmKind::EnvBaseUrl => "Allow",
+            ConfirmKind::Delete => "Delete",
             ConfirmKind::ProtectedWrite | ConfirmKind::LoopbackPort => "Send",
         }
     }
@@ -582,6 +587,14 @@ impl ConfirmNotice {
     /// The text of the native dialog.
     #[must_use]
     pub fn message(&self) -> String {
+        if self.kind == ConfirmKind::Delete {
+            let mut m = format!("An agent asks to delete {}", self.target);
+            if let Some(p) = &self.project {
+                let _ = write!(m, " from the project {p:?}");
+            }
+            m.push_str(".\n\nThe files are removed from disk; Astral cannot bring them back (in a git repo you can restore them from git). Only continue if you asked for it.");
+            return m;
+        }
         if self.kind == ConfirmKind::EnvBaseUrl {
             let mut m = format!("An agent asks to point the env {:?}", self.env.as_deref().unwrap_or("?"));
             if let Some(p) = &self.project {

@@ -634,7 +634,7 @@ async fn setup_tools_are_refused_in_a_script_and_with_the_group_off() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn folders_move_and_delete_keep_collections_and_ask_before_destroying() {
-    let Rig { mut c, root, _dir, _server, .. } = connect(Groups::default()).await;
+    let Rig { host, mut c, root, _dir, _server, .. } = connect(Groups::default()).await;
     c.call("request_save", create_order()).await;
     c.call("request_save", json!({"name": "Ping", "request": {"method": "GET", "url": "{{baseUrl}}/ping"}})).await;
     let coll = c.call("request_collection_save", json!({"collection": {"name": "Smoke", "items": [{"id": "orders/create-order"}, {"id": "ping"}]}})).await;
@@ -667,7 +667,10 @@ async fn folders_move_and_delete_keep_collections_and_ask_before_destroying() {
     assert_eq!(r["isError"], true);
     // Deletes: a folder with requests needs deleteRequests AND confirm; a request and a collection need confirm.
     let r = c.call("request_folder", json!({"action": "delete", "folder": "x"})).await;
+    assert!(text(&r).contains("confirm: true"), "any folder delete needs confirm: {}", text(&r));
+    let r = c.call("request_folder", json!({"action": "delete", "folder": "x", "confirm": true})).await;
     assert!(text(&r).contains("deleteRequests"), "{}", text(&r));
+    assert!(host.confirms.lock().unwrap().is_empty(), "refused before any dialog");
     let r = c.call("request_folder", json!({"action": "delete", "folder": "x", "deleteRequests": true})).await;
     assert!(text(&r).contains("confirm: true"), "{}", text(&r));
     assert!(root.join(".astral/requests/x/create-order.json").is_file(), "nothing was deleted");
@@ -676,14 +679,47 @@ async fn folders_move_and_delete_keep_collections_and_ask_before_destroying() {
     let r = c.call("request_collection_delete", json!({"id": "smoke"})).await;
     assert!(text(&r).contains("confirm: true"), "{}", text(&r));
     assert!(root.join(".astral/requests/ping.json").is_file() && root.join(".astral/requests/_collections/smoke.json").is_file());
+    // confirm: true alone is not enough: a person approves in a native dialog. Declined (or no answer): nothing goes.
+    host.confirm.store(false, Ordering::SeqCst);
+    let before = host.confirms.lock().unwrap().len();
+    let r = c.call("request_delete", json!({"id": "ping", "confirm": true})).await;
+    assert_eq!(r["isError"], true, "{}", text(&r));
+    assert!(text(&r).contains("needs the user's approval") && text(&r).contains("Nothing was deleted"), "{}", text(&r));
+    assert!(root.join(".astral/requests/ping.json").is_file(), "declined: the request stays");
+    let r = c.call("request_folder", json!({"action": "delete", "folder": "x", "deleteRequests": true, "confirm": true})).await;
+    assert_eq!(r["isError"], true, "{}", text(&r));
+    assert!(root.join(".astral/requests/x/create-order.json").is_file(), "declined: the folder stays");
+    let r = c.call("request_folder", json!({"action": "delete", "folder": "api/v1", "confirm": true})).await;
+    assert_eq!(r["isError"], true, "an empty folder needs the approval too: {}", text(&r));
+    assert!(root.join(".astral/requests/api/v1").is_dir());
+    let r = c.call("request_collection_delete", json!({"id": "smoke", "confirm": true})).await;
+    assert_eq!(r["isError"], true, "{}", text(&r));
+    assert!(root.join(".astral/requests/_collections/smoke.json").is_file(), "declined: the collection stays");
+    {
+        use astral_mcp::requests::plan::ConfirmKind;
+        let asked = host.confirms.lock().unwrap();
+        assert_eq!(asked.len() - before, 4, "one dialog per delete");
+        assert!(asked[before..].iter().all(|n| n.kind == ConfirmKind::Delete && n.ok_label() == "Delete"));
+        assert!(asked[before].message().contains("the saved request \"ping\""), "{}", asked[before].message());
+        assert!(asked[before + 1].message().contains("the folder \"x\" and the 1 saved request(s) in it, subfolders included"), "{}", asked[before + 1].message());
+        assert!(asked[before + 2].message().contains("the empty folder \"api/v1\""), "{}", asked[before + 2].message());
+        assert!(asked[before + 3].message().contains("the collection \"smoke\""), "{}", asked[before + 3].message());
+    }
+    // A missing target is reported before any dialog.
+    let asked_n = host.confirms.lock().unwrap().len();
+    let r = c.call("request_delete", json!({"id": "ghost", "confirm": true})).await;
+    assert_eq!(r["isError"], true);
+    assert_eq!(host.confirms.lock().unwrap().len(), asked_n, "nothing to delete: no dialog");
+    // Approved: deleted.
+    host.confirm.store(true, Ordering::SeqCst);
     let r = c.call("request_delete", json!({"id": "ping", "confirm": true})).await;
     assert_ne!(r["isError"], true, "{}", text(&r));
     assert!(!root.join(".astral/requests/ping.json").exists());
     let r = c.call("request_folder", json!({"action": "delete", "folder": "x", "deleteRequests": true, "confirm": true})).await;
     assert!(text(&r).contains("\"requestsDeleted\":1"), "{}", text(&r));
     assert!(!root.join(".astral/requests/x").exists());
-    let r = c.call("request_folder", json!({"action": "delete", "folder": "api/v1"})).await;
-    assert_ne!(r["isError"], true, "an empty tree needs no confirmation: {}", text(&r));
+    let r = c.call("request_folder", json!({"action": "delete", "folder": "api/v1", "confirm": true})).await;
+    assert_ne!(r["isError"], true, "{}", text(&r));
     let r = c.call("request_collection_delete", json!({"id": "smoke", "confirm": true})).await;
     assert_ne!(r["isError"], true, "{}", text(&r));
     assert!(!root.join(".astral/requests/_collections/smoke.json").exists());

@@ -298,8 +298,17 @@ async fn scenario(app: tauri::AppHandle, home: PathBuf) {
     c.check("10. a collection of an imported request is saved", r["isError"] != true && root.join(".astral/requests/_collections/devlab-smoke.json").is_file(), &text(&r));
     let r = mcp.call("request_delete", json!({"id": first})).await;
     c.check("10. a delete without confirm is refused", r["isError"] == true && text(&r).contains("confirm: true"), &text(&r));
+    // confirm: true alone is not enough: the native dialog (answered no here) must approve.
     let r = mcp.call("request_folder", json!({"action": "delete", "folder": "devlab-api", "deleteRequests": true, "confirm": true})).await;
-    c.check("10. a confirmed folder delete removes the tree", r["isError"] != true && !root.join(".astral/requests/devlab-api").exists(), &text(&r));
+    c.check("10. a folder delete the user declines in the dialog deletes nothing", r["isError"] == true && text(&r).contains("Nothing was deleted") && root.join(".astral/requests/devlab-api").exists(), &text(&r));
+    let r = mcp.call("request_delete", json!({"id": first, "confirm": true})).await;
+    c.check("10. a request delete the user declines deletes nothing", r["isError"] == true && root.join(format!(".astral/requests/{first}.json")).is_file(), &text(&r));
+    #[cfg(debug_assertions)]
+    astral_desktop::apireq::CONFIRM_ANSWER_FOR_EXAMPLES.store(1, std::sync::atomic::Ordering::SeqCst);
+    let r = mcp.call("request_folder", json!({"action": "delete", "folder": "devlab-api", "deleteRequests": true, "confirm": true})).await;
+    c.check("10. …and once the user approves, the tree is removed", r["isError"] != true && !root.join(".astral/requests/devlab-api").exists(), &text(&r));
+    #[cfg(debug_assertions)]
+    astral_desktop::apireq::CONFIRM_ANSWER_FOR_EXAMPLES.store(2, std::sync::atomic::Ordering::SeqCst);
     let r = mcp.call("run_script", json!({"code": "return await astral.requestEnv({action: 'list'});"})).await;
     c.check("10. a script cannot call the setup tools", text(&r).contains("cannot run inside a script") || r["isError"] == true, &text(&r));
 

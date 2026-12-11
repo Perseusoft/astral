@@ -2789,7 +2789,7 @@
       "name": "services_list"
     },
     {
-      "description": "Delete a request collection file; the requests in it stay. Destructive: needs confirm: true. Not callable from run_script.",
+      "description": "Delete a request collection file; the requests in it stay. Destructive: needs confirm: true, then the person must approve it in a native dialog in Astral (declined, closed or no answer in 60 s: nothing is deleted). Not callable from run_script.",
       "group": "requests",
       "inputSchema": {
         "additionalProperties": false,
@@ -2919,7 +2919,7 @@
       "name": "request_collections"
     },
     {
-      "description": "Delete one saved request file. Destructive: needs confirm: true (the file can be restored only if the project is in git). Collection items that pointed at it stay and fail when the collection runs. Not callable from run_script.",
+      "description": "Delete one saved request file. Destructive: needs confirm: true, then the person must approve it in a native dialog in Astral (declined, closed or no answer in 60 s: nothing is deleted); the file can be restored only if the project is in git. Collection items that pointed at it stay and fail when the collection runs. Not callable from run_script.",
       "group": "requests",
       "inputSchema": {
         "additionalProperties": false,
@@ -3018,7 +3018,7 @@
       "name": "request_evidence"
     },
     {
-      "description": "Manage the folders of a project's saved requests (.astral/requests/<a>/<b>/<c>; at most 3 levels, names of a-z, 0-9, -). create makes the folder and its parents. rename moves a folder with everything under it to another path (`to`; renaming and re-parenting are the same call); the ids of its requests change from folder/x to to/x, and collection items and the saved order follow. delete removes a folder: an empty tree goes at once; one with requests needs deleteRequests: true and confirm: true. Not callable from run_script. Example: request_folder({action: \"create\", folder: \"devlab/orders\"}).",
+      "description": "Manage the folders of a project's saved requests (.astral/requests/<a>/<b>/<c>; at most 3 levels, names of a-z, 0-9, -). create makes the folder and its parents. rename moves a folder with everything under it to another path (`to`; renaming and re-parenting are the same call); the ids of its requests change from folder/x to to/x, and collection items and the saved order follow. delete removes a folder and always needs confirm: true; a folder with requests also needs deleteRequests: true. Every delete then opens a native dialog in Astral (it names the folder and how many requests go with it) that the person must approve: declined, closed or no answer in 60 s means nothing is deleted. Not callable from run_script. Example: request_folder({action: \"create\", folder: \"devlab/orders\"}).",
       "group": "requests",
       "inputSchema": {
         "additionalProperties": false,
@@ -3032,7 +3032,7 @@
             "type": "string"
           },
           "confirm": {
-            "description": "Required with deleteRequests",
+            "description": "Required for delete",
             "type": "boolean"
           },
           "deleteRequests": {

@@ -1202,13 +1202,13 @@ pub const CATALOG: &[ToolSpec] = &[
         name: "request_folder",
         group: ToolGroup::Requests,
         needs_tab: false,
-        description: "Manage the folders of a project's saved requests (.astral/requests/<a>/<b>/<c>; at most 3 levels, names of a-z, 0-9, -). create makes the folder and its parents. rename moves a folder with everything under it to another path (`to`; renaming and re-parenting are the same call); the ids of its requests change from folder/x to to/x, and collection items and the saved order follow. delete removes a folder: an empty tree goes at once; one with requests needs deleteRequests: true and confirm: true. Not callable from run_script. Example: request_folder({action: \"create\", folder: \"devlab/orders\"}).",
+        description: "Manage the folders of a project's saved requests (.astral/requests/<a>/<b>/<c>; at most 3 levels, names of a-z, 0-9, -). create makes the folder and its parents. rename moves a folder with everything under it to another path (`to`; renaming and re-parenting are the same call); the ids of its requests change from folder/x to to/x, and collection items and the saved order follow. delete removes a folder and always needs confirm: true; a folder with requests also needs deleteRequests: true. Every delete then opens a native dialog in Astral (it names the folder and how many requests go with it) that the person must approve: declined, closed or no answer in 60 s means nothing is deleted. Not callable from run_script. Example: request_folder({action: \"create\", folder: \"devlab/orders\"}).",
         args: &[
             ("action", r#"{"type":"string","enum":["create","rename","delete"]}"#, true),
             ("folder", r#"{"type":"string","description":"The folder path, e.g. orders or orders/admin"}"#, true),
             ("to", r#"{"type":"string","description":"rename: the new folder path (must not exist)"}"#, false),
             ("deleteRequests", r#"{"type":"boolean","description":"delete: also delete the saved requests inside (needs confirm: true)"}"#, false),
-            ("confirm", r#"{"type":"boolean","description":"Required with deleteRequests"}"#, false),
+            ("confirm", r#"{"type":"boolean","description":"Required for delete"}"#, false),
             PROJECT,
         ],
     },
@@ -1227,7 +1227,7 @@ pub const CATALOG: &[ToolSpec] = &[
         name: "request_delete",
         group: ToolGroup::Requests,
         needs_tab: false,
-        description: "Delete one saved request file. Destructive: needs confirm: true (the file can be restored only if the project is in git). Collection items that pointed at it stay and fail when the collection runs. Not callable from run_script.",
+        description: "Delete one saved request file. Destructive: needs confirm: true, then the person must approve it in a native dialog in Astral (declined, closed or no answer in 60 s: nothing is deleted); the file can be restored only if the project is in git. Collection items that pointed at it stay and fail when the collection runs. Not callable from run_script.",
         args: &[
             ("id", r#"{"type":"string","description":"The request id, e.g. orders/create-order"}"#, true),
             ("confirm", r#"{"type":"boolean","description":"Must be true"}"#, true),
@@ -1250,7 +1250,7 @@ pub const CATALOG: &[ToolSpec] = &[
         name: "request_collection_delete",
         group: ToolGroup::Requests,
         needs_tab: false,
-        description: "Delete a request collection file; the requests in it stay. Destructive: needs confirm: true. Not callable from run_script.",
+        description: "Delete a request collection file; the requests in it stay. Destructive: needs confirm: true, then the person must approve it in a native dialog in Astral (declined, closed or no answer in 60 s: nothing is deleted). Not callable from run_script.",
         args: &[
             ("id", r#"{"type":"string","description":"A collection id from request_collections"}"#, true),
             ("confirm", r#"{"type":"boolean","description":"Must be true"}"#, true),
