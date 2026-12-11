@@ -202,3 +202,24 @@ export function placeFolder(order: RequestsOrder, folder: string, before: string
 
 /** The id a request has after its folder is renamed or moved, or the same id. */
 export const idAfterFolderRename = pathAfterFolderRename;
+
+/**
+ * Would placing `id` before `before` (`null`: last) leave `siblings` (ids in display order) as they are?
+ * Dropping a row on itself, or right after the row above it, is such a no-op: nothing must be sent.
+ */
+export function isOrderNoop(siblings: readonly string[], id: string, before: string | null): boolean {
+  const at = siblings.indexOf(id);
+  if (at < 0) return false;
+  if (before === id) return true;
+  return before === (siblings[at + 1] ?? null);
+}
+
+/** The node of folder `path` (`''`: the root) in a tree, or null. */
+export function findFolderNode(root: FolderNode, path: string): FolderNode | null {
+  if (root.path === path) return root;
+  for (const c of root.children) {
+    const hit = findFolderNode(c, path);
+    if (hit) return hit;
+  }
+  return null;
+}

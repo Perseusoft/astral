@@ -17,7 +17,7 @@ import { isTauri } from '../../lib/platform';
 import { TALK_MODE_ENABLED } from '../../lib/features';
 import { snapPreview } from '../../store/arrangement';
 import { restorePanelFromSnap, snapPanelTo, undoLayout } from '../../lib/arrange-actions';
-import { canvasOrigin, canvasSize } from '../../lib/canvas-bounds';
+import { canvasOrigin, canvasSize, measuredCanvasSize } from '../../lib/canvas-bounds';
 import type { Size } from '../../lib/panel-layout';
 import { dividerHandles, ratioFromPointer, snapShortcut, type Axis } from '../../lib/panel-snap';
 import { installTextDragSource } from '../../lib/text-drag';
@@ -164,8 +164,10 @@ const Canvas: Component = () => {
       dataStore.relayoutSnapped(size);
       // Free panels are stored in px: pull them back inside, and let a
       // maximized one follow the canvas.
-      dataStore.clampToCanvas(size, previous);
-      previous = size;
+      // Only against a measured canvas: a guessed size would shrink panels for nothing.
+      const measured = measuredCanvasSize();
+      if (measured) dataStore.clampToCanvas(measured, previous);
+      previous = measured ?? previous;
     };
     const schedule = () => {
       if (!frame) frame = requestAnimationFrame(relayout);

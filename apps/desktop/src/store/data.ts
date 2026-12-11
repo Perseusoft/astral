@@ -4,8 +4,8 @@ import { SERVICE_BY_ID } from '@astral/uadp-core';
 import type { ContentLanguageReport } from '../lib/content-language';
 import { readEnvelope } from '../lib/service-navigation';
 import { readItemList } from '../lib/envelope-items';
-import { canvasSize } from '../lib/canvas-bounds';
-import { clampPanels } from '../lib/panel-clamp';
+import { canvasSize, measuredCanvasSize } from '../lib/canvas-bounds';
+import { reclampPanels } from '../lib/panel-clamp';
 import {
   fitCell,
   occupiedBoxes,
@@ -232,6 +232,12 @@ export interface FloatingPanel {
   snap?: PanelSnap;
   /** Size before the first snap, given back when the panel leaves its slot. */
   preSnap?: PreSnapSize;
+  /**
+   * The rect the user chose, kept while the canvas is too small for it and the drawn rect is a clamped one.
+   * Persisted with the panel so a restart in a small window does not lose the intent. Cleared when the user
+   * moves, resizes or snaps the panel.
+   */
+  preClamp?: { x: number; y: number; width: number; height: number };
   /** Hidden = removed from canvas but alive in workspace sidebar for reopening. */
   hidden?: boolean;
   zIndex: number;
@@ -720,12 +726,12 @@ function createDataStore() {
 
   function movePanel(panelId: string, x: number, y: number) {
     forgetArrangement();
-    setState('panels', p => p.id === panelId, produce(p => { p.x = x; p.y = y; }));
+    setState('panels', p => p.id === panelId, produce(p => { p.x = x; p.y = y; delete p.preClamp; }));
   }
 
   function resizePanel(panelId: string, w: number, h: number) {
     forgetArrangement();
-    setState('panels', p => p.id === panelId, produce(p => { p.width = Math.max(280, w); p.height = Math.max(200, h); }));
+    setState('panels', p => p.id === panelId, produce(p => { p.width = Math.max(280, w); p.height = Math.max(200, h); delete p.preClamp; }));
   }
 
   /**
@@ -745,6 +751,7 @@ function createDataStore() {
     forgetArrangement();
     setState('panels', (p) => p.id === panelId, produce((p) => {
       if (!p.snap) p.preSnap = { width: p.width, height: p.height };
+      delete p.preClamp;
       p.snap = snap;
       p.x = rect.x;
       p.y = rect.y;
@@ -811,16 +818,18 @@ function createDataStore() {
    * handled by `relayoutSnapped`.
    */
   function clampToCanvas(canvas: Size, prev: Size | null) {
-    const moves = clampPanels(state.panels, canvas, prev);
+    const moves = reclampPanels(state.panels, canvas, prev);
     if (!moves.length) return;
     setState('panels', produce((panels) => {
-      for (const { id, rect } of moves) {
+      for (const { id, rect, preClamp } of moves) {
         const p = panels.find((q) => q.id === id);
         if (!p) continue;
         p.x = rect.x;
         p.y = rect.y;
         p.width = rect.width;
         p.height = rect.height;
+        if (preClamp) p.preClamp = preClamp;
+        else delete p.preClamp;
       }
     }));
   }
@@ -1288,6 +1297,9 @@ function createDataStore() {
           delete next.snap;
           delete next.preSnap;
         }
+        // A saved intended rect is checked, not trusted.
+        const pc = next.preClamp as Record<string, unknown> | undefined;
+        if (pc && !(['x', 'y', 'width', 'height'] as const).every((k) => typeof pc[k] === 'number' && Number.isFinite(pc[k]))) delete next.preClamp;
         if (next.kind === 'browser') {
           const profile = parseTabProfile(next.browserProfile);
           if (profile) next.browserProfile = profile;
@@ -1308,9 +1320,10 @@ function createDataStore() {
     // The window may not be the size the layout was saved at.
     if (typeof requestAnimationFrame === 'function') {
       requestAnimationFrame(() => {
-        const size = canvasSize();
-        relayoutSnapped(size);
-        clampToCanvas(size, null);
+        relayoutSnapped(canvasSize());
+        // Only against a measured canvas: a guessed size would shrink panels for nothing.
+        const measured = measuredCanvasSize();
+        if (measured) clampToCanvas(measured, null);
       });
     }
   }

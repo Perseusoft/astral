@@ -3285,6 +3285,7 @@ export default {
   'requests.coll_run': "Run",
   'requests.coll_cancel': "Cancel",
   'requests.coll_cancelling': "Cancelling…",
+  'requests.coll_changed_on_disk': "This collection changed on disk, so your edit was not applied. The list shown is the current one.",
   'requests.coll_running_hint': "Running. A write on a protected environment or a new local port asks you to confirm, item by item.",
   'requests.coll_pending': "pending",
   'requests.coll_running': "running",

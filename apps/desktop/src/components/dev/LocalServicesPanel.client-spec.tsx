@@ -332,6 +332,18 @@ describe('LocalServicesPanel stop', () => {
     expect(q('[data-services-stop-state]')).toBeNull();
   });
 
+  it('Force stop is one local_services_stop call with force, never a plain stop first', async () => {
+    mockStop((a) => (a.force ? stopResult({ signal: 'SIGKILL' }) : stopResult({ stillRunning: true })));
+    await mount(() => <LocalServicesPanel />);
+    click('[data-services-row="p:3001"] [data-services-stop]');
+    await settle();
+    invoke.mockClear();
+    click('[data-services-row="p:3001"] [data-services-force-stop]');
+    await settle();
+    const stops = invoke.mock.calls.filter((c) => c[0] === 'local_services_stop');
+    expect(stops).toEqual([['local_services_stop', { key: 'p:3001', force: true }]]);
+  });
+
   it('shows a refusal inline on the row', async () => {
     mockStop(() => { throw 'not a process you started'; });
     await mount(() => <LocalServicesPanel />);

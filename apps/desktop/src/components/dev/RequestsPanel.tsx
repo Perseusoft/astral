@@ -140,6 +140,10 @@ export const RequestsPanel: Component = () => {
     // The page keeps calling while the panel is open.
     const timer = setInterval(() => void loadRequestsRecents(), 4000);
     onCleanup(() => clearInterval(timer));
+    // An agent or an editor may have rewritten the open collection while the window was in the background.
+    const onFocus = () => void refreshCollection();
+    window.addEventListener('focus', onFocus);
+    onCleanup(() => window.removeEventListener('focus', onFocus));
   });
 
   const [newFolder, setNewFolder] = createSignal(false);

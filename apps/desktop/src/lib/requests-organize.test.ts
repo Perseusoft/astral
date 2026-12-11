@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { RequestBrief, RequestsOrder } from './commands';
 import {
-  buildTree, compactFolder, flattenFolders, folderMoveRefusal, folderOfId, idAfterFolderRename, isValidFolder, normalizeOrder, orderOf,
+  buildTree, compactFolder, flattenFolders, folderMoveRefusal, folderOfId, idAfterFolderRename, isOrderNoop, isValidFolder, normalizeOrder, orderOf,
   placeFolder, placeRequest, slugFolder,
 } from './requests-organize';
 
@@ -143,5 +143,19 @@ describe('ids and answers', () => {
     expect(normalizeOrder(null)).toBeNull();
     expect(normalizeOrder({ folders: 'x' })).toBeNull();
     expect(normalizeOrder({ version: 1, folders: ['a'], items: { '': ['p', 3] } })).toEqual({ version: 1, folders: ['a'], items: { '': ['p'] } });
+  });
+});
+
+describe('isOrderNoop', () => {
+  const ids = ['a', 'b', 'c'];
+  it('is a no-op on its own row and right after the row above', () => {
+    expect(isOrderNoop(ids, 'b', 'b')).toBe(true);
+    expect(isOrderNoop(ids, 'b', 'c')).toBe(true);
+    expect(isOrderNoop(ids, 'c', null)).toBe(true);
+  });
+  it('is not a no-op when the position changes or the id is elsewhere', () => {
+    expect(isOrderNoop(ids, 'b', 'a')).toBe(false);
+    expect(isOrderNoop(ids, 'a', null)).toBe(false);
+    expect(isOrderNoop(ids, 'z', null)).toBe(false);
   });
 });

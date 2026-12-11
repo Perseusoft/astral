@@ -15,7 +15,7 @@ import { t } from '../../i18n';
 import type { RequestBrief } from '../../lib/commands';
 import { CheckIcon, ChevronDownIcon, ChevronRightIcon, FolderIcon, FolderPlusIcon, GripIcon, MoreIcon, MoveIcon, PencilIcon, TrashIcon, XIcon } from '../../lib/icons';
 import {
-  buildTree, depthOf, flattenFolders, folderMoveRefusal, folderOfId, isValidFolder, joinPath, lastOf, MAX_DEPTH, parentOf, slugFolder, TOP,
+  buildTree, depthOf, findFolderNode, flattenFolders, folderMoveRefusal, folderOfId, isOrderNoop, isValidFolder, joinPath, lastOf, MAX_DEPTH, parentOf, slugFolder, TOP,
   type FolderMoveRefusal, type FolderNode,
 } from '../../lib/requests-organize';
 import {
@@ -126,7 +126,8 @@ export const RequestsTree: Component<{ needle: string; creatingFolder?: boolean;
   const filtering = () => props.needle.trim() !== '';
   const tree = createMemo(() => buildTree(requestsBriefs(), requestsOrder(), props.needle));
   /** Every folder path, also while a filter hides some: the targets of the move menus and the drop checks. */
-  const allFolders = createMemo(() => flattenFolders(buildTree(requestsBriefs(), requestsOrder())));
+  const fullTree = createMemo(() => buildTree(requestsBriefs(), requestsOrder()));
+  const allFolders = createMemo(() => flattenFolders(fullTree()));
 
   const [drag, setDrag] = createSignal<Drag | null>(null);
   const [drop, setDrop] = createSignal<Drop | null>(null);
@@ -239,9 +240,17 @@ export const RequestsTree: Component<{ needle: string; creatingFolder?: boolean;
     clearDrag();
     if (!d || !dr) return;
     e.preventDefault();
-    if (d.kind === 'request' && dr.kind === 'request') void moveRequest(dr.id, d.folder, d.before === dr.id ? null : d.before);
-    else if (d.kind === 'folder-order' && dr.kind === 'folder' && d.before !== dr.id) void reorderFolder(dr.id, d.before);
-    else if (d.kind === 'folder-into' && dr.kind === 'folder' && folderMoveRefusal(dr.id, d.target, allFolders()) === null) void moveFolder(dr.id, d.target);
+    if (d.kind === 'request' && dr.kind === 'request') {
+      // Dropped where it already is (on its own row, or right after the row above): nothing to send.
+      const there = folderOfId(dr.id) === d.folder;
+      const siblings = findFolderNode(fullTree(), d.folder)?.items.map((r) => r.id) ?? [];
+      if (there && isOrderNoop(siblings, dr.id, d.before)) return;
+      void moveRequest(dr.id, d.folder, d.before);
+    } else if (d.kind === 'folder-order' && dr.kind === 'folder') {
+      const siblings = findFolderNode(fullTree(), parentOf(dr.id))?.children.map((c) => c.path) ?? [];
+      if (isOrderNoop(siblings, dr.id, d.before)) return;
+      void reorderFolder(dr.id, d.before);
+    } else if (d.kind === 'folder-into' && dr.kind === 'folder' && folderMoveRefusal(dr.id, d.target, allFolders()) === null) void moveFolder(dr.id, d.target);
   };
 
   onCleanup(() => setDrafts({}));

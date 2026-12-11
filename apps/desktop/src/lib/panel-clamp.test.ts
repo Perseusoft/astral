@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clampPanels, PANEL_MIN } from './panel-clamp';
+import { clampPanels, PANEL_MIN, reclampPanels } from './panel-clamp';
 
 const panel = (o: Partial<Parameters<typeof clampPanels>[0][number]> = {}) => ({
   id: 'p', x: 10, y: 10, width: 600, height: 400, ...o,
@@ -49,5 +49,37 @@ describe('clampPanels', () => {
   it('skips snapped panels', () => {
     const snapped = panel({ width: 2000, snap: { slot: 'left' } as never });
     expect(clampPanels([snapped], { width: 800, height: 600 })).toEqual([]);
+  });
+});
+
+describe('reclampPanels', () => {
+  const big = { width: 1200, height: 800 };
+  const small = { width: 500, height: 600 };
+
+  it('keeps the intended rect on the first clamp and restores it when the canvas grows back', () => {
+    const original = { x: 300, y: 20, width: 700, height: 400 };
+    const [shrunk] = reclampPanels([panel(original)], small);
+    expect(shrunk.rect.width).toBe(500);
+    expect(shrunk.preClamp).toEqual(original);
+    const [back] = reclampPanels([{ ...panel(), ...shrunk.rect, preClamp: shrunk.preClamp }], big);
+    expect(back.rect).toEqual(original);
+    expect(back.preClamp).toBeNull();
+  });
+
+  it('keeps the first intended rect through several clamps', () => {
+    const original = { x: 300, y: 20, width: 700, height: 400 };
+    const [a] = reclampPanels([panel(original)], small);
+    const [b] = reclampPanels([{ ...panel(), ...a.rect, preClamp: a.preClamp }], { width: 400, height: 600 });
+    expect(b.preClamp).toEqual(original);
+  });
+
+  it('does nothing for a panel that fits and has no preClamp', () => {
+    expect(reclampPanels([panel()], big)).toEqual([]);
+  });
+
+  it('lets a maximized panel follow the canvas without a preClamp', () => {
+    const [m] = reclampPanels([panel({ x: 0, y: 0, width: 1200, height: 800 })], small, big);
+    expect(m.rect).toEqual({ x: 0, y: 0, width: 500, height: 600 });
+    expect(m.preClamp).toBeNull();
   });
 });

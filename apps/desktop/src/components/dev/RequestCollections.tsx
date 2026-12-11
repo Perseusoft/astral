@@ -30,6 +30,9 @@ import {
   requestCollectionError,
   requestCollectionId,
   requestCollectionRun,
+  requestCollectionStarting,
+  requestCollectionNotice,
+  dismissCollectionNotice,
   requestCollections,
   runCollection,
   setCollectionItemScenario,
@@ -218,7 +221,7 @@ export const RequestCollectionView: Component = () => {
             <Show
               when={running()}
               fallback={
-                <button type="button" data-requests-collection-run disabled={col().items.length === 0} onClick={() => void runCollection()} style={{ ...primaryButtonStyle, display: 'inline-flex', gap: '4px', 'align-items': 'center' }}>
+                <button type="button" data-requests-collection-run disabled={col().items.length === 0 || requestCollectionStarting()} onClick={() => void runCollection()} style={{ ...primaryButtonStyle, display: 'inline-flex', gap: '4px', 'align-items': 'center' }}>
                   <PlayIcon size={11} />{t('requests.coll_run')}
                 </button>
               }
@@ -229,6 +232,12 @@ export const RequestCollectionView: Component = () => {
             </Show>
           </div>
 
+          <Show when={requestCollectionNotice()}>
+            <div role="status" data-requests-collection-notice style={{ display: 'flex', gap: '4px', color: 'var(--amber)', 'font-size': 'var(--font-small)', 'overflow-wrap': 'anywhere' }}>
+              <span style={{ flex: '1', 'min-width': '0' }}>{t('requests.coll_changed_on_disk')}</span>
+              <button type="button" data-requests-collection-notice-dismiss aria-label={t('requests.dismiss')} onClick={dismissCollectionNotice} style={{ ...buttonStyle, padding: '0 6px' }}>×</button>
+            </div>
+          </Show>
           <Show when={requestCollectionError()}>
             <div role="alert" data-requests-collection-error style={{ color: 'var(--red)', 'font-size': 'var(--font-small)', 'white-space': 'pre-wrap', 'overflow-wrap': 'anywhere' }}>{requestCollectionError()}</div>
           </Show>

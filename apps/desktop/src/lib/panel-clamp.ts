@@ -21,6 +21,8 @@ export interface ClampablePanel {
   width: number;
   height: number;
   snap?: PanelSnap | null;
+  /** The rect the user chose, kept while the drawn rect is a clamped one. */
+  preClamp?: Rect | null;
   hidden?: boolean;
   minimized?: boolean;
 }
@@ -68,6 +70,36 @@ export function clampPanels(
     }
     if (rect.x !== p.x || rect.y !== p.y || rect.width !== p.width || rect.height !== p.height) {
       out.push({ id: p.id, rect });
+    }
+  }
+  return out;
+}
+
+const sameRect = (a: Rect, b: Rect) => a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+
+/**
+ * Reversible version of `clampPanels`: the user's own rect is never lost. The first time a panel is
+ * clamped its rect is kept in `preClamp`; every later pass starts from that intended rect, so a canvas
+ * that grows back gives the panel its size and place back (as far as the new canvas allows). `preClamp`
+ * is `null` in the result when the panel no longer needs it. A panel that fills the canvas follows it as
+ * before and keeps no `preClamp`. Only panels whose drawn rect or `preClamp` change are returned.
+ */
+export function reclampPanels(
+  panels: readonly ClampablePanel[],
+  canvas: Size,
+  prevCanvas: Size | null = null,
+): Array<{ id: string; rect: Rect; preClamp: Rect | null }> {
+  const out: Array<{ id: string; rect: Rect; preClamp: Rect | null }> = [];
+  for (const p of panels) {
+    if (p.snap && !p.hidden && !p.minimized) continue;
+    const drawn: Rect = { x: p.x, y: p.y, width: p.width, height: p.height };
+    const follows = !!prevCanvas && !p.minimized && filled(p, prevCanvas);
+    const intended: Rect = follows ? drawn : (p.preClamp ?? drawn);
+    const [move] = clampPanels([{ ...p, ...intended, snap: null }], canvas, follows ? prevCanvas : null);
+    const rect = move ? move.rect : intended;
+    const preClamp = follows || sameRect(rect, intended) ? null : intended;
+    if (!sameRect(rect, drawn) || !!preClamp !== !!p.preClamp || (preClamp && p.preClamp && !sameRect(preClamp, p.preClamp))) {
+      out.push({ id: p.id, rect, preClamp });
     }
   }
   return out;

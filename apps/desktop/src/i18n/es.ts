@@ -3233,6 +3233,7 @@ export default {
   'requests.coll_run': "Ejecutar",
   'requests.coll_cancel': "Cancelar",
   'requests.coll_cancelling': "Cancelando…",
+  'requests.coll_changed_on_disk': "La colección cambió en disco, así que tu edición no se aplicó. La lista mostrada es la actual.",
   'requests.coll_running_hint': "Ejecutando. Una escritura en un entorno protegido o un puerto local nuevo te pide confirmar, elemento por elemento.",
   'requests.coll_pending': "pendiente",
   'requests.coll_running': "ejecutando",

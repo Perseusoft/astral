@@ -135,6 +135,7 @@ let order: RequestsOrder | null;
 let briefList: RequestBrief[];
 let collection: RequestCollection;
 let collectionRun: () => Promise<RequestCollectionRun>;
+let cancelAnswer: () => boolean;
 let moveImpl: (args: Record<string, unknown>) => Promise<string>;
 
 const mockIpc = () =>
@@ -152,9 +153,9 @@ const mockIpc = () =>
       case 'requests_move': return moveImpl(args);
       case 'requests_collections_list': return [{ id: 'smoke', name: 'Smoke', itemCount: collection.items.length, stopOnFailure: collection.stopOnFailure }];
       case 'requests_collection_get': return collection;
-      case 'requests_collection_save': return { id: (args.id as string) ?? 'smoke', path: 'p', summary: 's' };
+      case 'requests_collection_save': collection = args.collection as RequestCollection; return { id: (args.id as string) ?? 'smoke', path: 'p', summary: 's' };
       case 'requests_collection_run': return collectionRun();
-      case 'requests_collection_cancel': return true;
+      case 'requests_collection_cancel': return cancelAnswer();
       case 'requests_run_get': return { ...runResult({ runId: args.runId as string }), version: 1, name: 'Ping', at: 0, astralVersion: '0', runId: args.runId };
       default: return null;
     }
@@ -188,6 +189,7 @@ beforeEach(() => {
   briefList = briefs;
   collection = { version: 1, name: 'Smoke', items: [{ id: 'ping' }, { id: 'orders/create-order', scenario: 'Empty cart' }], stopOnFailure: false };
   collectionRun = async () => { throw new Error('no run expected'); };
+  cancelAnswer = () => true;
   moveImpl = async (args) => `${(args.folder as string | null) ? `${args.folder}/` : ''}${String(args.id).split('/').pop()}`;
   mockIpc();
 });
@@ -418,6 +420,36 @@ describe('folders', () => {
     expect(sent.items.orders).toEqual(['orders/create-order', 'orders/list']);
     expect(sent.items['']).toEqual(['ping']);
     expect(sent.folders).toEqual(['orders', 'archive']);
+  });
+
+  it('drops in place send nothing: on its own row, or right after the row above', async () => {
+    order = arranged;
+    await mount();
+    // Own row, lower half then upper half.
+    fire(q('[data-requests-row="orders/list"]'), 'dragstart');
+    fire(q('[data-requests-row="orders/list"]'), 'dragover', 25);
+    fire(q('[data-requests-tree]'), 'drop');
+    await settle();
+    fire(q('[data-requests-row="orders/list"]'), 'dragstart');
+    fire(q('[data-requests-row="orders/list"]'), 'dragover', 5);
+    fire(q('[data-requests-tree]'), 'drop');
+    await settle();
+    // "orders/create-order" is after "orders/list": its upper half is the slot list already holds.
+    fire(q('[data-requests-row="orders/list"]'), 'dragstart');
+    fire(q('[data-requests-row="orders/create-order"]'), 'dragover', 5);
+    fire(q('[data-requests-tree]'), 'drop');
+    await settle();
+    // A folder dropped on its own position.
+    fire(q('[data-requests-folder-head="orders"]'), 'dragstart');
+    fire(q('[data-requests-folder-head="orders"]'), 'dragover', 5);
+    fire(q('[data-requests-tree]'), 'drop');
+    await settle();
+    fire(q('[data-requests-folder-head="orders"]'), 'dragstart');
+    fire(q('[data-requests-folder-head="archive"]'), 'dragover', 5); // before archive: where orders already is
+    fire(q('[data-requests-tree]'), 'drop');
+    await settle();
+    expect(calls('requests_order_set')).toEqual([]);
+    expect(calls('requests_move')).toEqual([]);
   });
 
   it('reorders folders by dropping one on another', async () => {
@@ -934,6 +966,80 @@ describe('collections', () => {
     await click('[data-requests-collection-run]');
     await click('[data-requests-collection-cancel]');
     expect(calls('requests_collection_cancel')).toEqual([{ project: '/work/shop', id: 'smoke' }]);
+    finish(finished({ cancelled: true }));
+    await settle();
+  });
+
+  it('a second click on Run while the first is starting starts one run only', async () => {
+    let finish!: (r: RequestCollectionRun) => void;
+    collectionRun = () => new Promise((res) => { finish = res; });
+    await openSmoke();
+    const run = q<HTMLButtonElement>('[data-requests-collection-run]')!;
+    run.click();
+    run.click();
+    await settle();
+    expect(calls('requests_collection_run')).toHaveLength(1);
+    expect(q('[data-requests-collection-run]')).toBeNull();
+    finish(finished());
+    await settle();
+    expect(q<HTMLButtonElement>('[data-requests-collection-run]')!.disabled).toBe(false);
+  });
+
+  it('an edit starts from the collection on disk, not from the panel copy', async () => {
+    await openSmoke();
+    // An agent appended an item on disk while the panel showed the old list.
+    collection = { ...collection, items: [...collection.items, { id: 'orders/list' }] };
+    await click('[data-requests-collection-stop]');
+    const sent = calls('requests_collection_save').at(-1)!.collection as RequestCollection;
+    expect(sent.stopOnFailure).toBe(true);
+    expect(sent.items.map((i) => i.id)).toEqual(['ping', 'orders/create-order', 'orders/list']);
+  });
+
+  it('an edit of an item that is gone from disk writes nothing and shows the fresh list with a notice', async () => {
+    await openSmoke();
+    collection = { ...collection, items: [{ id: 'orders/list' }] };
+    await click('[data-requests-collection-remove="0"]');
+    expect(calls('requests_collection_save')).toEqual([]);
+    expect(q('[data-requests-collection-notice]')).not.toBeNull();
+    expect(qa('[data-requests-collection-item]').map((e) => e.dataset.requestsCollectionItemId)).toEqual(['orders/list']);
+  });
+
+  it('re-reads the open collection when the window regains focus', async () => {
+    await openSmoke();
+    collection = { ...collection, name: 'Smoke v2' };
+    window.dispatchEvent(new Event('focus'));
+    await settle();
+    expect(q('[data-requests-collection-title]')!.textContent).toBe('Smoke v2');
+  });
+
+  it('a cancel that Rust did not accept is retried once, then the Cancel button is given back', async () => {
+    let finish!: (r: RequestCollectionRun) => void;
+    collectionRun = () => new Promise((res) => { finish = res; });
+    cancelAnswer = () => false;
+    await openSmoke();
+    await click('[data-requests-collection-run]');
+    await click('[data-requests-collection-cancel]');
+    expect(calls('requests_collection_cancel')).toHaveLength(1);
+    await new Promise((r) => setTimeout(r, collections.CANCEL_RETRY_MS + 80));
+    await settle();
+    expect(calls('requests_collection_cancel')).toHaveLength(2);
+    expect(q<HTMLButtonElement>('[data-requests-collection-cancel]')!.disabled).toBe(false);
+    finish(finished());
+    await settle();
+  });
+
+  it('a cancel accepted on the retry stays cancelling', async () => {
+    let finish!: (r: RequestCollectionRun) => void;
+    collectionRun = () => new Promise((res) => { finish = res; });
+    let n = 0;
+    cancelAnswer = () => ++n > 1;
+    await openSmoke();
+    await click('[data-requests-collection-run]');
+    await click('[data-requests-collection-cancel]');
+    await new Promise((r) => setTimeout(r, collections.CANCEL_RETRY_MS + 80));
+    await settle();
+    expect(calls('requests_collection_cancel')).toHaveLength(2);
+    expect(q<HTMLButtonElement>('[data-requests-collection-cancel]')!.disabled).toBe(true);
     finish(finished({ cancelled: true }));
     await settle();
   });
