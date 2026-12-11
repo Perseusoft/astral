@@ -27,19 +27,21 @@ import {
   requestsDraft,
   requestsEffective,
   requestsEnv,
+  requestsImported,
   requestsScenario,
   requestsRepeat,
   requestsRunVars,
   requestsRunning,
   requestsSaveError,
   requestsSaveNote,
+  dismissRequestsImported,
   saveDraft,
   sendRequest,
   setRequestsRepeat,
   setRequestsRunVar,
 } from '../../store/requests';
 import { requestsPanelCompact } from '../../store/requests-layout';
-import { SaveAsIcon, SaveIcon } from '../../lib/icons';
+import { SaveAsIcon, SaveIcon, XIcon } from '../../lib/icons';
 import { IconButton } from './IconButton';
 import { RequestSaveDialog } from './RequestSaveDialog';
 import { RequestScenarioBar, ScenarioOverrideNote } from './RequestScenarioBar';
@@ -164,6 +166,32 @@ export const RequestEditor: Component<{ leading?: JSX.Element }> = (props) => {
           </Show>
         </Show>
       </div>
+      <Show when={requestsImported()}>
+        {(imp) => (
+          <div data-requests-imported role="status" style={{ display: 'flex', 'align-items': 'flex-start', gap: 'var(--space-2)', 'font-size': 'var(--font-caption)', color: 'var(--text-muted)', 'min-width': '0' }}>
+            <div style={{ flex: '1', 'min-width': '0', display: 'flex', 'flex-direction': 'column', gap: '2px' }}>
+              <div>{t('requests.imported')}</div>
+              <Show when={imp().variables.length > 0}>
+                <div data-requests-imported-vars>
+                  <div>{t('requests.imported_vars')}</div>
+                  <For each={imp().variables}>
+                    {(v) => (
+                      <div><span class="mono" style={{ color: 'var(--text-secondary)' }}>{v.name}</span> {v.hint}</div>
+                    )}
+                  </For>
+                </div>
+              </Show>
+              <Show when={imp().missing.length > 0}>
+                <div data-requests-imported-missing style={{ color: 'var(--warning)' }}>{t('requests.imported_missing', { fields: imp().missing.join(', ') })}</div>
+              </Show>
+              <For each={imp().notes}>{(n) => <div>{n}</div>}</For>
+            </div>
+            <IconButton label={t('requests.imported_dismiss')} onClick={() => dismissRequestsImported()} attrs={{ 'data-requests-imported-dismiss': '' }}>
+              <XIcon size={12} />
+            </IconButton>
+          </div>
+        )}
+      </Show>
       <Show when={!requestsDemo()}>
         <RequestScenarioBar />
         <Show when={requestsSaveNote()}>

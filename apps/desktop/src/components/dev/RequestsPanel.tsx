@@ -30,7 +30,6 @@ import {
   requestsError,
   requestsHistoryList,
   requestsImportError,
-  requestsImported,
   requestsProjectRoot,
   requestsProjectsList,
   requestsRecentList,
@@ -391,28 +390,6 @@ export const RequestsPanel: Component = () => {
           </Show>
 
           <div data-requests-main style={{ flex: '1', 'min-width': '0', 'overflow-y': 'auto', 'overflow-x': 'hidden', padding: 'var(--space-3)', display: 'flex', 'flex-direction': 'column', gap: 'var(--space-3)' }}>
-            <Show when={requestsImported()}>
-              {(imp) => (
-                <div data-requests-imported role="status" style={{ background: 'var(--accent-bg)', 'border-left': '3px solid var(--accent)', 'border-radius': 'var(--radius-md)', padding: 'var(--space-2)', 'font-size': 'var(--font-small)', display: 'flex', 'flex-direction': 'column', gap: '4px' }}>
-                  <div style={{ 'font-weight': '600' }}>{t('requests.imported')}</div>
-                  <Show when={imp().variables.length > 0}>
-                    <div data-requests-imported-vars>
-                      <div style={{ color: 'var(--text-secondary)' }}>{t('requests.imported_vars')}</div>
-                      <For each={imp().variables}>
-                        {(v) => (
-                          <div><span class="mono" style={{ 'font-weight': '600' }}>{v.name}</span> <span style={{ color: 'var(--text-muted)' }}>{v.hint}</span></div>
-                        )}
-                      </For>
-                    </div>
-                  </Show>
-                  <Show when={imp().missing.length > 0}>
-                    <div data-requests-imported-missing style={{ color: 'var(--amber)' }}>{t('requests.imported_missing', { fields: imp().missing.join(', ') })}</div>
-                  </Show>
-                  <For each={imp().notes}>{(n) => <div style={{ color: 'var(--text-muted)' }}>{n}</div>}</For>
-                </div>
-              )}
-            </Show>
-
             <Show
               when={requestsView() === 'collections' && !requestsDemo()}
               fallback={

@@ -3,7 +3,7 @@ import type { RequestBrief, RequestHistoryEntry, SavedRequest } from './commands
 import {
   clampRepeat, diffRuns, draftFromSaved, draftToRequest, emptyDraft, folderOf, formatBytes, formatMs, groupByFolder,
   histogramBuckets, isWriteMethod, knownVarNames, offsetToLineCol, parseStatusSpec, prettyJson, splitVars, statusFamily,
-  STATUS_COLOR, timingBars, unresolvedVars, validateJson, varNames,
+  STATUS_COLOR, STATUS_TONE, statusReason, timingBars, unresolvedVars, validateJson, varNames,
   effectiveDraft, findScenario, newScenarioDraft, patchWithScenario, resetScenarioGroup, scenarioNameError, scenarioOverrides,
   uniqueScenarioName,
 } from './requests';
@@ -230,5 +230,18 @@ describe('scenarios (#212)', () => {
     const copy = newScenarioDraft(base, 'Empty', 'N', false);
     expect(Object.keys(copy).sort()).toEqual(['body', 'headers', 'name']);
     expect(copy.body!.bodyText).toContain('"qty": 0');
+  });
+});
+
+describe('status pill', () => {
+  it('names the common codes and leaves the rest as a bare number', () => {
+    expect(statusReason(401)).toBe('Unauthorized');
+    expect(statusReason(200)).toBe('OK');
+    expect(statusReason(299)).toBe('');
+  });
+
+  it('keeps the accent out of the status tones', () => {
+    expect(Object.values(STATUS_TONE).some((v) => v.includes('accent'))).toBe(false);
+    expect(STATUS_TONE[statusFamily(404)]).toBe('var(--warning)');
   });
 });

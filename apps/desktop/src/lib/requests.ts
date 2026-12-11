@@ -215,6 +215,29 @@ export const STATUS_COLOR: Record<StatusFamily, string> = {
   none: 'var(--red)',
 };
 
+/** Reason phrases of the codes a developer meets daily; any other code shows as the bare number. */
+const STATUS_REASON: Record<number, string> = {
+  200: 'OK', 201: 'Created', 202: 'Accepted', 204: 'No Content', 301: 'Moved Permanently', 302: 'Found', 304: 'Not Modified',
+  307: 'Temporary Redirect', 308: 'Permanent Redirect', 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found',
+  405: 'Method Not Allowed', 408: 'Request Timeout', 409: 'Conflict', 410: 'Gone', 413: 'Payload Too Large', 415: 'Unsupported Media Type',
+  422: 'Unprocessable Entity', 429: 'Too Many Requests', 500: 'Internal Server Error', 501: 'Not Implemented', 502: 'Bad Gateway',
+  503: 'Service Unavailable', 504: 'Gateway Timeout',
+};
+
+export function statusReason(status: number): string {
+  return STATUS_REASON[status] ?? '';
+}
+
+/** Text colour of the status pill: calm tokens, the pill's tint is derived from the same one. */
+export const STATUS_TONE: Record<StatusFamily, string> = {
+  '1xx': 'var(--info)',
+  '2xx': 'var(--success)',
+  '3xx': 'var(--text-secondary)',
+  '4xx': 'var(--warning)',
+  '5xx': 'var(--danger)',
+  none: 'var(--danger)',
+};
+
 export function formatMs(ms: number | null | undefined): string {
   if (ms == null || Number.isNaN(ms)) return '–';
   if (ms >= 10000) return `${(ms / 1000).toFixed(1)} s`;

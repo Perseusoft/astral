@@ -407,6 +407,11 @@ export async function importRequestText(text: string): Promise<boolean> {
   }
 }
 
+/** The "imported" note has done its job (the first Send or Save) or the user closed it. */
+export function dismissRequestsImported(): void {
+  setImported(null);
+}
+
 /** Show a draft that came from outside the editor (a pasted text, a Network row, a recent call). */
 function showImported(res: RequestImported): void {
   setScenarioSignal(null);
@@ -477,6 +482,7 @@ export async function saveDraft(opts: { name?: string; folder?: string; asNew?: 
     if (opts.asNew) setScenarioSignal(null);
     else rememberScenario(saved.id, scenario());
     setDirty(false);
+    setImported(null);
     setSaveNote(t('requests.saved', { path: saved.path }));
     await loadRequestsList();
     await loadRequestsHistory();
@@ -524,6 +530,7 @@ export async function sendRequest(): Promise<void> {
   const mine = epoch;
   setRunning(true);
   setRunStartedAt(Date.now());
+  setImported(null);
   setRunError(null);
   setEvidence(null);
   setEvidenceError(null);
