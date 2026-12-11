@@ -51,6 +51,11 @@ const click = async (sel: string) => {
   el.click();
   await settle();
 };
+/** Opens a folder's `⋯` menu and picks one of its items. */
+const folderAct = async (path: string, item: 'rename' | 'delete' | 'move' | 'subfolder') => {
+  await click(`[data-requests-folder-menu="${path}"]`);
+  await click(`[data-requests-folder-${item}="${path}"]`);
+};
 const type = async (sel: string, value: string) => {
   const el = q<HTMLInputElement | HTMLTextAreaElement>(sel);
   if (!el) throw new Error(`no ${sel}`);
@@ -337,7 +342,7 @@ describe('folders', () => {
     order = arranged;
     await mount();
     await openOrder();
-    await click('[data-requests-folder-rename="orders"]');
+    await folderAct('orders', 'rename');
     await type('[data-requests-folder-rename-input]', 'Sales');
     await key('[data-requests-folder-rename-input]', 'Enter');
     expect(calls('requests_folder_rename')).toEqual([{ project: '/work/shop', from: 'orders', to: 'sales' }]);
@@ -347,12 +352,12 @@ describe('folders', () => {
   it('deletes an empty folder after asking, and a full one with its requests', async () => {
     order = arranged;
     await mount();
-    await click('[data-requests-folder-delete="archive"]');
+    await folderAct('archive', 'delete');
     expect(q('[data-requests-folder-delete-confirm]')!.textContent).toContain('archive');
     await click('[data-requests-folder-delete-yes]');
     expect(calls('requests_folder_delete')).toEqual([{ project: '/work/shop', folder: 'archive', deleteRequests: false }]);
 
-    await click('[data-requests-folder-delete="orders"]');
+    await folderAct('orders', 'delete');
     expect(q('[data-requests-folder-delete-confirm]')!.textContent).toContain('2');
     expect(q('[data-requests-folder-delete-yes]')!.textContent).toContain('2');
     await click('[data-requests-folder-delete-yes]');
@@ -439,7 +444,7 @@ describe('folders', () => {
       return mockedDefault(cmd, args);
     });
     await mount();
-    await click('[data-requests-folder-rename="orders"]');
+    await folderAct('orders', 'rename');
     await type('[data-requests-folder-rename-input]', 'sales');
     await key('[data-requests-folder-rename-input]', 'Enter');
     expect(q('[data-requests-organize-error]')!.textContent).toContain('already exists');
@@ -454,6 +459,126 @@ const mockedDefault = async (cmd: string, args: Record<string, unknown>): Promis
   invoke.mockImplementation(keep!);
   return impl(cmd, args);
 };
+
+describe('folder row menu and inline new folder', () => {
+  const arranged: RequestsOrder = {
+    version: 1, folders: ['orders', 'archive'],
+    items: { '': ['ping'], orders: ['orders/list', 'orders/create-order'], archive: [] },
+  };
+  const head = (path: string) => `[data-requests-folder-head="${path}"]`;
+
+  it('shows one more button with a tooltip, and the count after it at the end of the row', async () => {
+    order = arranged;
+    await mount();
+    const row = q(head('orders'))!;
+    const more = row.querySelector<HTMLButtonElement>('[data-requests-folder-menu]')!;
+    expect(more.getAttribute('aria-label')).toBe('Folder actions');
+    expect(more.title).toBe('Folder actions');
+    expect(row.querySelectorAll('button.rq-ib')).toHaveLength(1);
+    const count = row.querySelector('[data-requests-folder-count]')!;
+    expect(more.compareDocumentPosition(count) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(count.parentElement).toBe(row);
+    expect(row.lastElementChild).toBe(count);
+    expect(q('[data-requests-folder-actions-menu]')).toBeNull();
+  });
+
+  it('opens the menu with the four actions, and closes it on Escape, outside click and after an action', async () => {
+    order = arranged;
+    await mount();
+    await click('[data-requests-folder-menu="orders"]');
+    const menu = q('[data-requests-folder-actions-menu="orders"]')!;
+    expect(menu.getAttribute('role')).toBe('menu');
+    expect(qa('[data-requests-folder-actions-menu] [role="menuitem"]').map((e) => e.textContent)).toEqual(['New subfolder', 'Rename folder', 'Move folder to…', 'Delete folder']);
+    expect(q('[data-requests-folder-menu="orders"]')!.getAttribute('aria-expanded')).toBe('true');
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await settle();
+    expect(q('[data-requests-folder-actions-menu]')).toBeNull();
+    await click('[data-requests-folder-menu="orders"]');
+    document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    await settle();
+    expect(q('[data-requests-folder-actions-menu]')).toBeNull();
+    await click('[data-requests-folder-menu="orders"]');
+    await click('[data-requests-folder-rename="orders"]');
+    expect(q('[data-requests-folder-actions-menu]')).toBeNull();
+    expect(q('[data-requests-folder-rename-input]')).not.toBeNull();
+  });
+
+  it('runs Move folder to… from the menu', async () => {
+    order = arranged;
+    await mount();
+    await folderAct('archive', 'move');
+    expect(q('[data-requests-folder-actions-menu]')).toBeNull();
+    await click('[data-requests-folder-move-item="orders"]');
+    expect(calls('requests_folder_rename')).toEqual([{ project: '/work/shop', from: 'archive', to: 'orders/archive' }]);
+  });
+
+  it('confirms the delete inside the menu, and Cancel leaves the folder', async () => {
+    order = arranged;
+    await mount();
+    await folderAct('orders', 'delete');
+    const menu = q('[data-requests-folder-actions-menu="orders"]')!;
+    expect(menu.querySelector('[data-requests-folder-delete-confirm]')!.textContent).toContain('2 requests (including subfolders)');
+    expect(calls('requests_folder_delete')).toEqual([]);
+    await click('[data-requests-folder-delete-no]');
+    expect(q('[data-requests-folder-actions-menu]')).toBeNull();
+    expect(calls('requests_folder_delete')).toEqual([]);
+    await folderAct('orders', 'delete');
+    await click('[data-requests-folder-delete-yes]');
+    expect(q('[data-requests-folder-actions-menu]')).toBeNull();
+    expect(calls('requests_folder_delete')).toEqual([{ project: '/work/shop', folder: 'orders', deleteRequests: true }]);
+  });
+
+  it('creates a folder inline on Enter, at the top of the tree, with no coloured Create button', async () => {
+    order = arranged;
+    await mount();
+    expect(q('[data-requests-new-folder]')!.getAttribute('aria-label')).toBe('New folder');
+    await click('[data-requests-new-folder]');
+    const form = q('[data-requests-tree] [data-requests-new-folder-form]')!;
+    expect(form).not.toBeNull();
+    expect(form.querySelector('[data-requests-new-folder-create]')!.getAttribute('aria-label')).toBe('Create folder');
+    expect(form.querySelector('[data-requests-new-folder-cancel]')!.getAttribute('aria-label')).toBe('Cancel new folder');
+    await type('[data-requests-new-folder-name]', 'Tools');
+    await key('[data-requests-new-folder-name]', 'Enter');
+    expect(calls('requests_folder_create')).toEqual([{ project: '/work/shop', folder: 'tools' }]);
+    expect(q('[data-requests-new-folder-form]')).toBeNull();
+  });
+
+  it('cancels the inline folder on Escape, on the cross, and when it is left empty', async () => {
+    order = arranged;
+    await mount();
+    await click('[data-requests-new-folder]');
+    await type('[data-requests-new-folder-name]', 'tools');
+    await key('[data-requests-new-folder-name]', 'Escape');
+    expect(q('[data-requests-new-folder-form]')).toBeNull();
+    await click('[data-requests-new-folder]');
+    await click('[data-requests-new-folder-cancel]');
+    expect(q('[data-requests-new-folder-form]')).toBeNull();
+    await click('[data-requests-new-folder]');
+    q<HTMLInputElement>('[data-requests-new-folder-name]')!.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    q<HTMLInputElement>('[data-requests-new-folder-name]')!.dispatchEvent(new Event('blur'));
+    await settle();
+    expect(q('[data-requests-new-folder-form]')).toBeNull();
+    expect(calls('requests_folder_create')).toEqual([]);
+  });
+
+  it('puts the new subfolder row under its parent and shows a refusal as a line under the row', async () => {
+    order = arranged;
+    invoke.mockImplementation(async (cmd: string, args: Record<string, unknown>) => {
+      if (cmd === 'requests_folder_create') throw 'folder "orders/dup" already exists';
+      return mockedDefault(cmd, args);
+    });
+    await mount();
+    await folderAct('orders', 'subfolder');
+    const form = q('[data-requests-folder="orders"] [data-requests-subfolder-form="orders"]')!;
+    expect(form).not.toBeNull();
+    expect(head('orders') && q(head('orders'))!.nextElementSibling).toBe(form);
+    await type('[data-requests-subfolder-form="orders"] [data-requests-new-folder-name]', 'dup');
+    await key('[data-requests-subfolder-form="orders"] [data-requests-new-folder-name]', 'Enter');
+    expect(q('[data-requests-new-folder-error]')!.textContent).toContain('already exists');
+    expect(q('[data-requests-organize-error]')).toBeNull();
+    expect(q('[data-requests-subfolder-form="orders"]')).not.toBeNull();
+  });
+});
 
 describe('nested folders', () => {
   const nestedBriefs: RequestBrief[] = [
@@ -495,8 +620,10 @@ describe('nested folders', () => {
 
   it('disables New subfolder at level 3 and creates a subfolder under its parent', async () => {
     await mount();
+    await click('[data-requests-folder-menu="orders/admin/audit"]');
     expect(q<HTMLButtonElement>('[data-requests-folder-subfolder="orders/admin/audit"]')!.disabled).toBe(true);
     expect(q<HTMLButtonElement>('[data-requests-folder-subfolder="orders/admin/audit"]')!.title).toBe('Folders nest at most 3 levels');
+    await click('[data-requests-folder-menu="orders/admin"]');
     expect(q<HTMLButtonElement>('[data-requests-folder-subfolder="orders/admin"]')!.disabled).toBe(false);
     await click('[data-requests-folder-subfolder="orders/admin"]');
     await type('[data-requests-subfolder-form="orders/admin"] [data-requests-new-folder-name]', 'Extra Stuff');
@@ -515,7 +642,7 @@ describe('nested folders', () => {
   it('renames only the last segment and the open request follows the subtree', async () => {
     await mount();
     await open('orders/admin/purge');
-    await click('[data-requests-folder-rename="orders/admin"]');
+    await folderAct('orders/admin', 'rename');
     expect(q<HTMLInputElement>('[data-requests-folder-rename-input]')!.value).toBe('admin');
     await type('[data-requests-folder-rename-input]', 'Ops');
     await key('[data-requests-folder-rename-input]', 'Enter');
@@ -612,7 +739,7 @@ describe('nested folders', () => {
     await click('[data-requests-move="ping"]');
     expect(qa('[data-requests-move-item]').map((e) => e.dataset.requestsMoveItem)).toEqual(['orders', 'orders/admin', 'orders/admin/audit', 'orders/zeta', 'archive']);
     await click('[data-requests-move="ping"]');
-    await click('[data-requests-folder-move="archive"]');
+    await folderAct('archive', 'move');
     // archive is a level-1 folder at the top: it can go under levels 1 and 2, not under level 3.
     expect(qa('[data-requests-folder-move-item]').map((e) => e.dataset.requestsFolderMoveItem)).toEqual(['orders', 'orders/admin', 'orders/zeta']);
     await click('[data-requests-folder-move-item="orders/admin"]');
@@ -621,7 +748,7 @@ describe('nested folders', () => {
 
   it('the folder move menu offers the top level for a nested folder and nothing that breaks the limit', async () => {
     await mount();
-    await click('[data-requests-folder-move="orders/admin"]');
+    await folderAct('orders/admin', 'move');
     expect(qa('[data-requests-folder-move-item]').map((e) => e.dataset.requestsFolderMoveItem)).toEqual(['(top)', 'archive']);
     await click('[data-requests-folder-move-item="(top)"]');
     expect(calls('requests_folder_rename')).toEqual([{ project: '/work/shop', from: 'orders/admin', to: 'admin' }]);
@@ -629,7 +756,7 @@ describe('nested folders', () => {
 
   it('the delete confirmation counts the requests of the whole subtree', async () => {
     await mount();
-    await click('[data-requests-folder-delete="orders"]');
+    await folderAct('orders', 'delete');
     expect(q('[data-requests-folder-delete-confirm]')!.textContent).toContain('3 requests (including subfolders)');
     expect(q('[data-requests-folder-delete-yes]')!.textContent).toBe('Delete folder and its 3 requests (including subfolders)');
     await click('[data-requests-folder-delete-yes]');
@@ -646,7 +773,7 @@ describe('nested folders', () => {
     });
     await mount();
     await open('orders/admin/purge');
-    await click('[data-requests-folder-delete="orders"]');
+    await folderAct('orders', 'delete');
     await click('[data-requests-folder-delete-yes]');
     expect(q('[data-requests-organize-error]')!.textContent).toContain('left those folders in place');
     expect(store.requestsDraft().id).toBeUndefined();
@@ -668,7 +795,7 @@ describe('nested folders', () => {
     localStorage.setItem('astral.requests.collapsed./work/shop', JSON.stringify(['orders/admin']));
     await mount();
     expect(itemIds()).not.toContain('orders/admin/purge');
-    await click('[data-requests-folder-rename="orders"]');
+    await folderAct('orders', 'rename');
     await type('[data-requests-folder-rename-input]', 'sales');
     await key('[data-requests-folder-rename-input]', 'Enter');
     expect(JSON.parse(localStorage.getItem('astral.requests.collapsed./work/shop')!)).toEqual(['sales/admin']);

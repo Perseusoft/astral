@@ -557,6 +557,19 @@ describe('Recent on this site', () => {
     expect(q('[data-requests-recent]')?.textContent).toContain('3 seen');
   });
 
+  it('offers Save and Send again as icon buttons with tooltips, on the row itself', async () => {
+    recents = [recent];
+    await mount(() => <RequestsPanel />);
+    const row = q('[data-requests-recent-row]')!;
+    const save = row.querySelector<HTMLButtonElement>('[data-requests-recent-save]')!;
+    const resend = row.querySelector<HTMLButtonElement>('[data-requests-recent-resend]')!;
+    expect([save.getAttribute('aria-label'), save.title]).toEqual(['Save as a request', 'Save as a request']);
+    expect([resend.getAttribute('aria-label'), resend.title]).toEqual(['Send again', 'Send again']);
+    expect(save.textContent).toBe('');
+    expect(save.parentElement).toBe(row);
+    expect(resend.parentElement).toBe(row);
+  });
+
   it('Resend sends the call with the env origin as {{baseUrl}}', async () => {
     recents = [recent];
     await mount(() => <RequestsPanel />);

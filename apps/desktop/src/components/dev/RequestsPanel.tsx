@@ -12,7 +12,7 @@ import { type Component, For, Show, createEffect, createSignal, on, onCleanup, o
 
 import { t } from '../../i18n';
 import type { RequestPanelRect, RequestVarInfo } from '../../lib/commands';
-import { FolderPlusIcon } from '../../lib/icons';
+import { FolderPlusIcon, SaveIcon, SendIcon } from '../../lib/icons';
 import { diffRuns, formatMs, statusFamily, STATUS_COLOR } from '../../lib/requests';
 import {
   currentEnvInfo,
@@ -52,12 +52,12 @@ import {
   setRequestsView,
 } from '../../store/requests-collections';
 import { importOpenApiUrl, importPastedText } from '../../store/requests-openapi';
-import { RQ_CSS } from './IconButton';
+import { IconButton, RQ_CSS } from './IconButton';
 import OpenApiImport from './OpenApiImport';
 import { RequestCollectionsList, RequestCollectionView } from './RequestCollections';
 import RequestEditor from './RequestEditor';
 import RequestResponse from './RequestResponse';
-import { NewFolderForm, RequestsTree } from './RequestsTree';
+import { RequestsTree } from './RequestsTree';
 import { buttonStyle, chipStyle, fitButtonStyle, inputStyle, monoInputStyle, sectionLabelStyle } from './requests-ui';
 
 /** One variable row: set / unset, and "Set secret…" for a keychain, env or local one. */
@@ -242,14 +242,13 @@ export const RequestsPanel: Component = () => {
                   onInput={(e) => setNeedle(e.currentTarget.value)}
                   style={inputStyle}
                 />
-                <div style={{ display: 'flex', 'flex-wrap': 'wrap', gap: '4px' }}>
+                <div style={{ display: 'flex', gap: '4px', 'align-items': 'center', 'min-width': '0' }}>
                   <button type="button" data-requests-new onClick={() => newRequest()} style={{ ...buttonStyle, ...fitButtonStyle }}>{t('requests.new')}</button>
                   <button type="button" data-requests-paste-toggle aria-expanded={pasting()} onClick={() => setPasting(!pasting())} style={{ ...buttonStyle, ...fitButtonStyle }}>{t('requests.paste')}</button>
-                  <button type="button" data-requests-new-folder aria-expanded={newFolder()} title={t('requests.folder_new')} onClick={() => setNewFolder(!newFolder())} style={{ ...buttonStyle, ...fitButtonStyle, display: 'inline-flex', gap: '4px', 'align-items': 'center', 'justify-content': 'center' }}><FolderPlusIcon size={12} />{t('requests.folder_new')}</button>
+                  <IconButton label={t('requests.folder_new')} onClick={() => setNewFolder(!newFolder())} attrs={{ 'data-requests-new-folder': '', 'aria-expanded': String(newFolder()) }}>
+                    <FolderPlusIcon size={14} />
+                  </IconButton>
                 </div>
-                <Show when={newFolder()}>
-                  <NewFolderForm onDone={() => setNewFolder(false)} />
-                </Show>
                 <Show when={pasting()}>
                   <div data-requests-paste style={{ display: 'flex', 'flex-direction': 'column', gap: '4px' }}>
                     <textarea
@@ -313,7 +312,7 @@ export const RequestsPanel: Component = () => {
                 </Show>
               </div>
 
-              <RequestsTree needle={needle()} />
+              <RequestsTree needle={needle()} creatingFolder={newFolder()} onCreatingDone={() => setNewFolder(false)} />
             </Show>
             <Show when={requestsView() === 'collections'}>
               <RequestCollectionsList />
@@ -327,13 +326,16 @@ export const RequestsPanel: Component = () => {
                 </Show>
                 <For each={requestsRecentList()}>
                   {(r) => (
-                    <div data-requests-recent-row={`${r.key} ${r.ts}`} title={`${r.origin} ${r.key}`} style={{ display: 'flex', 'flex-wrap': 'wrap', gap: '2px 4px', 'align-items': 'center', 'font-size': 'var(--font-small)', padding: '3px 0', 'border-bottom': '1px solid var(--border-subtle)' }}>
-                      <span class="mono" style={{ 'flex-basis': '100%', 'min-width': '0', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>{r.key}</span>
-                      <span class="mono" style={{ color: STATUS_COLOR[statusFamily(r.status)], 'font-weight': '700' }}>{r.status ?? '–'}</span>
-                      <Show when={r.seen > 1}><span style={chipStyle}>{t('requests.recent_seen', { n: String(r.seen) })}</span></Show>
-                      <span style={{ flex: '1' }} />
-                      <button type="button" data-requests-recent-save onClick={() => { openRecent(r); void saveDraft({ asNew: true }); }} style={buttonStyle}>{t('requests.recent_save')}</button>
-                      <button type="button" data-requests-recent-resend onClick={() => { openRecent(r); void sendRequest(); }} style={buttonStyle}>{t('requests.recent_resend')}</button>
+                    <div data-requests-recent-row={`${r.key} ${r.ts}`} title={`${r.origin} ${r.key}`} style={{ display: 'flex', gap: '4px', 'align-items': 'center', 'min-width': '0', 'font-size': 'var(--font-small)', padding: '3px 0', 'border-bottom': '1px solid var(--border-subtle)' }}>
+                      <span class="mono" style={{ flex: '1', 'min-width': '0', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>{r.key}</span>
+                      <span class="mono" style={{ color: STATUS_COLOR[statusFamily(r.status)], 'font-weight': '700', 'flex-shrink': '0' }}>{r.status ?? '–'}</span>
+                      <Show when={r.seen > 1}><span style={{ ...chipStyle, 'flex-shrink': '0' }}>{t('requests.recent_seen', { n: String(r.seen) })}</span></Show>
+                      <IconButton label={t('requests.recent_save')} onClick={() => { openRecent(r); void saveDraft({ asNew: true }); }} attrs={{ 'data-requests-recent-save': '' }}>
+                        <SaveIcon size={13} />
+                      </IconButton>
+                      <IconButton label={t('requests.recent_resend')} onClick={() => { openRecent(r); void sendRequest(); }} attrs={{ 'data-requests-recent-resend': '' }}>
+                        <SendIcon size={13} />
+                      </IconButton>
                     </div>
                   )}
                 </For>

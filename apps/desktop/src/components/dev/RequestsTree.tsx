@@ -13,7 +13,7 @@ import { type Component, For, Show, createMemo, createSignal, onCleanup, onMount
 
 import { t } from '../../i18n';
 import type { RequestBrief } from '../../lib/commands';
-import { ChevronDownIcon, ChevronRightIcon, FolderIcon, FolderPlusIcon, GripIcon, MoveIcon, PencilIcon, TrashIcon } from '../../lib/icons';
+import { CheckIcon, ChevronDownIcon, ChevronRightIcon, FolderIcon, FolderPlusIcon, GripIcon, MoreIcon, MoveIcon, PencilIcon, TrashIcon, XIcon } from '../../lib/icons';
 import {
   buildTree, depthOf, flattenFolders, folderMoveRefusal, folderOfId, isValidFolder, joinPath, lastOf, MAX_DEPTH, parentOf, slugFolder, TOP,
   type FolderMoveRefusal, type FolderNode,
@@ -32,42 +32,76 @@ import {
 } from '../../store/requests-folders';
 import { openRequest, requestsBriefs, requestsDraft, requestsLoading, requestsOrder } from '../../store/requests';
 import { IconButton } from './IconButton';
-import { buttonStyle, chipStyle, inputStyle, primaryButtonStyle, sectionLabelStyle } from './requests-ui';
+import { buttonStyle, chipStyle, inputStyle, sectionLabelStyle } from './requests-ui';
 
 /** Indent of each folder level, small so level 3 still fits the 270px column. */
 const INDENT = '12px';
+const MENU_WIDTH = 224;
 
-/** The "New folder" form (top level) or the "New subfolder" form under a folder row (`parent`). */
+type FolderDraft = { name: string; error: string };
+const [drafts, setDrafts] = createSignal<Record<string, FolderDraft>>({});
+
+/**
+ * The inline "New folder" row (top level) or "New subfolder" row (`parent`), drawn in the tree like a file explorer
+ * does: a compact input, a check and a cross. Enter creates, Escape cancels, leaving it empty cancels. A refusal
+ * shows as a small line under the row.
+ */
 export const NewFolderForm: Component<{ parent?: string; onDone: () => void }> = (props) => {
-  const [name, setName] = createSignal('');
+  // Kept outside the row: reloading the list after a refusal rebuilds the tree, and the row with it.
+  const key = () => props.parent ?? TOP;
+  const name = () => drafts()[key()]?.name ?? '';
+  const error = () => drafts()[key()]?.error ?? '';
+  const setDraft = (next: Partial<FolderDraft>) => setDrafts({ ...drafts(), [key()]: { name: name(), error: error(), ...next } });
+  const setName = (v: string) => setDraft({ name: v });
+  const setError = (v: string) => setDraft({ error: v });
+  const done = () => {
+    const { [key()]: _gone, ...rest } = drafts();
+    setDrafts(rest);
+    props.onDone();
+  };
   const valid = () => isValidFolder(name());
   const submit = async () => {
     if (!valid()) return;
-    if (await createFolder(joinPath(props.parent ?? TOP, name()))) props.onDone();
+    clearOrganizeError();
+    if (await createFolder(joinPath(props.parent ?? TOP, name()))) done();
+    else setError(requestsOrganizeError() ?? '');
+    // The refusal is shown under the row, not twice.
+    clearOrganizeError();
   };
   return (
-    <form
+    <div
       data-requests-new-folder-form
       data-requests-subfolder-form={props.parent}
-      style={{ display: 'flex', gap: '4px', 'min-width': '0', margin: props.parent ? '2px 0 4px' : undefined }}
-      onSubmit={(e) => {
-        e.preventDefault();
-        void submit();
-      }}
+      style={{ display: 'flex', 'flex-direction': 'column', 'min-width': '0', margin: '2px 0 4px', 'padding-left': props.parent ? INDENT : undefined }}
     >
-      <input
-        data-requests-new-folder-name
-        aria-label={props.parent ? t('requests.folder_subfolder_label', { name: props.parent }) : t('requests.folder_new_label')}
-        placeholder={t('requests.folder_new_placeholder')}
-        value={name()}
-        spellcheck={false}
-        ref={(el) => queueMicrotask(() => el.focus())}
-        onInput={(e) => setName(slugFolder(e.currentTarget.value))}
-        onKeyDown={(e) => { if (e.key === 'Escape') props.onDone(); }}
-        style={{ ...inputStyle, flex: '1', 'min-width': '0', 'font-family': 'var(--font-mono, monospace)' }}
-      />
-      <button type="submit" data-requests-new-folder-create disabled={!valid()} style={primaryButtonStyle}>{t('requests.folder_create')}</button>
-    </form>
+      <div style={{ display: 'flex', 'align-items': 'center', gap: '2px', 'min-width': '0' }}>
+        <span style={{ color: 'var(--text-muted)', display: 'inline-flex', 'flex-shrink': '0', padding: '0 2px' }}><FolderIcon size={12} /></span>
+        <input
+          data-requests-new-folder-name
+          aria-label={props.parent ? t('requests.folder_subfolder_label', { name: props.parent }) : t('requests.folder_new_label')}
+          placeholder={t('requests.folder_new_placeholder')}
+          value={name()}
+          spellcheck={false}
+          ref={(el) => queueMicrotask(() => el.focus())}
+          onInput={(e) => { setName(slugFolder(e.currentTarget.value)); setError(''); }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') { e.preventDefault(); done(); }
+            else if (e.key === 'Enter') { e.preventDefault(); void submit(); }
+          }}
+          onBlur={() => { if (name() === '') done(); }}
+          style={{ ...inputStyle, flex: '1', 'min-width': '0', padding: '2px 6px', 'font-family': 'var(--font-mono, monospace)' }}
+        />
+        <IconButton label={t('requests.folder_create')} disabled={!valid()} onClick={() => void submit()} attrs={{ 'data-requests-new-folder-create': '' }}>
+          <CheckIcon size={12} />
+        </IconButton>
+        <IconButton label={t('requests.folder_new_cancel')} onClick={done} attrs={{ 'data-requests-new-folder-cancel': '' }}>
+          <XIcon size={12} />
+        </IconButton>
+      </div>
+      <Show when={error() !== ''}>
+        <div role="alert" data-requests-new-folder-error style={{ color: 'var(--red)', 'font-size': 'var(--font-caption)', padding: '2px 4px', 'overflow-wrap': 'anywhere' }}>{error()}</div>
+      </Show>
+    </div>
   );
 };
 
@@ -87,7 +121,7 @@ const DENIED_KEY = {
   exists: 'requests.drop_denied_exists',
 } as const;
 
-export const RequestsTree: Component<{ needle: string }> = (props) => {
+export const RequestsTree: Component<{ needle: string; creatingFolder?: boolean; onCreatingDone?: () => void }> = (props) => {
   const filtering = () => props.needle.trim() !== '';
   const tree = createMemo(() => buildTree(requestsBriefs(), requestsOrder(), props.needle));
   /** Every folder path, also while a filter hides some: the targets of the move menus and the drop checks. */
@@ -99,7 +133,8 @@ export const RequestsTree: Component<{ needle: string }> = (props) => {
   const [folderMenu, setFolderMenu] = createSignal<string | null>(null);
   const [renaming, setRenaming] = createSignal<string | null>(null);
   const [renameText, setRenameText] = createSignal('');
-  const [deleting, setDeleting] = createSignal<string | null>(null);
+  /** The open `⋯` menu: which folder, and whether it shows the actions or the delete confirmation. */
+  const [actions, setActions] = createSignal<{ path: string; view: 'main' | 'confirm'; left: number; top: number } | null>(null);
   const [subfolderOf, setSubfolderOf] = createSignal<string | null>(null);
 
   const clearDrag = () => {
@@ -208,22 +243,35 @@ export const RequestsTree: Component<{ needle: string }> = (props) => {
     else if (d.kind === 'folder-into' && dr.kind === 'folder' && folderMoveRefusal(dr.id, d.target, allFolders()) === null) void moveFolder(dr.id, d.target);
   };
 
+  onCleanup(() => setDrafts({}));
+
   onMount(() => {
     const away = (e: Event) => {
-      if (moveMenu() === null && folderMenu() === null) return;
+      if (moveMenu() === null && folderMenu() === null && actions() === null) return;
       const el = e.target as Element | null;
-      if (!el?.closest?.('[data-requests-move-menu], [data-requests-move], [data-requests-folder-move-menu], [data-requests-folder-move]')) {
+      if (!el?.closest?.('[data-requests-move-menu], [data-requests-move], [data-requests-folder-move-menu], [data-requests-folder-move], [data-requests-folder-actions-menu], [data-requests-folder-menu]')) {
         setMoveMenu(null);
         setFolderMenu(null);
+        setActions(null);
       }
     };
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || actions() === null) return;
+      const path = actions()!.path;
+      setActions(null);
+      [...document.querySelectorAll<HTMLElement>('[data-requests-folder-menu]')].find((b) => b.dataset.requestsFolderMenu === path)?.focus();
+    };
     document.addEventListener('pointerdown', away);
-    onCleanup(() => document.removeEventListener('pointerdown', away));
+    document.addEventListener('keydown', esc);
+    onCleanup(() => {
+      document.removeEventListener('pointerdown', away);
+      document.removeEventListener('keydown', esc);
+    });
   });
 
   /** Only the last segment is edited: the folder keeps its parent. */
   const startRename = (folder: string) => {
-    setDeleting(null);
+    setActions(null);
     setSubfolderOf(null);
     setRenameText(lastOf(folder));
     setRenaming(folder);
@@ -366,7 +414,6 @@ export const RequestsTree: Component<{ needle: string }> = (props) => {
                 {open() ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />}
                 <FolderIcon size={12} />
                 <span data-requests-folder-name style={{ flex: '1', 'min-width': '0', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap', 'text-transform': 'none', 'letter-spacing': '0', 'font-size': 'var(--font-small)' }}>{p.node.name}</span>
-                <span data-requests-folder-count style={{ ...chipStyle, 'flex-shrink': '0' }}>{p.node.count}</span>
               </button>
             }
           >
@@ -385,31 +432,80 @@ export const RequestsTree: Component<{ needle: string }> = (props) => {
               style={{ ...inputStyle, flex: '1', 'min-width': '0', 'font-family': 'var(--font-mono, monospace)' }}
             />
           </Show>
-          <span class="rq-act" style={{ display: 'inline-flex', 'flex-shrink': '0' }}>
+          <span class="rq-act" data-open={actions()?.path === path() ? '' : undefined} style={{ display: 'inline-flex', 'flex-shrink': '0' }}>
             <IconButton
-              label={t('requests.folder_subfolder')}
-              title={canNest() ? t('requests.folder_subfolder') : t('requests.folder_max_depth')}
-              disabled={!canNest()}
-              onClick={() => { setRenaming(null); setDeleting(null); setSubfolderOf(subfolderOf() === path() ? null : path()); }}
-              attrs={{ 'data-requests-folder-subfolder': path() }}
+              label={t('requests.folder_actions')}
+              onClick={(e) => {
+                if (actions()?.path === path()) return setActions(null);
+                const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                setMoveMenu(null);
+                setFolderMenu(null);
+                setActions({ path: path(), view: 'main', left: Math.max(8, r.right - MENU_WIDTH), top: r.bottom + 2 });
+              }}
+              attrs={{ 'data-requests-folder-menu': path(), 'aria-haspopup': 'menu', 'aria-expanded': String(actions()?.path === path()) }}
             >
-              <FolderPlusIcon size={12} />
-            </IconButton>
-            <IconButton label={t('requests.folder_rename')} onClick={() => startRename(path())} attrs={{ 'data-requests-folder-rename': path() }}>
-              <PencilIcon size={12} />
-            </IconButton>
-            <IconButton
-              label={t('requests.folder_move')}
-              onClick={() => { setMoveMenu(null); setFolderMenu(folderMenu() === path() ? null : path()); }}
-              attrs={{ 'data-requests-folder-move': path(), 'aria-haspopup': 'menu', 'aria-expanded': String(folderMenu() === path()) }}
-            >
-              <MoveIcon size={12} />
-            </IconButton>
-            <IconButton label={t('requests.folder_delete')} danger onClick={() => { setRenaming(null); setSubfolderOf(null); setDeleting(deleting() === path() ? null : path()); }} attrs={{ 'data-requests-folder-delete': path() }}>
-              <TrashIcon size={12} />
+              <MoreIcon size={14} />
             </IconButton>
           </span>
+          <span data-requests-folder-count style={{ ...chipStyle, 'flex-shrink': '0', 'margin-left': '2px' }}>{p.node.count}</span>
         </div>
+        <Show when={actions()?.path === path()}>
+          <div
+            role="menu"
+            aria-label={t('requests.folder_actions')}
+            data-requests-folder-actions-menu={path()}
+            style={{ position: 'fixed', left: `${actions()!.left}px`, top: `${actions()!.top}px`, width: `${MENU_WIDTH}px`, 'max-width': 'calc(100vw - 16px)', 'z-index': '10000', display: 'flex', 'flex-direction': 'column', padding: '2px', border: '1px solid var(--border)', 'border-radius': 'var(--radius-md)', background: 'var(--surface-1)', 'box-shadow': '0 8px 24px rgba(0,0,0,0.35)', 'box-sizing': 'border-box' }}
+          >
+            <Show
+              when={actions()!.view === 'main'}
+              fallback={
+                <div data-requests-folder-delete-confirm role="alertdialog" style={{ display: 'flex', 'flex-direction': 'column', gap: '4px', padding: 'var(--space-2)', 'font-size': 'var(--font-small)', 'min-width': '0' }}>
+                  <span style={{ 'overflow-wrap': 'anywhere' }}>
+                    {p.node.count === 0
+                      ? t(p.node.children.length > 0 ? 'requests.folder_delete_empty_tree' : 'requests.folder_delete_empty', { name: path() })
+                      : t('requests.folder_delete_full', { name: path(), n: String(p.node.count) })}
+                  </span>
+                  <div style={{ display: 'flex', gap: '4px', 'flex-wrap': 'wrap' }}>
+                    <button
+                      type="button"
+                      data-requests-folder-delete-yes
+                      ref={(el) => queueMicrotask(() => el.focus())}
+                      onClick={async () => { setActions(null); await deleteFolder(path(), p.node.count > 0); }}
+                      style={{ ...buttonStyle, background: 'var(--red)', color: '#fff', 'border-color': 'var(--red)', 'white-space': 'normal', 'text-align': 'left' }}
+                    >
+                      {p.node.count === 0 ? t('requests.delete') : t('requests.folder_delete_with', { n: String(p.node.count) })}
+                    </button>
+                    <button type="button" data-requests-folder-delete-no onClick={() => setActions(null)} style={buttonStyle}>{t('requests.cancel')}</button>
+                  </div>
+                </div>
+              }
+            >
+              <button
+                type="button"
+                role="menuitem"
+                class="rq-mi"
+                data-requests-folder-subfolder={path()}
+                disabled={!canNest()}
+                title={canNest() ? undefined : t('requests.folder_max_depth')}
+                ref={(el) => queueMicrotask(() => { if (!el.disabled) el.focus(); })}
+                onClick={() => { setActions(null); setRenaming(null); setSubfolderOf(subfolderOf() === path() ? null : path()); }}
+              >
+                <FolderPlusIcon size={12} />
+                <span class="rq-mi-text">{t('requests.folder_subfolder')}</span>
+                <Show when={!canNest()}><span class="rq-mi-note">{t('requests.folder_max_depth')}</span></Show>
+              </button>
+              <button type="button" role="menuitem" class="rq-mi" data-requests-folder-rename={path()} onClick={() => { setActions(null); startRename(path()); }}>
+                <PencilIcon size={12} /><span class="rq-mi-text">{t('requests.folder_rename')}</span>
+              </button>
+              <button type="button" role="menuitem" class="rq-mi" data-requests-folder-move={path()} onClick={() => { setActions(null); setMoveMenu(null); setFolderMenu(path()); }}>
+                <MoveIcon size={12} /><span class="rq-mi-text">{t('requests.folder_move')}</span>
+              </button>
+              <button type="button" role="menuitem" class="rq-mi" data-danger="" data-requests-folder-delete={path()} onClick={() => setActions({ ...actions()!, view: 'confirm' })}>
+                <TrashIcon size={12} /><span class="rq-mi-text">{t('requests.folder_delete')}</span>
+              </button>
+            </Show>
+          </div>
+        </Show>
         <Show when={folderMenu() === path()}><MoveMenu id={path()} folder={true} /></Show>
         <Show when={subfolderOf() === path()}>
           <NewFolderForm
@@ -419,26 +515,6 @@ export const RequestsTree: Component<{ needle: string }> = (props) => {
               if (collapsedFolders().has(path())) toggleFolder(path());
             }}
           />
-        </Show>
-        <Show when={deleting() === path()}>
-          <div data-requests-folder-delete-confirm role="alertdialog" style={{ display: 'flex', 'flex-direction': 'column', gap: '4px', border: '1px solid var(--red)', 'border-radius': 'var(--radius-md)', padding: 'var(--space-2)', 'margin-bottom': '4px', 'font-size': 'var(--font-small)', 'min-width': '0' }}>
-            <span style={{ 'overflow-wrap': 'anywhere' }}>
-              {p.node.count === 0
-                ? t(p.node.children.length > 0 ? 'requests.folder_delete_empty_tree' : 'requests.folder_delete_empty', { name: path() })
-                : t('requests.folder_delete_full', { name: path(), n: String(p.node.count) })}
-            </span>
-            <div style={{ display: 'flex', gap: '4px', 'flex-wrap': 'wrap' }}>
-              <button
-                type="button"
-                data-requests-folder-delete-yes
-                onClick={async () => { setDeleting(null); await deleteFolder(path(), p.node.count > 0); }}
-                style={{ ...buttonStyle, background: 'var(--red)', color: '#fff', 'border-color': 'var(--red)', 'white-space': 'normal', 'text-align': 'left' }}
-              >
-                {p.node.count === 0 ? t('requests.delete') : t('requests.folder_delete_with', { n: String(p.node.count) })}
-              </button>
-              <button type="button" data-requests-folder-delete-no onClick={() => setDeleting(null)} style={buttonStyle}>{t('requests.cancel')}</button>
-            </div>
-          </div>
         </Show>
         <Show when={open()}>
           <div data-requests-folder-body style={{ 'padding-left': INDENT, 'min-width': '0' }}>
@@ -495,6 +571,10 @@ export const RequestsTree: Component<{ needle: string }> = (props) => {
       </Show>
       <Show when={requestsBriefs().length > 0 && tree().items.length === 0 && tree().children.length === 0}>
         <div data-requests-no-match style={{ color: 'var(--text-muted)', 'font-size': 'var(--font-small)', padding: 'var(--space-2)' }}>{t('requests.no_match')}</div>
+      </Show>
+
+      <Show when={props.creatingFolder}>
+        <NewFolderForm onDone={() => props.onCreatingDone?.()} />
       </Show>
 
       <Show when={showTopDrop()}>

@@ -192,3 +192,20 @@ export const ChevronRightIcon = svg(() => <polyline points="9 18 15 12 9 6" />);
 export const ChevronDownIcon = svg(() => <polyline points="6 9 12 15 18 9" />);
 
 export const PlayIcon = svg(() => <polygon points="5 3 19 12 5 21 5 3" />);
+
+export const MoreIcon = svg(() => <>
+  <circle cx="5" cy="12" r="1.3" fill="currentColor" />
+  <circle cx="12" cy="12" r="1.3" fill="currentColor" />
+  <circle cx="19" cy="12" r="1.3" fill="currentColor" />
+</>);
+
+export const SaveIcon = svg(() => <>
+  <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
+  <polyline points="17 21 17 13 7 13 7 21" />
+  <polyline points="7 3 7 8 15 8" />
+</>);
+
+export const SendIcon = svg(() => <>
+  <line x1="22" y1="2" x2="11" y2="13" />
+  <polygon points="22 2 15 22 11 13 2 9 22 2" />
+</>);
