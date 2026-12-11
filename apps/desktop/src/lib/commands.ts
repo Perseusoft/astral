@@ -3235,25 +3235,29 @@ export const requestsOpenApiImport = (
 
 // ── Request folders, order and collections (#212) ───────────────────────────
 
-/** Create an empty folder (one level, `a-z 0-9 -`, 1-64). */
+/** Create an empty folder at a path of up to 3 levels (`orders`, `orders/admin`; each name `a-z 0-9 -`, 1-64); missing parents are created. */
 export const requestsFolderCreate = (project: string, folder: string): Promise<void> =>
   invoke('requests_folder_create', { project, folder });
 
-/** Rename a folder: its requests' ids change (`from/x` to `to/x`); the order and collection items follow. Refused if `to` exists. */
+/**
+ * Rename a folder, or move it with its subfolders under another parent (`from` and `to` are paths). Every request in the
+ * subtree gets a new id (`from/x` to `to/x`); the order and collection items follow. Refused if `to` exists, is inside
+ * `from`, or would put a subfolder deeper than 3 levels.
+ */
 export const requestsFolderRename = (project: string, from: string, to: string): Promise<void> =>
   invoke('requests_folder_rename', { project, from, to });
 
-/** Delete a folder; refused when it holds requests unless `deleteRequests`. Resolves to how many requests were deleted. */
+/** Delete a folder and its subfolders; refused when the tree holds requests unless `deleteRequests`. Resolves to how many requests were deleted. */
 export const requestsFolderDelete = (project: string, folder: string, deleteRequests = false): Promise<number> =>
   invoke('requests_folder_delete', { project, folder, deleteRequests });
 
-/** Move a request into `folder` (`null`: the top level). Resolves to the NEW id. Refused on a name collision. */
+/** Move a request into `folder` (a path; `null`: the top level). Resolves to the NEW id. Refused on a name collision. */
 export const requestsMove = (project: string, id: string, folder: string | null): Promise<string> =>
   invoke('requests_move', { project, id, folder });
 
 /**
- * The saved order. `folders` lists every folder (also empty ones); `items` is keyed by folder name (`""` is the top
- * level) with full request ids. Always consistent with the files: unknown ids are dropped, new ones appended.
+ * The saved order. `folders` lists every folder path (`a`, `a/b`; also empty ones); `items` is keyed by folder path
+ * (`""` is the top level) with full request ids. Always consistent with the files: unknown ids are dropped, new ones appended.
  */
 export interface RequestsOrder {
   version: 1;

@@ -1,20 +1,24 @@
 //! Folders, order and moves of saved requests (#212).
 //!
-//! A folder is a directory of `.astral/requests/` (one level). The order the
-//! panel shows is kept in `.astral/requests/_order.json`:
+//! A folder is a directory of `.astral/requests/`; folders nest up to
+//! [`model::MAX_FOLDER_DEPTH`] (3) levels, so an id is `a/b/c/name` at most and
+//! a folder path is `a`, `a/b` or `a/b/c`. The order the panel shows is kept in
+//! `.astral/requests/_order.json`:
 //!
 //! ```json
-//! { "version": 1, "folders": ["orders", "users"], "items": { "": ["ping"], "orders": ["orders/create", "orders/list"] } }
+//! { "version": 1, "folders": ["orders", "orders/admin", "users"], "items": { "": ["ping"], "orders": ["orders/create"], "orders/admin": ["orders/admin/purge"] } }
 //! ```
 //!
-//! `items` is keyed by folder (`""` for requests at the top) and lists full
-//! ids. [`order_get`] never returns a stale file: ids and folders that no
+//! `folders` lists every folder path (a parent before its children is the
+//! usual order; the panel groups by parent, so only the order among siblings
+//! matters). `items` is keyed by folder path (`""` for requests at the top) and
+//! lists full ids. A file written with one level only stays valid. [`order_get`] never returns a stale file: ids and folders that no
 //! longer exist are dropped, ones the file does not know are appended (sorted),
 //! so an order edited by hand or by a `git pull` cannot hide a request.
 //! Renames, moves and deletes keep the file in step, and rewrite the items of
 //! request collections ([`super::collections`]) that pointed at a moved id.
 //!
-//! Every name goes through [`model::valid_segment`] and every path through the
+//! Every name goes through [`model::valid_segment`] / [`model::valid_folder_path`] and every path through the
 //! same no-symlink checks as the request files. Blocking: call from
 //! `spawn_blocking`.
 
@@ -40,10 +44,10 @@ const MAX_ORDER_BYTES: u64 = 256 * 1024;
 pub struct Order {
     #[serde(default = "one")]
     pub version: u32,
-    /// Folder names, in the order to show them.
+    /// Folder paths (`a`, `a/b`), in the order to show them.
     #[serde(default)]
     pub folders: Vec<String>,
-    /// Full ids per folder (`""` is the top level), in the order to show them.
+    /// Full ids per folder path (`""` is the top level), in the order to show them.
     #[serde(default)]
     pub items: BTreeMap<String, Vec<String>>,
 }
@@ -62,22 +66,33 @@ fn requests_dir(root: &Path) -> Result<PathBuf, String> {
     plain_dir(root, None)
 }
 
-/// The folders that exist on disk (plain directories with a valid name), sorted.
+/// The folder paths that exist on disk (plain directories, valid names, up to
+/// three levels), sorted: a parent always comes before its children.
 ///
 /// # Errors
 ///
 /// A link or a non-folder on the way.
 pub fn folder_dirs(root: &Path) -> Result<Vec<String>, String> {
     let base = requests_dir(root)?;
-    let Ok(rd) = std::fs::read_dir(&base) else { return Ok(Vec::new()) };
-    let mut out: Vec<String> = rd
-        .flatten()
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| model::valid_segment(n))
-        .collect();
+    let mut out = Vec::new();
+    walk_dirs(&base, None, 1, &mut out);
     out.sort();
     Ok(out)
+}
+
+fn walk_dirs(dir: &Path, prefix: Option<&str>, depth: usize, out: &mut Vec<String>) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if !e.file_type().is_ok_and(|t| t.is_dir()) || !model::valid_segment(&name) {
+            continue;
+        }
+        let path = prefix.map_or_else(|| name.clone(), |p| format!("{p}/{name}"));
+        if depth < model::MAX_FOLDER_DEPTH {
+            walk_dirs(&e.path(), Some(&path), depth + 1, out);
+        }
+        out.push(path);
+    }
 }
 
 fn order_path(root: &Path) -> Result<PathBuf, String> {
@@ -144,12 +159,12 @@ pub fn order_set(root: &Path, order: &Order) -> Result<Order, String> {
     if order.folders.len() > MAX_FOLDERS || order.items.len() > MAX_FOLDERS + 1 || order.items.values().map(Vec::len).sum::<usize>() > MAX_REQUESTS * 2 {
         return Err("the order has too many entries".into());
     }
-    if let Some(f) = order.folders.iter().find(|f| !model::valid_segment(f)) {
-        return Err(format!("{:?} is not a folder name: 1-64 of a-z, 0-9, -", super::cap_chars(f, 64)));
+    for f in &order.folders {
+        model::check_folder_path(f)?;
     }
     for (k, ids) in &order.items {
-        if !k.is_empty() && !model::valid_segment(k) {
-            return Err(format!("{:?} is not a folder name: 1-64 of a-z, 0-9, -", super::cap_chars(k, 64)));
+        if !k.is_empty() {
+            model::check_folder_path(k)?;
         }
         if let Some(id) = ids.iter().find(|i| !model::valid_id(i)) {
             return Err(format!("{:?} is not a request id", super::cap_chars(id, 130)));
@@ -193,11 +208,41 @@ pub fn forget_id(root: &Path, id: &str) -> Result<(), String> {
 
 // ── folders ──────────────────────────────────────────────────────────────────
 
-fn check_folder(name: &str) -> Result<(), String> {
-    if model::valid_segment(name) {
-        Ok(())
+fn check_folder(path: &str) -> Result<(), String> {
+    model::check_folder_path(path)
+}
+
+/// How many directories of `path` do not exist yet.
+fn missing_levels(root: &Path, path: &str) -> usize {
+    let mut p = root.join(model::REQUESTS_REL);
+    let mut missing = 0;
+    for seg in path.split('/') {
+        p.push(seg);
+        if missing > 0 || !exists(&p) {
+            missing += 1;
+        }
+    }
+    missing
+}
+
+fn check_cap(root: &Path, path: &str) -> Result<(), String> {
+    let missing = missing_levels(root, path);
+    if missing > 0 && folder_dirs(root)?.len() + missing > MAX_FOLDERS {
+        return Err(format!("a project keeps at most {MAX_FOLDERS} request folders"));
+    }
+    Ok(())
+}
+
+fn under(path: &str, parent: &str) -> bool {
+    path.strip_prefix(parent).is_some_and(|r| r.starts_with('/'))
+}
+
+/// `path` with its `from` prefix (itself or an ancestor) replaced by `to`.
+fn rebase(path: &str, from: &str, to: &str) -> Option<String> {
+    if path == from {
+        Some(to.to_owned())
     } else {
-        Err(format!("{:?} is not a folder name: 1-64 of a-z, 0-9, - (e.g. orders)", super::cap_chars(name, 64)))
+        path.strip_prefix(from).and_then(|r| r.strip_prefix('/')).map(|r| format!("{to}/{r}"))
     }
 }
 
@@ -209,31 +254,34 @@ fn exists(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok()
 }
 
-/// Create an empty folder.
+/// Create an empty folder, and the parents that do not exist (`a/b/c` makes `a`, `a/b` and `a/b/c`).
 ///
 /// # Errors
 ///
-/// A bad name, an existing folder, the folder cap, a link on the way, I/O.
+/// A bad path (more than 3 levels: "folders nest at most 3 levels"), an
+/// existing folder, the folder cap, a link on the way, I/O.
 pub fn folder_create(root: &Path, folder: &str) -> Result<(), String> {
     check_folder(folder)?;
     let dir = plain_dir(root, Some(folder))?;
     if exists(&dir) {
         return Err(format!("the folder {folder} already exists"));
     }
-    if folder_dirs(root)?.len() >= MAX_FOLDERS {
-        return Err(format!("a project keeps at most {MAX_FOLDERS} request folders"));
-    }
+    check_cap(root, folder)?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("could not create the folder {folder}: {e}"))?;
     plain_dir(root, Some(folder))?;
     Ok(())
 }
 
-/// Rename a folder: every request in it moves with it, so their ids change
-/// (`from/x` becomes `to/x`); collection items and the order follow.
+/// Rename a folder, or move it (with its subfolders) under another parent:
+/// every request in the subtree moves with it, so their ids change
+/// (`from/x` becomes `to/x`, `from/sub/y` becomes `to/sub/y`); collection items
+/// and the order follow. Missing parents of `to` are created.
 ///
 /// # Errors
 ///
-/// A bad name, a missing `from`, an existing `to`, a link on the way, I/O.
+/// A bad path, a missing `from`, an existing `to`, `to` inside `from`, a move
+/// that would put a subfolder deeper than 3 levels, the folder cap, a link on
+/// the way, I/O.
 pub fn folder_rename(root: &Path, from: &str, to: &str) -> Result<(), String> {
     check_folder(from)?;
     check_folder(to)?;
@@ -244,33 +292,49 @@ pub fn folder_rename(root: &Path, from: &str, to: &str) -> Result<(), String> {
     if !is_plain_dir(&src) {
         return Err(format!("no folder {from} in this project"));
     }
+    if under(to, from) {
+        return Err(format!("cannot move the folder {from} into itself ({to})"));
+    }
     if exists(&dst) {
         return Err(format!("the folder {to} already exists: choose another name, or move the requests one by one"));
     }
+    let deepest = folder_dirs(root)?.iter().filter(|f| under(f, from)).map(|f| model::folder_depth(f) - model::folder_depth(from)).max().unwrap_or(0);
+    if model::folder_depth(to) + deepest > model::MAX_FOLDER_DEPTH {
+        return Err(format!("folders nest at most {} levels: moving {from} to {to} would put its subfolders at level {}", model::MAX_FOLDER_DEPTH, model::folder_depth(to) + deepest));
+    }
+    // The destination's parent: no link on its way, then created if it is new.
+    let parent = to.rsplit_once('/').map(|(p, _)| p);
+    if let Some(p) = parent {
+        check_cap(root, p)?;
+        std::fs::create_dir_all(plain_dir(root, Some(p))?).map_err(|e| format!("could not create the folder {p}: {e}"))?;
+        plain_dir(root, Some(p))?;
+    }
     std::fs::rename(&src, &dst).map_err(|e| format!("could not rename the folder: {e}"))?;
-    let prefix = format!("{from}/");
-    let moved = |id: &str| id.strip_prefix(&prefix).map(|name| format!("{to}/{name}"));
+    let moved = |id: &str| rebase(id, from, to);
     collections::rewrite_ids(root, &moved)?;
     update_order(root, |o| {
         for f in &mut o.folders {
-            if f == from {
-                to.clone_into(f);
+            if let Some(n) = rebase(f, from, to) {
+                *f = n;
             }
         }
-        if let Some(list) = o.items.remove(from) {
-            o.items.insert(to.to_owned(), list.iter().map(|i| moved(i).unwrap_or_else(|| i.clone())).collect());
-        }
+        o.items = std::mem::take(&mut o.items)
+            .into_iter()
+            .map(|(k, list)| (rebase(&k, from, to).unwrap_or(k), list.into_iter().map(|i| moved(&i).unwrap_or(i)).collect()))
+            .collect();
     })
 }
 
-/// Delete a folder. A folder with requests is refused unless
-/// `delete_requests`; then each request file goes first and the folder is
-/// removed only if nothing else is in it. Returns how many requests were deleted.
-/// Collection items that pointed at them stay and fail when the collection runs.
+/// Delete a folder and its subfolders. A tree with requests is refused unless
+/// `delete_requests`; then each request file goes first and every directory is
+/// removed only if nothing else is in it (a file that is not a request keeps
+/// its directory and the ones above it). Returns how many requests were
+/// deleted. Collection items that pointed at them stay and fail when the
+/// collection runs.
 ///
 /// # Errors
 ///
-/// A bad name, a missing folder, a non-empty folder without `delete_requests`,
+/// A bad path, a missing folder, requests in the tree without `delete_requests`,
 /// files that are not requests left in it, a link on the way, I/O.
 pub fn folder_delete(root: &Path, folder: &str, delete_requests: bool) -> Result<usize, String> {
     check_folder(folder)?;
@@ -280,21 +344,33 @@ pub fn folder_delete(root: &Path, folder: &str, delete_requests: bool) -> Result
     }
     let ids = saved_ids(root, Some(folder))?;
     if !ids.is_empty() && !delete_requests {
-        return Err(format!("the folder {folder} holds {} saved request(s): move them out, or delete them with it (deleteRequests)", ids.len()));
+        return Err(format!("the folder {folder} (with its subfolders) holds {} saved request(s): move them out, or delete them with it (deleteRequests)", ids.len()));
     }
     for id in &ids {
         super::tools::delete_saved(root, id)?;
     }
-    std::fs::remove_dir(&dir).map_err(|_| format!("the folder {folder} holds files that are not saved requests: Astral removed {} request(s) and left it in place", ids.len()))?;
+    // Deepest first: a child sorts after its parent.
+    let mut tree: Vec<String> = folder_dirs(root)?.into_iter().filter(|f| under(f, folder)).collect();
+    tree.push(folder.to_owned());
+    tree.sort();
+    let mut kept = false;
+    for f in tree.iter().rev() {
+        if std::fs::remove_dir(plain_dir(root, Some(f))?).is_err() {
+            kept = true;
+        }
+    }
     update_order(root, |o| {
-        o.folders.retain(|f| f != folder);
-        o.items.remove(folder);
+        o.folders.retain(|f| f != folder && !under(f, folder));
+        o.items.retain(|k, _| k != folder && !under(k, folder));
     })?;
+    if kept {
+        return Err(format!("the folder {folder} holds files that are not saved requests: Astral removed {} request(s) and left those folders in place", ids.len()));
+    }
     Ok(ids.len())
 }
 
-/// Move a request into `folder` (`None`: the top level). Returns the new id.
-/// Collection items and the order follow it.
+/// Move a request into `folder` (a folder path; `None`: the top level). Returns
+/// the new id. Collection items and the order follow it.
 ///
 /// # Errors
 ///
@@ -302,7 +378,7 @@ pub fn folder_delete(root: &Path, folder: &str, delete_requests: bool) -> Result
 /// in the destination, the folder cap, a link on the way, I/O.
 pub fn move_request(root: &Path, id: &str, folder: Option<&str>) -> Result<String, String> {
     if !model::valid_id(id) {
-        return Err(format!("{:?} is not a request id", super::cap_chars(id, 130)));
+        return Err(format!("{:?} is not a request id", super::cap_chars(id, 200)));
     }
     if let Some(f) = folder {
         check_folder(f)?;
@@ -323,9 +399,7 @@ pub fn move_request(root: &Path, id: &str, folder: Option<&str>) -> Result<Strin
         return Err(format!("a saved request {new_id} already exists: rename one of them first"));
     }
     if let Some(f) = folder {
-        if !exists(&dst_dir) && folder_dirs(root)?.len() >= MAX_FOLDERS {
-            return Err(format!("a project keeps at most {MAX_FOLDERS} request folders (cannot create {f})"));
-        }
+        check_cap(root, f)?;
     }
     std::fs::create_dir_all(&dst_dir).map_err(|e| format!("could not create the folder: {e}"))?;
     plain_dir(root, folder)?;
@@ -394,7 +468,7 @@ mod tests {
         crate::requests::tools::delete_saved(d.path(), "orders/y").unwrap();
         assert_eq!(order_get(d.path()).unwrap().items["orders"], ["orders/x", "orders/new"]);
         // Bad names are refused, not stored.
-        for bad in [Order { version: 1, folders: vec!["../x".into()], items: BTreeMap::new() }, Order { version: 1, folders: vec![], items: [("a/b".to_owned(), vec![])].into() }, Order { version: 1, folders: vec![], items: [(String::new(), vec!["A".to_owned()])].into() }, Order { version: 2, ..Order::default() }] {
+        for bad in [Order { version: 1, folders: vec!["../x".into()], items: BTreeMap::new() }, Order { version: 1, folders: vec!["a/b/c/d".into()], items: BTreeMap::new() }, Order { version: 1, folders: vec![], items: [("a/b/c/d".to_owned(), vec![])].into() }, Order { version: 1, folders: vec![], items: [(String::new(), vec!["A".to_owned()])].into() }, Order { version: 2, ..Order::default() }] {
             assert!(order_set(d.path(), &bad).is_err(), "{bad:?}");
         }
     }
@@ -487,6 +561,145 @@ mod tests {
         let o = order_get(d.path()).unwrap();
         assert!(o.folders.is_empty() && !o.items.contains_key("orders"));
         forget_id(d.path(), "ping").unwrap();
+    }
+
+    fn rel(d: &Path, p: &str) -> PathBuf {
+        d.join(".astral/requests").join(p)
+    }
+
+    #[test]
+    fn listing_walks_three_levels_and_ignores_the_rest() {
+        let d = project(&["top", "a/x", "a/b/y", "a/b/c/z"]);
+        // Level 4 on disk, a bad folder name and the reserved names: all ignored, no error.
+        std::fs::create_dir_all(rel(d.path(), "a/b/c/d")).unwrap();
+        std::fs::write(rel(d.path(), "a/b/c/d/deep.json"), serde_json::to_string(&req("deep")).unwrap()).unwrap();
+        std::fs::create_dir_all(rel(d.path(), "Bad/x")).unwrap();
+        std::fs::write(rel(d.path(), "Bad/x/n.json"), "{}").unwrap();
+        order_set(d.path(), &Order::default()).unwrap();
+        assert_eq!(saved_ids(d.path(), None).unwrap(), ["a/b/c/z", "a/b/y", "a/x", "top"]);
+        assert_eq!(saved_ids(d.path(), Some("a/b")).unwrap(), ["a/b/c/z", "a/b/y"], "a folder filter includes its subfolders");
+        assert_eq!(saved_ids(d.path(), Some("a/b/c")).unwrap(), ["a/b/c/z"]);
+        assert_eq!(folder_dirs(d.path()).unwrap(), ["a", "a/b", "a/b/c"]);
+        assert!(saved_ids(d.path(), Some("a/b/c/d")).unwrap_err().contains("folders nest at most 3 levels"));
+        let o = order_get(d.path()).unwrap();
+        assert_eq!(o.items["a/b"], ["a/b/y"]);
+        assert_eq!(o.items["a/b/c"], ["a/b/c/z"]);
+    }
+
+    #[test]
+    fn create_makes_the_parents_and_refuses_depth_four() {
+        let d = project(&["ping"]);
+        folder_create(d.path(), "a/b/c").unwrap();
+        assert_eq!(folder_dirs(d.path()).unwrap(), ["a", "a/b", "a/b/c"]);
+        assert!(folder_create(d.path(), "a/b").unwrap_err().contains("already exists"));
+        folder_create(d.path(), "a/other").unwrap();
+        assert!(folder_create(d.path(), "a/b/c/d").unwrap_err().contains("folders nest at most 3 levels"));
+        assert!(folder_create(d.path(), "a//b").is_err() && folder_create(d.path(), "a/../b").is_err() && folder_create(d.path(), "/a").is_err());
+        assert!(!rel(d.path(), "a/b/c/d").exists());
+        // A request saved three levels down creates its folders too; four is refused.
+        write_saved(d.path(), "x/y/z/name", &req("n"), false).unwrap();
+        assert!(write_saved(d.path(), "x/y/z/w/name", &req("n"), false).is_err());
+        assert_eq!(move_request(d.path(), "ping", Some("m/n")).unwrap(), "m/n/ping");
+        assert!(move_request(d.path(), "m/n/ping", Some("a/b/c/d")).unwrap_err().contains("at most 3 levels"));
+    }
+
+    #[test]
+    fn a_folder_moves_with_its_subtree_and_everything_follows() {
+        let d = project(&["orders/a", "orders/admin/b", "orders/admin/deep/c", "users/u"]);
+        collection(d.path(), &["orders/admin/deep/c", "users/u", "orders/a", "orders/admin/b"]);
+        let mut o = Order { folders: vec!["users".into(), "orders".into(), "orders/admin".into(), "orders/admin/deep".into()], ..Order::default() };
+        o.items.insert("orders/admin".into(), vec!["orders/admin/b".into()]);
+        order_set(d.path(), &o).unwrap();
+        // Move orders/admin (2 levels of its own) under users: users/admin/deep is level 3.
+        folder_rename(d.path(), "orders/admin", "users/admin").unwrap();
+        assert_eq!(saved_ids(d.path(), None).unwrap(), ["orders/a", "users/admin/b", "users/admin/deep/c", "users/u"]);
+        assert_eq!(item_ids(d.path()), ["users/admin/deep/c", "users/u", "orders/a", "users/admin/b"]);
+        let o = order_get(d.path()).unwrap();
+        assert_eq!(o.folders, ["users", "orders", "users/admin", "users/admin/deep"]);
+        assert_eq!(o.items["users/admin"], ["users/admin/b"]);
+        assert_eq!(o.items["users/admin/deep"], ["users/admin/deep/c"]);
+        assert!(!o.items.contains_key("orders/admin"));
+        // Promote to the top level, then a plain rename of a nested folder.
+        folder_rename(d.path(), "users/admin", "admin").unwrap();
+        assert_eq!(item_ids(d.path()), ["admin/deep/c", "users/u", "orders/a", "admin/b"]);
+        folder_rename(d.path(), "admin/deep", "admin/inner").unwrap();
+        assert_eq!(read_saved(d.path(), "admin/inner/c").unwrap().name, "orders/admin/deep/c");
+        assert_eq!(order_get(d.path()).unwrap().items["admin/inner"], ["admin/inner/c"]);
+        // New parents are created for the destination.
+        folder_rename(d.path(), "admin", "x/y").unwrap();
+        assert!(saved_ids(d.path(), None).unwrap().contains(&"x/y/inner/c".to_owned()));
+    }
+
+    #[test]
+    fn a_folder_move_is_refused_into_itself_on_depth_overflow_and_on_collision() {
+        let d = project(&["a/b/c/x", "z/y", "p/q/r/s"]);
+        let before = saved_ids(d.path(), None).unwrap();
+        let e = folder_rename(d.path(), "a", "a/b/new").unwrap_err();
+        assert!(e.contains("into itself"), "{e}");
+        let e = folder_rename(d.path(), "a/b", "a/b/e").unwrap_err();
+        assert!(e.contains("into itself"), "{e}");
+        // a has b and c below: a at z/ would put c at level 4.
+        let e = folder_rename(d.path(), "a", "z/a").unwrap_err();
+        assert!(e.contains("folders nest at most 3 levels"), "{e}");
+        let e = folder_rename(d.path(), "p/q", "a/b/c/q").unwrap_err();
+        assert!(e.contains("folders nest at most 3 levels"), "{e}");
+        assert!(folder_rename(d.path(), "z", "a/b").unwrap_err().contains("already exists"));
+        assert!(folder_rename(d.path(), "z", "a/b/c/d/e").unwrap_err().contains("at most 3 levels"));
+        assert!(folder_rename(d.path(), "nope/x", "k").unwrap_err().contains("no folder"));
+        assert_eq!(saved_ids(d.path(), None).unwrap(), before, "nothing moved");
+        // A subtree that fits is fine: a/b/c (level 3, no children) goes to the top.
+        folder_rename(d.path(), "a/b/c", "c").unwrap();
+        assert!(saved_ids(d.path(), None).unwrap().contains(&"c/x".to_owned()));
+    }
+
+    #[test]
+    fn deleting_a_folder_counts_and_removes_the_subtree() {
+        let d = project(&["orders/a", "orders/admin/b", "orders/admin/deep/c", "keep"]);
+        let e = folder_delete(d.path(), "orders", false).unwrap_err();
+        assert!(e.contains("3 saved request"), "{e}");
+        assert_eq!(saved_ids(d.path(), None).unwrap().len(), 4);
+        collection(d.path(), &["orders/admin/b"]);
+        order_set(d.path(), &Order::default()).unwrap();
+        assert_eq!(folder_delete(d.path(), "orders/admin", true).unwrap(), 2);
+        assert!(!rel(d.path(), "orders/admin").exists() && rel(d.path(), "orders/a.json").is_file());
+        let o = order_get(d.path()).unwrap();
+        assert_eq!(o.folders, ["orders"]);
+        assert!(!o.items.contains_key("orders/admin"));
+        assert_eq!(item_ids(d.path()), ["orders/admin/b"], "dangling collection items stay");
+        // An empty tree needs no deleteRequests.
+        folder_create(d.path(), "e/f/g").unwrap();
+        assert_eq!(folder_delete(d.path(), "e", false).unwrap(), 0);
+        assert!(!rel(d.path(), "e").exists());
+        // A file that is not a request keeps its directory and the ones above it.
+        write_saved(d.path(), "k/l/m", &req("m"), false).unwrap();
+        write_saved(d.path(), "k/n", &req("n"), false).unwrap();
+        std::fs::write(rel(d.path(), "k/l/notes.txt"), "mine").unwrap();
+        let e = folder_delete(d.path(), "k", true).unwrap_err();
+        assert!(e.contains("not saved requests") && e.contains("2 request"), "{e}");
+        assert!(rel(d.path(), "k/l/notes.txt").is_file() && !rel(d.path(), "k/n.json").exists() && !rel(d.path(), "k/l/m.json").exists());
+    }
+
+    #[test]
+    fn a_request_moves_to_a_nested_folder() {
+        let d = project(&["ping", "a/b/c/x"]);
+        collection(d.path(), &["ping"]);
+        order_set(d.path(), &Order::default()).unwrap();
+        assert_eq!(move_request(d.path(), "ping", Some("a/b")).unwrap(), "a/b/ping");
+        assert_eq!(item_ids(d.path()), ["a/b/ping"]);
+        assert_eq!(order_get(d.path()).unwrap().items["a/b"], ["a/b/ping"]);
+        assert_eq!(move_request(d.path(), "a/b/c/x", Some("a/b")).unwrap(), "a/b/x");
+        assert_eq!(move_request(d.path(), "a/b/x", None).unwrap(), "x");
+    }
+
+    #[test]
+    fn an_order_file_written_with_one_level_still_loads() {
+        let d = project(&["ping", "orders/b", "orders/a", "users/u"]);
+        let old = r#"{ "version": 1, "folders": ["users", "orders"], "items": { "": ["ping"], "orders": ["orders/b", "orders/a"] } }"#;
+        std::fs::write(rel(d.path(), "_order.json"), old).unwrap();
+        let o = order_get(d.path()).unwrap();
+        assert_eq!(o.folders, ["users", "orders"]);
+        assert_eq!(o.items["orders"], ["orders/b", "orders/a"]);
+        assert_eq!(o.items["users"], ["users/u"]);
     }
 
     #[cfg(unix)]

@@ -48,12 +48,13 @@ const DEFAULT_HISTORY: usize = 20;
 
 // ── the request files ────────────────────────────────────────────────────────
 
-/// `<root>/.astral/requests[/folder]`, with no symlink on the way. A part that
-/// does not exist yet is fine. Messages carry relative paths only.
+/// `<root>/.astral/requests[/a/b/c]`, with no symlink on the way, checked at
+/// every level. A part that does not exist yet is fine. Messages carry relative
+/// paths only. `folder` is a `/`-separated path; callers validate it.
 pub(crate) fn plain_dir(root: &Path, folder: Option<&str>) -> Result<PathBuf, String> {
     let mut p = root.to_path_buf();
     let mut shown = String::new();
-    for part in [".astral", "requests"].into_iter().chain(folder) {
+    for part in [".astral", "requests"].into_iter().chain(folder.into_iter().flat_map(|f| f.split('/'))) {
         p.push(part);
         if !shown.is_empty() {
             shown.push('/');
@@ -93,40 +94,43 @@ pub fn read_saved(root: &Path, id: &str) -> Result<SavedRequest, String> {
     })
 }
 
-/// The ids of the request files of a project (one folder level), sorted, at most [`MAX_REQUESTS`].
+/// The ids of the request files of a project, sorted, at most [`MAX_REQUESTS`].
+/// Walks up to three folder levels; deeper directories and names that are not
+/// valid segments (`_order.json`, `_collections/`) are ignored. With `folder`
+/// (a folder path) only the requests in it and in its subfolders.
 ///
 /// # Errors
 ///
-/// A symlink or a non-folder on the way.
+/// A bad folder path, a symlink or a non-folder on the way.
 pub fn saved_ids(root: &Path, folder: Option<&str>) -> Result<Vec<String>, String> {
-    let base = plain_dir(root, None)?;
-    let Ok(rd) = std::fs::read_dir(&base) else { return Ok(Vec::new()) };
-    let json_stem = |name: &str| name.strip_suffix(".json").filter(|s| model::valid_segment(s)).map(str::to_owned);
+    if let Some(f) = folder {
+        model::check_folder_path(f)?;
+    }
+    let base = plain_dir(root, folder)?;
     let mut ids = Vec::new();
+    walk_ids(&base, folder, model::folder_depth(folder.unwrap_or("")), &mut ids);
+    ids.sort();
+    ids.truncate(MAX_REQUESTS);
+    Ok(ids)
+}
+
+fn walk_ids(dir: &Path, prefix: Option<&str>, depth: usize, out: &mut Vec<String>) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
     for e in rd.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
         // `file_type` does not follow a symlink: a link is neither a file nor a folder here.
         let Ok(ft) = e.file_type() else { continue };
-        if ft.is_dir() && model::valid_segment(&name) {
-            if folder.is_some_and(|f| f != name) {
-                continue;
+        let full = |n: &str| prefix.map_or_else(|| n.to_owned(), |p| format!("{p}/{n}"));
+        if ft.is_dir() {
+            if depth < model::MAX_FOLDER_DEPTH && model::valid_segment(&name) {
+                walk_ids(&e.path(), Some(&full(&name)), depth + 1, out);
             }
-            for e2 in std::fs::read_dir(e.path()).into_iter().flatten().flatten() {
-                if e2.file_type().is_ok_and(|t| t.is_file()) {
-                    if let Some(stem) = json_stem(&e2.file_name().to_string_lossy()) {
-                        ids.push(format!("{name}/{stem}"));
-                    }
-                }
-            }
-        } else if ft.is_file() && folder.is_none() {
-            if let Some(stem) = json_stem(&name) {
-                ids.push(stem);
+        } else if ft.is_file() {
+            if let Some(stem) = name.strip_suffix(".json").filter(|s| model::valid_segment(s)) {
+                out.push(full(stem));
             }
         }
     }
-    ids.sort();
-    ids.truncate(MAX_REQUESTS);
-    Ok(ids)
 }
 
 /// Write a request file under `.astral/requests`.
@@ -202,12 +206,14 @@ pub fn finish_save(root: &Path, id: Option<&str>, folder: Option<&str>, req: &mu
     let id = match (id, folder) {
         (Some(_), Some(_)) => return Err("give id (folder/name) or folder, not both".into()),
         (Some(id), None) => id.to_owned(),
-        (None, Some(f)) if model::valid_segment(f) => format!("{f}/{}", model::slug(&req.name)),
-        (None, Some(_)) => return Err("folder is one folder name of a-z, 0-9, -".into()),
+        (None, Some(f)) => {
+            model::check_folder_path(f)?;
+            format!("{f}/{}", model::slug(&req.name))
+        }
         (None, None) => model::slug(&req.name),
     };
     if !model::valid_id(&id) {
-        return Err(format!("{id:?} is not a request id: use name or folder/name, each 1-64 of a-z, 0-9, - (e.g. orders/create-order)"));
+        return Err(format!("{id:?} is not a request id: use name or folder/name, up to 3 folder levels (a/b/c/name), each 1-64 of a-z, 0-9, - (e.g. orders/create-order)"));
     }
     let path = write_saved(root, &id, req, replace)?;
     Ok((id, path))
@@ -389,8 +395,10 @@ impl<H: Host> Handler<H> {
         let root = self.request_project(args).await?;
         let folder = match arg_str(args, "folder") {
             None => None,
-            Some(f) if model::valid_segment(f) => Some(f.to_owned()),
-            Some(_) => return Err("folder is one folder name of a-z, 0-9, -".into()),
+            Some(f) => {
+                model::check_folder_path(f)?;
+                Some(f.to_owned())
+            }
         };
         let (r2, f2) = (root.clone(), folder.clone());
         let listed = tokio::task::spawn_blocking(move || {

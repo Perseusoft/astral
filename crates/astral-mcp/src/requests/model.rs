@@ -169,18 +169,50 @@ pub fn valid_segment(s: &str) -> bool {
     !s.is_empty() && s.len() <= 64 && !s.starts_with('-') && !s.ends_with('-') && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
-/// `name` or `folder/name`: at most one folder level.
+/// Folders nest at most this deep: `a/b/c/name` is the deepest id.
+pub const MAX_FOLDER_DEPTH: usize = 3;
+
+/// A folder path: 1 to [`MAX_FOLDER_DEPTH`] valid segments, `a`, `a/b` or `a/b/c`.
 #[must_use]
-pub fn valid_id(id: &str) -> bool {
-    let mut parts = id.split('/');
-    let (Some(a), b, None) = (parts.next(), parts.next(), parts.next()) else { return false };
-    valid_segment(a) && b.is_none_or(valid_segment)
+pub fn valid_folder_path(p: &str) -> bool {
+    let n = p.split('/').count();
+    n <= MAX_FOLDER_DEPTH && p.split('/').all(valid_segment)
 }
 
-/// `(folder, name)` of a valid id.
+/// How many folder levels `p` has (`""` is 0). Not a validity check.
+#[must_use]
+pub fn folder_depth(p: &str) -> usize {
+    if p.is_empty() { 0 } else { p.split('/').count() }
+}
+
+/// Why `p` is not a folder path, in words for the user.
+///
+/// # Errors
+///
+/// Too deep, or a segment that is not `a-z`, `0-9`, `-`.
+pub fn check_folder_path(p: &str) -> Result<(), String> {
+    if valid_folder_path(p) {
+        return Ok(());
+    }
+    if p.split('/').all(valid_segment) {
+        return Err(format!("{:?} is too deep: folders nest at most {MAX_FOLDER_DEPTH} levels", super::cap_chars(p, 200)));
+    }
+    Err(format!("{:?} is not a folder path: up to {MAX_FOLDER_DEPTH} names of 1-64 of a-z, 0-9, - separated by / (e.g. orders/admin)", super::cap_chars(p, 200)))
+}
+
+/// `name` or `a/b/c/name`: up to [`MAX_FOLDER_DEPTH`] folder levels, then the name.
+#[must_use]
+pub fn valid_id(id: &str) -> bool {
+    match id.rsplit_once('/') {
+        Some((folder, name)) => valid_folder_path(folder) && valid_segment(name),
+        None => valid_segment(id),
+    }
+}
+
+/// `(folder path, name)` of a valid id; the folder is `a/b` for `a/b/name`.
 #[must_use]
 pub fn split_id(id: &str) -> (Option<&str>, &str) {
-    match id.split_once('/') {
+    match id.rsplit_once('/') {
         Some((f, n)) => (Some(f), n),
         None => (None, id),
     }
@@ -193,7 +225,7 @@ pub fn split_id(id: &str) -> (Option<&str>, &str) {
 /// The id is not valid.
 pub fn path_for(root: &Path, id: &str) -> Result<PathBuf, String> {
     if !valid_id(id) {
-        return Err(format!("{id:?} is not a request id: use name or folder/name, each 1-64 of a-z, 0-9, - (e.g. orders/create-order)"));
+        return Err(format!("{id:?} is not a request id: use name or folder/name, up to {MAX_FOLDER_DEPTH} folder levels (a/b/c/name), each 1-64 of a-z, 0-9, - (e.g. orders/create-order)"));
     }
     Ok(root.join(REQUESTS_REL).join(format!("{id}.json")))
 }
@@ -623,14 +655,24 @@ mod tests {
 
     #[test]
     fn id_and_segment_validation() {
-        for ok in ["create-order", "orders/create-order", "a/b", "a1", "0/9"] {
+        for ok in ["create-order", "orders/create-order", "a/b", "a1", "0/9", "a/b/c", "a/b/c/d"] {
             assert!(valid_id(ok), "{ok}");
         }
-        for bad in ["", "/", "a/", "/a", "a/b/c", "A", "a_b", "a b", "../x", "a/..", "-a", "a-", "a//b", "a\\b", "a.b", &"x".repeat(65)] {
+        for bad in ["", "/", "a/", "/a", "a/b/c/d/e", "a/b/c/D", "A", "a_b", "a b", "../x", "a/..", "-a", "a-", "a//b", "a\\b", "a.b", &"x".repeat(65)] {
             assert!(!valid_id(bad), "{bad:?}");
         }
         assert_eq!(split_id("orders/create-order"), (Some("orders"), "create-order"));
         assert_eq!(split_id("solo"), (None, "solo"));
+        assert_eq!(split_id("a/b/c/name"), (Some("a/b/c"), "name"));
+        for ok in ["a", "a/b", "a/b/c"] {
+            assert!(valid_folder_path(ok), "{ok}");
+        }
+        for bad in ["", "/", "a/", "/a", "a//b", "a/b/c/d", "A/b", "a/../b", "a/-b"] {
+            assert!(!valid_folder_path(bad), "{bad:?}");
+        }
+        assert!(check_folder_path("a/b/c/d").unwrap_err().contains("folders nest at most 3 levels"));
+        assert!(check_folder_path("a/B").unwrap_err().contains("not a folder path"));
+        assert_eq!((folder_depth(""), folder_depth("a"), folder_depth("a/b/c")), (0, 1, 3));
         let p = path_for(Path::new("/p"), "orders/create-order").unwrap();
         assert!(p.ends_with(".astral/requests/orders/create-order.json"));
         assert!(path_for(Path::new("/p"), "../etc/passwd").is_err());

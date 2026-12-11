@@ -95,7 +95,7 @@ impl Collection {
         }
         for (i, item) in self.items.iter_mut().enumerate() {
             if !model::valid_id(&item.id) {
-                return Err(format!("item {} is not a request id: use name or folder/name (e.g. orders/create)", i + 1));
+                return Err(format!("item {} is not a request id: use name or folder/name, up to 3 folder levels (e.g. orders/admin/create)", i + 1));
             }
             if let Some(s) = &item.scenario {
                 let t = s.trim();
@@ -466,7 +466,7 @@ mod tests {
             r#"{"version":1,"name":" "}"#,
             r#"{"version":1,"name":"n","extra":1}"#,
             r#"{"version":1,"name":"n","items":[{"id":"../x"}]}"#,
-            r#"{"version":1,"name":"n","items":[{"id":"a/b/c"}]}"#,
+            r#"{"version":1,"name":"n","items":[{"id":"a/b/c/d/e"}]}"#,
             r#"{"version":1,"name":"n","items":[{"id":"a","bogus":1}]}"#,
             r#"{"version":1,"name":"n","notes":"use token Zq7-fake-seed-value-4471 for this"}"#,
             many.as_str(),

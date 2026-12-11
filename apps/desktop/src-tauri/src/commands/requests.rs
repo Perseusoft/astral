@@ -277,7 +277,7 @@ fn request_from(v: Value, default_name: Option<&str>) -> Result<SavedRequest, St
     serde_json::from_value::<SavedRequest>(Value::Object(o)).map_err(|e| format!("request is not valid: {e}"))
 }
 
-/// Save a request. `id` (`name` or `folder/name`) or `folder` picks where it
+/// Save a request. `id` (`name` or `folder/name`, up to 3 folder levels) or `folder` picks where it
 /// goes; with neither, the id is the slug of its name. A request that holds a
 /// literal that looks like a credential is refused (use a `{{variable}}`).
 /// An existing id is overwritten only with `replace: true`.
@@ -731,7 +731,8 @@ async fn execute(host: &Arc<DevMcp>, root: &Path, req: &SavedRequest, request_id
 
 // ── folders and order (#212) ─────────────────────────────────────────────────
 
-/// Create an empty request folder (one level, `a-z`, `0-9`, `-`).
+/// Create an empty request folder, and its missing parents. `folder` is a
+/// path of up to 3 levels (`orders`, `orders/admin`), each name `a-z`, `0-9`, `-`.
 ///
 /// # Errors
 ///
@@ -745,9 +746,11 @@ pub async fn requests_folder_create(webview: tauri::Webview, project: String, fo
     tokio::task::spawn_blocking(move || folders::folder_create(&root, &folder)).await.map_err(join_err)?
 }
 
-/// Rename a folder: its requests move with it (their ids change from
-/// `from/x` to `to/x`), and the saved order and the items of request
-/// collections follow. Refused when `to` exists.
+/// Rename a folder, or move it with its subfolders under another parent
+/// (`from` and `to` are folder paths). Its requests move with it (their ids
+/// change from `from/x` to `to/x`), and the saved order and the items of
+/// request collections follow. Refused when `to` exists, is inside `from`, or
+/// would put a subfolder deeper than 3 levels ("folders nest at most 3 levels").
 ///
 /// # Errors
 ///
@@ -761,9 +764,9 @@ pub async fn requests_folder_rename(webview: tauri::Webview, project: String, fr
     tokio::task::spawn_blocking(move || folders::folder_rename(&root, &from, &to)).await.map_err(join_err)?
 }
 
-/// Delete a folder. A folder with requests is refused unless
+/// Delete a folder and its subfolders. A tree with requests is refused unless
 /// `deleteRequests` is true (the panel asks the user first). Returns how
-/// many requests were deleted. Collection items that pointed at them stay and
+/// many requests were deleted, subfolders included. Collection items that pointed at them stay and
 /// fail when the collection runs.
 ///
 /// # Errors
@@ -779,7 +782,7 @@ pub async fn requests_folder_delete(webview: tauri::Webview, project: String, fo
     tokio::task::spawn_blocking(move || folders::folder_delete(&root, &folder, delete_requests.unwrap_or(false))).await.map_err(join_err)?
 }
 
-/// Move a request into `folder` (`null`: the top level). Returns the new
+/// Move a request into `folder` (a folder path; `null`: the top level). Returns the new
 /// id; collection items and the saved order follow. Refused when a request
 /// of that name is already there.
 ///
@@ -796,7 +799,8 @@ pub async fn requests_move(webview: tauri::Webview, project: String, id: String,
 }
 
 /// The order of folders and requests the panel shows: `{version, folders, items}`
-/// with `items` keyed by folder (`""` is the top level) and holding full ids.
+/// with `folders` every folder path (`a`, `a/b`) and `items` keyed by folder
+/// path (`""` is the top level) and holding full ids.
 /// Always consistent with the files: unknown names are dropped, new ones appended.
 ///
 /// # Errors
