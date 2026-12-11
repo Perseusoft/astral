@@ -69,9 +69,10 @@ const key = async (sel: string, k: string) => {
   q(sel)!.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
   await settle();
 };
-const fire = (el: Element | null, type: string) => {
+/** Every element is 30px tall at the top of the page, so `y` is the pointer's place in the row: 25 is its lower part. */
+const fire = (el: Element | null, type: string, y = 25) => {
   const e = new Event(type, { bubbles: true, cancelable: true });
-  Object.assign(e, { dataTransfer: { setData() {}, effectAllowed: '', dropEffect: '' }, clientY: 0 });
+  Object.assign(e, { dataTransfer: { setData() {}, effectAllowed: '', dropEffect: '' }, clientY: y });
   el!.dispatchEvent(e);
 };
 const calls = (cmd: string) => invoke.mock.calls.filter((c) => c[0] === cmd).map((c) => c[1] as Record<string, unknown>);
@@ -108,6 +109,8 @@ const saved: Record<string, SavedRequest> = {
     ],
   },
 };
+
+saved['orders/admin/purge'] = { version: 1, name: 'Purge', method: 'POST', url: '{{baseUrl}}/api/purge' };
 
 const timings = { dns_ms: 1, ttfb_ms: 40, download_ms: 9, total_ms: 50 };
 const runResult = (top: Partial<RequestRunResult> = {}): RequestRunResult => ({
@@ -161,6 +164,7 @@ const open = async (id: string) => click(`[data-requests-item="${id}"]`);
 const openOrder = async () => open('orders/create-order');
 
 beforeEach(() => {
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ x: 0, y: 0, top: 0, left: 0, bottom: 30, right: 200, width: 200, height: 30, toJSON: () => ({}) });
   setLanguage('en');
   setDev(true);
   store.resetRequestsForTests();
@@ -410,7 +414,7 @@ describe('folders', () => {
     order = arranged;
     await mount();
     fire(q('[data-requests-folder-head="orders"]'), 'dragstart');
-    fire(q('[data-requests-folder-head="archive"]'), 'dragover'); // clientY 0 is not the upper half: after "archive"
+    fire(q('[data-requests-folder-head="archive"]'), 'dragover'); // the lower part of "archive": after it
     fire(q('[data-requests-tree]'), 'drop');
     await settle();
     const sent = calls('requests_order_set')[0].order as RequestsOrder;
@@ -450,6 +454,246 @@ const mockedDefault = async (cmd: string, args: Record<string, unknown>): Promis
   invoke.mockImplementation(keep!);
   return impl(cmd, args);
 };
+
+describe('nested folders', () => {
+  const nestedBriefs: RequestBrief[] = [
+    { id: 'ping', name: 'Ping', method: 'GET', url: '/', transport: 'auto', summary: 'ping', scenarios: [] },
+    { id: 'orders/list', name: 'List orders', method: 'GET', url: '/', transport: 'auto', summary: 'orders/list', scenarios: [] },
+    { id: 'orders/admin/purge', name: 'Purge', method: 'POST', url: '/', transport: 'auto', summary: 'orders/admin/purge', scenarios: [] },
+    { id: 'orders/admin/audit/log', name: 'Audit log', method: 'GET', url: '/', transport: 'auto', summary: 'orders/admin/audit/log', scenarios: [] },
+    { id: 'archive/old', name: 'Old', method: 'GET', url: '/', transport: 'auto', summary: 'archive/old', scenarios: [] },
+  ];
+  const nestedOrder: RequestsOrder = {
+    version: 1,
+    folders: ['orders', 'orders/admin', 'orders/admin/audit', 'orders/zeta', 'archive'],
+    items: { '': ['ping'], orders: ['orders/list'], 'orders/admin': ['orders/admin/purge'], 'orders/admin/audit': ['orders/admin/audit/log'], 'orders/zeta': [], archive: ['archive/old'] },
+  };
+  const head = (path: string) => `[data-requests-folder-head="${path}"]`;
+  const dragFolder = (from: string, over: string, y: number) => {
+    fire(q(head(from)), 'dragstart');
+    fire(q(head(over)), 'dragover', y);
+  };
+  const dropOnTree = async () => {
+    fire(q('[data-requests-tree]'), 'drop');
+    await settle();
+  };
+  beforeEach(() => {
+    briefList = nestedBriefs;
+    order = nestedOrder;
+  });
+
+  it('renders folders under their parent with a request count of the subtree', async () => {
+    await mount();
+    expect(folderIds()).toEqual(['orders', 'orders/admin', 'orders/admin/audit', 'orders/zeta', 'archive']);
+    expect(qa('[data-requests-folder]').filter((e) => e.dataset.requestsFolder).map((e) => e.dataset.requestsDepth)).toEqual(['1', '2', '3', '2', '1']);
+    expect(qa('[data-requests-folder-head]').map((e) => e.querySelector('[data-requests-folder-name]')!.textContent)).toEqual(['orders', 'admin', 'audit', 'zeta', 'archive']);
+    expect(qa('[data-requests-folder-head]').map((e) => e.querySelector('[data-requests-folder-count]')!.textContent)).toEqual(['3', '2', '1', '0', '1']);
+    expect(itemIds()).toEqual(['ping', 'orders/list', 'orders/admin/purge', 'orders/admin/audit/log', 'archive/old']);
+    // A level-3 folder sits inside the level-2 one, which sits inside the level-1 one.
+    expect(q('[data-requests-folder="orders"] [data-requests-folder="orders/admin"] [data-requests-folder="orders/admin/audit"] [data-requests-item="orders/admin/audit/log"]')).not.toBeNull();
+  });
+
+  it('disables New subfolder at level 3 and creates a subfolder under its parent', async () => {
+    await mount();
+    expect(q<HTMLButtonElement>('[data-requests-folder-subfolder="orders/admin/audit"]')!.disabled).toBe(true);
+    expect(q<HTMLButtonElement>('[data-requests-folder-subfolder="orders/admin/audit"]')!.title).toBe('Folders nest at most 3 levels');
+    expect(q<HTMLButtonElement>('[data-requests-folder-subfolder="orders/admin"]')!.disabled).toBe(false);
+    await click('[data-requests-folder-subfolder="orders/admin"]');
+    await type('[data-requests-subfolder-form="orders/admin"] [data-requests-new-folder-name]', 'Extra Stuff');
+    await click('[data-requests-subfolder-form="orders/admin"] [data-requests-new-folder-create]');
+    expect(calls('requests_folder_create')).toEqual([{ project: '/work/shop', folder: 'orders/admin/extra-stuff' }]);
+  });
+
+  it('the top New folder creates at the top level', async () => {
+    await mount();
+    await click('[data-requests-new-folder]');
+    await type('[data-requests-new-folder-form]:not([data-requests-subfolder-form]) [data-requests-new-folder-name]', 'tools');
+    await click('[data-requests-new-folder-form]:not([data-requests-subfolder-form]) [data-requests-new-folder-create]');
+    expect(calls('requests_folder_create')).toEqual([{ project: '/work/shop', folder: 'tools' }]);
+  });
+
+  it('renames only the last segment and the open request follows the subtree', async () => {
+    await mount();
+    await open('orders/admin/purge');
+    await click('[data-requests-folder-rename="orders/admin"]');
+    expect(q<HTMLInputElement>('[data-requests-folder-rename-input]')!.value).toBe('admin');
+    await type('[data-requests-folder-rename-input]', 'Ops');
+    await key('[data-requests-folder-rename-input]', 'Enter');
+    expect(calls('requests_folder_rename')).toEqual([{ project: '/work/shop', from: 'orders/admin', to: 'orders/ops' }]);
+    expect(store.requestsDraft().id).toBe('orders/ops/purge');
+  });
+
+  it('moving a folder with the open request under another folder rewrites its id', async () => {
+    await mount();
+    await open('orders/admin/purge');
+    fire(q(head('orders')), 'dragstart');
+    await settle();
+    fire(q(head('archive')), 'dragover', 15);
+    // orders holds three levels: it cannot go under archive.
+    expect(q(head('archive'))!.dataset.drop).toBe('denied');
+    fire(q('[data-requests-tree]'), 'dragend');
+    await settle();
+    fire(q(head('orders/admin')), 'dragstart');
+    fire(q(head('archive')), 'dragover', 15);
+    expect(q(head('archive'))!.dataset.drop).toBe('into');
+    await dropOnTree();
+    expect(calls('requests_folder_rename')).toEqual([{ project: '/work/shop', from: 'orders/admin', to: 'archive/admin' }]);
+    expect(store.requestsDraft().id).toBe('archive/admin/purge');
+  });
+
+  it('dropping a folder on another folder renames it under that folder', async () => {
+    await mount();
+    dragFolder('archive', 'orders/admin', 15);
+    expect(q(head('orders/admin'))!.dataset.drop).toBe('into');
+    await dropOnTree();
+    expect(calls('requests_folder_rename')).toEqual([{ project: '/work/shop', from: 'archive', to: 'orders/admin/archive' }]);
+    expect(calls('requests_order_set')).toEqual([]);
+  });
+
+  it('dropping a folder on the blank list moves it to the top level', async () => {
+    await mount();
+    fire(q(head('orders/admin')), 'dragstart');
+    await settle();
+    expect(q('[data-requests-top-drop]')).not.toBeNull();
+    fire(q('[data-requests-tree]'), 'dragover');
+    await dropOnTree();
+    expect(calls('requests_folder_rename')).toEqual([{ project: '/work/shop', from: 'orders/admin', to: 'admin' }]);
+  });
+
+  it('does not call IPC for a drop into a descendant, into itself or too deep, and marks it not allowed', async () => {
+    await mount();
+    dragFolder('orders', 'orders/admin', 15);
+    expect(q(head('orders/admin'))!.dataset.drop).toBe('denied');
+    expect(q(head('orders/admin'))!.title).toBe('A folder cannot go inside itself');
+    await dropOnTree();
+    dragFolder('orders', 'archive', 15);
+    expect(q(head('archive'))!.dataset.drop).toBe('denied');
+    expect(q(head('archive'))!.title).toBe('Folders nest at most 3 levels');
+    await dropOnTree();
+    dragFolder('archive', 'orders/admin/audit', 15);
+    expect(q(head('orders/admin/audit'))!.dataset.drop).toBe('denied');
+    await dropOnTree();
+    expect(calls('requests_folder_rename')).toEqual([]);
+    expect(calls('requests_order_set')).toEqual([]);
+  });
+
+  it('shows what Rust refuses after a drop that looked fine', async () => {
+    invoke.mockImplementation(async (cmd: string, args: Record<string, unknown>) => {
+      if (cmd === 'requests_folder_rename') throw 'the folder orders/admin/archive already exists: x';
+      return mockedDefault(cmd, args);
+    });
+    await mount();
+    dragFolder('archive', 'orders/admin', 15);
+    await dropOnTree();
+    expect(q('[data-requests-organize-error]')!.textContent).toContain('already exists');
+  });
+
+  it('reorders a folder among its siblings with requests_order_set, subfolders going along', async () => {
+    await mount();
+    dragFolder('orders/admin', 'orders/zeta', 25);
+    expect(q(head('orders/zeta'))!.dataset.drop).toBe('after');
+    await dropOnTree();
+    expect(calls('requests_folder_rename')).toEqual([]);
+    const sent = calls('requests_order_set')[0].order as RequestsOrder;
+    expect(sent.folders).toEqual(['orders', 'orders/zeta', 'orders/admin', 'orders/admin/audit', 'archive']);
+    expect(sent.items['orders/admin/audit']).toEqual(['orders/admin/audit/log']);
+  });
+
+  it('moves a request by dropping it on a nested folder', async () => {
+    await mount();
+    fire(q('[data-requests-row="ping"]'), 'dragstart');
+    fire(q(head('orders/admin')), 'dragover');
+    await dropOnTree();
+    expect(calls('requests_move')).toEqual([{ project: '/work/shop', id: 'ping', folder: 'orders/admin' }]);
+  });
+
+  it('lists every folder path, indented, in the request and folder move menus, without invalid targets', async () => {
+    await mount();
+    await click('[data-requests-move="ping"]');
+    expect(qa('[data-requests-move-item]').map((e) => e.dataset.requestsMoveItem)).toEqual(['orders', 'orders/admin', 'orders/admin/audit', 'orders/zeta', 'archive']);
+    await click('[data-requests-move="ping"]');
+    await click('[data-requests-folder-move="archive"]');
+    // archive is a level-1 folder at the top: it can go under levels 1 and 2, not under level 3.
+    expect(qa('[data-requests-folder-move-item]').map((e) => e.dataset.requestsFolderMoveItem)).toEqual(['orders', 'orders/admin', 'orders/zeta']);
+    await click('[data-requests-folder-move-item="orders/admin"]');
+    expect(calls('requests_folder_rename')).toEqual([{ project: '/work/shop', from: 'archive', to: 'orders/admin/archive' }]);
+  });
+
+  it('the folder move menu offers the top level for a nested folder and nothing that breaks the limit', async () => {
+    await mount();
+    await click('[data-requests-folder-move="orders/admin"]');
+    expect(qa('[data-requests-folder-move-item]').map((e) => e.dataset.requestsFolderMoveItem)).toEqual(['(top)', 'archive']);
+    await click('[data-requests-folder-move-item="(top)"]');
+    expect(calls('requests_folder_rename')).toEqual([{ project: '/work/shop', from: 'orders/admin', to: 'admin' }]);
+  });
+
+  it('the delete confirmation counts the requests of the whole subtree', async () => {
+    await mount();
+    await click('[data-requests-folder-delete="orders"]');
+    expect(q('[data-requests-folder-delete-confirm]')!.textContent).toContain('3 requests (including subfolders)');
+    expect(q('[data-requests-folder-delete-yes]')!.textContent).toBe('Delete folder and its 3 requests (including subfolders)');
+    await click('[data-requests-folder-delete-yes]');
+    expect(calls('requests_folder_delete')).toEqual([{ project: '/work/shop', folder: 'orders', deleteRequests: true }]);
+  });
+
+  it('closes the open request when its folder is deleted, and shows a partial failure', async () => {
+    invoke.mockImplementation(async (cmd: string, args: Record<string, unknown>) => {
+      if (cmd === 'requests_folder_delete') {
+        briefList = nestedBriefs.filter((b) => !b.id.startsWith('orders/'));
+        throw 'the folder orders holds files that are not saved requests: Astral removed 3 request(s) and left those folders in place';
+      }
+      return mockedDefault(cmd, args);
+    });
+    await mount();
+    await open('orders/admin/purge');
+    await click('[data-requests-folder-delete="orders"]');
+    await click('[data-requests-folder-delete-yes]');
+    expect(q('[data-requests-organize-error]')!.textContent).toContain('left those folders in place');
+    expect(store.requestsDraft().id).toBeUndefined();
+  });
+
+  it('collapses per folder path and a collapsed parent hides its subfolders', async () => {
+    await mount();
+    await click('[data-requests-folder-toggle="orders/admin"]');
+    expect(itemIds()).toEqual(['ping', 'orders/list', 'archive/old']);
+    expect(JSON.parse(localStorage.getItem('astral.requests.collapsed./work/shop')!)).toEqual(['orders/admin']);
+    expect(folderIds()).toEqual(['orders', 'orders/admin', 'orders/zeta', 'archive']);
+    await click('[data-requests-folder-toggle="orders"]');
+    expect(folderIds()).toEqual(['orders', 'archive']);
+    await click('[data-requests-folder-toggle="orders"]');
+    expect(folderIds()).toEqual(['orders', 'orders/admin', 'orders/zeta', 'archive']);
+  });
+
+  it('keeps the collapsed state of a folder that is renamed, with its subfolders', async () => {
+    localStorage.setItem('astral.requests.collapsed./work/shop', JSON.stringify(['orders/admin']));
+    await mount();
+    expect(itemIds()).not.toContain('orders/admin/purge');
+    await click('[data-requests-folder-rename="orders"]');
+    await type('[data-requests-folder-rename-input]', 'sales');
+    await key('[data-requests-folder-rename-input]', 'Enter');
+    expect(JSON.parse(localStorage.getItem('astral.requests.collapsed./work/shop')!)).toEqual(['sales/admin']);
+  });
+
+  it('filters by a full path and keeps the folders leading to the match', async () => {
+    await mount();
+    await type('[data-requests-filter]', 'admin/audit');
+    expect(folderIds()).toEqual(['orders', 'orders/admin', 'orders/admin/audit']);
+    expect(itemIds()).toEqual(['orders/admin/audit/log']);
+  });
+
+  it('shows a nested collection item compactly, with the full id in the tooltip, and the picker searches paths', async () => {
+    collection = { version: 1, name: 'Smoke', items: [{ id: 'orders/admin/purge' }], stopOnFailure: false };
+    await mount();
+    await click('[data-requests-view="collections"]');
+    await click('[data-requests-collection-open="smoke"]');
+    const chip = q('[data-requests-collection-item-path]')!;
+    expect(chip.textContent).toBe('…/admin');
+    expect(chip.title).toBe('orders/admin/purge');
+    await click('[data-requests-collection-add-toggle]');
+    await type('[data-requests-collection-pick-filter]', 'admin/audit');
+    expect(qa('[data-requests-collection-pick]').map((e) => e.dataset.requestsCollectionPick)).toEqual(['orders/admin/audit/log']);
+  });
+});
 
 describe('collections', () => {
   const finished = (over: Partial<RequestCollectionRun> = {}): RequestCollectionRun => ({
@@ -506,7 +750,7 @@ describe('collections', () => {
     fire(q('[data-requests-collection-item="1"]'), 'dragstart');
     fire(q('[data-requests-collection-item="0"]'), 'dragover');
     fire(q('[data-requests-collection-item="0"]'), 'dragover');
-    // clientY 0 is the lower half: "after item 0" is where item 1 already is.
+    // y 25 is the lower half: "after item 0" is where item 1 already is.
     fire(q('[data-requests-collection-items]'), 'drop');
     await settle();
     expect((calls('requests_collection_save').at(-1)!.collection as RequestCollection).items.map((i) => i.id)).toEqual(['ping', 'orders/create-order']);

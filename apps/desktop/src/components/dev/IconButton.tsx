@@ -39,5 +39,6 @@ export const RQ_CSS = `
 [data-requests-panel] [data-drop="before"] { box-shadow: inset 0 2px 0 var(--accent); }
 [data-requests-panel] [data-drop="after"] { box-shadow: inset 0 -2px 0 var(--accent); }
 [data-requests-panel] [data-drop="into"] { outline: 1px dashed var(--accent); outline-offset: -1px; background: var(--accent-bg); }
+[data-requests-panel] [data-drop="denied"] { outline: 1px dashed var(--danger); outline-offset: -1px; background: color-mix(in srgb, var(--danger) 12%, transparent); cursor: not-allowed; }
 [data-requests-panel] [data-dragging] { opacity: 0.4; }
 `;

@@ -13,6 +13,7 @@ import { t } from '../../i18n';
 import type { RequestCollectionItemResult } from '../../lib/commands';
 import { GripIcon, PencilIcon, PlayIcon, PlusIcon, TrashIcon, XIcon } from '../../lib/icons';
 import { DEFAULT_SCENARIO, STATUS_COLOR, formatMs, matchesRequest, statusFamily } from '../../lib/requests';
+import { compactFolder, folderOfId } from '../../lib/requests-organize';
 import { currentEnvInfo, requestsBriefs, requestsEnv } from '../../store/requests';
 import {
   MAX_COLLECTION_ITEMS,
@@ -308,7 +309,10 @@ export const RequestCollectionView: Component = () => {
                         <Show when={brief()}>
                           <span class="mono" style={{ 'font-size': 'var(--font-caption)', 'font-weight': '700', color: 'var(--text-secondary)', 'flex-shrink': '0' }}>{brief()?.method}</span>
                         </Show>
-                        <span style={{ 'min-width': '0', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>{brief()?.name || item.id}</span>
+                        <span title={item.id} style={{ 'min-width': '0', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>{brief()?.name || item.id}</span>
+                        <Show when={folderOfId(item.id) !== ''}>
+                          <span data-requests-collection-item-path class="mono" title={item.id} style={{ color: 'var(--text-muted)', 'font-size': 'var(--font-caption)', 'flex-shrink': '1', 'min-width': '0', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>{compactFolder(item.id)}</span>
+                        </Show>
                         <Show when={!brief()}><span data-requests-collection-missing style={{ ...chipStyle, color: 'var(--red)', 'border-color': 'var(--red)' }}>{t('requests.coll_missing')}</span></Show>
                       </button>
                       <select
@@ -380,7 +384,7 @@ export const RequestCollectionView: Component = () => {
                       >
                         <span class="mono" style={{ 'font-size': 'var(--font-caption)', 'font-weight': '700', color: 'var(--text-secondary)', 'min-width': '40px', 'flex-shrink': '0' }}>{b.method}</span>
                         <span style={{ flex: '1', 'min-width': '0', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>{b.name || b.id}</span>
-                        <span class="mono" style={{ color: 'var(--text-muted)', 'font-size': 'var(--font-caption)', 'max-width': '40%', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>{b.id}</span>
+                        <span class="mono" title={b.id} style={{ color: 'var(--text-muted)', 'font-size': 'var(--font-caption)', 'max-width': '40%', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>{b.id}</span>
                       </button>
                     )}
                   </For>

@@ -311,12 +311,12 @@ export function matchesRequest(r: RequestBrief, needle: string): boolean {
   return [r.id, r.name, r.method, r.url, r.ticket ?? ''].some((s) => s.toLowerCase().includes(n));
 }
 
-/** Groups by the first segment of the id (one folder level). Top level first, then folders A to Z. */
+/** Groups by the folder path of the id. Top level first, then folders A to Z. */
 export function groupByFolder(list: readonly RequestBrief[], needle = ''): RequestFolder[] {
   const map = new Map<string, RequestBrief[]>();
   for (const r of list) {
     if (!matchesRequest(r, needle)) continue;
-    const slash = r.id.indexOf('/');
+    const slash = r.id.lastIndexOf('/');
     const folder = slash < 0 ? '' : r.id.slice(0, slash);
     (map.get(folder) ?? map.set(folder, []).get(folder)!).push(r);
   }
@@ -708,7 +708,7 @@ export const runTransport = (d: RequestDraft): 'auto' | 'direct' => (d.transport
 export const clampRepeat = (n: number): number => (Number.isFinite(n) ? Math.max(1, Math.min(50, Math.round(n))) : 1);
 
 /** The folder of an id (`orders/create-order` gives `orders`), or ''. */
-export const folderOf = (id: string | undefined): string => (id && id.includes('/') ? id.slice(0, id.indexOf('/')) : '');
+export const folderOf = (id: string | undefined): string => (id && id.includes('/') ? id.slice(0, id.lastIndexOf('/')) : '');
 
 /** The last path segment, for showing a file name. */
 export const lastSegment = (path: string): string => path.split(/[\\/]/).filter(Boolean).pop() ?? path;

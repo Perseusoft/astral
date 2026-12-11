@@ -18,6 +18,9 @@ import {
 import {
   folderOfId,
   idAfterFolderRename,
+  isWithin,
+  joinPath,
+  lastOf,
   normalizeOrder,
   orderOf,
   placeFolder,
@@ -26,6 +29,7 @@ import {
 import {
   loadRequestsList,
   remapDraftId,
+  requestsDraft,
   requestsBriefs,
   requestsOrder,
   requestsProjectRoot,
@@ -63,12 +67,7 @@ export function collapsedFolders(): ReadonlySet<string> {
   return (root && memory.get(root)) || readCollapsed(root);
 }
 
-export function toggleFolder(folder: string): void {
-  const root = requestsProjectRoot();
-  if (!root) return;
-  const next = new Set(collapsedFolders());
-  if (next.has(folder)) next.delete(folder);
-  else next.add(folder);
+function saveCollapsed(root: string, next: Set<string>): void {
   memory.set(root, next);
   setRev(rev() + 1);
   try {
@@ -76,6 +75,25 @@ export function toggleFolder(folder: string): void {
   } catch {
     /* storage refused: the choice lasts until the panel closes */
   }
+}
+
+/** Collapse state is per folder path; a path saved before nesting (one segment) is the same path today. */
+export function toggleFolder(folder: string): void {
+  const root = requestsProjectRoot();
+  if (!root) return;
+  const next = new Set(collapsedFolders());
+  if (next.has(folder)) next.delete(folder);
+  else next.add(folder);
+  saveCollapsed(root, next);
+}
+
+/** A folder renamed or moved keeps its collapsed state, and so do its subfolders. */
+function remapCollapsed(from: string, to: string): void {
+  const root = requestsProjectRoot();
+  if (!root) return;
+  const before = collapsedFolders();
+  if (![...before].some((p) => isWithin(p, from))) return;
+  saveCollapsed(root, new Set([...before].map((p) => idAfterFolderRename(p, from, to))));
 }
 
 /** Run one organizing action: errors become the visible message, the list is reloaded either way. */
@@ -96,18 +114,33 @@ async function act(fn: (root: string) => Promise<void>): Promise<boolean> {
 
 export const createFolder = (folder: string): Promise<boolean> => act((root) => requestsFolderCreate(root, folder));
 
+/** Renames a folder or moves it under another (`to` is its whole new path); its subtree follows. */
 export const renameFolder = (from: string, to: string): Promise<boolean> =>
   act(async (root) => {
     await requestsFolderRename(root, from, to);
     remapDraftId((id) => idAfterFolderRename(id, from, to));
+    remapCollapsed(from, to);
   });
 
-/** Deletes the folder; with `withRequests` also the requests in it (the UI has already asked the user). */
-export const deleteFolder = (folder: string, withRequests: boolean): Promise<boolean> =>
-  act(async (root) => {
+/** Moves a folder, with its subfolders, under `parent` (`''`: the top level), keeping its name. */
+export const moveFolder = (from: string, parent: string): Promise<boolean> => renameFolder(from, joinPath(parent, lastOf(from)));
+
+/**
+ * Deletes the folder and its subfolders; with `withRequests` also the requests in them (the UI has already
+ * asked the user). Rust can fail after it removed the requests, when other files keep a folder in place: the
+ * list is reloaded either way and an open request that is gone is closed.
+ */
+export const deleteFolder = async (folder: string, withRequests: boolean): Promise<boolean> => {
+  const ok = await act(async (root) => {
     await requestsFolderDelete(root, folder, withRequests);
-    remapDraftId((id) => (folderOfId(id) === folder ? null : id));
+    remapDraftId((id) => (isWithin(id, folder) ? null : id));
   });
+  if (!ok && withRequests) {
+    const open = requestsDraft().id;
+    if (open && isWithin(open, folder) && !requestsBriefs().some((b) => b.id === open)) remapDraftId(() => null);
+  }
+  return ok;
+};
 
 /**
  * Move a request into a folder (`''` is the top level), before `before` (a request id there) or last, and
