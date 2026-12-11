@@ -209,3 +209,15 @@ export const SendIcon = svg(() => <>
   <line x1="22" y1="2" x2="11" y2="13" />
   <polygon points="22 2 15 22 11 13 2 9 22 2" />
 </>);
+
+export const SidebarIcon = svg(() => <>
+  <rect x="3" y="4" width="18" height="16" rx="2" />
+  <line x1="9" y1="4" x2="9" y2="20" />
+</>);
+
+export const SaveAsIcon = svg(() => <>
+  <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
+  <polyline points="7 3 7 8 15 8" />
+  <line x1="12" y1="12" x2="12" y2="18" />
+  <line x1="9" y1="15" x2="15" y2="15" />
+</>);

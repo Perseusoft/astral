@@ -170,7 +170,11 @@ const open = async (id: string) => click(`[data-requests-item="${id}"]`);
 const openOrder = async () => open('orders/create-order');
 
 beforeEach(() => {
-  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ x: 0, y: 0, top: 0, left: 0, bottom: 30, right: 200, width: 200, height: 30, toJSON: () => ({}) });
+  // Every element is 200px wide except the panel itself, which must read as a wide panel (the list column inline).
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    const w = this.hasAttribute('data-requests-panel') ? 1000 : 200;
+    return { x: 0, y: 0, top: 0, left: 0, bottom: 30, right: w, width: w, height: 30, toJSON: () => ({}) };
+  });
   setLanguage('en');
   setDev(true);
   store.resetRequestsForTests();
@@ -980,6 +984,7 @@ describe('popover anchoring', () => {
   /** The folder button sits where `at` says; any popover (it has a role) is 224 x 120. */
   const placeButton = (at: DOMRect) =>
     vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      if (this.hasAttribute('data-requests-panel')) return rect(0, 0, 1000, 600);
       if (this.hasAttribute('data-requests-folder-menu')) return at;
       if (this.getAttribute('role') === 'menu' || this.getAttribute('role') === 'dialog') return rect(0, 0, 224, 120);
       return rect(0, 0, 200, 30);

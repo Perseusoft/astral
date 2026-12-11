@@ -12,7 +12,7 @@ import { type Component, For, Show, createEffect, createSignal, on, onCleanup, o
 
 import { t } from '../../i18n';
 import type { RequestPanelRect, RequestVarInfo } from '../../lib/commands';
-import { FolderPlusIcon, SaveIcon, SendIcon } from '../../lib/icons';
+import { FolderPlusIcon, SaveIcon, SendIcon, SidebarIcon } from '../../lib/icons';
 import { diffRuns, formatMs, statusFamily, STATUS_COLOR } from '../../lib/requests';
 import {
   currentEnvInfo,
@@ -51,6 +51,7 @@ import {
   requestsView,
   setRequestsView,
 } from '../../store/requests-collections';
+import { requestsPanelNarrow, setRequestsPanelWidth } from '../../store/requests-layout';
 import { importOpenApiUrl, importPastedText } from '../../store/requests-openapi';
 import { IconButton, RQ_CSS } from './IconButton';
 import OpenApiImport from './OpenApiImport';
@@ -115,7 +116,25 @@ export const RequestsPanel: Component = () => {
   const [openApiUrl, setOpenApiUrl] = createSignal('');
   const [urlError, setUrlError] = createSignal(false);
 
+  /** The list column as an overlay drawer, only while the panel is narrow. */
+  const [drawer, setDrawer] = createSignal(false);
+  const narrow = requestsPanelNarrow;
+  createEffect(() => {
+    if (!narrow()) setDrawer(false);
+  });
+
   onMount(() => {
+    // The panel's own width decides the layout, not the window's: panels are smaller than the window.
+    setRequestsPanelWidth(Math.round(root.getBoundingClientRect().width));
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver((entries) => {
+        const w = entries[0]?.contentRect.width ?? root.getBoundingClientRect().width;
+        setRequestsPanelWidth(Math.round(w));
+      });
+      observer.observe(root);
+      onCleanup(() => observer.disconnect());
+    }
+    onCleanup(() => setRequestsPanelWidth(0));
     void loadRequestsProjects();
     void loadRequestsRecents();
     // The page keeps calling while the panel is open.
@@ -152,7 +171,7 @@ export const RequestsPanel: Component = () => {
           void sendRequest();
         }
       }}
-      style={{ flex: '1', 'min-height': '0', display: 'flex', 'flex-direction': 'column', background: 'var(--surface-1)', color: 'var(--text-primary)', ...demoVars() }}
+      style={{ flex: '1', 'min-height': '0', 'min-width': '0', overflow: 'hidden', display: 'flex', 'flex-direction': 'column', background: 'var(--surface-1)', color: 'var(--text-primary)', ...demoVars() }}
     >
       <style>{RQ_CSS}</style>
       <div style={{ display: 'flex', gap: 'var(--space-2)', 'align-items': 'center', padding: 'var(--space-2) var(--space-3)', 'border-bottom': '1px solid var(--border)', 'flex-wrap': 'wrap' }}>
@@ -207,9 +226,20 @@ export const RequestsPanel: Component = () => {
           </Show>
         }
       >
-        <div style={{ flex: '1', 'min-height': '0', display: 'flex' }}>
-          <Show when={!requestsDemo()}>
-            <div data-requests-left style={{ width: '270px', 'flex-shrink': '0', 'min-width': '0', 'overflow-x': 'hidden', 'border-right': '1px solid var(--border)', display: 'flex', 'flex-direction': 'column', 'min-height': '0' }}>
+        <div style={{ flex: '1', 'min-height': '0', 'min-width': '0', display: 'flex', position: 'relative' }}>
+          <Show when={!requestsDemo() && (!narrow() || drawer())}>
+            <div
+              data-requests-left
+              data-drawer={narrow() ? 'true' : undefined}
+              // Picking a request (or starting a new one) in the drawer closes it.
+              onClick={(e) => {
+                if (narrow() && (e.target as HTMLElement).closest('[data-requests-item], [data-requests-new]')) setDrawer(false);
+              }}
+              style={{
+                width: narrow() ? 'min(300px, 88%)' : '270px', 'flex-shrink': '0', 'min-width': '0', 'overflow-x': 'hidden', 'border-right': '1px solid var(--border)', display: 'flex', 'flex-direction': 'column', 'min-height': '0',
+                ...(narrow() ? { position: 'absolute', top: '0', bottom: '0', left: '0', 'z-index': '5', background: 'var(--surface-1)', 'box-shadow': '4px 0 16px rgba(0,0,0,0.35)' } : {}),
+              }}
+            >
               <div role="tablist" data-requests-view-tabs style={{ display: 'flex', gap: '2px', padding: 'var(--space-2) var(--space-2) 0' }}>
                 <For each={['requests', 'collections'] as const}>
                   {(v) => (
@@ -356,7 +386,7 @@ export const RequestsPanel: Component = () => {
             </div>
           </Show>
 
-          <div data-requests-main style={{ flex: '1', 'min-width': '0', 'overflow-y': 'auto', padding: 'var(--space-3)', display: 'flex', 'flex-direction': 'column', gap: 'var(--space-3)' }}>
+          <div data-requests-main style={{ flex: '1', 'min-width': '0', 'overflow-y': 'auto', 'overflow-x': 'hidden', padding: 'var(--space-3)', display: 'flex', 'flex-direction': 'column', gap: 'var(--space-3)' }}>
             <Show when={requestsImported()}>
               {(imp) => (
                 <div data-requests-imported role="status" style={{ background: 'var(--accent-bg)', 'border-left': '3px solid var(--accent)', 'border-radius': 'var(--radius-md)', padding: 'var(--space-2)', 'font-size': 'var(--font-small)', display: 'flex', 'flex-direction': 'column', gap: '4px' }}>
@@ -383,7 +413,19 @@ export const RequestsPanel: Component = () => {
               when={requestsView() === 'collections' && !requestsDemo()}
               fallback={
                 <>
-                  <RequestEditor />
+                  <RequestEditor
+                    leading={
+                      <Show when={narrow() && !requestsDemo()}>
+                        <IconButton
+                          label={drawer() ? t('requests.list_hide') : t('requests.list_show')}
+                          onClick={() => setDrawer(!drawer())}
+                          attrs={{ 'data-requests-list-toggle': '', 'aria-expanded': String(drawer()) }}
+                        >
+                          <SidebarIcon size={14} />
+                        </IconButton>
+                      </Show>
+                    }
+                  />
                   <RequestResponse getRect={rect} />
                 </>
               }
@@ -408,7 +450,7 @@ export const RequestsPanel: Component = () => {
                         data-requests-history-row={h.runId}
                         aria-current={requestsResult()?.runId === h.runId}
                         onClick={() => void openRun(h.runId)}
-                        style={{ display: 'flex', gap: '8px', 'align-items': 'center', background: requestsResult()?.runId === h.runId ? 'var(--accent-bg)' : 'none', border: 'none', 'border-radius': 'var(--radius-md)', padding: '3px 6px', cursor: 'pointer', color: 'var(--text-primary)', 'font-family': 'inherit', 'font-size': 'var(--font-small)', 'text-align': 'left' }}
+                        style={{ display: 'flex', 'flex-wrap': 'wrap', 'min-width': '0', gap: '8px', 'align-items': 'center', background: requestsResult()?.runId === h.runId ? 'var(--accent-bg)' : 'none', border: 'none', 'border-radius': 'var(--radius-md)', padding: '3px 6px', cursor: 'pointer', color: 'var(--text-primary)', 'font-family': 'inherit', 'font-size': 'var(--font-small)', 'text-align': 'left' }}
                       >
                         <span class="mono" style={{ 'min-width': '34px', 'font-weight': '700', color: STATUS_COLOR[statusFamily(h.status)] }}>{h.status ?? '–'}</span>
                         <span class="mono" style={{ 'min-width': '64px' }}>{formatMs(h.ms)}</span>

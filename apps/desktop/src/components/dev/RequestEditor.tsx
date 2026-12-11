@@ -4,7 +4,7 @@
  * the response live elsewhere.
  */
 
-import { type Component, For, Show, createMemo, createSignal } from 'solid-js';
+import { type Component, type JSX, For, Show, createMemo, createSignal } from 'solid-js';
 
 import { t } from '../../i18n';
 import {
@@ -38,6 +38,9 @@ import {
   setRequestsRepeat,
   setRequestsRunVar,
 } from '../../store/requests';
+import { requestsPanelCompact } from '../../store/requests-layout';
+import { SaveAsIcon, SaveIcon } from '../../lib/icons';
+import { IconButton } from './IconButton';
 import { RequestSaveDialog } from './RequestSaveDialog';
 import { RequestScenarioBar, ScenarioOverrideNote } from './RequestScenarioBar';
 import { buttonStyle, chipStyle, inputStyle, monoInputStyle, primaryButtonStyle } from './requests-ui';
@@ -79,7 +82,7 @@ const KeyValueRows: Component<{ rows: Row[]; onChange: (rows: Row[]) => void; na
   </div>
 );
 
-export const RequestEditor: Component = () => {
+export const RequestEditor: Component<{ leading?: JSX.Element }> = (props) => {
   const [tab, setTab] = createSignal<Tab>('params');
   /** The button the open Save dialog hangs from; null while it is closed. */
   const [saveAnchor, setSaveAnchor] = createSignal<HTMLElement | null>(null);
@@ -116,7 +119,8 @@ export const RequestEditor: Component = () => {
 
   return (
     <div data-requests-editor style={{ display: 'flex', 'flex-direction': 'column', gap: 'var(--space-2)' }}>
-      <div style={{ display: 'flex', gap: 'var(--space-2)', 'align-items': 'center' }}>
+      <div data-requests-header style={{ display: 'flex', gap: 'var(--space-2)', 'align-items': 'center', 'min-width': '0' }}>
+        <Show when={props.leading}>{props.leading}</Show>
         <Show
           when={!requestsDemo()}
           fallback={<div data-requests-title style={{ 'font-size': 'var(--font-body)', 'font-weight': '600' }}>{d().name || t('requests.untitled')}</div>}
@@ -127,15 +131,34 @@ export const RequestEditor: Component = () => {
             placeholder={t('requests.name_placeholder')}
             value={d().name}
             onInput={(e) => patchDraft({ name: e.currentTarget.value })}
-            style={{ ...inputStyle, flex: '1', 'font-weight': '600' }}
+            style={{ ...inputStyle, flex: '1', 'min-width': '0', 'font-weight': '600' }}
           />
         </Show>
         <Show when={requestsDirty()}>
-          <span data-requests-dirty style={chipStyle}>{t('requests.unsaved')}</span>
+          <span data-requests-dirty style={{ ...chipStyle, 'flex-shrink': '0' }}>{t('requests.unsaved')}</span>
         </Show>
         <Show when={!requestsDemo()}>
-          <button type="button" data-requests-save disabled={!requestsDirty() && !!d().id} onClick={(e) => (d().id ? void saveDraft() : toggleSaveDialog(e.currentTarget))} aria-haspopup={d().id ? undefined : 'dialog'} style={buttonStyle}>{t('requests.save')}</button>
-          <button type="button" data-requests-save-as onClick={(e) => toggleSaveDialog(e.currentTarget)} aria-haspopup="dialog" style={buttonStyle}>{t('requests.save_as')}</button>
+          <Show
+            when={!requestsPanelCompact()}
+            fallback={
+              <>
+                <IconButton
+                  label={t('requests.save')}
+                  disabled={!requestsDirty() && !!d().id}
+                  onClick={(e) => (d().id ? void saveDraft() : toggleSaveDialog(e.currentTarget as HTMLElement))}
+                  attrs={{ 'data-requests-save': '', ...(d().id ? {} : { 'aria-haspopup': 'dialog' }) }}
+                >
+                  <SaveIcon size={14} />
+                </IconButton>
+                <IconButton label={t('requests.save_as')} onClick={(e) => toggleSaveDialog(e.currentTarget as HTMLElement)} attrs={{ 'data-requests-save-as': '', 'aria-haspopup': 'dialog' }}>
+                  <SaveAsIcon size={14} />
+                </IconButton>
+              </>
+            }
+          >
+            <button type="button" data-requests-save disabled={!requestsDirty() && !!d().id} onClick={(e) => (d().id ? void saveDraft() : toggleSaveDialog(e.currentTarget))} aria-haspopup={d().id ? undefined : 'dialog'} style={{ ...buttonStyle, 'flex-shrink': '0' }}>{t('requests.save')}</button>
+            <button type="button" data-requests-save-as onClick={(e) => toggleSaveDialog(e.currentTarget)} aria-haspopup="dialog" style={{ ...buttonStyle, 'flex-shrink': '0' }}>{t('requests.save_as')}</button>
+          </Show>
           <Show when={d().id}>
             <button type="button" data-requests-delete onClick={() => setConfirmDelete(true)} style={{ ...buttonStyle, color: 'var(--red)' }}>{t('requests.delete')}</button>
           </Show>
@@ -175,7 +198,7 @@ export const RequestEditor: Component = () => {
         </Show>
       </Show>
 
-      <div style={{ display: 'flex', gap: 'var(--space-2)', 'align-items': 'center' }}>
+      <div data-requests-urlrow style={{ display: 'flex', gap: 'var(--space-2)', 'align-items': 'center', 'flex-wrap': 'wrap', 'min-width': '0' }}>
         <select
           data-requests-method
           aria-label={t('requests.method')}
@@ -192,9 +215,9 @@ export const RequestEditor: Component = () => {
           value={d().url}
           spellcheck={false}
           onInput={(e) => patchDraft({ url: e.currentTarget.value })}
-          style={{ ...monoInputStyle, flex: '1' }}
+          style={{ ...monoInputStyle, flex: '1 1 140px', 'min-width': '0' }}
         />
-        <label title={t('requests.repeat_hint')} style={{ display: 'flex', gap: '4px', 'align-items': 'center', 'font-size': 'var(--font-small)', color: 'var(--text-secondary)' }}>
+        <label title={t('requests.repeat_hint')} style={{ 'flex-shrink': '0', display: 'flex', gap: '4px', 'align-items': 'center', 'font-size': 'var(--font-small)', color: 'var(--text-secondary)' }}>
           {t('requests.repeat')}
           <input
             data-requests-repeat
@@ -210,7 +233,7 @@ export const RequestEditor: Component = () => {
             style={{ ...inputStyle, width: '52px' }}
           />
         </label>
-        <button type="button" data-requests-send disabled={requestsRunning() || d().url.trim() === ''} onClick={() => void sendRequest()} title={t('requests.send_hint')} style={primaryButtonStyle}>
+        <button type="button" data-requests-send disabled={requestsRunning() || d().url.trim() === ''} onClick={() => void sendRequest()} title={t('requests.send_hint')} style={{ ...primaryButtonStyle, 'flex-shrink': '0' }}>
           {requestsRunning() ? t('requests.sending') : requestsRepeat() > 1 ? t('requests.send_n', { n: String(requestsRepeat()) }) : t('requests.send')}
         </button>
       </div>
@@ -263,7 +286,7 @@ export const RequestEditor: Component = () => {
       </Show>
 
       <Show when={!requestsDemo()}>
-        <div role="tablist" style={{ display: 'flex', gap: '2px', 'border-bottom': '1px solid var(--border-subtle)' }}>
+        <div role="tablist" data-requests-tabs style={{ display: 'flex', gap: '2px', 'border-bottom': '1px solid var(--border-subtle)', 'overflow-x': 'auto', 'flex-shrink': '0', 'min-width': '0' }}>
           <For each={TABS}>
             {(k) => (
               <button
@@ -274,7 +297,7 @@ export const RequestEditor: Component = () => {
                 onClick={() => setTab(k)}
                 style={{
                   background: 'none', border: 'none', cursor: 'pointer', 'font-family': 'inherit', 'font-size': 'var(--font-small)',
-                  padding: '4px 10px', color: tab() === k ? 'var(--text-primary)' : 'var(--text-muted)',
+                  padding: '4px 10px', 'white-space': 'nowrap', 'flex-shrink': '0', color: tab() === k ? 'var(--text-primary)' : 'var(--text-muted)',
                   'border-bottom': tab() === k ? '2px solid var(--accent)' : '2px solid transparent',
                 }}
               >
@@ -285,7 +308,7 @@ export const RequestEditor: Component = () => {
           </For>
         </div>
 
-        <div data-requests-tabpanel={tab()} style={{ 'min-height': '60px' }}>
+        <div data-requests-tabpanel={tab()} style={{ 'min-height': '60px', 'min-width': '0' }}>
           <ScenarioOverrideNote group={GROUP[tab()]} />
           <Show when={tab() === 'params'}>
             <KeyValueRows name="query" rows={d().query} onChange={(query) => patchDraft({ query })} />

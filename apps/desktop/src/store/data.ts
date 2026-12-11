@@ -5,6 +5,7 @@ import type { ContentLanguageReport } from '../lib/content-language';
 import { readEnvelope } from '../lib/service-navigation';
 import { readItemList } from '../lib/envelope-items';
 import { canvasSize } from '../lib/canvas-bounds';
+import { clampPanels } from '../lib/panel-clamp';
 import {
   fitCell,
   occupiedBoxes,
@@ -804,6 +805,26 @@ function createDataStore() {
     }));
   }
 
+  /**
+   * Keep every free panel inside the canvas after it changed size, and let a
+   * panel that fills the canvas (maximized) follow it. Snapped panels are
+   * handled by `relayoutSnapped`.
+   */
+  function clampToCanvas(canvas: Size, prev: Size | null) {
+    const moves = clampPanels(state.panels, canvas, prev);
+    if (!moves.length) return;
+    setState('panels', produce((panels) => {
+      for (const { id, rect } of moves) {
+        const p = panels.find((q) => q.id === id);
+        if (!p) continue;
+        p.x = rect.x;
+        p.y = rect.y;
+        p.width = rect.width;
+        p.height = rect.height;
+      }
+    }));
+  }
+
   function toggleMinimize(panelId: string) {
     setState('panels', p => p.id === panelId, 'minimized', m => !m);
   }
@@ -1286,7 +1307,11 @@ function createDataStore() {
     if (nextZ) setState('nextZ', nextZ);
     // The window may not be the size the layout was saved at.
     if (typeof requestAnimationFrame === 'function') {
-      requestAnimationFrame(() => relayoutSnapped(canvasSize()));
+      requestAnimationFrame(() => {
+        const size = canvasSize();
+        relayoutSnapped(size);
+        clampToCanvas(size, null);
+      });
     }
   }
 
@@ -1317,6 +1342,7 @@ function createDataStore() {
     preSnapSize,
     setSnapDivider,
     relayoutSnapped,
+    clampToCanvas,
     toggleMinimize,
     hidePanel,
     showPanel,

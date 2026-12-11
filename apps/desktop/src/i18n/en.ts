@@ -3125,6 +3125,8 @@ export default {
   'requests.transport': "Transport",
   'requests.transport_hint': "auto sends from Astral; direct always does; tab uses a shared tab's session (not for runs from this panel)",
   'requests.save': "Save",
+  'requests.list_show': "Show requests list",
+  'requests.list_hide': "Hide requests list",
   'requests.save_as': "Save as…",
   'requests.saved': "Saved {path}",
   'requests.folder': "Folder",

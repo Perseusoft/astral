@@ -3073,6 +3073,8 @@ export default {
   'requests.transport': "Transporte",
   'requests.transport_hint': "auto envía desde Astral; direct siempre; tab usa la sesión de una pestaña compartida (no sirve para ejecutar desde este panel)",
   'requests.save': "Guardar",
+  'requests.list_show': "Mostrar la lista de peticiones",
+  'requests.list_hide': "Ocultar la lista de peticiones",
   'requests.save_as': "Guardar como…",
   'requests.saved': "Guardada en {path}",
   'requests.folder': "Carpeta",
