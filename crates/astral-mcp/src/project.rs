@@ -890,6 +890,100 @@ pub fn save_envs(root: &Path, envs: &[EnvEdit], default_env: &DefaultEnvEdit<'_>
     Ok(cfg)
 }
 
+/// Read `.astral/config.json` as a JSON object (an empty one when the file is
+/// missing and `create` is set; `.astral/` is made), let `edit` change it,
+/// validate the result as a whole and write it atomically. Every key `edit`
+/// does not touch is kept.
+fn edit_top(root: &Path, create: bool, what: &str, edit: impl FnOnce(&mut Map<String, Value>) -> Result<(), String>) -> Result<ProjectConfig, String> {
+    let dir = if let Some(d) = astral_dir(root)? {
+        d
+    } else if create {
+        std::fs::create_dir_all(root.join(ASTRAL_DIR)).map_err(|e| format!("could not create .astral: {e}"))?;
+        root.join(ASTRAL_DIR)
+    } else {
+        return Err("this project has no .astral/config.json".into());
+    };
+    let path = dir.join(CONFIG_FILE);
+    let mut top: Map<String, Value> = match read_small(&path)? {
+        None if create => Map::new(),
+        None => return Err("this project has no .astral/config.json".into()),
+        Some(raw) => match serde_json::from_str(&raw) {
+            Ok(Value::Object(m)) => m,
+            _ => return Err(format!(".astral/{CONFIG_FILE} is not a JSON object: fix it by hand before editing {what}")),
+        },
+    };
+    edit(&mut top)?;
+    let mut text = serde_json::to_string_pretty(&Value::Object(top)).map_err(|e| e.to_string())?;
+    text.push('\n');
+    let cfg = parse_config(&text)?;
+    write_atomic(&path, text.as_bytes()).map_err(|e| format!("could not write .astral/{CONFIG_FILE}: {e}"))?;
+    Ok(cfg)
+}
+
+/// Add or change ONE env in `.astral/config.json`, leaving the other envs and
+/// every other key as they are (unlike [`save_envs`], which replaces the whole
+/// list and so rewrites each `baseUrl`). `base_url` is required for a new env;
+/// `protected: Some(true)` turns protection on, `Some(false)` writes `false`
+/// only where the key already exists; `make_default` sets `defaultEnv`. Creates
+/// `.astral/` and the file when missing. The caller owns the policy (an agent
+/// may not weaken a protected env).
+///
+/// # Errors
+///
+/// An invalid env name or URL, a new env with no `base_url`, a config that is
+/// not a JSON object, a symlinked `.astral` or config, I/O.
+pub fn upsert_env(root: &Path, name: &str, base_url: Option<&str>, protected: Option<bool>, make_default: bool) -> Result<ProjectConfig, String> {
+    if !valid_name(name) {
+        return Err(format!("env name {:?}: 1-64 letters, digits, . _ -", name.chars().take(64).collect::<String>()));
+    }
+    edit_top(root, true, "envs", |top| {
+        let envs = top.entry("envs").or_insert_with(|| Value::Object(Map::new()));
+        let Value::Object(envs) = envs else { return Err(format!("`envs` in .astral/{CONFIG_FILE} is not an object: fix it by hand")) };
+        let existed = envs.contains_key(name);
+        let entry = envs.entry(name.to_owned()).or_insert_with(|| Value::Object(Map::new()));
+        let Value::Object(o) = entry else { return Err(format!("env {name} in .astral/{CONFIG_FILE} is not an object: fix it by hand")) };
+        match base_url {
+            Some(u) => {
+                o.insert("baseUrl".into(), Value::String(u.trim().to_owned()));
+            }
+            None if !existed => return Err(format!("a new env needs a baseUrl (env {name})")),
+            None => {}
+        }
+        match protected {
+            Some(true) => {
+                o.insert("protected".into(), Value::Bool(true));
+            }
+            Some(false) if o.contains_key("protected") => {
+                o.insert("protected".into(), Value::Bool(false));
+            }
+            _ => {}
+        }
+        if make_default {
+            top.insert("defaultEnv".into(), Value::String(name.to_owned()));
+        }
+        Ok(())
+    })
+}
+
+/// Remove one env (with its `vars`) from `.astral/config.json`; `defaultEnv` is
+/// removed when it named it. Everything else is kept.
+///
+/// # Errors
+///
+/// No such env, no config, a config that is not a JSON object, a symlink, I/O.
+pub fn remove_env(root: &Path, name: &str) -> Result<ProjectConfig, String> {
+    edit_top(root, false, "envs", |top| {
+        let removed = top.get_mut("envs").and_then(Value::as_object_mut).and_then(|m| m.remove(name));
+        if removed.is_none() {
+            return Err(format!("no env {name:?} in .astral/{CONFIG_FILE}"));
+        }
+        if top.get("defaultEnv").and_then(Value::as_str) == Some(name) {
+            top.remove("defaultEnv");
+        }
+        Ok(())
+    })
+}
+
 /// Point a request variable at a secret reference in `.astral/config.json`:
 /// `vars.<name>` (project level) or `envs.<env>.vars.<name>`. Every other key
 /// is kept; the result is validated as a whole before it is written
@@ -900,8 +994,29 @@ pub fn save_envs(root: &Path, envs: &[EnvEdit], default_env: &DefaultEnvEdit<'_>
 /// An invalid variable name, an unknown env, a config that is not a JSON
 /// object, a symlinked `.astral` or config, a result that does not validate, I/O.
 pub fn set_var_ref(root: &Path, env: Option<&str>, name: &str, r: &SecretRef) -> Result<ProjectConfig, String> {
-    if !valid_name(name) || name.starts_with('$') {
-        return Err(format!("{:?} is not a variable name (1-64 of letters, digits, . _ -)", name.chars().take(64).collect::<String>()));
+    let reference = serde_json::to_value(r).map_err(|e| e.to_string())?;
+    set_vars(root, env, &[(name.to_owned(), reference)])
+}
+
+/// Set several request variables at once in `.astral/config.json`
+/// (`vars`, or `envs.<env>.vars` with `env`): each value is a secret
+/// reference object (`{"keychain": id}` | `{"env": "ASTRAL_TEST_X"}` |
+/// `{"local": key}`) or a plain JSON string, number or bool. One write, and
+/// the whole result is validated first (so a secret-looking name with a text
+/// value, or a malformed reference, writes nothing). The caller decides
+/// whether a plain text value looks like a credential
+/// ([`crate::requests::model::looks_secret_value`]).
+///
+/// # Errors
+///
+/// An invalid variable name, an unknown env, a config that is not a JSON
+/// object, a symlinked `.astral` or config, a result that does not validate
+/// (the message never carries a value), I/O.
+pub fn set_vars(root: &Path, env: Option<&str>, entries: &[(String, Value)]) -> Result<ProjectConfig, String> {
+    for (name, _) in entries {
+        if !valid_name(name) || name.starts_with('$') {
+            return Err(format!("{:?} is not a variable name (1-64 of letters, digits, . _ -)", name.chars().take(64).collect::<String>()));
+        }
     }
     let dir = astral_dir(root)?.ok_or("this project has no .astral/config.json")?;
     let path = dir.join(CONFIG_FILE);
@@ -909,7 +1024,6 @@ pub fn set_var_ref(root: &Path, env: Option<&str>, name: &str, r: &SecretRef) ->
     let Ok(Value::Object(mut top)) = serde_json::from_str::<Value>(&raw) else {
         return Err(format!(".astral/{CONFIG_FILE} is not a JSON object: fix it by hand before editing variables in Astral"));
     };
-    let reference = serde_json::to_value(r).map_err(|e| e.to_string())?;
     let vars = match env {
         None => top.entry("vars").or_insert_with(|| Value::Object(Map::new())),
         Some(e) => match top.get_mut("envs").and_then(|v| v.get_mut(e)) {
@@ -918,7 +1032,9 @@ pub fn set_var_ref(root: &Path, env: Option<&str>, name: &str, r: &SecretRef) ->
         },
     };
     let Value::Object(vars) = vars else { return Err(format!("`vars` in .astral/{CONFIG_FILE} is not an object: fix it by hand")) };
-    vars.insert(name.to_owned(), reference);
+    for (name, value) in entries {
+        vars.insert(name.clone(), value.clone());
+    }
     let mut text = serde_json::to_string_pretty(&Value::Object(top)).map_err(|e| e.to_string())?;
     text.push('\n');
     let cfg = parse_config(&text)?;
@@ -1498,6 +1614,51 @@ mod tests {
         assert!(set_var_ref(d.path(), Some("nope"), "x", &SecretRef::Local("k".into())).unwrap_err().contains("no env"));
         assert!(set_var_ref(d.path(), None, "$uuid", &SecretRef::Local("k".into())).is_err());
         assert!(set_var_ref(d.path(), None, "bad name", &SecretRef::Local("k".into())).is_err());
+    }
+
+    #[test]
+    fn one_env_is_added_changed_and_removed_without_touching_the_others() {
+        let d = tempfile::tempdir().unwrap();
+        // No file yet: a new env needs a baseUrl, then the file is made.
+        assert!(upsert_env(d.path(), "local", None, None, false).unwrap_err().contains("needs a baseUrl"));
+        upsert_env(d.path(), "local", Some("http://127.0.0.1:4561"), None, true).unwrap();
+        // Another env; the first keeps its own text and keys.
+        std::fs::write(d.path().join(".astral/config.json"), r#"{"custom":1,"defaultEnv":"local","envs":{"local":{"baseUrl":"http://127.0.0.1:4561","extra":true},"prod":{"baseUrl":"https://api.example.test","protected":true}}}"#).unwrap();
+        let c = upsert_env(d.path(), "staging", Some("https://staging.example.test"), Some(true), false).unwrap();
+        assert!(c.envs["staging"].protected && c.envs["prod"].protected && !c.envs["local"].protected);
+        let raw: Value = serde_json::from_str(&std::fs::read_to_string(d.path().join(".astral/config.json")).unwrap()).unwrap();
+        assert_eq!((raw["custom"].clone(), raw["envs"]["local"]["extra"].clone(), raw["envs"]["local"]["baseUrl"].clone()), (1.into(), true.into(), "http://127.0.0.1:4561".into()), "{raw}");
+        // `protected: false` writes nothing where the key never existed.
+        upsert_env(d.path(), "local", None, Some(false), false).unwrap();
+        let raw: Value = serde_json::from_str(&std::fs::read_to_string(d.path().join(".astral/config.json")).unwrap()).unwrap();
+        assert!(raw["envs"]["local"].get("protected").is_none());
+        assert!(upsert_env(d.path(), "bad name", Some("http://127.0.0.1:1"), None, false).is_err());
+        assert!(upsert_env(d.path(), "x", Some("http://user:pw@127.0.0.1:1"), None, false).is_err(), "a URL with credentials is refused by the whole-config check");
+        // Remove: defaultEnv follows.
+        let c = remove_env(d.path(), "local").unwrap();
+        assert!(!c.envs.contains_key("local") && c.default_env.is_none());
+        assert!(remove_env(d.path(), "local").unwrap_err().contains("no env"));
+    }
+
+    #[test]
+    fn several_vars_are_written_at_once_or_not_at_all() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join(".astral")).unwrap();
+        let path = d.path().join(".astral/config.json");
+        std::fs::write(&path, r#"{"envs":{"dev":{"baseUrl":"http://127.0.0.1:1"}}}"#).unwrap();
+        let ok = [("tenant".to_owned(), serde_json::json!("acme")), ("apiToken".to_owned(), serde_json::json!({"keychain": "api.token"})), ("retries".to_owned(), serde_json::json!(3))];
+        let c = set_vars(d.path(), Some("dev"), &ok).unwrap();
+        assert_eq!(c.env_vars["dev"]["tenant"], VarValue::Plain("acme".into()));
+        assert_eq!(c.env_vars["dev"]["apiToken"], VarValue::Secret(SecretRef::Keychain("api.token".into())));
+        assert_eq!(c.env_vars["dev"]["retries"], VarValue::Plain("3".into()));
+        // One bad entry (a malformed reference) writes none of them.
+        let before = std::fs::read_to_string(&path).unwrap();
+        let bad = [("fine".to_owned(), serde_json::json!("x")), ("ref".to_owned(), serde_json::json!({"env": "HOME"}))];
+        assert!(set_vars(d.path(), None, &bad).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+        // A secret-looking name with a text value is refused and the message has no value.
+        let e = set_vars(d.path(), None, &[("apiToken".to_owned(), serde_json::json!("fake-plain-value-7731"))]).unwrap_err();
+        assert!(e.contains("plain text") && !e.contains("fake-plain"), "{e}");
     }
 
     #[test]

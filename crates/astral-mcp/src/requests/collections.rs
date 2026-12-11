@@ -20,6 +20,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::model::{self, MAX_SCENARIO_NAME};
 use super::tools::plain_dir;
@@ -71,6 +72,22 @@ impl Collection {
             return Err(format!("a collection file is at most {} KB", MAX_FILE_BYTES / 1024));
         }
         let mut c: Self = serde_json::from_str(raw).map_err(|e| format!("not a valid collection: {e}"))?;
+        c.normalize()?;
+        Ok(c)
+    }
+
+    /// A collection from a JSON value the panel or an agent sent: `version`
+    /// defaults to 1, unknown keys are refused, the name is made one clean line
+    /// and the result is checked ([`Collection::normalize`]).
+    ///
+    /// # Errors
+    ///
+    /// Not an object, a mistyped or unknown field, or [`Collection::normalize`].
+    pub fn from_value(v: Value) -> Result<Self, String> {
+        let Value::Object(mut o) = v else { return Err("collection must be an object: {name, items, stopOnFailure, notes}".into()) };
+        o.entry("version").or_insert_with(|| serde_json::json!(1));
+        let mut c: Self = serde_json::from_value(Value::Object(o)).map_err(|e| format!("collection is not valid: {e}"))?;
+        c.name = crate::capture::clean_text(&c.name, MAX_NAME + 1, false);
         c.normalize()?;
         Ok(c)
     }

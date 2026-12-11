@@ -696,7 +696,7 @@ pub(crate) struct Prepared {
 // ── The handler side ─────────────────────────────────────────────────────────
 
 impl<H: Host> Handler<H> {
-    fn keychain(&self) -> impl Fn(&str) -> Result<Option<String>, String> + '_ {
+    pub(crate) fn keychain(&self) -> impl Fn(&str) -> Result<Option<String>, String> + '_ {
         move |k: &str| self.shared.host.secret_get(k)
     }
 

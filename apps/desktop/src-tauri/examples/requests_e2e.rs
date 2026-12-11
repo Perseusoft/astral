@@ -269,6 +269,40 @@ async fn scenario(app: tauri::AppHandle, home: PathBuf) {
         c.check("9. the recents file is 0600", !modes.is_empty() && modes.iter().all(|m| *m == 0o600), &format!("{modes:?}"));
     }
 
+    // 10. Setting a project up as an agent would (#212): the DevLab spec by URL into a folder, an env, a collection.
+    let pre = text(&mcp.call("request_openapi_import", json!({"url": format!("{base}/openapi.json"), "folder": "devlab-api", "preview": true})).await);
+    let sha = pre.split("specSha256 ").nth(1).and_then(|r| r.split_whitespace().next()).unwrap_or_default().to_owned();
+    c.check("10. a preview of DevLab's openapi.json lists operations under the folder and a hash", pre.contains("devlab-api/orders/") && sha.len() == 64 && !root.join(".astral/requests/devlab-api").exists(), &pre);
+    let r = mcp.call("request_openapi_import", json!({"url": format!("{base}/openapi.json"), "folder": "devlab-api", "specSha256": "0".repeat(64)})).await;
+    c.check("10. an import with another hash is refused", r["isError"] == true && text(&r).contains("changed since the preview"), &text(&r));
+    let r = mcp.call("request_openapi_import", json!({"url": format!("{base}/openapi.json"), "folder": "devlab-api", "specSha256": sha})).await;
+    c.check("10. the import saves one request per operation, tags as folders", r["isError"] != true && root.join(".astral/requests/devlab-api/orders").is_dir() && text(&r).contains("0 failed"), &text(&r));
+    let r = mcp.call("request_openapi_import", json!({"url": format!("http://127.0.0.1:{undeclared}/openapi.json"), "preview": true})).await;
+    c.check("10. a spec on a loopback port nobody declared asks the user, who said no", r["isError"] == true, &text(&r));
+    let r = mcp.call("request_env", json!({"action": "set", "env": "demo", "baseUrl": format!("http://127.0.0.1:{undeclared}")})).await;
+    c.check("10. a new env in a project the user added asks the user (no) and writes nothing", r["isError"] == true && text(&r).contains("confirmation") && !std::fs::read_to_string(root.join(".astral/config.json")).unwrap().contains("demo"), &text(&r));
+    #[cfg(debug_assertions)]
+    astral_desktop::apireq::CONFIRM_ANSWER_FOR_EXAMPLES.store(1, std::sync::atomic::Ordering::SeqCst);
+    let r = mcp.call("request_env", json!({"action": "set", "env": "demo", "baseUrl": format!("http://127.0.0.1:{undeclared}"), "vars": {"authToken": {"keychain": "devlab-api.token"}}})).await;
+    c.check("10. …and with a yes the env and the variable reference are written, with no secret", r["isError"] != true, &text(&r));
+    #[cfg(debug_assertions)]
+    astral_desktop::apireq::CONFIRM_ANSWER_FOR_EXAMPLES.store(2, std::sync::atomic::Ordering::SeqCst);
+    let cfg = std::fs::read_to_string(root.join(".astral/config.json")).unwrap();
+    c.check("10. config.json holds the reference and never the token", cfg.contains("devlab-api.token") && !cfg.contains(TOKEN), &cfg);
+    let r = mcp.call("request_env", json!({"action": "set", "env": "guarded", "protected": false})).await;
+    c.check("10. an agent cannot turn a protected env off", r["isError"] == true && text(&r).contains("cannot turn protection off"), &text(&r));
+    let r = mcp.call("request_env", json!({"action": "set", "env": "local", "vars": {"leak": TOKEN}})).await;
+    c.check("10. a secret-looking value is refused", r["isError"] == true, &text(&r));
+    let first = pre.lines().find(|l| l.starts_with("devlab-api/orders/")).and_then(|l| l.split(' ').next()).unwrap_or_default().to_owned();
+    let r = mcp.call("request_collection_save", json!({"id": "devlab-smoke", "collection": {"name": "DevLab smoke", "items": [{"id": first}]}})).await;
+    c.check("10. a collection of an imported request is saved", r["isError"] != true && root.join(".astral/requests/_collections/devlab-smoke.json").is_file(), &text(&r));
+    let r = mcp.call("request_delete", json!({"id": first})).await;
+    c.check("10. a delete without confirm is refused", r["isError"] == true && text(&r).contains("confirm: true"), &text(&r));
+    let r = mcp.call("request_folder", json!({"action": "delete", "folder": "devlab-api", "deleteRequests": true, "confirm": true})).await;
+    c.check("10. a confirmed folder delete removes the tree", r["isError"] != true && !root.join(".astral/requests/devlab-api").exists(), &text(&r));
+    let r = mcp.call("run_script", json!({"code": "return await astral.requestEnv({action: 'list'});"})).await;
+    c.check("10. a script cannot call the setup tools", text(&r).contains("cannot run inside a script") || r["isError"] == true, &text(&r));
+
     // 8. The group off.
     let mut settings = astral_mcp::policy::Settings { enabled: true, ..Default::default() };
     settings.groups.requests = false;

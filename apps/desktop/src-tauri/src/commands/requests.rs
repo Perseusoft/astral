@@ -30,7 +30,7 @@ use astral_mcp::requests::folders::{self, Order};
 use astral_mcp::requests::history::{self, HistoryEntry, StoredRun};
 use astral_mcp::requests::import::{self, ImportOptions};
 use astral_mcp::requests::model::{Expect, SavedRequest, Transport};
-use astral_mcp::requests::openapi::{self, BaseUrl, OpenApiOperation, OpenApiOptions, OpenApiPreview};
+use astral_mcp::requests::openapi::{self, OpenApiPreview};
 use astral_mcp::requests::recents::{self, RecentEntry};
 use astral_mcp::requests::{evidence, tools};
 use astral_mcp::server::{now_ms, Host};
@@ -438,18 +438,10 @@ pub async fn requests_from_net(webview: tauri::Webview, args: NetArgs) -> Result
 
 // ── OpenAPI import (#210) ────────────────────────────────────────────────────
 
-/// A spec given as pasted text, or fetched by Astral from `url`.
+/// A spec given as pasted text, or fetched by Astral from `url` (the same
+/// rules as the MCP tool: [`tools::load_spec`]).
 async fn load_spec(host: &Arc<DevMcp>, text: Option<String>, url: Option<String>, fallback_origin: Option<String>) -> Result<OpenApiPreview, String> {
-    let text = match (text.filter(|t| !t.trim().is_empty()), url.filter(|u| !u.trim().is_empty())) {
-        (Some(_), Some(_)) => return Err("give the spec as text or as a url, not both".into()),
-        (None, None) => return Err("give the spec as text or as a url".into()),
-        (Some(t), None) => t,
-        (None, Some(u)) => exec::fetch_spec(host.as_ref(), &u, &host.user_projects(), fallback_origin.as_deref()).await?,
-    };
-    if text.len() > openapi::MAX_DOC_BYTES {
-        return Err(format!("the spec is larger than {} MB", openapi::MAX_DOC_BYTES / (1024 * 1024)));
-    }
-    tokio::task::spawn_blocking(move || openapi::parse(&text, &OpenApiOptions { fallback_origin: fallback_origin.as_deref() })).await.map_err(join_err)?
+    tools::load_spec(host.as_ref(), text, url, fallback_origin).await
 }
 
 /// What an OpenAPI / Swagger document would become.
@@ -500,20 +492,7 @@ pub async fn requests_openapi_preview(webview: tauri::Webview, text: Option<Stri
 }
 
 /// What an import wrote.
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct OpenApiImported {
-    /// New saved requests (ids).
-    pub created: Vec<String>,
-    /// Existing ones that were replaced.
-    pub updated: Vec<String>,
-    /// Operations that could not be saved, each with why.
-    pub failed: Vec<openapi::SaveFailure>,
-    pub base_url: BaseUrl,
-    /// Variables to define before the requests can run.
-    pub variables: Vec<import::NewVar>,
-    pub notes: Vec<String>,
-}
+pub type OpenApiImported = openapi::Imported;
 
 /// Save operations of an OpenAPI / Swagger document into `project`, in a
 /// folder per tag. `operations` are ids from [`requests_openapi_preview`]
@@ -537,24 +516,7 @@ pub async fn requests_openapi_import(webview: tauri::Webview, project: String, t
 }
 
 fn select_and_save(root: &Path, preview: OpenApiPreview, wanted: Option<&[String]>, spec_sha256: &str) -> Result<OpenApiImported, String> {
-    if !preview.spec_sha256.eq_ignore_ascii_case(spec_sha256.trim()) {
-        return Err("the API description changed since the preview; preview again".into());
-    }
-    if wanted.is_some_and(|w| w.len() > openapi::MAX_OPERATIONS) {
-        return Err(format!("at most {} operations can be imported at once", openapi::MAX_OPERATIONS));
-    }
-    let chosen: Vec<&OpenApiOperation> = match wanted {
-        None => preview.operations.iter().collect(),
-        Some(w) => {
-            let missing: Vec<String> = w.iter().filter(|id| !preview.operations.iter().any(|o| &o.id == *id)).take(5).map(|m| tidy(m, 80)).collect();
-            if !missing.is_empty() {
-                return Err(format!("not in the document: {}", missing.join(", ")));
-            }
-            preview.operations.iter().filter(|o| w.contains(&o.id)).collect()
-        }
-    };
-    let report = openapi::save(root, &chosen);
-    Ok(OpenApiImported { created: report.created, updated: report.updated, failed: report.failed, base_url: preview.base_url, variables: preview.variables, notes: preview.notes })
+    openapi::import_selected(root, preview, wanted, spec_sha256)
 }
 
 // ── recents ──────────────────────────────────────────────────────────────────
@@ -879,13 +841,6 @@ pub async fn requests_collection_get(webview: tauri::Webview, project: String, i
     tokio::task::spawn_blocking(move || collections::read_collection(&root, &id)).await.map_err(join_err)?
 }
 
-/// A collection value from the panel: `version` defaults to 1 and unknown keys are refused.
-fn collection_from(v: Value) -> Result<Collection, String> {
-    let Value::Object(mut o) = v else { return Err("collection must be an object: {name, items, stopOnFailure, notes}".into()) };
-    o.entry("version").or_insert_with(|| json!(1));
-    serde_json::from_value::<Collection>(Value::Object(o)).map_err(|e| format!("collection is not valid: {e}"))
-}
-
 /// Save a collection. `id` picks the file; without it the id is the slug of the
 /// name. An existing id is overwritten only with `replace: true`.
 ///
@@ -899,10 +854,8 @@ fn collection_from(v: Value) -> Result<Collection, String> {
 pub async fn requests_collection_save(webview: tauri::Webview, project: String, collection: Value, id: Option<String>, replace: Option<bool>) -> Result<Saved, String> {
     let host = enter(&webview)?;
     let root = user_root(&host, &project)?;
-    let mut c = collection_from(collection)?;
-    c.name = tidy(&c.name, collections::MAX_NAME + 1);
+    let c = Collection::from_value(collection)?;
     tokio::task::spawn_blocking(move || -> Result<Saved, String> {
-        c.normalize()?;
         let id = id.unwrap_or_else(|| astral_mcp::requests::model::slug(&c.name));
         let path = collections::write_collection(&root, &id, &c, replace.unwrap_or(false))?;
         Ok(Saved { summary: tidy(&format!("{id}  {}  {} items", c.name, c.items.len()), 300), id, path })
@@ -1234,6 +1187,7 @@ pub async fn requests_var_set_secret(webview: tauri::Webview, project: String, e
 #[cfg(test)]
 mod tests {
     use super::*;
+    use astral_mcp::requests::openapi::OpenApiOptions;
 
     fn cfg(raw: &str) -> project::ProjectConfig {
         project::parse_config(raw).unwrap()
@@ -1337,9 +1291,9 @@ mod tests {
 
     #[test]
     fn a_collection_from_the_panel_gets_a_version_and_refuses_unknown_keys() {
-        let c = collection_from(json!({"name": "Smoke", "items": [{"id": "a", "scenario": "X"}], "stopOnFailure": true})).unwrap();
+        let c = Collection::from_value(json!({"name": "Smoke", "items": [{"id": "a", "scenario": "X"}], "stopOnFailure": true})).unwrap();
         assert_eq!((c.version, c.items.len(), c.stop_on_failure), (1, 1, true));
-        assert!(collection_from(json!({"name": "n", "bogus": 1})).is_err() && collection_from(json!([1])).is_err());
+        assert!(Collection::from_value(json!({"name": "n", "bogus": 1})).is_err() && Collection::from_value(json!([1])).is_err());
         let j = serde_json::to_value(&c).unwrap();
         assert_eq!((j["stopOnFailure"].as_bool(), j["items"][0]["scenario"].as_str()), (Some(true), Some("X")));
         let brief = CollectionBrief { id: "smoke".into(), name: "Smoke".into(), item_count: 1, stop_on_failure: false, error: None };

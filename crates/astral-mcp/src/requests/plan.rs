@@ -535,6 +535,10 @@ pub enum ConfirmKind {
     /// A loopback port no project of the user's points at (asked once per
     /// port per app session).
     LoopbackPort,
+    /// An agent adds an env, or changes an env's `baseUrl`, in a project the
+    /// user added: that origin becomes a target of the project's requests
+    /// (#212).
+    EnvBaseUrl,
 }
 
 /// What a person is asked to confirm.
@@ -562,12 +566,34 @@ impl ConfirmNotice {
         match self.kind {
             ConfirmKind::ProtectedWrite => "Write on a protected env",
             ConfirmKind::LoopbackPort => "Request to a local port",
+            ConfirmKind::EnvBaseUrl => "Point an env at a server",
+        }
+    }
+
+    /// The label of the button that says yes.
+    #[must_use]
+    pub fn ok_label(&self) -> &'static str {
+        match self.kind {
+            ConfirmKind::EnvBaseUrl => "Allow",
+            ConfirmKind::ProtectedWrite | ConfirmKind::LoopbackPort => "Send",
         }
     }
 
     /// The text of the native dialog.
     #[must_use]
     pub fn message(&self) -> String {
+        if self.kind == ConfirmKind::EnvBaseUrl {
+            let mut m = format!("An agent asks to point the env {:?}", self.env.as_deref().unwrap_or("?"));
+            if let Some(p) = &self.project {
+                let _ = write!(m, " of the project {p:?}");
+            }
+            let _ = write!(
+                m,
+                " at {}.\n\nOnce it is saved, Astral sends this project's requests there, with the variables they use: that includes secrets read from environment variables or .astral/secrets.local.json. Only continue if you asked for it.",
+                self.target
+            );
+            return m;
+        }
         if self.kind == ConfirmKind::LoopbackPort {
             let port = self.port.map_or_else(|| "?".to_owned(), |p| p.to_string());
             let mut m = format!("Send {} {}?", self.method, self.target);

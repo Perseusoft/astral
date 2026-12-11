@@ -255,6 +255,78 @@ pub fn save(root: &Path, ops: &[&OpenApiOperation]) -> SaveReport {
     report
 }
 
+/// What an import wrote, and what still has to be set up.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Imported {
+    /// New saved requests (ids).
+    pub created: Vec<String>,
+    /// Existing ones that were replaced.
+    pub updated: Vec<String>,
+    /// Operations that could not be saved, each with why.
+    pub failed: Vec<SaveFailure>,
+    pub base_url: BaseUrl,
+    /// Variables to define before the requests can run.
+    pub variables: Vec<NewVar>,
+    pub notes: Vec<String>,
+}
+
+/// Put every operation of a preview under the folder `parent` (`api`,
+/// `api/v2`): ids become `parent/<id>`, and the tag folder `orders` becomes
+/// `parent/orders`. A tag is one folder level, so `parent` may have at most
+/// [`model::MAX_FOLDER_DEPTH`] - 1 levels. The document is untouched, so
+/// `spec_sha256` stays the document's.
+///
+/// # Errors
+///
+/// `parent` is not a folder path, or already has the deepest level (the tag
+/// folders would not fit).
+pub fn nest_under(preview: &mut OpenApiPreview, parent: &str) -> Result<(), String> {
+    model::check_folder_path(parent)?;
+    if model::folder_depth(parent) >= model::MAX_FOLDER_DEPTH {
+        return Err(format!(
+            "the folder {parent} is already {} levels deep and the tags of the document need one more: choose a folder with at most {} levels",
+            model::MAX_FOLDER_DEPTH,
+            model::MAX_FOLDER_DEPTH - 1
+        ));
+    }
+    for op in &mut preview.operations {
+        op.id = format!("{parent}/{}", op.id);
+        op.folder = Some(op.folder.take().map_or_else(|| parent.to_owned(), |f| format!("{parent}/{f}")));
+    }
+    Ok(())
+}
+
+/// Save the chosen operations of a preview (`wanted` are ids; `None`: all of
+/// them) into `root`, after checking that the document the preview was made
+/// from is the one the caller saw (`spec_sha256`, the anti-TOCTOU rule of the
+/// import: the document is read again, so it could have changed).
+///
+/// # Errors
+///
+/// A different document, more than [`MAX_OPERATIONS`] ids, an id that is not in
+/// the preview. One operation failing to save is in `failed`, not an error.
+pub fn import_selected(root: &Path, preview: OpenApiPreview, wanted: Option<&[String]>, spec_sha256: &str) -> Result<Imported, String> {
+    if !preview.spec_sha256.eq_ignore_ascii_case(spec_sha256.trim()) {
+        return Err("the API description changed since the preview; preview again".into());
+    }
+    if wanted.is_some_and(|w| w.len() > MAX_OPERATIONS) {
+        return Err(format!("at most {MAX_OPERATIONS} operations can be imported at once"));
+    }
+    let chosen: Vec<&OpenApiOperation> = match wanted {
+        None => preview.operations.iter().collect(),
+        Some(w) => {
+            let missing: Vec<String> = w.iter().filter(|id| !preview.operations.iter().any(|o| &o.id == *id)).take(5).map(|m| crate::capture::clean_text(m, 80, false)).collect();
+            if !missing.is_empty() {
+                return Err(format!("not in the document: {}", missing.join(", ")));
+            }
+            preview.operations.iter().filter(|o| w.contains(&o.id)).collect()
+        }
+    };
+    let report = save(root, &chosen);
+    Ok(Imported { created: report.created, updated: report.updated, failed: report.failed, base_url: preview.base_url, variables: preview.variables, notes: preview.notes })
+}
+
 // ── the converter ────────────────────────────────────────────────────────────
 
 struct Cx<'d> {
@@ -1030,6 +1102,27 @@ mod tests {
         let id = p.variables.iter().find(|v| v.name == "id").unwrap();
         assert!(id.hint.contains("u-7"));
         assert_eq!(o.request.transport, Transport::Direct);
+    }
+
+    #[test]
+    fn a_preview_nests_under_a_parent_folder_and_refuses_one_with_no_room() {
+        let mut p = parse(DEVLAB, &fb()).unwrap();
+        let (sha, n) = (p.spec_sha256.clone(), p.operations.len());
+        let plain: Vec<String> = p.operations.iter().map(|o| o.id.clone()).collect();
+        nest_under(&mut p, "api/v2").unwrap();
+        assert_eq!((p.spec_sha256.as_str(), p.operations.len()), (sha.as_str(), n), "the document is the same one");
+        for (o, old) in p.operations.iter().zip(&plain) {
+            assert_eq!(o.id, format!("api/v2/{old}"));
+            assert!(model::valid_id(&o.id), "{}", o.id);
+            assert!(o.folder.as_deref().is_some_and(|f| f.starts_with("api/v2") && model::folder_depth(f) <= 3), "{:?}", o.folder);
+        }
+        assert!(p.operations.iter().any(|o| o.folder.as_deref() == Some("api/v2/orders")));
+        // No room for a tag under three levels, and a bad path.
+        let mut q = parse(DEVLAB, &fb()).unwrap();
+        assert!(nest_under(&mut q, "a/b/c").unwrap_err().contains("already 3 levels"));
+        assert!(nest_under(&mut q, "a/b/c/d").unwrap_err().contains("too deep"));
+        assert!(nest_under(&mut q, "Bad").is_err());
+        assert_eq!(q.operations.iter().map(|o| o.id.clone()).collect::<Vec<_>>(), plain, "a refused nest changes nothing");
     }
 
     #[test]

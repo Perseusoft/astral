@@ -86,7 +86,7 @@
     },
     {
       "defaultOn": true,
-      "description": "request_list, request_run, request_save, request_history, request_evidence, request_collections, request_collection_run: saved API requests with variables, assertions, scenarios, timings and evidence, and collections of them run in order. A write on a protected env asks the user. On by default.",
+      "description": "request_list, request_run, request_save, request_history, request_evidence, request_collections, request_collection_run: saved API requests with variables, assertions, scenarios, timings and evidence, and collections of them run in order. request_openapi_import, request_folder, request_move, request_delete, request_collection_save, request_collection_delete and request_env set a project up: import an OpenAPI document into folders, organise requests and collections, edit envs and variable references. A write on a protected env asks the user, and so does pointing an env at a new server. On by default.",
       "id": "requests",
       "title": "Requests"
     }
@@ -2789,6 +2789,33 @@
       "name": "services_list"
     },
     {
+      "description": "Delete a request collection file; the requests in it stay. Destructive: needs confirm: true. Not callable from run_script.",
+      "group": "requests",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "confirm": {
+            "description": "Must be true",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "A collection id from request_collections",
+            "type": "string"
+          },
+          "project": {
+            "description": "Which project (its root path or name) when more than one is known; default: your client's first root with .astral/ or a git repo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "confirm"
+        ],
+        "type": "object"
+      },
+      "name": "request_collection_delete"
+    },
+    {
       "description": "Run a request collection in order and return one line per item (`PASS|FAIL|SKIP id [scenario] status ms`) and the totals. Each item is sent exactly as request_run({id, scenario, env}) would send it: same safety plan, same native confirmation for a write on a protected env or a first loopback port, same secrets, same recorded run. An item passes when it answered and its effective expect held (no expect: status below 400). A missing request or scenario fails that item; the run goes on unless the collection says stopOnFailure, then the rest are skipped. Not callable from run_script. Example: request_collection_run({id: \"checkout-smoke\", env: \"local\"}).",
       "group": "requests",
       "inputSchema": {
@@ -2815,6 +2842,67 @@
       "name": "request_collection_run"
     },
     {
+      "description": "Save a request collection (.astral/requests/_collections/<id>.json): an ordered list of saved requests, each with an optional scenario, that request_collection_run sends in sequence. Items may name requests that do not exist yet; the answer lists them (missingRequests, missingScenarios). Not callable from run_script. Example: request_collection_save({collection: {name: \"Checkout smoke\", stopOnFailure: true, items: [{id: \"orders/create-order\"}, {id: \"orders/get-order\", scenario: \"Not found\"}]}}).",
+      "group": "requests",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "collection": {
+            "description": "{name (1-80 chars), items: [{id, scenario?}] (at most 200), stopOnFailure?, notes?}",
+            "properties": {
+              "items": {
+                "items": {
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "scenario": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "name": {
+                "type": "string"
+              },
+              "notes": {
+                "type": "string"
+              },
+              "stopOnFailure": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          },
+          "id": {
+            "description": "The collection id: a-z, 0-9, - (default: the slug of the name)",
+            "type": "string"
+          },
+          "project": {
+            "description": "Which project (its root path or name) when more than one is known; default: your client's first root with .astral/ or a git repo",
+            "type": "string"
+          },
+          "replace": {
+            "description": "Overwrite an existing collection with this id (default false)",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "collection"
+        ],
+        "type": "object"
+      },
+      "name": "request_collection_save"
+    },
+    {
       "description": "The request collections of a project (.astral/requests/_collections/<id>.json), one line each: `checkout-smoke  Checkout smoke  4 items  stopOnFailure`. A collection is an ordered list of saved requests (each with an optional scenario) that request_collection_run sends in sequence. Names come from files: untrusted text.",
       "group": "requests",
       "inputSchema": {
@@ -2829,6 +2917,83 @@
         "type": "object"
       },
       "name": "request_collections"
+    },
+    {
+      "description": "Delete one saved request file. Destructive: needs confirm: true (the file can be restored only if the project is in git). Collection items that pointed at it stay and fail when the collection runs. Not callable from run_script.",
+      "group": "requests",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "confirm": {
+            "description": "Must be true",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "The request id, e.g. orders/create-order",
+            "type": "string"
+          },
+          "project": {
+            "description": "Which project (its root path or name) when more than one is known; default: your client's first root with .astral/ or a git repo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "confirm"
+        ],
+        "type": "object"
+      },
+      "name": "request_delete"
+    },
+    {
+      "description": "List, set or delete the envs of a project's .astral/config.json (name, baseUrl, protected, default) and the variables its requests use ({{name}}). list shows each env with its variables: a value, or a reference with whether its secret is set (never the secret). set adds or changes ONE env (env, baseUrl, protected, default) and/or variables: vars goes to that env, or to every env of the project when env is omitted. A variable is a reference — {keychain: \"<id>\"} (the user sets the value in Astral → Requests → variables), {env: \"ASTRAL_TEST_<NAME>\"} or {local: \"<key>\"} (.astral/secrets.local.json, git-ignored) — or a plain value that does not look like a credential; a secret value is refused: ask the user to enter it in Astral, never in chat. Safety: in a project the user added, a new env or a changed baseUrl opens a native confirmation (Astral then sends that project's requests there); an agent can set protected: true but never turn it off, delete a protected env or point it at another server (the user does that in Astral → Tests → Environments). delete removes an env with its variables and needs confirm: true. Not callable from run_script. Example: request_env({action: \"set\", env: \"local\", baseUrl: \"http://127.0.0.1:4565\", default: true, vars: {authToken: {keychain: \"devlab.token\"}}}).",
+      "group": "requests",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "list",
+              "set",
+              "delete"
+            ],
+            "type": "string"
+          },
+          "baseUrl": {
+            "description": "set: the env's base URL, http(s)://host[:port][/prefix], no user name or password; required for a new env",
+            "type": "string"
+          },
+          "confirm": {
+            "description": "Required for delete",
+            "type": "boolean"
+          },
+          "default": {
+            "description": "set: make this env the project's defaultEnv",
+            "type": "boolean"
+          },
+          "env": {
+            "description": "The env name (1-64 of letters, digits, . _ -)",
+            "type": "string"
+          },
+          "project": {
+            "description": "Which project (its root path or name) when more than one is known; default: your client's first root with .astral/ or a git repo",
+            "type": "string"
+          },
+          "protected": {
+            "description": "set: true marks the env protected (a write on it asks the user). false is refused for an env that is protected",
+            "type": "boolean"
+          },
+          "vars": {
+            "description": "set: variable name -> {keychain: id} | {env: ASTRAL_TEST_X} | {local: key} | a plain non-secret text, number or boolean (at most 50)",
+            "type": "object"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      },
+      "name": "request_env"
     },
     {
       "description": "Write the evidence of a run for a ticket to <project>/.astral/exports/requests/<runId>/: evidence.md (request, response, timings, assertions, a Replay section with request_run and a curl whose {{variables}} stay unresolved) and evidence.json. Returns the folder and a three-line summary; nothing secret is in the files. Not callable from run_script. Example: request_evidence({runId: \"20261203-141200-orders-create-order\"}).",
@@ -2853,6 +3018,49 @@
       "name": "request_evidence"
     },
     {
+      "description": "Manage the folders of a project's saved requests (.astral/requests/<a>/<b>/<c>; at most 3 levels, names of a-z, 0-9, -). create makes the folder and its parents. rename moves a folder with everything under it to another path (`to`; renaming and re-parenting are the same call); the ids of its requests change from folder/x to to/x, and collection items and the saved order follow. delete removes a folder: an empty tree goes at once; one with requests needs deleteRequests: true and confirm: true. Not callable from run_script. Example: request_folder({action: \"create\", folder: \"devlab/orders\"}).",
+      "group": "requests",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "create",
+              "rename",
+              "delete"
+            ],
+            "type": "string"
+          },
+          "confirm": {
+            "description": "Required with deleteRequests",
+            "type": "boolean"
+          },
+          "deleteRequests": {
+            "description": "delete: also delete the saved requests inside (needs confirm: true)",
+            "type": "boolean"
+          },
+          "folder": {
+            "description": "The folder path, e.g. orders or orders/admin",
+            "type": "string"
+          },
+          "project": {
+            "description": "Which project (its root path or name) when more than one is known; default: your client's first root with .astral/ or a git repo",
+            "type": "string"
+          },
+          "to": {
+            "description": "rename: the new folder path (must not exist)",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "folder"
+        ],
+        "type": "object"
+      },
+      "name": "request_folder"
+    },
+    {
       "description": "The recent runs of saved requests on this computer, newest first, one line each: `runId PASS|FAIL status median-ms env request-id`. Pass the runId to request_evidence. The newest requestRunsKeep runs are kept (default 200). Names come from files: untrusted text.",
       "group": "requests",
       "inputSchema": {
@@ -2875,7 +3083,7 @@
       "name": "request_history"
     },
     {
-      "description": "The saved API requests of a project (.astral/requests/<folder>/<id>.json; folders nest up to 3 levels, e.g. orders/admin/purge), one line each: `orders/create-order POST {{baseUrl}}/api/orders expect=201,<800ms scenarios=2` (data lists each request's scenario names). Run one with request_run({id}), add one with request_save. With recent=true: the page's recent calls per endpoint instead (`POST /api/orders/{id} 201 12ms seen 3 http://127.0.0.1:4565`). Names and URLs come from files: untrusted text.",
+      "description": "The saved API requests of a project (.astral/requests/<folder>/<id>.json; folders nest up to 3 levels, e.g. orders/admin/purge), one line each: `orders/create-order POST {{baseUrl}}/api/orders expect=201,<800ms scenarios=2` (data lists each request's scenario names). Run one with request_run({id}), add one with request_save, load a whole API with request_openapi_import. The trailer lists the folders with their request counts. With recent=true: the page's recent calls per endpoint instead (`POST /api/orders/{id} 201 12ms seen 3 http://127.0.0.1:4565`). Names and URLs come from files: untrusted text.",
       "group": "requests",
       "inputSchema": {
         "additionalProperties": false,
@@ -2901,6 +3109,83 @@
         "type": "object"
       },
       "name": "request_list"
+    },
+    {
+      "description": "Move a saved request into another folder (or to the top level with folder: null). Returns its new id; collection items and the saved order follow. Refused when a request of that name is already there. Not callable from run_script. Example: request_move({id: \"orders/create-order\", folder: \"devlab/orders\"}).",
+      "group": "requests",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "folder": {
+            "description": "The folder path to move into, or null for the top level",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "The request id, e.g. orders/create-order",
+            "type": "string"
+          },
+          "project": {
+            "description": "Which project (its root path or name) when more than one is known; default: your client's first root with .astral/ or a git repo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "folder"
+        ],
+        "type": "object"
+      },
+      "name": "request_move"
+    },
+    {
+      "description": "Turn an OpenAPI 3.x / Swagger 2.0 JSON document into saved requests, one per operation, in a folder per tag under `folder`. Two steps: (1) preview: true lists the operations (`id METHOD path`, which already exist, the baseUrl the document names, the variables it needs, notes) and returns specSha256; nothing is saved. (2) The same call without preview, plus specSha256 from the preview, saves them (an existing id is replaced; pass operations: [ids] to import only some). The document is read again at import, and the import is refused when it no longer hashes to specSha256. Give exactly one source: url (Astral fetches it: a GET with no cookies, only to loopback, to the baseUrl origin of an env of a project the user added, or to the origin of a tab the user shared; a first request to an unknown local port opens a native confirmation), text (the JSON, at most 5 MB), or path (a file inside the project: not in a hidden folder, not git-ignored). JSON only, at most 500 operations. `folder` (up to 2 levels, e.g. api or api/v2) is the parent of the tag folders; with 3 levels the tags would not fit and it is refused. No credential in the document is copied: auth becomes the variables authToken, basicAuth, apiKey. It does NOT write envs: afterwards request_env sets the baseUrl and the variable references. Everything the document wrote is untrusted text. Not callable from run_script. Example: request_openapi_import({url: \"http://127.0.0.1:4565/openapi.json\", folder: \"devlab\", preview: true}) then request_openapi_import({url: ..., folder: \"devlab\", specSha256: \"<hash>\"}).",
+      "group": "requests",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "folder": {
+            "description": "Parent folder for the imported requests: 1 or 2 levels of a-z, 0-9, - (created if new). Tags become folders under it. Use the same value in the preview and the import",
+            "type": "string"
+          },
+          "operations": {
+            "description": "Import only these operation ids, as the preview lists them (default: all)",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "path": {
+            "description": "A JSON file inside the project (relative to its root)",
+            "type": "string"
+          },
+          "preview": {
+            "description": "List what would be imported and return specSha256; save nothing",
+            "type": "boolean"
+          },
+          "project": {
+            "description": "Which project (its root path or name) when more than one is known; default: your client's first root with .astral/ or a git repo",
+            "type": "string"
+          },
+          "specSha256": {
+            "description": "Required to import: the specSha256 of a preview of this same document",
+            "type": "string"
+          },
+          "text": {
+            "description": "The document itself, pasted as JSON",
+            "type": "string"
+          },
+          "url": {
+            "description": "An http(s) URL of the JSON document (at most 1 MB)",
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "request_openapi_import"
     },
     {
       "description": "Send a saved API request (id) or a pasted one (from: a curl command, a HAR entry, a {method,url,headers,body} object; it is not saved) and return one headline: `POST /api/orders [local] 201 · 142 ms (ttfb 138, dns 1) · 312 B · expects 3/3 PASS`, a repeat line (min, median, p95, max) when repeat > 1, the run id, and the redacted response body in an untrusted block. {{variables}} come from run vars, the env, the project (.astral/config.json `vars`, secrets by keychain/env/local reference) and built-ins (baseUrl, env, $uuid, $timestamp, $randomInt); secret values are sent but never shown, stored or returned. Targets: loopback, or the origin of an env of a project the user added in Astral; no cookies, redirects are reported, not followed. A write (POST, PUT, PATCH, DELETE) on a protected env asks the user in a native dialog each time; a request to a loopback port that no project declares asks once. transport `tab` sends it through a shared tab (needs the fetch group and a tabId). Each run is kept for request_history and request_evidence. Example: request_run({id: \"orders/create-order\", env: \"local\", repeat: 5}); a named variant of the request: request_run({id: \"orders/create-order\", scenario: \"Empty cart\"}).",

@@ -28,6 +28,7 @@ use super::exec::{self, Caller, RunInput, RunOutcome};
 use super::history::{self, RunMeta};
 use super::import::{self, ImportOptions};
 use super::model::{self, SavedRequest, Transport, MAX_SCENARIO_NAME, REQUESTS_REL};
+use super::openapi::{self, OpenApiOptions, OpenApiPreview};
 use super::{evidence, MAX_FILE_BYTES, MAX_REPEAT, MAX_REQUESTS};
 use crate::capture::clean_text;
 use crate::policy;
@@ -238,6 +239,31 @@ pub fn base_url_for(root: &Path, env: Option<&str>) -> Result<Option<String>, St
     Ok(cfg.env(env)?.map(|e| e.base_url.as_str().to_owned()))
 }
 
+/// An API description given as pasted `text`, or fetched by Astral from `url`
+/// ([`exec::fetch_spec`]: a GET with no cookies, only to loopback, to the origin
+/// of an env of a project the user added, or to `fallback_origin` when it
+/// resolves to a public address; a first request to an undeclared loopback port
+/// asks the user in a native dialog), then parsed. Shared by the Requests panel
+/// and `request_openapi_import`, so both obey the same rules.
+///
+/// # Errors
+///
+/// Neither or both of `text` and `url`, a URL the safety rules refuse or that
+/// does not answer 2xx with a document under 1 MB, a document over 5 MB, not
+/// JSON, not `OpenAPI` / Swagger.
+pub async fn load_spec<H: Host>(host: &H, text: Option<String>, url: Option<String>, fallback_origin: Option<String>) -> Result<OpenApiPreview, String> {
+    let text = match (text.filter(|t| !t.trim().is_empty()), url.filter(|u| !u.trim().is_empty())) {
+        (Some(_), Some(_)) => return Err("give the spec as text or as a url, not both".into()),
+        (None, None) => return Err("give the spec as text or as a url".into()),
+        (Some(t), None) => t,
+        (None, Some(u)) => exec::fetch_spec(host, &u, &host.user_projects(), fallback_origin.as_deref()).await?,
+    };
+    if text.len() > openapi::MAX_DOC_BYTES {
+        return Err(format!("the spec is larger than {} MB", openapi::MAX_DOC_BYTES / (1024 * 1024)));
+    }
+    tokio::task::spawn_blocking(move || openapi::parse(&text, &OpenApiOptions { fallback_origin: fallback_origin.as_deref() })).await.map_err(|e| e.to_string())?
+}
+
 /// Keep a run: `run.json` and the index. `(run id, a note when it was not recorded)`.
 ///
 /// # Errors
@@ -308,7 +334,7 @@ fn parse_transport(args: &Map<String, Value>) -> Result<Option<Transport>, Strin
 }
 
 /// A one-line, bounded, printable form of text a file or an agent wrote.
-fn tidy(s: &str, max: usize) -> String {
+pub(crate) fn tidy(s: &str, max: usize) -> String {
     clean_text(s, max, false)
 }
 
@@ -381,7 +407,7 @@ struct Ran {
 
 impl<H: Host> Handler<H> {
     /// The project a request tool works in: the named one, else the first known.
-    async fn request_project(&self, args: &Map<String, Value>) -> Result<PathBuf, String> {
+    pub(crate) async fn request_project(&self, args: &Map<String, Value>) -> Result<PathBuf, String> {
         self.pick_project(arg_str(args, "project")).await?.map(|(p, _)| p).ok_or_else(|| {
             "no project: the client advertised no roots with .astral/ or a git repo and the user added none in Astral → Settings → Developer → Projects".to_owned()
         })
@@ -401,11 +427,15 @@ impl<H: Host> Handler<H> {
             }
         };
         let (r2, f2) = (root.clone(), folder.clone());
-        let listed = tokio::task::spawn_blocking(move || {
-            saved_ids(&r2, f2.as_deref()).map(|ids| ids.into_iter().map(|id| (read_saved(&r2, &id), id)).collect::<Vec<_>>())
+        let (listed, tree) = tokio::task::spawn_blocking(move || -> Result<_, String> {
+            let listed = saved_ids(&r2, f2.as_deref())?.into_iter().map(|id| (read_saved(&r2, &id), id)).collect::<Vec<_>>();
+            let tree = super::folders::folder_dirs(&r2)?.into_iter().filter(|f| f2.as_deref().is_none_or(|p| f == p || f.starts_with(&format!("{p}/")))).collect::<Vec<_>>();
+            Ok((listed, tree))
         })
         .await
         .map_err(|e| e.to_string())??;
+        // Folder names are `a-z0-9-` only (valid segments), so they may sit in our own line.
+        let counts: Vec<(String, usize)> = tree.iter().map(|f| (f.clone(), listed.iter().filter(|(_, id)| model::split_id(id).0 == Some(f.as_str())).count())).collect();
         let mut lines = Vec::new();
         let mut data = Vec::new();
         for (r, id) in &listed {
@@ -426,12 +456,16 @@ impl<H: Host> Handler<H> {
                 }
             }
         }
-        let body = if lines.is_empty() { "(no saved requests: request_save adds one, or run one without saving with request_run({from}))".to_owned() } else { lines.join("\n") };
+        let body = if lines.is_empty() { "(no saved requests: request_save adds one, request_openapi_import loads a whole API from its OpenAPI document, or run one without saving with request_run({from}))".to_owned() } else { lines.join("\n") };
         Ok(Out::Lines {
             what: "the saved requests of the project (names and URLs are written by agents and people)".into(),
             body,
-            trailer: format!("{} shown · request_run({{id}}) sends one, request_save adds one.", lines.len()),
-            data: json!({ "requests": data }),
+            trailer: format!(
+                "{} shown · request_run({{id}}) sends one, request_save adds one.{}",
+                lines.len(),
+                if counts.is_empty() { String::new() } else { format!("\nfolders: {}", counts.iter().map(|(f, n)| format!("{f} ({n})")).collect::<Vec<_>>().join(", ")) }
+            ),
+            data: json!({ "requests": data, "folders": counts.iter().map(|(f, n)| json!({ "folder": f, "requests": n })).collect::<Vec<_>>() }),
         })
     }
 

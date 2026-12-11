@@ -51,7 +51,7 @@ pub async fn confirm(app: &tauri::AppHandle, notice: &ConfirmNotice) -> bool {
         2 => return false,
         _ => {}
     }
-    let ask = crate::commands::secret::confirm_with(app, notice.title(), notice.message(), "Send", "Cancel");
+    let ask = crate::commands::secret::confirm_with(app, notice.title(), notice.message(), notice.ok_label(), "Cancel");
     tokio::time::timeout(CONFIRM_TIMEOUT, ask).await.unwrap_or(false)
 }
 
