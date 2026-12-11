@@ -18,10 +18,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Compatibility (#212): saved requests with scenarios, or in nested folders, are not readable by Astral 0.2.13 (it rejects unknown keys). Everyone who shares the repository needs 0.2.14 or later before such requests are saved; requests without scenarios stay readable by 0.2.13.
 - The agentic chat is opt-in (#209): it is off on new installs, with no sidebar or floating button, and turns on when you save a BYOK key or by hand in Settings → General. Existing users keep it. With it off, the input bar only searches and opens URLs, and turning it off also turns Browse mode off.
 
 ### Fixed
 
+- Requests: dropping a request where it already was no longer moves it, panels shrunk to fit a smaller canvas get their size back when it grows, the panel no longer overwrites a collection changed by an agent, and a collection run cannot start twice.
+- Requests set up by agents (#212), after review: replacing saved requests with an OpenAPI import, deleting an env and attaching a new secret reference to an env each ask in a native dialog (the secret one names the env, the origin it will be sent to and the variable names); a folder delete is refused if its requests changed while the dialog was open, and a missing folder gets no dialog; `baseUrl`, `env` and `$` names cannot be defined as variables (an existing config that has one keeps loading and the name is ignored with a warning); a collection's name and an env's URL are no longer in Astral's own result text; a folder rename reports what it could not update instead of failing after the move; names with no ASCII letters get a distinct request or collection id; a collection run takes its place before reading the file so an early cancel works, and its progress event carries the project.
+- Local services: Force on a row that kept running after a stop shows only the force confirmation and sends SIGKILL, instead of asking to stop again and sending SIGTERM first.
 - The Requests panel layout (#210): the left column no longer overflows its edge, the save actions moved to the editor header, and the recent calls and the import notice read cleanly.
 - Panels no longer stick out past the window when it shrinks: free panels shrink and move back inside, a maximized panel follows the window, also for layouts restored at startup. The Requests panel adapts to its own width: the list becomes a drawer on narrow panels, Save turns into icon buttons, and Send stays visible (#212).
 
