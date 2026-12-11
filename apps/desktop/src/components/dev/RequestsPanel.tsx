@@ -8,11 +8,12 @@
  * values are write-only here: typed into a password field, sent once, cleared.
  */
 
-import { type Component, For, Show, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
+import { type Component, For, Show, createEffect, createSignal, on, onCleanup, onMount } from 'solid-js';
 
 import { t } from '../../i18n';
 import type { RequestPanelRect, RequestVarInfo } from '../../lib/commands';
-import { diffRuns, formatMs, groupByFolder, statusFamily, STATUS_COLOR } from '../../lib/requests';
+import { FolderPlusIcon } from '../../lib/icons';
+import { diffRuns, formatMs, statusFamily, STATUS_COLOR } from '../../lib/requests';
 import {
   currentEnvInfo,
   currentProject,
@@ -30,7 +31,6 @@ import {
   requestsHistoryList,
   requestsImportError,
   requestsImported,
-  requestsLoading,
   requestsProjectRoot,
   requestsProjectsList,
   requestsRecentList,
@@ -43,10 +43,21 @@ import {
   setRequestsEnv,
   setSecretVar,
 } from '../../store/requests';
+import {
+  loadCollections,
+  refreshCollection,
+  requestCollectionId,
+  requestCollections,
+  requestsView,
+  setRequestsView,
+} from '../../store/requests-collections';
 import { importOpenApiUrl, importPastedText } from '../../store/requests-openapi';
+import { RQ_CSS } from './IconButton';
 import OpenApiImport from './OpenApiImport';
+import { RequestCollectionsList, RequestCollectionView } from './RequestCollections';
 import RequestEditor from './RequestEditor';
 import RequestResponse from './RequestResponse';
+import { NewFolderForm, RequestsTree } from './RequestsTree';
 import { buttonStyle, chipStyle, fitButtonStyle, inputStyle, monoInputStyle, sectionLabelStyle } from './requests-ui';
 
 /** One variable row: set / unset, and "Set secret…" for a keychain, env or local one. */
@@ -112,7 +123,12 @@ export const RequestsPanel: Component = () => {
     onCleanup(() => clearInterval(timer));
   });
 
-  const folders = createMemo(() => groupByFolder(requestsBriefs(), needle()));
+  const [newFolder, setNewFolder] = createSignal(false);
+
+  // Collections live in the project: reload them when it changes, and re-read the open one when the list
+  // reloads (a folder rename or a move rewrites the ids its items point to).
+  createEffect(on(requestsProjectRoot, () => void loadCollections()));
+  createEffect(on(requestsBriefs, () => void refreshCollection(), { defer: true }));
   const project = currentProject;
   const envVars = () => project()?.envVars[requestsEnv() ?? ''] ?? [];
 
@@ -138,6 +154,7 @@ export const RequestsPanel: Component = () => {
       }}
       style={{ flex: '1', 'min-height': '0', display: 'flex', 'flex-direction': 'column', background: 'var(--surface-1)', color: 'var(--text-primary)', ...demoVars() }}
     >
+      <style>{RQ_CSS}</style>
       <div style={{ display: 'flex', gap: 'var(--space-2)', 'align-items': 'center', padding: 'var(--space-2) var(--space-3)', 'border-bottom': '1px solid var(--border)', 'flex-wrap': 'wrap' }}>
         <Show when={requestsProjectsList().length > 0}>
           <select
@@ -193,6 +210,28 @@ export const RequestsPanel: Component = () => {
         <div style={{ flex: '1', 'min-height': '0', display: 'flex' }}>
           <Show when={!requestsDemo()}>
             <div data-requests-left style={{ width: '270px', 'flex-shrink': '0', 'min-width': '0', 'overflow-x': 'hidden', 'border-right': '1px solid var(--border)', display: 'flex', 'flex-direction': 'column', 'min-height': '0' }}>
+              <div role="tablist" data-requests-view-tabs style={{ display: 'flex', gap: '2px', padding: 'var(--space-2) var(--space-2) 0' }}>
+                <For each={['requests', 'collections'] as const}>
+                  {(v) => (
+                    <button
+                      type="button"
+                      role="tab"
+                      data-requests-view={v}
+                      aria-selected={requestsView() === v}
+                      onClick={() => setRequestsView(v)}
+                      style={{
+                        flex: '1', 'min-width': '0', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap', background: 'none', border: 'none', cursor: 'pointer', 'font-family': 'inherit', 'font-size': 'var(--font-small)', padding: '4px 6px',
+                        color: requestsView() === v ? 'var(--text-primary)' : 'var(--text-muted)',
+                        'border-bottom': requestsView() === v ? '2px solid var(--accent)' : '2px solid var(--border-subtle)',
+                      }}
+                    >
+                      {v === 'requests' ? t('requests.view_requests') : t('requests.view_collections')}
+                      <Show when={v === 'collections' && requestCollections().length > 0}> ({requestCollections().length})</Show>
+                    </button>
+                  )}
+                </For>
+              </div>
+              <Show when={requestsView() === 'requests'}>
               <div style={{ padding: 'var(--space-2)', display: 'flex', 'flex-direction': 'column', gap: '6px' }}>
                 <input
                   type="search"
@@ -206,7 +245,11 @@ export const RequestsPanel: Component = () => {
                 <div style={{ display: 'flex', 'flex-wrap': 'wrap', gap: '4px' }}>
                   <button type="button" data-requests-new onClick={() => newRequest()} style={{ ...buttonStyle, ...fitButtonStyle }}>{t('requests.new')}</button>
                   <button type="button" data-requests-paste-toggle aria-expanded={pasting()} onClick={() => setPasting(!pasting())} style={{ ...buttonStyle, ...fitButtonStyle }}>{t('requests.paste')}</button>
+                  <button type="button" data-requests-new-folder aria-expanded={newFolder()} title={t('requests.folder_new')} onClick={() => setNewFolder(!newFolder())} style={{ ...buttonStyle, ...fitButtonStyle, display: 'inline-flex', gap: '4px', 'align-items': 'center', 'justify-content': 'center' }}><FolderPlusIcon size={12} />{t('requests.folder_new')}</button>
                 </div>
+                <Show when={newFolder()}>
+                  <NewFolderForm onDone={() => setNewFolder(false)} />
+                </Show>
                 <Show when={pasting()}>
                   <div data-requests-paste style={{ display: 'flex', 'flex-direction': 'column', gap: '4px' }}>
                     <textarea
@@ -270,50 +313,13 @@ export const RequestsPanel: Component = () => {
                 </Show>
               </div>
 
-              <div role="tree" data-requests-tree style={{ flex: '1', 'min-height': '0', 'overflow-y': 'auto', padding: '0 var(--space-2)' }}>
-                <Show when={requestsLoading() && requestsBriefs().length === 0}>
-                  <div style={{ color: 'var(--text-muted)', 'font-size': 'var(--font-small)', padding: 'var(--space-2)' }}>{t('requests.loading')}</div>
-                </Show>
-                <Show when={!requestsLoading() && requestsBriefs().length === 0}>
-                  <div data-requests-empty style={{ color: 'var(--text-muted)', 'font-size': 'var(--font-small)', padding: 'var(--space-2)' }}>{t('requests.empty')}</div>
-                </Show>
-                <Show when={requestsBriefs().length > 0 && folders().length === 0}>
-                  <div data-requests-no-match style={{ color: 'var(--text-muted)', 'font-size': 'var(--font-small)', padding: 'var(--space-2)' }}>{t('requests.no_match')}</div>
-                </Show>
-                <For each={folders()}>
-                  {(g) => (
-                    <div role="group" data-requests-folder={g.folder}>
-                      <Show when={g.folder !== ''}>
-                        <div style={{ ...sectionLabelStyle, padding: '6px 4px 2px' }}>{g.folder}</div>
-                      </Show>
-                      <For each={g.items}>
-                        {(r) => (
-                          <button
-                            type="button"
-                            role="treeitem"
-                            data-requests-item={r.id}
-                            aria-selected={requestsDraft().id === r.id}
-                            title={r.error ? r.error : r.summary}
-                            disabled={!!r.error}
-                            onClick={() => void openRequest(r.id)}
-                            style={{
-                              display: 'flex', gap: '6px', 'align-items': 'center', width: '100%', 'text-align': 'left', padding: '4px 6px',
-                              background: requestsDraft().id === r.id ? 'var(--accent-bg)' : 'none', border: 'none', 'border-radius': 'var(--radius-md)',
-                              cursor: r.error ? 'default' : 'pointer', color: r.error ? 'var(--red)' : 'var(--text-primary)', 'font-family': 'inherit', 'font-size': 'var(--font-small)',
-                            }}
-                          >
-                            <Show when={!r.error}>
-                              <span class="mono" style={{ 'font-size': 'var(--font-caption)', 'font-weight': '700', color: 'var(--text-secondary)', 'min-width': '40px' }}>{r.method}</span>
-                            </Show>
-                            <span style={{ flex: '1', 'min-width': '0', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>{r.name || r.id}</span>
-                          </button>
-                        )}
-                      </For>
-                    </div>
-                  )}
-                </For>
-              </div>
+              <RequestsTree needle={needle()} />
+            </Show>
+            <Show when={requestsView() === 'collections'}>
+              <RequestCollectionsList />
+            </Show>
 
+            <Show when={requestsView() === 'requests'}>
               <div data-requests-recent style={{ 'border-top': '1px solid var(--border)', padding: 'var(--space-2)', 'max-height': '34%', 'overflow-y': 'auto', display: 'flex', 'flex-direction': 'column', gap: '4px' }}>
                 <div style={sectionLabelStyle}>{t('requests.recent')}</div>
                 <Show when={requestsRecentList().length === 0}>
@@ -332,6 +338,7 @@ export const RequestsPanel: Component = () => {
                   )}
                 </For>
               </div>
+            </Show>
 
               <div data-requests-vars style={{ 'border-top': '1px solid var(--border)', padding: 'var(--space-2)', 'max-height': '34%', 'overflow-y': 'auto', display: 'flex', 'flex-direction': 'column', gap: '6px' }}>
                 <div style={sectionLabelStyle}>{t('requests.variables')}</div>
@@ -370,10 +377,24 @@ export const RequestsPanel: Component = () => {
               )}
             </Show>
 
-            <RequestEditor />
-            <RequestResponse getRect={rect} />
+            <Show
+              when={requestsView() === 'collections' && !requestsDemo()}
+              fallback={
+                <>
+                  <RequestEditor />
+                  <RequestResponse getRect={rect} />
+                </>
+              }
+            >
+              <Show
+                when={requestCollectionId()}
+                fallback={<div data-requests-collection-none style={{ color: 'var(--text-muted)', 'font-size': 'var(--font-small)' }}>{t('requests.coll_pick')}</div>}
+              >
+                <RequestCollectionView />
+              </Show>
+            </Show>
 
-            <Show when={!requestsDemo() && requestsHistoryList().length > 0}>
+            <Show when={!requestsDemo() && requestsView() === 'requests' && requestsHistoryList().length > 0}>
               <div data-requests-history style={{ display: 'flex', 'flex-direction': 'column', gap: '2px', 'border-top': '1px solid var(--border-subtle)', 'padding-top': 'var(--space-2)' }}>
                 <div style={sectionLabelStyle}>{t('requests.history')}</div>
                 <For each={requestsHistoryList()}>
@@ -391,6 +412,7 @@ export const RequestsPanel: Component = () => {
                         <span class="mono" style={{ 'min-width': '64px' }}>{formatMs(h.ms)}</span>
                         <span data-requests-history-verdict={h.passed ? 'pass' : 'fail'} style={{ color: h.passed ? 'var(--green)' : 'var(--red)', 'font-weight': '600', 'min-width': '36px' }}>{h.passed ? t('requests.pass') : t('requests.fail')}</span>
                         <Show when={h.repeats > 1}><span style={chipStyle}>×{h.repeats}</span></Show>
+                        <Show when={h.scenario}><span data-requests-history-scenario title={t('requests.scenario')} style={{ ...chipStyle, 'min-width': '0', 'max-width': '120px', overflow: 'hidden', 'text-overflow': 'ellipsis' }}>{h.scenario}</span></Show>
                         <span data-requests-history-diff style={{ flex: '1', color: 'var(--text-muted)', 'font-size': 'var(--font-caption)' }}>
                           <Show when={diff()}>
                             {(d) => (

@@ -178,3 +178,17 @@ export const XIcon = svg(() => <>
   <line x1="18" y1="6" x2="6" y2="18" />
   <line x1="6" y1="6" x2="18" y2="18" />
 </>);
+
+export const FolderIcon = svg(() => <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />);
+
+export const FolderPlusIcon = svg(() => <>
+  <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+  <line x1="12" y1="11" x2="12" y2="17" />
+  <line x1="9" y1="14" x2="15" y2="14" />
+</>);
+
+export const ChevronRightIcon = svg(() => <polyline points="9 18 15 12 9 6" />);
+
+export const ChevronDownIcon = svg(() => <polyline points="6 9 12 15 18 9" />);
+
+export const PlayIcon = svg(() => <polygon points="5 3 19 12 5 21 5 3" />);

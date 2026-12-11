@@ -12,6 +12,7 @@ import type {
   RequestExpect,
   RequestHistoryEntry,
   RequestJsonPathCheck,
+  RequestScenario,
   RequestShownTimings,
   RequestStatusSpec,
   RequestVarInfo,
@@ -358,7 +359,33 @@ export interface RequestDraft {
   expectContains: string;
   expectJsonPath: JsonPathRow[];
   notes: string;
+  /** Named variants (#212). The fields above are the implicit `Default`. */
+  scenarios: ScenarioDraft[];
 }
+
+/** The groups of fields a scenario can replace wholesale. */
+export type ScenarioGroup = 'query' | 'headers' | 'body' | 'expect' | 'notes';
+export const SCENARIO_GROUPS: readonly ScenarioGroup[] = ['query', 'headers', 'body', 'expect', 'notes'];
+
+export type BodyFields = Pick<RequestDraft, 'bodyType' | 'bodyText' | 'contentType' | 'form'>;
+export type ExpectFields = Pick<RequestDraft, 'expectStatus' | 'expectMaxMs' | 'expectContains' | 'expectJsonPath'>;
+
+/**
+ * A scenario as the editor holds it: a group that is present REPLACES the request's group, an absent one
+ * inherits it (the same rule as Rust's `SavedRequest::resolve`). Kept in editor shape so a half-typed value
+ * (a JSON body with no text yet) survives until it is saved.
+ */
+export interface ScenarioDraft {
+  name: string;
+  query?: Row[];
+  headers?: Row[];
+  body?: BodyFields;
+  expect?: ExpectFields;
+  notes?: string;
+}
+
+const BODY_KEYS: ReadonlyArray<keyof BodyFields> = ['bodyType', 'bodyText', 'contentType', 'form'];
+const EXPECT_KEYS: ReadonlyArray<keyof ExpectFields> = ['expectStatus', 'expectMaxMs', 'expectContains', 'expectJsonPath'];
 
 export const METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'] as const;
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -368,7 +395,7 @@ export const isWriteMethod = (method: string): boolean => WRITE_METHODS.has(meth
 export function emptyDraft(): RequestDraft {
   return {
     name: '', ticket: '', method: 'GET', url: '{{baseUrl}}/', query: [], headers: [], bodyType: 'none', bodyText: '',
-    contentType: '', form: [], transport: 'auto', expectStatus: '', expectMaxMs: '', expectContains: '', expectJsonPath: [], notes: '',
+    contentType: '', form: [], transport: 'auto', expectStatus: '', expectMaxMs: '', expectContains: '', expectJsonPath: [], notes: '', scenarios: [],
   };
 }
 
@@ -411,13 +438,42 @@ function valueText(v: unknown): string {
   return typeof v === 'string' ? v : JSON.stringify(v);
 }
 
-export function draftFromSaved(req: SavedRequest, id?: string): RequestDraft {
-  const body: RequestBody = req.body ?? { type: 'none' };
-  const jsonPath: JsonPathRow[] = (req.expect?.jsonPath ?? []).map((c) => {
+export function bodyFieldsFrom(body: RequestBody | undefined): BodyFields {
+  const b: RequestBody = body ?? { type: 'none' };
+  return {
+    bodyType: b.type,
+    bodyText: b.type === 'json' ? JSON.stringify(b.json, null, 2) : b.type === 'text' ? b.text : '',
+    contentType: b.type === 'text' ? b.contentType ?? '' : '',
+    form: b.type === 'form' ? rowsFromRecord(b.form) : [],
+  };
+}
+
+export function expectFieldsFrom(expect: RequestExpect | undefined): ExpectFields {
+  const jsonPath: JsonPathRow[] = (expect?.jsonPath ?? []).map((c) => {
     if (c.equals !== undefined) return { path: c.path, op: 'equals', value: valueText(c.equals) };
     if (c.notEquals !== undefined) return { path: c.path, op: 'notEquals', value: valueText(c.notEquals) };
     return { path: c.path, op: 'exists', value: '' };
   });
+  return {
+    expectStatus: statusSpecText(expect?.status),
+    expectMaxMs: expect?.maxMs !== undefined ? String(expect.maxMs) : '',
+    expectContains: expect?.contains ?? '',
+    expectJsonPath: jsonPath,
+  };
+}
+
+export function scenarioToDraft(s: RequestScenario): ScenarioDraft {
+  return {
+    name: s.name,
+    ...(s.query !== undefined ? { query: rowsFromRecord(s.query) } : {}),
+    ...(s.headers !== undefined ? { headers: rowsFromRecord(s.headers) } : {}),
+    ...(s.body !== undefined ? { body: bodyFieldsFrom(s.body) } : {}),
+    ...(s.expect !== undefined ? { expect: expectFieldsFrom(s.expect) } : {}),
+    ...(s.notes !== undefined ? { notes: s.notes } : {}),
+  };
+}
+
+export function draftFromSaved(req: SavedRequest, id?: string): RequestDraft {
   return {
     id,
     name: req.name ?? '',
@@ -426,16 +482,11 @@ export function draftFromSaved(req: SavedRequest, id?: string): RequestDraft {
     url: req.url ?? '',
     query: rowsFromRecord(req.query),
     headers: rowsFromRecord(req.headers),
-    bodyType: body.type,
-    bodyText: body.type === 'json' ? JSON.stringify(body.json, null, 2) : body.type === 'text' ? body.text : '',
-    contentType: body.type === 'text' ? body.contentType ?? '' : '',
-    form: body.type === 'form' ? rowsFromRecord(body.form) : [],
+    ...bodyFieldsFrom(req.body),
     transport: req.transport ?? 'auto',
-    expectStatus: statusSpecText(req.expect?.status),
-    expectMaxMs: req.expect?.maxMs !== undefined ? String(req.expect.maxMs) : '',
-    expectContains: req.expect?.contains ?? '',
-    expectJsonPath: jsonPath,
+    ...expectFieldsFrom(req.expect),
     notes: req.notes ?? '',
+    scenarios: (req.scenarios ?? []).map(scenarioToDraft),
   };
 }
 
@@ -495,7 +546,149 @@ export function draftToRequest(d: RequestDraft): SavedRequest {
     ...(d.transport !== 'auto' ? { transport: d.transport } : {}),
     ...(expect ? { expect } : {}),
     ...(d.notes.trim() ? { notes: d.notes } : {}),
+    ...(d.scenarios.length ? { scenarios: d.scenarios.map(scenarioToWire) } : {}),
   };
+}
+
+/** A scenario as the file takes it: only the groups it overrides; a body with nothing in it is `{type: 'none'}`. */
+export function scenarioToWire(s: ScenarioDraft): RequestScenario {
+  const base = emptyDraft();
+  return {
+    name: s.name.trim(),
+    ...(s.query ? { query: recordFromRows(s.query) } : {}),
+    ...(s.headers ? { headers: recordFromRows(s.headers) } : {}),
+    ...(s.body ? { body: bodyOf({ ...base, ...s.body }) ?? { type: 'none' as const } } : {}),
+    ...(s.expect ? { expect: expectOf({ ...base, ...s.expect }) ?? {} } : {}),
+    ...(s.notes !== undefined ? { notes: s.notes } : {}),
+  };
+}
+
+// ── Scenarios (#212) ────────────────────────────────────────────────────────
+
+/** The name of the implicit scenario: the request's own fields. */
+export const DEFAULT_SCENARIO = 'Default';
+export const MAX_SCENARIOS = 50;
+export const MAX_SCENARIO_NAME = 80;
+
+const GROUP_OF: Record<string, ScenarioGroup | undefined> = {
+  query: 'query', headers: 'headers', notes: 'notes',
+  ...Object.fromEntries(BODY_KEYS.map((k) => [k, 'body' as const])),
+  ...Object.fromEntries(EXPECT_KEYS.map((k) => [k, 'expect' as const])),
+};
+
+export const findScenario = (d: RequestDraft, name: string | null | undefined): ScenarioDraft | undefined =>
+  name ? d.scenarios.find((s) => s.name === name) : undefined;
+
+/** What the editor shows: the request's fields with the scenario's groups laid over them. */
+export function effectiveDraft(d: RequestDraft, name: string | null | undefined): RequestDraft {
+  const s = findScenario(d, name);
+  if (!s) return d;
+  return {
+    ...d,
+    ...(s.query ? { query: s.query } : {}),
+    ...(s.headers ? { headers: s.headers } : {}),
+    ...(s.body ?? {}),
+    ...(s.expect ?? {}),
+    ...(s.notes !== undefined ? { notes: s.notes } : {}),
+  };
+}
+
+/** The groups the scenario overrides. */
+export function scenarioOverrides(d: RequestDraft, name: string | null | undefined): ScenarioGroup[] {
+  const s = findScenario(d, name);
+  if (!s) return [];
+  return SCENARIO_GROUPS.filter((g) => s[g] !== undefined);
+}
+
+const pick = <T extends object, K extends keyof T>(o: T, keys: ReadonlyArray<K>): Pick<T, K> =>
+  Object.fromEntries(keys.map((k) => [k, o[k]])) as Pick<T, K>;
+
+/**
+ * Applies an editor patch. With a scenario selected, a field of a scenario group is written into that
+ * scenario (the whole group becomes an override, starting from what was shown); other fields (name, URL,
+ * method, ticket, transport) belong to the request.
+ */
+export function patchWithScenario(d: RequestDraft, name: string | null | undefined, patch: Partial<RequestDraft>): RequestDraft {
+  const s = findScenario(d, name);
+  if (!s) return { ...d, ...patch };
+  const touched = new Set<ScenarioGroup>();
+  const basePatch: Partial<RequestDraft> = {};
+  for (const [k, v] of Object.entries(patch)) {
+    const g = GROUP_OF[k];
+    if (g) touched.add(g);
+    else (basePatch as Record<string, unknown>)[k] = v;
+  }
+  if (touched.size === 0) return { ...d, ...basePatch };
+  const eff = { ...effectiveDraft(d, name), ...patch };
+  const next: ScenarioDraft = { ...s };
+  if (touched.has('query')) next.query = eff.query;
+  if (touched.has('headers')) next.headers = eff.headers;
+  if (touched.has('body')) next.body = pick(eff, BODY_KEYS);
+  if (touched.has('expect')) next.expect = pick(eff, EXPECT_KEYS);
+  if (touched.has('notes')) next.notes = eff.notes;
+  return { ...d, ...basePatch, scenarios: d.scenarios.map((x) => (x === s ? next : x)) };
+}
+
+/** Drops one override: the scenario inherits that group from the request again. */
+export function resetScenarioGroup(d: RequestDraft, name: string, group: ScenarioGroup): RequestDraft {
+  return {
+    ...d,
+    scenarios: d.scenarios.map((s) => {
+      if (s.name !== name) return s;
+      const { [group]: _dropped, ...rest } = s;
+      return rest as ScenarioDraft;
+    }),
+  };
+}
+
+export type ScenarioNameError = 'empty' | 'default' | 'long' | 'duplicate' | 'max';
+
+/** Why a scenario name is refused (Rust enforces the same rules), or null. `except` is the scenario being renamed. */
+export function scenarioNameError(name: string, existing: readonly string[], except?: string): ScenarioNameError | null {
+  const n = name.trim();
+  if (n === '') return 'empty';
+  if (n.length > MAX_SCENARIO_NAME) return 'long';
+  if (n.toLowerCase() === DEFAULT_SCENARIO.toLowerCase()) return 'default';
+  const others = existing.filter((e) => e !== except);
+  if (others.some((e) => e.toLowerCase() === n.toLowerCase())) return 'duplicate';
+  if (except === undefined && existing.length >= MAX_SCENARIOS) return 'max';
+  return null;
+}
+
+/** `Base copy`, `Base copy 2`, … the first that is free. */
+export function uniqueScenarioName(base: string, existing: readonly string[]): string {
+  const taken = new Set(existing.map((e) => e.toLowerCase()));
+  const root = `${base} copy`.slice(0, MAX_SCENARIO_NAME - 4);
+  if (!taken.has(root.toLowerCase())) return root;
+  for (let i = 2; ; i++) {
+    const c = `${root} ${i}`;
+    if (!taken.has(c.toLowerCase())) return c;
+  }
+}
+
+/**
+ * A new scenario. `blank` overrides nothing (it inherits everything); otherwise it starts as a copy of what
+ * the editor shows now, group by group, leaving out the groups that are empty there.
+ */
+export function newScenarioDraft(d: RequestDraft, from: string | null | undefined, name: string, blank: boolean): ScenarioDraft {
+  if (blank) return { name };
+  const eff = effectiveDraft(d, from);
+  const body = pick(eff, BODY_KEYS);
+  const expect = pick(eff, EXPECT_KEYS);
+  const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
+  return {
+    name,
+    ...(eff.query.length ? { query: clone(eff.query) } : {}),
+    ...(eff.headers.length ? { headers: clone(eff.headers) } : {}),
+    ...(eff.bodyType !== 'none' ? { body: clone(body) } : {}),
+    ...(expectOf(eff) ? { expect: clone(expect) } : {}),
+  };
+}
+
+/** A copy of a scenario under a new name. */
+export function duplicateScenario(d: RequestDraft, name: string, copyName: string): ScenarioDraft | undefined {
+  const s = findScenario(d, name);
+  return s ? { ...(JSON.parse(JSON.stringify(s)) as ScenarioDraft), name: copyName } : undefined;
 }
 
 /** Every text of the draft that can carry a `{{variable}}`. */

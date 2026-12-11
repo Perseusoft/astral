@@ -216,6 +216,9 @@ export const RequestResponse: Component<{ getRect: () => RequestPanelRect }> = (
                 <span data-requests-size style={{ color: 'var(--text-secondary)', 'font-size': 'var(--font-small)' }}>{formatBytes(response()!.size)}</span>
               </Show>
               <span style={{ flex: '1' }} />
+              <Show when={r().scenario}>
+                <span data-requests-run-scenario title={t('requests.scenario')} style={{ ...chipStyle, 'min-width': '0', 'max-width': '40%', overflow: 'hidden', 'text-overflow': 'ellipsis' }}>{r().scenario}</span>
+              </Show>
               <span data-requests-verdict={r().passed ? 'pass' : 'fail'} style={{ ...chipStyle, color: r().passed ? 'var(--green)' : 'var(--red)', 'border-color': r().passed ? 'var(--green)' : 'var(--red)', 'font-weight': '700' }}>
                 {r().passed ? t('requests.pass') : t('requests.fail')}
               </span>

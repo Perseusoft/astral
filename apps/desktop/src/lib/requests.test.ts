@@ -4,6 +4,8 @@ import {
   clampRepeat, diffRuns, draftFromSaved, draftToRequest, emptyDraft, folderOf, formatBytes, formatMs, groupByFolder,
   histogramBuckets, isWriteMethod, knownVarNames, offsetToLineCol, parseStatusSpec, prettyJson, splitVars, statusFamily,
   STATUS_COLOR, timingBars, unresolvedVars, validateJson, varNames,
+  effectiveDraft, findScenario, newScenarioDraft, patchWithScenario, resetScenarioGroup, scenarioNameError, scenarioOverrides,
+  uniqueScenarioName,
 } from './requests';
 
 describe('variables', () => {
@@ -168,5 +170,65 @@ describe('draft', () => {
     expect(isWriteMethod('post')).toBe(true);
     expect(isWriteMethod('GET')).toBe(false);
     expect([clampRepeat(0), clampRepeat(7.4), clampRepeat(99), clampRepeat(NaN)]).toEqual([1, 7, 50, 1]);
+  });
+});
+
+describe('scenarios (#212)', () => {
+  const base = draftFromSaved({
+    version: 1, name: 'Create', method: 'POST', url: '{{baseUrl}}/o', headers: { a: '1' }, body: { type: 'json', json: { qty: 2 } },
+    scenarios: [{ name: 'Empty', body: { type: 'json', json: { qty: 0 } } }, { name: 'Bare' }],
+  });
+
+  it('round-trips a file with scenarios and leaves one without untouched', () => {
+    expect(draftToRequest(base).scenarios).toEqual([{ name: 'Empty', body: { type: 'json', json: { qty: 0 } } }, { name: 'Bare' }]);
+    expect('scenarios' in draftToRequest(draftFromSaved({ version: 1, name: 'x', method: 'GET', url: '/' }))).toBe(false);
+  });
+
+  it('a present group replaces the request group, an absent one inherits', () => {
+    const eff = effectiveDraft(base, 'Empty');
+    expect(eff.bodyText).toContain('"qty": 0');
+    expect(eff.headers).toEqual(base.headers);
+    expect(effectiveDraft(base, 'Bare')).toEqual(base);
+    expect(effectiveDraft(base, 'Nope')).toBe(base);
+    expect(scenarioOverrides(base, 'Empty')).toEqual(['body']);
+  });
+
+  it('an empty override stays an override (it empties the group)', () => {
+    const d = patchWithScenario(base, 'Bare', { headers: [] });
+    expect(scenarioOverrides(d, 'Bare')).toEqual(['headers']);
+    expect(draftToRequest(d).scenarios![1]).toEqual({ name: 'Bare', headers: {} });
+    expect(effectiveDraft(d, 'Bare').headers).toEqual([]);
+  });
+
+  it('routes an edit to the scenario, other fields to the request, and reset drops the override', () => {
+    const d = patchWithScenario(base, 'Bare', { url: '/changed', headers: [{ key: 'a', value: '2' }] });
+    expect(d.url).toBe('/changed');
+    expect(d.headers).toEqual(base.headers);
+    expect(findScenario(d, 'Bare')!.headers).toEqual([{ key: 'a', value: '2' }]);
+    expect(findScenario(resetScenarioGroup(d, 'Bare', 'headers'), 'Bare')!.headers).toBeUndefined();
+    expect(patchWithScenario(base, null, { url: '/x' }).url).toBe('/x');
+  });
+
+  it('keeps a json body type chosen before any text is typed', () => {
+    const d = patchWithScenario(base, 'Bare', { bodyType: 'json', bodyText: '' });
+    expect(effectiveDraft(d, 'Bare').bodyType).toBe('json');
+    expect(draftToRequest(d).scenarios![1].body).toEqual({ type: 'none' });
+  });
+
+  it('validates names like Rust', () => {
+    expect(scenarioNameError('  ', [])).toBe('empty');
+    expect(scenarioNameError('default', [])).toBe('default');
+    expect(scenarioNameError('empty', ['Empty'])).toBe('duplicate');
+    expect(scenarioNameError('Empty', ['Empty'], 'Empty')).toBeNull();
+    expect(scenarioNameError('x'.repeat(81), [])).toBe('long');
+    expect(scenarioNameError('new', Array.from({ length: 50 }, (_, i) => `s${i}`))).toBe('max');
+    expect(uniqueScenarioName('Empty', ['Empty copy'])).toBe('Empty copy 2');
+  });
+
+  it('a new scenario is blank or a copy of what is shown, leaving empty groups out', () => {
+    expect(newScenarioDraft(base, null, 'N', true)).toEqual({ name: 'N' });
+    const copy = newScenarioDraft(base, 'Empty', 'N', false);
+    expect(Object.keys(copy).sort()).toEqual(['body', 'headers', 'name']);
+    expect(copy.body!.bodyText).toContain('"qty": 0');
   });
 });

@@ -13,6 +13,7 @@ import {
   knownVarNames,
   splitVars,
   unresolvedVars,
+  scenarioOverrides,
   validateJson,
   type JsonPathRow,
   type Row,
@@ -24,7 +25,9 @@ import {
   requestsDemo,
   requestsDirty,
   requestsDraft,
+  requestsEffective,
   requestsEnv,
+  requestsScenario,
   requestsRepeat,
   requestsRunVars,
   requestsRunning,
@@ -35,6 +38,7 @@ import {
   setRequestsRepeat,
   setRequestsRunVar,
 } from '../../store/requests';
+import { RequestScenarioBar, ScenarioOverrideNote } from './RequestScenarioBar';
 import { buttonStyle, chipStyle, inputStyle, monoInputStyle, primaryButtonStyle } from './requests-ui';
 
 type Tab = 'params' | 'headers' | 'body' | 'expect' | 'notes';
@@ -80,7 +84,10 @@ export const RequestEditor: Component = () => {
   const [asName, setAsName] = createSignal('');
   const [asFolder, setAsFolder] = createSignal('');
   const [confirmDelete, setConfirmDelete] = createSignal(false);
-  const d = requestsDraft;
+  /** What the editor shows: the request with the selected scenario's overrides laid over it. Edits go through `patchDraft`. */
+  const d = requestsEffective;
+  const GROUP = { params: 'query', headers: 'headers', body: 'body', expect: 'expect', notes: 'notes' } as const;
+  const overridden = (k: Tab) => scenarioOverrides(requestsDraft(), requestsScenario()).includes(GROUP[k]);
 
   const configVars = () => [currentProject()?.vars, currentProject()?.envVars[requestsEnv() ?? '']];
   const known = createMemo(() => knownVarNames(configVars(), requestsRunVars()));
@@ -134,6 +141,7 @@ export const RequestEditor: Component = () => {
         </Show>
       </div>
       <Show when={!requestsDemo()}>
+        <RequestScenarioBar />
         <Show when={requestsSaveNote()}>
           <span data-requests-save-note style={{ 'font-size': 'var(--font-caption)', color: 'var(--green)' }}>{requestsSaveNote()}</span>
         </Show>
@@ -285,12 +293,14 @@ export const RequestEditor: Component = () => {
                 }}
               >
                 {t(`requests.tab_${k}`)}{tabCount(k) > 0 ? ` (${tabCount(k)})` : ''}
+                <Show when={overridden(k)}><span data-requests-tab-override={k} title={t('requests.scenario_overridden', { name: requestsScenario() ?? '' })} style={{ color: 'var(--accent)' }}> •</span></Show>
               </button>
             )}
           </For>
         </div>
 
         <div data-requests-tabpanel={tab()} style={{ 'min-height': '60px' }}>
+          <ScenarioOverrideNote group={GROUP[tab()]} />
           <Show when={tab() === 'params'}>
             <KeyValueRows name="query" rows={d().query} onChange={(query) => patchDraft({ query })} />
           </Show>
