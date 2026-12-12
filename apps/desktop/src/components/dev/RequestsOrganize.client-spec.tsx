@@ -232,6 +232,28 @@ describe('scenarios', () => {
     expect(runArgs()[0].scenario).toBeUndefined();
   });
 
+  it('shows a scenario an agent added on disk when the window regains focus, unless there are unsaved edits', async () => {
+    const before = saved['orders/create-order'];
+    try {
+      await mount();
+      await openOrder();
+      saved['orders/create-order'] = { ...before, scenarios: [...before.scenarios!, { name: 'Missing sku', body: { type: 'json', json: { qty: 1 } } }] };
+      window.dispatchEvent(new Event('focus'));
+      await settle();
+      expect([...q<HTMLSelectElement>('[data-requests-scenario]')!.options].map((o) => o.value)).toEqual(['Default', 'Empty cart', 'Big order', 'Missing sku']);
+      // An unsaved edit is never replaced by the file.
+      await click('[data-requests-tab="body"]');
+      await type('[data-requests-body]', '{"sku":"mine"}');
+      saved['orders/create-order'] = before;
+      window.dispatchEvent(new Event('focus'));
+      await settle();
+      expect(q<HTMLTextAreaElement>('[data-requests-body]')!.value).toContain('mine');
+      expect([...q<HTMLSelectElement>('[data-requests-scenario]')!.options].map((o) => o.value)).toContain('Missing sku');
+    } finally {
+      saved['orders/create-order'] = before;
+    }
+  });
+
   it('remembers the scenario per request and selects it again on reopen', async () => {
     await mount();
     await openOrder();

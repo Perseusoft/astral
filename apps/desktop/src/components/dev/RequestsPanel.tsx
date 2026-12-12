@@ -23,6 +23,7 @@ import {
   openRecent,
   openRequest,
   openRun,
+  refreshRequestsFromDisk,
   requestsBriefs,
   requestsDemo,
   requestsDraft,
@@ -140,7 +141,11 @@ export const RequestsPanel: Component = () => {
     const timer = setInterval(() => void loadRequestsRecents(), 4000);
     onCleanup(() => clearInterval(timer));
     // An agent or an editor may have rewritten the open collection while the window was in the background.
-    const onFocus = () => void refreshCollection();
+    // So may the saved requests and the open one (request_save, request_scenario): re-read them too.
+    const onFocus = () => {
+      void refreshCollection();
+      void refreshRequestsFromDisk();
+    };
     window.addEventListener('focus', onFocus);
     onCleanup(() => window.removeEventListener('focus', onFocus));
   });

@@ -385,6 +385,30 @@ export async function openRequest(id: string): Promise<void> {
   }
 }
 
+/**
+ * Re-read the list and the open request from disk: an agent (request_save, request_scenario) or an editor may
+ * have changed them while the window was in the background. Unsaved edits win: a dirty draft is left alone.
+ * The last response stays on screen.
+ */
+export async function refreshRequestsFromDisk(): Promise<void> {
+  const root = projectRoot();
+  if (!root) return;
+  await loadRequestsList();
+  const id = draft().id;
+  if (!id || dirty()) return;
+  const mine = epoch;
+  try {
+    const req = await requestsGet(root, id);
+    if (mine !== epoch || draft().id !== id || dirty()) return;
+    const fresh = draftFromSaved(req, id);
+    setDraft(fresh);
+    const sel = scenario();
+    if (sel && !findScenario(fresh, sel)) setScenarioSignal(null);
+  } catch {
+    // Gone or unreadable now: the list shows that; keep what is on screen.
+  }
+}
+
 export function newRequest(): void {
   setScenarioSignal(null);
   setScenarioErr(null);
