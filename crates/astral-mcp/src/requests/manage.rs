@@ -52,7 +52,7 @@ use crate::server::{arg_bool, arg_str, require, Handler, Host, Out, ToolOut};
 use crate::upload;
 
 /// The tools of this module: all write, so a script may not call them.
-pub const WRITE_TOOLS: &[&str] = &["request_openapi_import", "request_folder", "request_move", "request_delete", "request_collection_save", "request_collection_delete", "request_env"];
+pub const WRITE_TOOLS: &[&str] = &["request_openapi_import", "request_folder", "request_move", "request_delete", "request_scenario", "request_collection_save", "request_collection_delete", "request_env"];
 
 /// Variables set in one `request_env` call.
 const MAX_ENV_VARS: usize = 50;
@@ -97,7 +97,7 @@ fn per_folder(ids: &[String]) -> Vec<(String, usize)> {
 impl<H: Host> Handler<H> {
     /// Ask the person, in a native dialog, to approve a delete an agent asked
     /// for. `what` is Astral's own description, already bounded and quoted.
-    async fn approve_delete(&self, root: &Path, what: String) -> Result<(), String> {
+    pub(crate) async fn approve_delete(&self, root: &Path, what: String) -> Result<(), String> {
         let notice = ConfirmNotice {
             kind: ConfirmKind::Delete,
             method: "DELETE".into(),

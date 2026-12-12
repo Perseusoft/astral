@@ -535,6 +535,8 @@ impl<H: Host> Handler<H> {
                 "request_list" => self.request_list(args).await,
                 "request_run" => self.request_run_tool(args).await,
                 "request_save" => self.request_save(args).await,
+                "request_get" => self.request_get(args).await,
+                "request_scenario" => self.request_scenario(args).await,
                 "request_history" => self.request_history(args).await,
                 "request_evidence" => self.request_evidence(args).await,
                 "request_collections" => self.request_collections(args).await,

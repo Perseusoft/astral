@@ -17,6 +17,7 @@
 //! | [`history`] | stored runs (`run.json`), the index, pruning |
 //! | [`evidence`] | the markdown + JSON export of a stored run, ready for a ticket |
 //! | [`tools`] | the MCP tools and `astral.request` |
+//! | [`scenarios`] | `request_get` and `request_scenario`: read a saved request in full, edit only its scenarios (#212) |
 //! | [`manage`] | the write tools that set a project up: `OpenAPI` import into a folder, folders, moves, deletes, collections, envs (#212) |
 //! | [`exec`] | run a request: variables, secrets, protected-env confirmation, `direct` or `tab`, repeats, assertions |
 
@@ -32,6 +33,7 @@ pub mod model;
 pub mod openapi;
 pub mod plan;
 pub mod recents;
+pub mod scenarios;
 pub mod stats;
 pub mod tools;
 pub mod vars;

@@ -184,7 +184,7 @@ const STREAM_TOOLS: &[&str] = &["streams_list", "stream_messages", "stream_wait"
 
 /// Saved-test tools: one line in the overview instead of one each.
 /// The saved-request tools (#173): one line in the overview.
-const REQUEST_TOOLS: &[&str] = &["request_list", "request_run", "request_save", "request_history", "request_evidence", "request_collections", "request_collection_run", "request_openapi_import", "request_folder", "request_move", "request_delete", "request_collection_save", "request_collection_delete", "request_env"];
+const REQUEST_TOOLS: &[&str] = &["request_list", "request_get", "request_run", "request_save", "request_scenario", "request_history", "request_evidence", "request_collections", "request_collection_run", "request_openapi_import", "request_folder", "request_move", "request_delete", "request_collection_save", "request_collection_delete", "request_env"];
 
 const SAVED_TOOLS: &[&str] = &["test_save", "test_list", "test_get", "test_run", "test_delete", "test_open_in_astral", "astral_project_info", "collections_list", "collection_run", "test_history", "test_run_export", "guide_export", "task_create", "task_list", "task_get", "task_update", "task_delete"];
 
@@ -498,7 +498,7 @@ impl<H: Host> Handler<H> {
         let settings = host.settings();
         let outcome = if tool == "run_script" {
             Err("run_script cannot call itself".to_owned())
-        } else if tool == "test_run" || tool == "collection_run" || tool == "guide_export" || tool == "task_create" || tool == "task_update" || tool == "task_delete" || tool == "services_list" || tool == "request_evidence" || tool == "request_save" || tool == "request_collection_run" || crate::requests::manage::WRITE_TOOLS.contains(&tool) {
+        } else if tool == "test_run" || tool == "collection_run" || tool == "guide_export" || tool == "task_create" || tool == "task_update" || tool == "task_delete" || tool == "services_list" || tool == "request_evidence" || tool == "request_save" || tool == "request_get" || tool == "request_collection_run" || crate::requests::manage::WRITE_TOOLS.contains(&tool) {
             Err(format!("{tool} cannot run inside a script: call the {tool} tool directly"))
         } else if !settings.groups.script || !settings.enabled {
             Err("run_script was turned off by the user (Astral → Settings → Developer)".to_owned())

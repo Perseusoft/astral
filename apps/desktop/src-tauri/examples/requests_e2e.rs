@@ -23,6 +23,10 @@
 //!   `{{authToken}}` variable, and the token is in no file under
 //!   `request-recents` (the tab is opened and the form clicked by this
 //!   example, not by an MCP client);
+//! * `request_get` reads a saved request in full and `request_scenario` adds,
+//!   updates (null removes an override) and deletes scenarios; a delete or a
+//!   `request_save` overwrite the user declines writes nothing, and neither is
+//!   callable from a script (#212);
 //! * the `requests` group switched off: `request_*` leave `tools/list` and a
 //!   call by name is refused.
 //!
@@ -311,6 +315,33 @@ async fn scenario(app: tauri::AppHandle, home: PathBuf) {
     astral_desktop::apireq::CONFIRM_ANSWER_FOR_EXAMPLES.store(2, std::sync::atomic::Ordering::SeqCst);
     let r = mcp.call("run_script", json!({"code": "return await astral.requestEnv({action: 'list'});"})).await;
     c.check("10. a script cannot call the setup tools", text(&r).contains("cannot run inside a script") || r["isError"] == true, &text(&r));
+
+    // 11. request_get and request_scenario (#212): read in full, edit only the scenarios, ask before a delete or an overwrite.
+    let file = root.join(".astral/requests/orders/create-order.json");
+    let r = mcp.call("request_get", json!({"id": "orders/create-order"})).await;
+    c.check("11. request_get returns the whole request in an untrusted block", r["isError"] != true && text(&r).contains("UNTRUSTED") && text(&r).contains("{{baseUrl}}/api/orders") && text(&r).contains("0 scenario(s)"), &text(&r));
+    let r = mcp.call("request_scenario", json!({"id": "orders/create-order", "action": "add", "name": "Missing items", "scenario": {"body": {"type": "json", "json": {}}, "expect": {"status": 400}}})).await;
+    let on_disk: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap_or_default()).unwrap_or(Value::Null);
+    c.check("11. request_scenario add writes one scenario and leaves the request alone", r["isError"] != true && on_disk["scenarios"].as_array().map(Vec::len) == Some(1) && on_disk["method"] == "POST", &text(&r));
+    let r = mcp.call("request_scenario", json!({"id": "orders/create-order", "action": "update", "name": "missing items", "scenario": {"body": null}})).await;
+    let on_disk: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap_or_default()).unwrap_or(Value::Null);
+    c.check("11. update with null removes the override", r["isError"] != true && on_disk["scenarios"][0].get("body").is_none() && on_disk["scenarios"][0]["expect"]["status"] == 400, &text(&r));
+    let r = mcp.call("request_scenario", json!({"id": "orders/create-order", "action": "add", "name": "Default"})).await;
+    c.check("11. the name Default is refused", r["isError"] == true, &text(&r));
+    let before = std::fs::read_to_string(&file).unwrap_or_default();
+    let r = mcp.call("request_scenario", json!({"id": "orders/create-order", "action": "delete", "name": "Missing items"})).await;
+    c.check("11. a scenario delete the user declines deletes nothing", r["isError"] == true && std::fs::read_to_string(&file).unwrap_or_default() == before, &text(&r));
+    let r = mcp.call("request_save", json!({"name": "Create order", "folder": "orders", "replace": true, "request": {"method": "GET", "url": "{{baseUrl}}/api/orders"}})).await;
+    c.check("11. an overwrite the user declines writes nothing", r["isError"] == true && std::fs::read_to_string(&file).unwrap_or_default() == before, &text(&r));
+    #[cfg(debug_assertions)]
+    astral_desktop::apireq::CONFIRM_ANSWER_FOR_EXAMPLES.store(1, std::sync::atomic::Ordering::SeqCst);
+    let r = mcp.call("request_scenario", json!({"id": "orders/create-order", "action": "delete", "name": "Missing items"})).await;
+    let on_disk: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap_or_default()).unwrap_or(Value::Null);
+    c.check("11. …and once approved the scenario is gone", r["isError"] != true && on_disk.get("scenarios").is_none(), &text(&r));
+    #[cfg(debug_assertions)]
+    astral_desktop::apireq::CONFIRM_ANSWER_FOR_EXAMPLES.store(2, std::sync::atomic::Ordering::SeqCst);
+    let r = mcp.call("run_script", json!({"code": "return await astral.call('request_get', {id: 'orders/create-order'});"})).await;
+    c.check("11. a script cannot call request_get", text(&r).contains("cannot run inside a script") || r["isError"] == true, &text(&r));
 
     // 8. The group off.
     let mut settings = astral_mcp::policy::Settings { enabled: true, ..Default::default() };

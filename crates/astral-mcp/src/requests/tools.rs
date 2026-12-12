@@ -78,6 +78,16 @@ pub(crate) fn plain_dir(root: &Path, folder: Option<&str>) -> Result<PathBuf, St
 ///
 /// A missing, linked, oversized or invalid file.
 pub fn read_saved(root: &Path, id: &str) -> Result<SavedRequest, String> {
+    read_saved_raw(root, id).map(|(req, _)| req)
+}
+
+/// [`read_saved`], and the file's text as it was read (to detect a change by a
+/// digest of it: see [`super::scenarios`]).
+///
+/// # Errors
+///
+/// As [`read_saved`].
+pub fn read_saved_raw(root: &Path, id: &str) -> Result<(SavedRequest, String), String> {
     let path = model::path_for(root, id)?;
     plain_dir(root, model::split_id(id).0)?;
     let m = std::fs::symlink_metadata(&path).map_err(|_| format!("no saved request {id:?} in this project (request_list shows them)"))?;
@@ -89,10 +99,11 @@ pub fn read_saved(root: &Path, id: &str) -> Result<SavedRequest, String> {
     }
     let raw = std::fs::read_to_string(&path).map_err(|e| format!("could not read {id}: {e}"))?;
     // Our own words: a parse error quotes the file, and the file is untrusted text.
-    SavedRequest::parse(&raw).map_err(|_| match serde_json::from_str::<Value>(&raw) {
+    let req = SavedRequest::parse(&raw).map_err(|_| match serde_json::from_str::<Value>(&raw) {
         Err(e) => format!("{id} is not valid JSON (line {}, column {})", e.line(), e.column()),
         Ok(_) => format!("{id} is not a valid saved request: a field is missing, unknown, mistyped or refused by the checks (fix the file by hand or save it again)"),
-    })
+    })?;
+    Ok((req, raw))
 }
 
 /// The ids of the request files of a project, sorted, at most [`MAX_REQUESTS`].
@@ -195,6 +206,27 @@ pub fn refuse_secret_literals(req: &SavedRequest) -> Result<(), String> {
     ))
 }
 
+/// The id a save goes to: `id`, or `folder/<slug of name>`, or the slug of the name.
+///
+/// # Errors
+///
+/// Both `id` and `folder`, a bad folder path, an invalid id.
+pub fn choose_id(id: Option<&str>, folder: Option<&str>, name: &str) -> Result<String, String> {
+    let id = match (id, folder) {
+        (Some(_), Some(_)) => return Err("give id (folder/name) or folder, not both".into()),
+        (Some(id), None) => id.to_owned(),
+        (None, Some(f)) => {
+            model::check_folder_path(f)?;
+            format!("{f}/{}", model::slug(name))
+        }
+        (None, None) => model::slug(name),
+    };
+    if !model::valid_id(&id) {
+        return Err(format!("{id:?} is not a request id: use name or folder/name, up to 3 folder levels (a/b/c/name), each 1-64 of a-z, 0-9, - (e.g. orders/create-order)"));
+    }
+    Ok(id)
+}
+
 /// Normalise, check for credential literals, choose the id and write the file:
 /// the common tail of `request_save` and the panel's save. Returns `(id, path)`.
 ///
@@ -204,18 +236,7 @@ pub fn refuse_secret_literals(req: &SavedRequest) -> Result<(), String> {
 pub fn finish_save(root: &Path, id: Option<&str>, folder: Option<&str>, req: &mut SavedRequest, replace: bool) -> Result<(String, String), String> {
     req.normalize()?;
     refuse_secret_literals(req)?;
-    let id = match (id, folder) {
-        (Some(_), Some(_)) => return Err("give id (folder/name) or folder, not both".into()),
-        (Some(id), None) => id.to_owned(),
-        (None, Some(f)) => {
-            model::check_folder_path(f)?;
-            format!("{f}/{}", model::slug(&req.name))
-        }
-        (None, None) => model::slug(&req.name),
-    };
-    if !model::valid_id(&id) {
-        return Err(format!("{id:?} is not a request id: use name or folder/name, up to 3 folder levels (a/b/c/name), each 1-64 of a-z, 0-9, - (e.g. orders/create-order)"));
-    }
+    let id = choose_id(id, folder, &req.name)?;
     let path = write_saved(root, &id, req, replace)?;
     Ok((id, path))
 }
@@ -682,6 +703,19 @@ impl<H: Host> Handler<H> {
         }
         let (id_arg, folder_arg) = (arg_str(args, "id").map(str::to_owned), arg_str(args, "folder").map(str::to_owned));
         let replace = arg_bool(args, "replace");
+        if replace {
+            // Overwriting a request is a delete of what was there: the person approves it, as for an OpenAPI import.
+            // Check the request first, so nothing invalid ever opens a dialog.
+            req.normalize()?;
+            refuse_secret_literals(&req)?;
+            let target = choose_id(id_arg.as_deref(), folder_arg.as_deref(), &req.name)?;
+            let (r3, t3) = (root.clone(), target.clone());
+            if tokio::task::spawn_blocking(move || saved_ids(&r3, None).map(|have| have.contains(&t3))).await.map_err(|e| e.to_string())?? {
+                self.approve_delete(&root, format!("the saved request {:?}, which this save (replace: true) would overwrite", tidy(&target, 100)))
+                    .await
+                    .map_err(|e| e.replace("Nothing was deleted", "Nothing was saved"))?;
+            }
+        }
         let (r2, q2) = (root.clone(), req.clone());
         let (id, path) = tokio::task::spawn_blocking(move || {
             let mut q = q2;
@@ -828,7 +862,7 @@ impl<H: Host> Handler<H> {
     }
 }
 
-fn scrub_json(v: &mut Value) {
+pub(crate) fn scrub_json(v: &mut Value) {
     match v {
         Value::String(s) => *s = crate::redact::scrub_literals(s),
         Value::Array(a) => a.iter_mut().for_each(scrub_json),

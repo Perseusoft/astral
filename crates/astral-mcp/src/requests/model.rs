@@ -445,6 +445,100 @@ impl SavedRequest {
     }
 }
 
+const REDACTED_VALUE: &str = "[redacted]";
+
+impl SavedRequest {
+    /// A copy to show an agent: every literal that [`SavedRequest::secret_literals`]
+    /// finds is replaced by `[redacted]`, in the request and in each scenario.
+    /// Saving refuses such literals, so this only matters for a file edited by
+    /// hand. The second value is the places that were masked.
+    #[must_use]
+    pub fn redacted(&self) -> (SavedRequest, Vec<String>) {
+        let places = self.secret_literals();
+        if places.is_empty() {
+            return (self.clone(), places);
+        }
+        let mut out = self.clone();
+        redact_url(&mut out.url);
+        redact_map(&mut out.query, false);
+        redact_map(&mut out.headers, true);
+        redact_body(&mut out.body);
+        redact_text(&mut out.notes);
+        for sc in &mut out.scenarios {
+            if let Some(q) = &mut sc.query {
+                redact_map(q, false);
+            }
+            if let Some(h) = &mut sc.headers {
+                redact_map(h, true);
+            }
+            if let Some(b) = &mut sc.body {
+                redact_body(b);
+            }
+            redact_text(&mut sc.notes);
+        }
+        (out, places)
+    }
+}
+
+fn redact_url(url: &mut String) {
+    if !url_secret_literals(url).is_empty() {
+        "[redacted: the url holds a credential]".clone_into(url);
+    }
+}
+
+fn redact_map(m: &mut BTreeMap<String, String>, header: bool) {
+    for (k, v) in m.iter_mut() {
+        let hit = if header {
+            header_is_credential(k) && !v.trim().is_empty() && !is_only_variables(v) && !has_variable_after_scheme(v)
+        } else {
+            !is_only_variables(v) && (crate::redact::is_sensitive_query_param(k) || looks_secret_value(v))
+        };
+        if hit {
+            REDACTED_VALUE.clone_into(v);
+        }
+    }
+}
+
+fn redact_text(t: &mut Option<String>) {
+    if t.as_deref().is_some_and(|s| !text_secret_places(s, "x").is_empty()) {
+        *t = Some(REDACTED_VALUE.to_owned());
+    }
+}
+
+fn redact_json(v: &mut Value) {
+    match v {
+        Value::Object(m) => {
+            for (k, val) in m.iter_mut() {
+                match val {
+                    Value::String(s) if crate::redact::is_sensitive_body_key(k) && !is_only_variables(s) => REDACTED_VALUE.clone_into(s),
+                    _ => redact_json(val),
+                }
+            }
+        }
+        Value::Array(a) => a.iter_mut().for_each(redact_json),
+        _ => {}
+    }
+}
+
+fn redact_body(b: &mut Body) {
+    match b {
+        Body::Json { json } => redact_json(json),
+        Body::Form { form } => {
+            for (k, v) in form.iter_mut() {
+                if crate::redact::is_sensitive_body_key(k) && !is_only_variables(v) {
+                    REDACTED_VALUE.clone_into(v);
+                }
+            }
+        }
+        Body::Text { text, .. } => {
+            if !text_secret_places(text, "x").is_empty() {
+                REDACTED_VALUE.clone_into(text);
+            }
+        }
+        Body::None => {}
+    }
+}
+
 /// Lower-case, trim and check header names and values.
 fn normalize_headers(headers: BTreeMap<String, String>) -> Result<BTreeMap<String, String>, String> {
     let mut out = BTreeMap::new();

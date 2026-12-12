@@ -217,6 +217,18 @@ if (!r.ok) throw new Error(r.headline);
 
 El formato del archivo, las variables y los secretos, los destinos permitidos, los entornos protegidos, los tiempos, la evidencia (`<proyecto>/.astral/exports/requests/<runId>/evidence.md`) y las herramientas `request_*` están en [Astral_Developer.md](Astral_Developer.md), sección 3i.
 
+### Escenarios que mantiene un agente (#212)
+
+Cualquier agente MCP, tenga o no acceso a archivos, puede leer una petición guardada entera y mantener sus escenarios sin reescribir el resto:
+
+- `request_get({id, project?})` devuelve la petición completa (método, URL, `query`, cabeceras, cuerpo, `expect`, transporte, notas, ticket y cada escenario con todos sus campos) como datos dentro del bloque de contenido no fiable; el pie solo lleva recuentos. Un valor que parezca una credencial literal (solo puede estar si se editó el archivo a mano) se muestra como `[redacted]`. No se puede llamar desde `run_script`.
+- `request_scenario({id, action: add | update | rename | delete, name, scenario?, newName?, project?})` lee el archivo, cambia solo el array `scenarios` y lo escribe de forma atómica. `update` fusiona los campos dados; un campo a `null` quita ese override y el escenario vuelve a heredar el de la petición. Valen los mismos límites y la misma negativa a credenciales literales que en `request_save` (nombre de 1 a 80 caracteres, 50 como máximo, nunca `Default`, sin duplicados ignorando mayúsculas). Si el archivo cambió desde que se leyó (lo editaste en el panel o a mano, o lo cambió otro agente), la llamada falla y no escribe nada: se vuelve a leer con `request_get` y se repite. `delete` pide tu aprobación en un diálogo nativo de Astral. No se puede llamar desde `run_script`.
+- `request_save` con `replace: true` sobre un id que ya existe también pide aprobación en un diálogo nativo (el de un borrado, nombrando el id); si lo rechazas, se cierra o no hay respuesta en 60 s, no se escribe nada. Crear una petición nueva no abre ningún diálogo.
+
+Un escenario es una variante de la misma petición (mismo método y URL): cuerpo válido, duplicado, campo obligatorio ausente que da 400, sin autenticación que da 401. Otro método u otro endpoint es una petición aparte, y un flujo de varias peticiones es una colección. Lo que el agente guarda se ve y se ejecuta a mano en el panel Requests.
+
+Límite conocido: el panel Requests no vigila el disco. Un cambio hecho por un agente aparece cuando se vuelve a elegir el proyecto o tras una acción del propio panel, no al instante.
+
 ## Colecciones y entornos protegidos (#36)
 
 Flujo al estilo Postman sobre las pruebas guardadas del repositorio.

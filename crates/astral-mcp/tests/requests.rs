@@ -942,3 +942,104 @@ async fn review_fixes_folder_env_delete_reserved_names_and_trailers() {
     let r = c.call("request_collection_save", json!({"collection": {"name": "日本語", "items": []}})).await;
     assert!(text(&r).contains("\"saved\":\"collection-"), "{}", text(&r));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn request_get_and_request_scenario_edit_only_the_scenarios_and_a_replace_asks() {
+    let Rig { host, mut c, root, _dir, _server } = connect(Groups { script: true, ..Groups::default() }).await;
+    let list = c.request("tools/list", json!({})).await.to_string();
+    assert!(list.contains("\"request_get\"") && list.contains("\"request_scenario\""), "both are listed by default");
+    let saved = c.call("request_save", create_order()).await;
+    assert_ne!(saved["isError"], true, "{}", text(&saved));
+    assert!(host.confirms.lock().unwrap().is_empty(), "a new request opens no dialog");
+    let file = root.join(".astral/requests/orders/create-order.json");
+
+    // request_get: the whole request inside the untrusted block, counts only in the trailer.
+    let got = c.call("request_get", json!({"id": "orders/create-order"})).await;
+    let t = text(&got);
+    assert_ne!(got["isError"], true, "{t}");
+    let (start, end) = (t.find("UNTRUSTED_PAGE_CONTENT").unwrap(), t.find("END_UNTRUSTED").unwrap());
+    assert!(t.find("{{baseUrl}}/api/orders").unwrap() > start && t.find("\"productId\"").unwrap() < end, "{t}");
+    assert!(t[end..].contains("0 scenario(s)") && !t[end..].contains("orders"), "{t}");
+    assert!(!t.contains(SECRET));
+    assert_eq!(c.call("request_get", json!({"id": "ghost"})).await["isError"], true);
+
+    // add two scenarios
+    let r = c.call("request_scenario", json!({"id": "orders/create-order", "action": "add", "name": "Missing items", "scenario": {"body": {"type": "json", "json": {}}, "expect": {"status": 400}}})).await;
+    assert_ne!(r["isError"], true, "{}", text(&r));
+    let r = c.call("request_scenario", json!({"id": "orders/create-order", "action": "add", "name": "No auth", "scenario": {"headers": {"content-type": "application/json"}, "expect": {"status": 401}}})).await;
+    assert_ne!(r["isError"], true, "{}", text(&r));
+    let on_disk: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(on_disk["scenarios"].as_array().unwrap().len(), 2);
+    assert_eq!(on_disk["method"], "POST", "the rest of the request is untouched");
+    assert_eq!(on_disk["headers"]["authorization"], "Bearer {{apiToken}}");
+    // update with null removes an override; rename; Default and duplicates are refused
+    let r = c.call("request_scenario", json!({"id": "orders/create-order", "action": "update", "name": "missing items", "scenario": {"body": null, "notes": "x"}})).await;
+    assert_ne!(r["isError"], true, "{}", text(&r));
+    let on_disk: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert!(on_disk["scenarios"][0].get("body").is_none() && on_disk["scenarios"][0]["notes"] == "x" && on_disk["scenarios"][0]["expect"]["status"] == 400);
+    let r = c.call("request_scenario", json!({"id": "orders/create-order", "action": "rename", "name": "No auth", "newName": "Without token"})).await;
+    assert_ne!(r["isError"], true, "{}", text(&r));
+    for (name, action) in [("Default", "add"), ("without token", "add")] {
+        let r = c.call("request_scenario", json!({"id": "orders/create-order", "action": action, "name": name})).await;
+        assert_eq!(r["isError"], true, "{name}: {}", text(&r));
+    }
+    let r = c.call("request_scenario", json!({"id": "orders/create-order", "action": "add", "name": "Leaky", "scenario": {"headers": {"authorization": "Bearer abcdefghijklmnopqrstuvwxyz123456"}}})).await;
+    assert_eq!(r["isError"], true);
+    assert!(text(&r).contains("credential") && !text(&r).contains("abcdefghijkl"), "{}", text(&r));
+    // the scenario runs
+    let run = c.call("request_run", json!({"id": "orders/create-order", "scenario": "Without token"})).await;
+    assert_ne!(run["isError"], true, "{}", text(&run));
+
+    // delete asks the person: declined writes nothing, approved deletes
+    host.confirm.store(false, Ordering::SeqCst);
+    let before = std::fs::read_to_string(&file).unwrap();
+    let r = c.call("request_scenario", json!({"id": "orders/create-order", "action": "delete", "name": "Without token"})).await;
+    assert_eq!(r["isError"], true, "{}", text(&r));
+    assert!(text(&r).contains("needs the user's approval"), "{}", text(&r));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+    host.confirm.store(true, Ordering::SeqCst);
+    let r = c.call("request_scenario", json!({"id": "orders/create-order", "action": "delete", "name": "Without token"})).await;
+    assert_ne!(r["isError"], true, "{}", text(&r));
+    let on_disk: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(on_disk["scenarios"].as_array().unwrap().len(), 1);
+    {
+        let asked = host.confirms.lock().unwrap();
+        assert_eq!(asked.len(), 2);
+        assert!(asked[0].message().contains("the scenario \"Without token\" of the saved request \"orders/create-order\""), "{}", asked[0].message());
+    }
+
+    // replace over an existing id asks, naming the id; declined writes nothing
+    host.confirm.store(false, Ordering::SeqCst);
+    let before = std::fs::read_to_string(&file).unwrap();
+    let mut again = create_order();
+    again["replace"] = json!(true);
+    again["request"]["url"] = json!("{{baseUrl}}/api/v2/orders");
+    let r = c.call("request_save", again.clone()).await;
+    assert_eq!(r["isError"], true, "{}", text(&r));
+    assert!(text(&r).contains("Nothing was saved"), "{}", text(&r));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+    assert!(host.confirms.lock().unwrap().last().unwrap().message().contains("\"orders/create-order\""));
+    host.confirm.store(true, Ordering::SeqCst);
+    let r = c.call("request_save", again.clone()).await;
+    assert_ne!(r["isError"], true, "{}", text(&r));
+    assert!(std::fs::read_to_string(&file).unwrap().contains("/api/v2/orders"));
+    // replace on a new id and an invalid request open no dialog
+    let n = host.confirms.lock().unwrap().len();
+    again["folder"] = json!("fresh");
+    c.call("request_save", again.clone()).await;
+    again["request"]["method"] = json!("NOPE");
+    again["folder"] = json!("orders");
+    c.call("request_save", again).await;
+    assert_eq!(host.confirms.lock().unwrap().len(), n);
+
+    // a script cannot call either
+    for (tool, args) in [("request_get", "{id: 'orders/create-order'}"), ("request_scenario", "{id: 'orders/create-order', action: 'delete', name: 'x'}")] {
+        let t = text(&c.call("run_script", json!({"code": format!("return await astral.call('{tool}', {args});")})).await);
+        assert!(t.contains(&format!("{tool} cannot run inside a script")), "{t}");
+    }
+
+    // A literal that got into a file by hand is masked in request_get.
+    write(&root.join(".astral/requests/hand.json"), br#"{"version":1,"name":"Hand","method":"GET","url":"{{baseUrl}}/me","headers":{"authorization":"Bearer abcdefghijklmnopqrstuvwxyz123456"}}"#);
+    let t = text(&c.call("request_get", json!({"id": "hand"})).await);
+    assert!(t.contains("[redacted]") && !t.contains("abcdefghijkl") && t.contains("masked"), "{t}");
+}
