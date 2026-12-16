@@ -248,9 +248,15 @@ describe('grouping panels', () => {
     const b = await openPanel('https://b.test/');
     const overlay = await dropOnto(b, a);
     expect(overlay?.dataset.dropOverlay).toBe('group');
-    expect(overlay?.textContent).toContain('Drop to add as tabs');
+    expect(overlay?.textContent).toContain('Add as a tab?');
     // The target's page stepped aside so the hint could be seen.
     expect(overlay?.hidTarget).toBe(true);
+    // Dropping asks first: the user may only be moving the panel.
+    expect(dataStore.panels).toHaveLength(2);
+    expect(q('[data-group-ask]')).not.toBeNull();
+    q<HTMLButtonElement>('[data-group-ask-join]')!.click();
+    await settle();
+    expect(q('[data-group-ask]')).toBeNull();
     expect(dataStore.panels.map((p) => p.id)).toEqual([a]);
     expect(panelTabIds(panelById(a))).toEqual([a, b]);
     expect(activeTabOf(panelById(a))).toBe(b);
@@ -260,6 +266,19 @@ describe('grouping panels', () => {
     expect(tabIdsOf('browser_tab_open')).toEqual([]);
     expect(browserStore.isOpen(b)).toBe(true);
     expect(runAgentAction).not.toHaveBeenCalled();
+  });
+
+  it('"Just move it" leaves both panels as they are, where they were dropped', async () => {
+    const a = await openPanel('https://a.test/');
+    const b = await openPanel('https://b.test/');
+    await dropOnto(b, a);
+    q<HTMLButtonElement>('[data-group-ask-move]')!.click();
+    await settle();
+    await new Promise((r) => setTimeout(r, 5));
+    expect(q('[data-group-ask]')).toBeNull();
+    expect(dataStore.panels.map((p) => p.id).sort()).toEqual([a, b].sort());
+    expect(panelTabIds(panelById(a))).toEqual([a]);
+    expect(panelById(b).x).toBeGreaterThan(20);
   });
 
   it('refuses to group a private panel with a normal one, and says why', async () => {

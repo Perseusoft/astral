@@ -74,6 +74,7 @@ import { parseComparisonTable } from '../../lib/comparison-table';
 import { BrowserPanelBody } from '../browser/BrowserPanelBody';
 import { BrowserTabStrip } from '../browser/BrowserTabStrip';
 import { activeTabOf, panelTabs } from '../../lib/browser-tabs';
+import { AnchoredPopover } from '../dev/AnchoredPopover';
 import { detachTab, groupPanels, groupRefusalFor, isGroupDrop, newTab, panelDisplayTitle, panelMeta, panelTooltip } from '../../store/browser-tabs';
 import { Favicon } from '../browser/Favicon';
 import { StreamingPanelBody } from '../streaming/StreamingPanelBody';
@@ -884,6 +885,18 @@ const FloatingPanel: Component<Props> = (props) => {
     return tabs.length === 1 && isDetached(tabs[0]!.id);
   };
 
+  /** A browser panel dropped on another one: the panel it may join as a tab, while the question is open. */
+  const [groupAsk, setGroupAsk] = createSignal<string | null>(null);
+  const groupAskTarget = () => {
+    const id = groupAsk();
+    return id ? dataStore.panels.find((p) => p.id === id) : undefined;
+  };
+  const answerGroupAsk = (join: boolean) => {
+    const target = groupAsk();
+    setGroupAsk(null);
+    if (join && target && dataStore.panels.some((p) => p.id === target)) setTimeout(() => groupPanels(props.panel.id, target), 0);
+  };
+
   /**
    * The panel dropped on (#214, and the AI join before it): the topmost shown panel under the pointer, other
    * than the dragged one. Canvas coordinates.
@@ -905,7 +918,8 @@ const FloatingPanel: Component<Props> = (props) => {
    */
   function dropOnto(srcId: string, targetId: string): void {
     if (isGroupDrop(srcId, targetId)) {
-      if (!groupRefusalFor(srcId, targetId)) setTimeout(() => groupPanels(srcId, targetId), 0);
+      // The user may only be moving the panel: ask before it joins the other one's tabs.
+      if (!groupRefusalFor(srcId, targetId)) setGroupAsk(targetId);
       return;
     }
     const srcPanel = dataStore.panels.find((p) => p.id === srcId);
@@ -1012,6 +1026,32 @@ const FloatingPanel: Component<Props> = (props) => {
             </span>
           </div>
         </div>
+      </Show>
+      <Show when={groupAsk() && headerRef && groupAskTarget()}>
+        <AnchoredPopover
+          anchor={headerRef!}
+          role="alertdialog"
+          label={t('panel.group_ask_title')}
+          width={300}
+          trapFocus
+          onClose={() => answerGroupAsk(false)}
+          attrs={{ 'data-group-ask': '' }}
+        >
+          <div style={{ padding: '12px', display: 'flex', 'flex-direction': 'column', gap: '10px' }}>
+            <div style={{ 'font-size': 'var(--font-ui)', 'font-weight': '600', color: 'var(--text-primary)' }}>{t('panel.group_ask_title')}</div>
+            <div style={{ 'font-size': 'var(--font-small)', color: 'var(--text-secondary)', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>
+              {t('panel.group_ask_body', { target: panelDisplayTitle(groupAskTarget()!) })}
+            </div>
+            <div style={{ display: 'flex', gap: '6px', 'justify-content': 'flex-end' }}>
+              <button type="button" data-group-ask-move onClick={() => answerGroupAsk(false)} style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', 'border-radius': 'var(--radius-md)', color: 'var(--text-primary)', cursor: 'pointer', 'font-family': 'inherit', 'font-size': 'var(--font-small)', padding: '4px 10px' }}>
+                {t('panel.group_ask_move')}
+              </button>
+              <button type="button" data-group-ask-join onClick={() => answerGroupAsk(true)} style={{ background: 'var(--accent)', border: '1px solid var(--accent)', 'border-radius': 'var(--radius-md)', color: 'var(--accent-contrast, #fff)', cursor: 'pointer', 'font-family': 'inherit', 'font-size': 'var(--font-small)', 'font-weight': '600', padding: '4px 10px' }}>
+                {t('panel.group_ask_join')}
+              </button>
+            </div>
+          </div>
+        </AnchoredPopover>
       </Show>
 
       {/* Header */}
