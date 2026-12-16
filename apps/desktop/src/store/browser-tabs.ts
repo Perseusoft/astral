@@ -34,7 +34,7 @@ import {
 import { canvasSize } from '../lib/canvas-bounds';
 import { isTauri } from '../lib/platform';
 import { clampToRegion } from '../lib/panel-layout';
-import { browserStore } from './browser';
+import { browserStore, type PageMeta } from './browser';
 import { dataStore, newBrowserTabId, type FloatingPanel } from './data';
 import { focusedPanelId, focusPanel } from './panel-focus';
 import { searchHome } from './search-engine';
@@ -339,4 +339,32 @@ export function panelDisplayTitle(panel: FloatingPanel): string {
   if (panel.kind !== 'browser') return panel.title;
   const tab = activeTabOf(panel);
   return browserStore.title(tab) ?? hostWithoutWww(tabUrl(tab)) ?? panel.title;
+}
+
+/** The standard metadata of the page `tabId` shows (favicon, theme colour, site name, description). Reactive. */
+export function tabMeta(tabId: string): PageMeta | undefined {
+  return browserStore.meta(tabId);
+}
+
+/**
+ * The page metadata of a panel's shown tab, for every place that lists an "object" that is a web page: the
+ * tab strip, the panel header, the Workspace row, and later bookmarks and history rows. `undefined` for a
+ * panel that is not a browser panel or whose page has not been read (the caller falls back to a letter or its
+ * generic icon). Reactive.
+ */
+export function panelMeta(panel: FloatingPanel): PageMeta | undefined {
+  return panel.kind === 'browser' ? browserStore.meta(activeTabOf(panel)) : undefined;
+}
+
+/** Title, host and (when short) description, one per line: the tooltip of a tab or a Workspace row. Reactive. */
+export function panelTooltip(panel: FloatingPanel): string {
+  return tooltipFor(panelDisplayTitle(panel), hostWithoutWww(tabUrl(activeTabOf(panel))), panelMeta(panel)?.description);
+}
+
+/** See [`panelTooltip`]; also used for one tab of the strip. */
+export function tooltipFor(title: string, host: string | null, description: string | undefined): string {
+  const lines = [title];
+  if (host && host !== title) lines.push(host);
+  if (description && description.length <= 140) lines.push(description);
+  return lines.join('\n');
 }

@@ -74,7 +74,8 @@ import { parseComparisonTable } from '../../lib/comparison-table';
 import { BrowserPanelBody } from '../browser/BrowserPanelBody';
 import { BrowserTabStrip } from '../browser/BrowserTabStrip';
 import { activeTabOf, panelTabs } from '../../lib/browser-tabs';
-import { detachTab, groupPanels, groupRefusalFor, isGroupDrop, newTab, panelDisplayTitle } from '../../store/browser-tabs';
+import { detachTab, groupPanels, groupRefusalFor, isGroupDrop, newTab, panelDisplayTitle, panelMeta, panelTooltip } from '../../store/browser-tabs';
+import { Favicon } from '../browser/Favicon';
 import { StreamingPanelBody } from '../streaming/StreamingPanelBody';
 import { PluginPanelBody } from '../plugins/PluginPanelBody';
 // Loaded when first shown, so they stay out of the startup bundle (as the dialogs in App.tsx).
@@ -1021,8 +1022,12 @@ const FloatingPanel: Component<Props> = (props) => {
         cursor: maximized() ? 'default' : 'grab', "user-select": 'none',
       }}>
         <div style={{ display: 'flex', "align-items": 'center', gap: '8px', "min-width": '0', flex: '1' }}>
-          <div style={{ width: '8px', height: '8px', "border-radius": '50%', background: color(), "flex-shrink": '0' }} />
-          <span style={{ "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-medium)', color: 'var(--text-secondary)', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }} data-panel-title title={headerTitle()}>{headerTitle()}</span>
+          <Favicon
+            src={panelMeta(props.panel)?.favicon}
+            size={14}
+            fallback={<div style={{ width: '8px', height: '8px', "border-radius": '50%', background: color(), "flex-shrink": '0' }} />}
+          />
+          <span style={{ "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-medium)', color: 'var(--text-secondary)', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }} data-panel-title title={props.panel.kind === 'browser' ? panelTooltip(props.panel) : headerTitle()}>{headerTitle()}</span>
           <DevAgentDot tabId={devTabId()} />
           <Show when={props.panel.kind === 'browser' && !movedItem('profile')}>
             <ProfileBadge profile={props.panel.browserProfile} compact={compactItem('profile')} />

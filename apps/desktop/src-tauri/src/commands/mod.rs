@@ -16,6 +16,7 @@ pub mod fetch_url;
 pub mod gateway;
 pub mod history;
 pub mod local_services;
+pub mod page_meta;
 pub mod passwords;
 pub mod ping;
 pub mod plugins;

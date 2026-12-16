@@ -2,7 +2,8 @@ import { type Component, For, Show, createSignal, onCleanup } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import { t } from '../../i18n';
 import { browserStore, useBrowserBlocker } from '../../store/browser';
-import { activateTab, closeOtherTabs, closeTab, newTab, reorderTab, splitTab, tabUrl } from '../../store/browser-tabs';
+import { activateTab, closeOtherTabs, closeTab, newTab, reorderTab, splitTab, tabMeta, tabUrl, tooltipFor } from '../../store/browser-tabs';
+import { Favicon } from './Favicon';
 import { dropIndexAt, isTornOff, type BrowserTabEntry } from '../../lib/browser-tabs';
 import { canvasOrigin } from '../../lib/canvas-bounds';
 
@@ -40,7 +41,7 @@ export function tabTitle(tabId: string): string {
   return browserStore.title(tabId) ?? (hostOf(tabUrl(tabId)) || t('browser.new_tab'));
 }
 
-/** A site's mark: its initial on a colour hashed from the host (no favicons are fetched). */
+/** The fallback mark of a site without a favicon: its initial on a colour hashed from the host. */
 const Monogram: Component<{ tabId: string; private: boolean }> = (props) => {
   const host = () => hostOf(tabUrl(props.tabId));
   const color = () => {
@@ -217,7 +218,7 @@ export const BrowserTabStrip: Component<{
                 role="tab"
                 tabIndex={active() ? 0 : -1}
                 aria-selected={active()}
-                title={t('browser.tabs.drag_tip', { title: title() })}
+                title={[t('browser.tabs.drag_tip', { title: title() }), ...tooltipFor(title(), hostOf(tabUrl(tab.id)) || null, tabMeta(tab.id)?.description).split('\n').slice(1)].join('\n')}
                 onMouseDown={(e) => onTabMouseDown(e, tab.id)}
                 onAuxClick={(e) => {
                   if (e.button !== 1) return;
@@ -258,7 +259,7 @@ export const BrowserTabStrip: Component<{
                   outline: 'none',
                 }}
               >
-                <Monogram tabId={tab.id} private={!!props.private} />
+                <Favicon src={tabMeta(tab.id)?.favicon} size={14} fallback={<Monogram tabId={tab.id} private={!!props.private} />} />
                 <span style={{
                   flex: '1', 'min-width': '0', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap',
                   'font-size': 'var(--font-caption)', 'font-weight': active() ? '600' : '400',

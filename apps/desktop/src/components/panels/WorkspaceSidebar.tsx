@@ -2,7 +2,10 @@ import { type Component, type JSX, Show, For, createSignal, createMemo, createUn
 import { dataStore, type FloatingPanel } from '../../store/data';
 import { attachPanel, isDetached } from '../../store/tabwin';
 import { panelTabs } from '../../lib/browser-tabs';
-import { panelDisplayTitle } from '../../store/browser-tabs';
+import { panelDisplayTitle, panelMeta, panelTooltip } from '../../store/browser-tabs';
+import { Favicon } from '../browser/Favicon';
+import { PrivateIcon } from '../../lib/icons';
+import { isPrivateProfile } from '../../lib/private-browsing';
 import { notesStore, type NoteItem } from '../../store/notes';
 import { SERVICE_COLORS } from '@astral/uadp-core';
 import { t } from '../../i18n';
@@ -176,6 +179,9 @@ const PanelRow: Component<{
     return tabs.length === 1 && isDetached(tabs[0]!.id) ? tabs[0]!.id : null;
   };
   const off = () => !!(panel.hidden || panel.minimized || detachedTab());
+  // A private (ephemeral profile) panel keeps its violet look here too (#213); muted while hidden.
+  const isPrivate = () => panel.kind === 'browser' && isPrivateProfile(panel.browserProfile);
+  const privateTint = (token: string) => (panel.hidden ? `color-mix(in srgb, ${token} 45%, transparent)` : token);
   const activate = () => {
     if (panel.hidden) {
       dataStore.showPanel(panel.id);
@@ -191,15 +197,19 @@ const PanelRow: Component<{
       data-workspace-panel={panel.id}
       data-ws-row
       data-ws-off={off() ? 'true' : undefined}
+      data-ws-private={isPrivate() ? 'true' : undefined}
       style={{
         display: 'flex', 'align-items': 'center', gap: 'var(--space-1)',
         margin: '0 var(--space-2)', 'min-height': '32px', 'border-radius': 'var(--radius-md)',
+        ...(isPrivate()
+          ? { background: privateTint('var(--private-bg)'), border: `1px solid ${privateTint('var(--private-border)')}` }
+          : {}),
       }}
     >
       <button
         type="button"
         data-ws-nav
-        title={t('workspace.focus_panel')}
+        title={panel.kind === 'browser' ? panelTooltip(panel) : t('workspace.focus_panel')}
         onClick={activate}
         style={{
           flex: '1', 'min-width': '0', 'min-height': '32px',
@@ -211,12 +221,30 @@ const PanelRow: Component<{
       >
         {panel.hidden
           ? <IconTile color="var(--text-muted)" path={HIDDEN_ICON} />
-          : (props.leading ?? <IconTile color={color} path={(GROUP_META[panelGroup(panel)] ?? GROUP_META.other).icon} />)}
+          : (props.leading ?? (
+            <Favicon
+              src={panelMeta(panel)?.favicon}
+              size={20}
+              radius="var(--radius-sm)"
+              fallback={<IconTile color={color} path={(GROUP_META[panelGroup(panel)] ?? GROUP_META.other).icon} />}
+            />
+          ))}
         <span style={{ flex: '1', 'min-width': '0' }}>
           <span style={{
             display: 'block', 'font-size': 'var(--font-ui)', 'font-weight': '500',
             overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap',
           }}>
+            <Show when={isPrivate()}>
+              <span
+                data-ws-private-marker={panel.id}
+                role="img"
+                title={t('profile.badge.ephemeral')}
+                aria-label={t('profile.badge.ephemeral')}
+                style={{ display: 'inline-flex', 'vertical-align': '-2px', 'margin-right': '5px', color: 'var(--private)', opacity: panel.hidden ? '0.6' : '1' }}
+              >
+                <PrivateIcon size={12} />
+              </span>
+            </Show>
             {panelDisplayTitle(panel)}
             <Show when={panel.kind === 'browser' && panelTabs(panel).length > 1}>
               <span

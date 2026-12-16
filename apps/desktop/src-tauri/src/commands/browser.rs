@@ -693,7 +693,8 @@ pub(crate) async fn browser_tab_open_in(
                         "browser:page-loaded",
                         PageLoadedPayload { tab_id: tid.clone(), url },
                     );
-                    emit_page_title(&app, &title_wv, tid).await;
+                    emit_page_title(&app, &title_wv, tid.clone()).await;
+                    super::page_meta::emit_page_meta(&app, &title_wv, tid).await;
                 });
             }
         });
