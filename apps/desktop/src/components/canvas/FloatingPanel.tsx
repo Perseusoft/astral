@@ -257,6 +257,9 @@ const FloatingPanel: Component<Props> = (props) => {
     () => providerIdentity(props.panel.provider)?.name ?? props.panel.title,
   );
 
+  // A browser panel is named by its page: the <title>, else the host without `www.`.
+  const headerTitle = () => (props.panel.kind === 'browser' ? browserStore.title(props.panel.id) ?? props.panel.title : props.panel.title);
+
   /**
    * The service's map of itself, as far as it published one.
    *
@@ -973,7 +976,7 @@ const FloatingPanel: Component<Props> = (props) => {
       }}>
         <div style={{ display: 'flex', "align-items": 'center', gap: '8px', "min-width": '0', flex: '1' }}>
           <div style={{ width: '8px', height: '8px', "border-radius": '50%', background: color(), "flex-shrink": '0' }} />
-          <span style={{ "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-medium)', color: 'var(--text-secondary)', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>{props.panel.title}</span>
+          <span style={{ "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-medium)', color: 'var(--text-secondary)', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }} data-panel-title title={headerTitle()}>{headerTitle()}</span>
           <DevAgentDot tabId={devTabId()} />
           <Show when={props.panel.kind === 'browser' && !movedItem('profile')}>
             <ProfileBadge profile={props.panel.browserProfile} compact={compactItem('profile')} />

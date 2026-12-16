@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A browser panel is named after its page: the page title, or the site address without `www.` when the page has none (subdomains stay). Not verified on Windows, where the address is always shown.
 - Compatibility (#212): saved requests with scenarios, or in nested folders, are not readable by Astral 0.2.13 (it rejects unknown keys). Everyone who shares the repository needs 0.2.14 or later before such requests are saved; requests without scenarios stay readable by 0.2.13.
 - The agentic chat is opt-in (#209): it is off on new installs, with no sidebar or floating button, and turns on when you save a BYOK key or by hand in Settings → General. Existing users keep it. With it off, the input bar only searches and opens URLs, and turning it off also turns Browse mode off.
 

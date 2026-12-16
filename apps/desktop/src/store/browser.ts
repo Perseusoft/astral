@@ -159,6 +159,11 @@ export const browserStore = {
     return opened.has(panelId);
   },
 
+  /** What the panel header shows: the page's `<title>`, else its host without `www.`, else null (not loaded yet). */
+  title(panelId: string): string | null {
+    return state.panels[panelId]?.title || null;
+  },
+
   /** The URL the tab is on now (as far as page-loaded events said), or `null`. */
   currentUrl(panelId: string): string | null {
     const p = state.panels[panelId];
@@ -354,6 +359,14 @@ function urlsEqual(a: string, b: string): boolean {
   const norm = (u: string) => u.replace(/[#/]+$/, '');
   return norm(a) === norm(b);
 }
+
+// The page's <title>, read by Rust after a load. An empty one leaves the host the load already put there.
+listen<{ tab_id: string; title: string }>('browser:page-title', (event) => {
+  const { tab_id, title } = event.payload;
+  const clean = typeof title === 'string' ? title.trim() : '';
+  if (!clean || !state.panels[tab_id]) return;
+  setState('panels', tab_id, 'title', clean);
+}).catch(() => {});
 
 listen<{ tab_id: string; url: string }>('browser:page-loaded', (event) => {
   const { tab_id, url } = event.payload;
