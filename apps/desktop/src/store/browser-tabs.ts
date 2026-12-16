@@ -14,6 +14,7 @@
  * panel finds it open and only moves it.
  */
 
+import { listen } from '@tauri-apps/api/event';
 import { batch } from 'solid-js';
 import {
   activeTabOf,
@@ -27,9 +28,11 @@ import {
   removeTab,
   tabShortcutFor,
   type BrowserTabEntry,
+  type TabShortcut,
   type GroupRefusal,
 } from '../lib/browser-tabs';
 import { canvasSize } from '../lib/canvas-bounds';
+import { isTauri } from '../lib/platform';
 import { clampToRegion } from '../lib/panel-layout';
 import { browserStore } from './browser';
 import { dataStore, newBrowserTabId, type FloatingPanel } from './data';
@@ -253,6 +256,20 @@ function focusedBrowserPanel(): FloatingPanel | undefined {
 export function handleTabShortcut(e: KeyboardEvent): boolean {
   const action = tabShortcutFor(e);
   if (!action) return false;
+  return applyTabShortcut(action, 'dom');
+}
+
+// On macOS the native menu owns these keys (so ⌘W closes a tab, not Astral's window, and the keys work while a
+// page has focus); a press that reaches both routes is applied once.
+let lastApplied: { key: string; route: 'dom' | 'menu'; at: number } | null = null;
+const SAME_PRESS_MS = 80;
+
+/** Apply a tab action from the keyboard (`dom`) or the native menu (`menu`). Returns whether it was used. */
+export function applyTabShortcut(action: TabShortcut, route: 'dom' | 'menu' = 'dom'): boolean {
+  const key = action.kind === 'cycle' ? `cycle${action.step}` : action.kind;
+  const now = Date.now();
+  if (lastApplied && lastApplied.key === key && lastApplied.route !== route && now - lastApplied.at < SAME_PRESS_MS) return true;
+  lastApplied = { key, route, at: now };
   const panel = focusedBrowserPanel();
   if (action.kind === 'new') {
     if (panel) newTab(panel.id);
@@ -274,7 +291,32 @@ export function installTabShortcuts(): () => void {
     if (handleTabShortcut(e)) e.preventDefault();
   };
   window.addEventListener('keydown', onKey);
-  return () => window.removeEventListener('keydown', onKey);
+  let unlisten: (() => void) | null = null;
+  let disposed = false;
+  if (isTauri()) {
+    listen<{ action: string }>('browser:tab-shortcut', (e) => {
+      const action = menuTabAction(e.payload?.action);
+      if (action) applyTabShortcut(action, 'menu');
+    })
+      .then((u) => (disposed ? u() : (unlisten = u)))
+      .catch(() => {});
+  }
+  return () => {
+    window.removeEventListener('keydown', onKey);
+    disposed = true;
+    unlisten?.();
+  };
+}
+
+/** The native menu's tab action names (`zoom_menu.rs`). */
+export function menuTabAction(name: unknown): TabShortcut | null {
+  switch (name) {
+    case 'new': return { kind: 'new' };
+    case 'close': return { kind: 'close' };
+    case 'next': return { kind: 'cycle', step: 1 };
+    case 'prev': return { kind: 'cycle', step: -1 };
+    default: return null;
+  }
 }
 
 function hostWithoutWww(url: string | null): string | null {

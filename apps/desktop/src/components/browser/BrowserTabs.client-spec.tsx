@@ -390,6 +390,25 @@ describe('keyboard', () => {
     expect(panelTabIds(panelById(id))).toEqual([b]);
   });
 
+  it('the native menu (macOS) closes the shown tab, not the window, and one press on both routes acts once', async () => {
+    expect(tabs.menuTabAction('close')).toEqual({ kind: 'close' });
+    expect(tabs.menuTabAction('next')).toEqual({ kind: 'cycle', step: 1 });
+    expect(tabs.menuTabAction('quit')).toBeNull();
+    const id = await openPanel();
+    focusPanel(id);
+    press('t', { metaKey: true });
+    await settle();
+    press('t', { metaKey: true });
+    await settle();
+    expect(panelTabIds(panelById(id))).toHaveLength(3);
+    await new Promise((r) => setTimeout(r, 100));
+    // The menu item and the keydown of the same press: one tab closes.
+    expect(tabs.applyTabShortcut({ kind: 'close' }, 'menu')).toBe(true);
+    expect(press('w', { metaKey: true })).toBe(true);
+    await settle();
+    expect(panelTabIds(panelById(id))).toHaveLength(2);
+  });
+
   it('Cmd+T with no browser panel focused opens a new browser panel, as before', async () => {
     expect(press('t', { ctrlKey: true })).toBe(true);
     await settle();

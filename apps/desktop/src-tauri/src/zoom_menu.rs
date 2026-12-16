@@ -54,6 +54,16 @@ const FIND_PREV: &str = "astral-find-prev";
 
 #[cfg(target_os = "macos")]
 const PRIVATE_WINDOW: &str = "astral-private-window";
+/// Tabs inside a browser panel (#214): the menu owns ⌘T / ⌘W / ⌘⇧] / ⌘⇧[ so that ⌘W closes a tab, not the
+/// whole Astral window (the default menu's "Close Window" did), and the keys work while a page has focus.
+#[cfg(target_os = "macos")]
+const TAB_NEW: &str = "astral-tab-new";
+#[cfg(target_os = "macos")]
+const TAB_CLOSE: &str = "astral-tab-close";
+#[cfg(target_os = "macos")]
+const TAB_NEXT: &str = "astral-tab-next";
+#[cfg(target_os = "macos")]
+const TAB_PREV: &str = "astral-tab-prev";
 
 #[cfg(target_os = "macos")]
 const RELOAD: &str = "astral-reload";
@@ -77,6 +87,18 @@ fn find_action_for(id: &str) -> Option<&'static str> {
         FIND => Some("open"),
         FIND_NEXT => Some("next"),
         FIND_PREV => Some("prev"),
+        _ => None,
+    }
+}
+
+/// The tab action a menu item id stands for (#214).
+#[cfg(target_os = "macos")]
+fn tab_action_for(id: &str) -> Option<&'static str> {
+    match id {
+        TAB_NEW => Some("new"),
+        TAB_CLOSE => Some("close"),
+        TAB_NEXT => Some("next"),
+        TAB_PREV => Some("prev"),
         _ => None,
     }
 }
@@ -124,7 +146,20 @@ fn try_install(app: &AppHandle) -> tauri::Result<()> {
         _ => None,
     });
     if let Some(file) = file {
+        // The default "Close Window" (⌘W) would close Astral itself; "Close Tab" takes the key instead.
+        for item in file.items()? {
+            if let MenuItemKind::Predefined(p) = &item {
+                if p.text().is_ok_and(|t| t.starts_with("Close")) {
+                    file.remove(&item)?;
+                }
+            }
+        }
         file.prepend_items(&[
+            &MenuItem::with_id(app, TAB_NEW, "New Tab", true, Some("CmdOrCtrl+T"))?,
+            &MenuItem::with_id(app, TAB_CLOSE, "Close Tab", true, Some("CmdOrCtrl+W"))?,
+            &MenuItem::with_id(app, TAB_NEXT, "Show Next Tab", true, Some("CmdOrCtrl+Shift+]"))?,
+            &MenuItem::with_id(app, TAB_PREV, "Show Previous Tab", true, Some("CmdOrCtrl+Shift+["))?,
+            &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, PRIVATE_WINDOW, "New Private Window", true, Some("CmdOrCtrl+Shift+N"))?,
             &PredefinedMenuItem::separator(app)?,
         ])?;
@@ -164,6 +199,23 @@ pub fn on_menu_event(app: &AppHandle, event: &MenuEvent) {
         let _ = app.emit_to(tauri::EventTarget::webview(crate::commands::browser::MAIN_WINDOW), "browser:private-window-shortcut", serde_json::json!({}));
         return;
     }
+    if let Some(action) = tab_action_for(event.id().as_ref()) {
+        if target != crate::commands::browser::MAIN_WINDOW {
+            // A tab window holds one tab: ⌘W closes it, as "Close Window" did; the other tab keys do nothing there.
+            if action == "close" {
+                if let Some(w) = tauri::Manager::get_webview_window(app, &target) {
+                    let _ = w.close();
+                }
+            }
+            return;
+        }
+        let _ = app.emit_to(
+            tauri::EventTarget::webview(crate::commands::browser::MAIN_WINDOW),
+            "browser:tab-shortcut",
+            serde_json::json!({ "action": action }),
+        );
+        return;
+    }
     if let Some(action) = find_action_for(event.id().as_ref()) {
         let _ = app.emit_to(
             tauri::EventTarget::webview(&target),
@@ -190,6 +242,17 @@ pub fn on_menu_event(app: &AppHandle, event: &MenuEvent) {
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_tab_items_map_to_their_actions_and_nothing_else() {
+        assert_eq!(tab_action_for(TAB_NEW), Some("new"));
+        assert_eq!(tab_action_for(TAB_CLOSE), Some("close"));
+        assert_eq!(tab_action_for(TAB_NEXT), Some("next"));
+        assert_eq!(tab_action_for(TAB_PREV), Some("prev"));
+        assert_eq!(tab_action_for(PRIVATE_WINDOW), None);
+        assert_eq!(action_for(TAB_CLOSE), None);
+        assert_eq!(find_action_for(TAB_CLOSE), None);
+    }
 
     #[test]
     fn both_zoom_in_keys_map_to_in() {
