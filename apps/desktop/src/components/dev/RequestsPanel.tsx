@@ -282,7 +282,7 @@ export const RequestsPanel: Component = () => {
                 />
                 <div style={{ display: 'flex', gap: '4px', 'align-items': 'center', 'min-width': '0' }}>
                   <button type="button" data-requests-new onClick={() => newRequest()} style={{ ...buttonStyle, ...fitButtonStyle }}>{t('requests.new')}</button>
-                  <button type="button" data-requests-paste-toggle aria-expanded={pasting()} onClick={() => setPasting(!pasting())} style={{ ...buttonStyle, ...fitButtonStyle }}>{t('requests.paste')}</button>
+                  <button type="button" data-requests-paste-toggle aria-expanded={pasting()} onClick={() => setPasting(!pasting())} title={t('requests.paste')} aria-label={t('requests.paste')} style={{ ...buttonStyle, ...fitButtonStyle }}>{t('requests.paste_short')}</button>
                   <IconButton label={t('requests.folder_new')} onClick={() => setNewFolder(!newFolder())} attrs={{ 'data-requests-new-folder': '', 'aria-expanded': String(newFolder()) }}>
                     <FolderPlusIcon size={14} />
                   </IconButton>

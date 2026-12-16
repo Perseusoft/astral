@@ -3006,6 +3006,7 @@ export default {
   'requests.filter_placeholder': "Filtrar por nombre, método o URL",
   'requests.new': "Nueva petición",
   'requests.paste': "Pegar curl / JSON / HAR",
+  'requests.paste_short': "Pegar…",
   'requests.paste_label': "Comando curl, JSON o entrada HAR",
   'requests.paste_placeholder': "curl -X POST https://… -H 'Authorization: Bearer …' -d '{…}'",
   'requests.import': "Importar",
