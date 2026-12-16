@@ -1133,7 +1133,7 @@ impl<H: Host> Handler<H> {
         let (cfg_for_tab, ctx_root) = (cfg.clone(), root.clone());
         let tab = if let Some(tab) = &req.tab_id {
             let tabs = self.shared.host.list_tabs().await;
-            if !tabs.iter().any(|x| &x.id == tab && policy::tab_reachable(&settings, x.kind, x.shared)) {
+            if !tabs.iter().any(|x| &x.id == tab && policy::tab_reachable(&settings, x.kind, x.shared, x.user_private())) {
                 return Err(format!("tab {} does not exist or is not shared with AI", clean_text(tab, 80, false)));
             }
             self.shared.guard_tab(self.session, "test_run", tab)?;

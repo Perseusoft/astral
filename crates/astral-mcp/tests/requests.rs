@@ -1043,3 +1043,39 @@ async fn request_get_and_request_scenario_edit_only_the_scenarios_and_a_replace_
     let t = text(&c.call("request_get", json!({"id": "hand"})).await);
     assert!(t.contains("[redacted]") && !t.contains("abcdefghijkl") && t.contains("masked"), "{t}");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn request_get_masks_credentials_in_every_field_and_an_emptying_update_asks() {
+    let Rig { host, mut c, root, _dir, _server } = connect(Groups { script: true, ..Groups::default() }).await;
+    let saved = c.call("request_save", create_order()).await;
+    assert_ne!(saved["isError"], true, "{}", text(&saved));
+    let file = root.join(".astral/requests/orders/create-order.json");
+    // A file edited by hand, with credentials in places no save would have accepted.
+    let key = format!("gh{}_{}", "p", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4");
+    let jwt = format!("eyJ{}.eyJ{}.{}", "hbGciOiJIUzI1NiJ9", "zdWIiOiIxMjM0NTY3ODkwIn0", "dozjgNryP4J3jVmNHl0w5N");
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    v["url"] = json!("https://ann:hunter2fake@api.example.test/orders");
+    v["ticket"] = json!(format!("see {key}"));
+    v["headers"]["x-trace"] = json!(format!("t {jwt}"));
+    v["body"]["json"]["note"] = json!(key.clone());
+    v["expect"]["contains"] = json!(key.clone());
+    v["scenarios"] = json!([{"name": "S", "notes": format!("use {key}"), "expect": {"status": 400}}]);
+    std::fs::write(&file, serde_json::to_string_pretty(&v).unwrap()).unwrap();
+    let got = text(&c.call("request_get", json!({"id": "orders/create-order"})).await);
+    for leaked in ["A1b2C3d4", "hunter2fake", "dozjgNry", "hbGciOi"] {
+        assert!(!got.contains(leaked), "{leaked} leaked: {got}");
+    }
+    assert!(got.contains("[redacted"), "{got}");
+
+    // An update that removes the last override of a scenario asks, like a delete.
+    host.confirm.store(false, Ordering::SeqCst);
+    let before = std::fs::read_to_string(&file).unwrap();
+    let args = json!({"id": "orders/create-order", "action": "update", "name": "S", "scenario": {"notes": null, "expect": null}});
+    let r = c.call("request_scenario", args.clone()).await;
+    assert_eq!(r["isError"], true, "{}", text(&r));
+    assert!(text(&r).contains("Nothing was changed"), "{}", text(&r));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+    host.confirm.store(true, Ordering::SeqCst);
+    let r = c.call("request_scenario", args).await;
+    assert_ne!(r["isError"], true, "{}", text(&r));
+}

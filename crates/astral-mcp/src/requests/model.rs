@@ -397,7 +397,7 @@ impl SavedRequest {
     pub fn secret_literals(&self) -> Vec<String> {
         let mut out = url_secret_literals(&self.url);
         for (k, v) in &self.headers {
-            if header_is_credential(k) && !v.trim().is_empty() && !is_only_variables(v) && !has_variable_after_scheme(v) {
+            if header_literal(k, v) {
                 out.push(format!("header {k}"));
             }
         }
@@ -489,7 +489,7 @@ fn redact_url(url: &mut String) {
 fn redact_map(m: &mut BTreeMap<String, String>, header: bool) {
     for (k, v) in m.iter_mut() {
         let hit = if header {
-            header_is_credential(k) && !v.trim().is_empty() && !is_only_variables(v) && !has_variable_after_scheme(v)
+            header_literal(k, v)
         } else {
             !is_only_variables(v) && (crate::redact::is_sensitive_query_param(k) || looks_secret_value(v))
         };
@@ -516,6 +516,7 @@ fn redact_json(v: &mut Value) {
             }
         }
         Value::Array(a) => a.iter_mut().for_each(redact_json),
+        Value::String(s) if known_format(s) => REDACTED_VALUE.clone_into(s),
         _ => {}
     }
 }
@@ -595,6 +596,15 @@ fn url_secret_literals(url: &str) -> Vec<String> {
         out.push("url (a webhook URL: the address itself is the credential)".to_owned());
         return out;
     }
+    // `https://user:pass@host/`: the userinfo is a credential, whatever it looks like.
+    if let Some((_, rest)) = url.split_once("://") {
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+        if let Some((userinfo, _)) = authority.rsplit_once('@') {
+            if !userinfo.is_empty() && !super::vars::strip_placeholders(userinfo).trim_matches(':').is_empty() {
+                out.push("url userinfo (user:password@host)".to_owned());
+            }
+        }
+    }
     let no_fragment = url.split('#').next().unwrap_or(url);
     let (path_part, query) = match no_fragment.split_once('?') {
         Some((p, q)) => (p, Some(q)),
@@ -630,6 +640,21 @@ fn is_token_byte(b: u8) -> bool {
 #[must_use]
 pub fn header_is_credential(name: &str) -> bool {
     crate::capture::is_sensitive_header(name) || crate::redact::is_sensitive_body_key(name)
+}
+
+/// A header whose value is a literal credential: by its name, or by a known
+/// credential format in the value under any name.
+fn header_literal(name: &str, value: &str) -> bool {
+    if value.trim().is_empty() || is_only_variables(value) {
+        return false;
+    }
+    (header_is_credential(name) && !has_variable_after_scheme(value)) || known_format(value)
+}
+
+/// Does the text hold a credential of a known shape (a JWT, `Bearer <run>`,
+/// `ghp_`, `sk-`, ...)?
+fn known_format(v: &str) -> bool {
+    crate::redact::redact_secret_values(v) != v
 }
 
 fn is_only_variables(v: &str) -> bool {
@@ -701,6 +726,8 @@ fn literal_json(v: &Value, at: &str, out: &mut Vec<String>) {
                 literal_json(val, &format!("{at}[{i}]"), out);
             }
         }
+        // A value of a known credential format, under any key or in an array.
+        Value::String(s) if known_format(s) => out.push(at.to_owned()),
         _ => {}
     }
 }
@@ -708,6 +735,7 @@ fn literal_json(v: &Value, at: &str, out: &mut Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     const FULL: &str = r#"{
       "version": 1, "name": "Create order", "ticket": "Perseusoft/astral#173",
@@ -826,6 +854,30 @@ mod tests {
         assert!(with(r#"{"sku":"sku-9f8e7d6c5b4a3f2e1d0c"}"#, "").is_empty());
         // The place is named, the value never.
         assert!(!format!("{:?}", with("Zq7-fake-seed-value-4471", "")).contains("Zq7"));
+    }
+
+    /// A fake key of a known format, assembled at run time so no literal sits in the source.
+    fn fake_key() -> String {
+        format!("gh{}_{}", "p", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4")
+    }
+
+    #[test]
+    fn userinfo_and_known_formats_in_json_and_headers_are_literals() {
+        let key = fake_key();
+        let parse = |v: serde_json::Value| SavedRequest::parse(&v.to_string()).unwrap();
+        let base = |url: &str| json!({"version": 1, "name": "n", "method": "GET", "url": url});
+        assert_eq!(parse(base("https://ann:fakepw@api.example.test/x")).secret_literals(), vec!["url userinfo (user:password@host)"]);
+        assert_eq!(parse(base("https://{{user}}:{{pass}}@api.example.test/x")).secret_literals().len(), 0, "variables are fine");
+        assert!(parse(base("https://api.example.test/a@b")).secret_literals().is_empty(), "an @ in the path is not userinfo");
+        let mut v = base("{{baseUrl}}/x");
+        v["headers"] = json!({"x-trace": format!("t {key}")});
+        v["body"] = json!({"type": "json", "json": {"note": key, "list": [key.clone(), "ok"], "sku": "sku-1"}});
+        let r = parse(v);
+        assert_eq!(r.secret_literals(), vec!["header x-trace", "body.list[0]", "body.note"]);
+        let (shown, masked) = r.redacted();
+        assert_eq!(masked.len(), 3);
+        assert!(!serde_json::to_string(&shown).unwrap().contains("A1b2C3d4"), "{shown:?}");
+        assert!(serde_json::to_string(&shown).unwrap().contains("sku-1"));
     }
 
     #[test]

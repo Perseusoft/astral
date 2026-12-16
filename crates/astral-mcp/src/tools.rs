@@ -340,7 +340,7 @@ impl<H: Host> Handler<H> {
                     let hidden = |t: &TabInfo| self.shared.owners.get(&t.id).is_some_and(|o| Some(&o.key) != me.as_ref() && self.shared.guard_tab(self.session, "snapshot", &t.id).is_err());
                     let visible: Vec<&TabInfo> = tabs
                         .iter()
-                        .filter(|t| policy::tab_reachable(settings, t.kind, t.shared))
+                        .filter(|t| policy::tab_reachable(settings, t.kind, t.shared, t.user_private()))
                         // The url filter looks at shared tabs only.
                         .filter(|t| wanted.is_none_or(|u| t.shared && !hidden(t) && listing::url_matches(&t.url, u)))
                         .collect();
@@ -1652,7 +1652,7 @@ impl<H: Host> Handler<H> {
         if steps.is_empty() || steps.len() > MAX_BATCH_STEPS {
             return Err(format!("a batch has 1 to {MAX_BATCH_STEPS} steps"));
         }
-        let facts = tab.map(|t| policy::TabFacts { kind: t.kind, shared: t.shared });
+        let facts = tab.map(|t| policy::TabFacts { kind: t.kind, shared: t.shared, private: t.user_private() });
         let mut results = Vec::with_capacity(steps.len());
         let mut stopped_at = None;
         for (i, step) in steps.iter().enumerate() {

@@ -79,6 +79,15 @@ pub struct TabInfo {
     pub window: String,
 }
 
+impl TabInfo {
+    /// A private tab of the user (ephemeral profile, not an agent's or the
+    /// chat's): an agent reaches it only when the person shared it.
+    #[must_use]
+    pub fn user_private(&self) -> bool {
+        policy::is_user_private_tab(&self.id, self.profile == TabProfile::Ephemeral)
+    }
+}
+
 /// What `open_tab` asks of the host besides the URL (#165).
 ///
 /// `client` and `project` say who is asking, so a host that gives each agent
@@ -1083,7 +1092,7 @@ impl<H: Host> McpServer<H> {
     /// and at least one changed group is of a kind its tool groups allow.
     pub fn notify_errors(&self, tab_id: &str, tab: policy::TabFacts, changed: &[ErrorGroup]) {
         let settings = self.shared.host.settings();
-        if !policy::tab_reachable(&settings, tab.kind, tab.shared) || !changed.iter().any(|g| g.kind.allowed(&settings.groups)) {
+        if !policy::tab_reachable(&settings, tab.kind, tab.shared, tab.private) || !changed.iter().any(|g| g.kind.allowed(&settings.groups)) {
             return;
         }
         let uri = errors_resource_uri(tab_id);
@@ -1515,7 +1524,7 @@ impl<H: Host> Handler<H> {
         let tab_id = tab_of_errors_resource(uri).ok_or_else(not_found)?;
         let settings = self.shared.host.settings();
         let tabs = self.shared.host.list_tabs().await;
-        let facts = tabs.iter().find(|t| t.id == tab_id).map(|t| policy::TabFacts { kind: t.kind, shared: t.shared });
+        let facts = tabs.iter().find(|t| t.id == tab_id).map(|t| policy::TabFacts { kind: t.kind, shared: t.shared, private: t.user_private() });
         policy::authorize(&settings, "errors", Some(tab_id), facts).map_err(|e| McpError::invalid_params(e.to_string(), None))?;
         self.shared.guard_tab(self.session, "errors", tab_id).map_err(|e| McpError::invalid_params(e, None))?;
         Ok((tab_id.to_owned(), settings))
@@ -1561,7 +1570,7 @@ impl<H: Host> Handler<H> {
             .list_tabs()
             .await
             .iter()
-            .filter(|t| policy::tab_reachable(&settings, t.kind, t.shared))
+            .filter(|t| policy::tab_reachable(&settings, t.kind, t.shared, t.user_private()))
             .filter(|t| self.shared.guard_tab(self.session, "errors", &t.id).is_ok())
             .map(|t| {
                 Resource::new(errors_resource_uri(&t.id), format!("errors-{}", t.id))
@@ -1807,7 +1816,7 @@ impl<H: Host> Handler<H> {
         let settings = host.settings();
         let tabs = host.list_tabs().await;
         let tab = tab_id.and_then(|id| tabs.iter().find(|t| t.id == id));
-        let facts = tab.map(|t| policy::TabFacts { kind: t.kind, shared: t.shared });
+        let facts = tab.map(|t| policy::TabFacts { kind: t.kind, shared: t.shared, private: t.user_private() });
         let spec = policy::authorize(&settings, tool, tab_id, facts).map_err(|e| e.to_string())?;
         self.run(spec, tab_id.unwrap_or_default(), tab, &tabs, &settings, args).await
     }

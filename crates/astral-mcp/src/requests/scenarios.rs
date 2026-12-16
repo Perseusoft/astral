@@ -30,7 +30,21 @@ use crate::server::{arg_str, require, Handler, Host, Out, ToolOut};
 const SCENARIO_FIELDS: &[&str] = &["query", "headers", "body", "expect", "notes"];
 
 /// One read-modify-write at a time in this process.
-static WRITE_LOCK: Mutex<()> = Mutex::new(());
+pub(crate) static WRITE_LOCK: Mutex<()> = Mutex::new(());
+
+/// Does the scenario keep any override of the request's own fields?
+fn has_overrides(s: &Scenario) -> bool {
+    s.query.is_some() || s.headers.is_some() || s.body.is_some() || s.expect.is_some() || s.notes.is_some()
+}
+
+/// Would this update remove every override a scenario had, leaving it an
+/// empty copy of the request? `before` and `after` are the request around the
+/// change; `name` is the scenario as the agent named it, `shown` as stored.
+fn update_empties(before: &SavedRequest, after: &SavedRequest, name: &str, shown: &str) -> bool {
+    let old = find(before, name).ok().map(|i| &before.scenarios[i]);
+    let new = after.scenarios.iter().find(|s| s.name == shown);
+    old.is_some_and(has_overrides) && new.is_some_and(|s| !has_overrides(s))
+}
 
 /// What `request_scenario` does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -188,6 +202,7 @@ impl<H: Host> Handler<H> {
             o.insert("id".into(), json!(id));
         }
         scrub_json(&mut data);
+        super::tools::redact_json_strings(&mut data);
         let body = serde_json::to_string_pretty(&data).map_err(|e| e.to_string())?;
         let n = req.scenarios.len();
         let mut trailer = format!("{n} scenario(s) · request_scenario({{id, action, name, scenario}}) adds, updates, renames or deletes one; request_run({{id, scenario}}) sends it.");
@@ -209,7 +224,14 @@ impl<H: Host> Handler<H> {
         let (r2, i2) = (root.clone(), id.clone());
         let (mut req, raw) = tokio::task::spawn_blocking(move || read_saved_raw(&r2, &i2)).await.map_err(|e| e.to_string())??;
         let read = digest(&raw);
+        let before = req.clone();
         let shown = apply(&mut req, action, &name, scenario.as_ref(), new_name.as_deref())?;
+        if action == Action::Update && update_empties(&before, &req, &name, &shown) {
+            // Nulling every field is a delete in all but name: the person approves it, as for a delete.
+            self.approve_delete(&root, format!("clearing every override of the scenario {:?} of the saved request {:?}", tidy(&shown, 80), tidy(&id, 100)))
+                .await
+                .map_err(|e| e.replace("Nothing was deleted", "Nothing was changed"))?;
+        }
         if action == Action::Delete {
             self.approve_delete(&root, format!("the scenario {:?} of the saved request {:?}", tidy(&shown, 80), tidy(&id, 100)))
                 .await
@@ -326,6 +348,22 @@ mod tests {
         let after = read_saved_raw(d.path(), "orders/create-order").unwrap().0;
         assert_eq!(after.scenario_names(), ["Missing sku"]);
         assert_eq!(after.notes, other.notes);
+    }
+
+    #[test]
+    fn an_update_that_nulls_every_field_is_detected() {
+        let mut r = base();
+        add(&mut r, "Both", json!({"expect": {"status": 400}, "notes": "n"})).unwrap();
+        let before = r.clone();
+        let shown = apply(&mut r, Action::Update, "both", Some(&json!({"expect": null})), None).unwrap();
+        assert!(!update_empties(&before, &r, "both", &shown), "one override is left");
+        let before = r.clone();
+        let shown = apply(&mut r, Action::Update, "both", Some(&json!({"notes": null})), None).unwrap();
+        assert!(update_empties(&before, &r, "both", &shown), "the last override went");
+        // Already empty: nothing is lost by another update.
+        let before = r.clone();
+        let shown = apply(&mut r, Action::Update, "Both", Some(&json!({"expect": {"status": 200}})), None).unwrap();
+        assert!(!update_empties(&before, &r, "Both", &shown));
     }
 
     #[test]

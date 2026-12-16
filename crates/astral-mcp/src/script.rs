@@ -512,7 +512,7 @@ impl<H: Host> Handler<H> {
             let tab_id = args.get("tabId").and_then(Value::as_str).map(str::to_owned);
             let tabs = host.list_tabs().await;
             let tab = tab_id.as_deref().and_then(|id| tabs.iter().find(|t| t.id == id));
-            let facts = tab.map(|t| policy::TabFacts { kind: t.kind, shared: t.shared });
+            let facts = tab.map(|t| policy::TabFacts { kind: t.kind, shared: t.shared, private: t.user_private() });
             match policy::authorize(&settings, tool, tab_id.as_deref(), facts) {
                 // A script never confirms a write on a protected env: the engine refuses it.
                 Ok(spec) if spec.name == "request_run" => self.request_run(&args, crate::requests::exec::Caller::Script).await.map(Out::into_script_value),

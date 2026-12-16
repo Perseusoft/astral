@@ -145,6 +145,23 @@ fn walk_ids(dir: &Path, prefix: Option<&str>, depth: usize, out: &mut Vec<String
     }
 }
 
+/// One `request_save` at a time: its check, the person's answer and its write.
+static SAVE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Is there anything at the path of this id (a link included, never followed)?
+///
+/// # Errors
+///
+/// A bad id, or the file system refusing to say.
+pub fn exists_at(root: &Path, id: &str) -> Result<bool, String> {
+    let path = model::path_for(root, id)?;
+    match std::fs::symlink_metadata(&path) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!("could not look at {id}: {e}")),
+    }
+}
+
 /// Write a request file under `.astral/requests`.
 ///
 /// # Errors
@@ -626,7 +643,7 @@ impl<H: Host> Handler<H> {
         if effective == Transport::Tab {
             let tab = tab_id.as_deref().ok_or("transport tab needs a tabId: a tab shared with agents on the site the request goes to")?;
             let tabs = host.list_tabs().await;
-            let facts = tabs.iter().find(|t| t.id == tab).map(|t| policy::TabFacts { kind: t.kind, shared: t.shared });
+            let facts = tabs.iter().find(|t| t.id == tab).map(|t| policy::TabFacts { kind: t.kind, shared: t.shared, private: t.user_private() });
             policy::authorize(&host.settings(), "page_fetch", Some(tab), facts).map_err(|e| format!("transport tab: {e}"))?;
             self.shared.guard_tab(self.session, "page_fetch", tab)?;
         }
@@ -702,7 +719,9 @@ impl<H: Host> Handler<H> {
             req.ticket = Some(t);
         }
         let (id_arg, folder_arg) = (arg_str(args, "id").map(str::to_owned), arg_str(args, "folder").map(str::to_owned));
-        let replace = arg_bool(args, "replace");
+        let mut replace = arg_bool(args, "replace");
+        // Check, ask and write as one step: a second save must not slip in between.
+        let _saving = SAVE_LOCK.lock().await;
         if replace {
             // Overwriting a request is a delete of what was there: the person approves it, as for an OpenAPI import.
             // Check the request first, so nothing invalid ever opens a dialog.
@@ -710,15 +729,20 @@ impl<H: Host> Handler<H> {
             refuse_secret_literals(&req)?;
             let target = choose_id(id_arg.as_deref(), folder_arg.as_deref(), &req.name)?;
             let (r3, t3) = (root.clone(), target.clone());
-            if tokio::task::spawn_blocking(move || saved_ids(&r3, None).map(|have| have.contains(&t3))).await.map_err(|e| e.to_string())?? {
+            // The file itself, not the capped id list: past 500 requests a listing no longer shows every file.
+            let existed = tokio::task::spawn_blocking(move || exists_at(&r3, &t3)).await.map_err(|e| e.to_string())??;
+            if existed {
                 self.approve_delete(&root, format!("the saved request {:?}, which this save (replace: true) would overwrite", tidy(&target, 100)))
                     .await
                     .map_err(|e| e.replace("Nothing was deleted", "Nothing was saved"))?;
             }
+            // Only a file that was there when the person was asked may be overwritten.
+            replace = existed;
         }
         let (r2, q2) = (root.clone(), req.clone());
         let (id, path) = tokio::task::spawn_blocking(move || {
             let mut q = q2;
+            let _write = super::scenarios::WRITE_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             finish_save(&r2, id_arg.as_deref(), folder_arg.as_deref(), &mut q, replace)
         })
         .await
@@ -862,6 +886,19 @@ impl<H: Host> Handler<H> {
     }
 }
 
+/// Every string through the full detector ([`crate::redact::redact_secret_values`]):
+/// registered literals, JWTs, `Bearer` runs and the known key formats. For a
+/// value shown to an agent that may hold a credential in a place no rule
+/// names (the ticket, an expectation, a scenario's notes, a header value).
+pub(crate) fn redact_json_strings(v: &mut Value) {
+    match v {
+        Value::String(s) => *s = crate::redact::redact_secret_values(s),
+        Value::Array(a) => a.iter_mut().for_each(redact_json_strings),
+        Value::Object(m) => m.values_mut().for_each(redact_json_strings),
+        _ => {}
+    }
+}
+
 pub(crate) fn scrub_json(v: &mut Value) {
     match v {
         Value::String(s) => *s = crate::redact::scrub_literals(s),
@@ -908,6 +945,26 @@ mod tests {
         }
         assert!(read_saved(d.path(), "c").unwrap_err().contains("not valid JSON (line 1"));
         assert!(read_saved(d.path(), "a").unwrap_err().contains("not a valid saved request"));
+    }
+
+    #[test]
+    fn existence_is_checked_at_the_path_not_in_the_capped_listing() {
+        let d = tempfile::tempdir().unwrap();
+        assert!(!exists_at(d.path(), "ping").unwrap());
+        write_saved(d.path(), "ping", &req(), false).unwrap();
+        assert!(exists_at(d.path(), "ping").unwrap());
+        // Past the cap the listing stops showing files; the path check still sees them.
+        let dir = d.path().join(".astral/requests/bulk");
+        std::fs::create_dir_all(&dir).unwrap();
+        let raw = serde_json::to_string(&req()).unwrap();
+        for i in 0..MAX_REQUESTS {
+            std::fs::write(dir.join(format!("r{i:04}.json")), &raw).unwrap();
+        }
+        assert_eq!(saved_ids(d.path(), None).unwrap().len(), MAX_REQUESTS);
+        assert!(exists_at(d.path(), "bulk/r0001").unwrap());
+        assert!(exists_at(d.path(), "Bad Id").is_err());
+        // A file that appears after the check is never overwritten by a save that saw none.
+        assert!(write_saved(d.path(), "ping", &req(), false).unwrap_err().contains("already exists"));
     }
 
     #[cfg(unix)]

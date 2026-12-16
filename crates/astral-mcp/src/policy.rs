@@ -289,10 +289,24 @@ pub enum TabKind {
     Streaming,
 }
 
-/// May an agent reach a tab of this kind with this share flag?
+/// Is this a private tab of the user: the ephemeral profile, and not one an
+/// agent (`panel-mcp-*`) or Astral's chat (`panel-chat-*`) opened? Such a tab
+/// holds sessions the person keeps apart on purpose (#213), so no scope other
+/// than an explicit share reaches it.
 #[must_use]
-pub fn tab_reachable(settings: &Settings, kind: TabKind, shared: bool) -> bool {
+pub fn is_user_private_tab(id: &str, ephemeral: bool) -> bool {
+    ephemeral && !id.starts_with("panel-mcp-") && !id.starts_with("panel-chat-")
+}
+
+/// May an agent reach a tab of this kind with this share flag? `private` is
+/// [`is_user_private_tab`]: a user's private tab needs an explicit share
+/// whatever the scope says.
+#[must_use]
+pub fn tab_reachable(settings: &Settings, kind: TabKind, shared: bool, private: bool) -> bool {
     if !settings.enabled {
+        return false;
+    }
+    if private && !shared {
         return false;
     }
     match (settings.scope, kind) {
@@ -1359,6 +1373,8 @@ fn off_hint(tool: &str) -> &'static str {
 pub struct TabFacts {
     pub kind: TabKind,
     pub shared: bool,
+    /// A private tab of the user (see [`is_user_private_tab`]).
+    pub private: bool,
 }
 
 /// The whole permission decision for one call.
@@ -1386,7 +1402,7 @@ pub fn authorize(
     if spec.needs_tab {
         let id = tab_id.unwrap_or_default();
         match tab {
-            Some(f) if tab_reachable(settings, f.kind, f.shared) => {}
+            Some(f) if tab_reachable(settings, f.kind, f.shared, f.private) => {}
             _ => return Err(Denied::TabUnreachable(id.chars().take(80).collect())),
         }
     }
@@ -1450,7 +1466,7 @@ mod tests {
         s.groups.screenshot = false;
         assert!(!names(&s).contains(&"screenshot"), "each compact tool still needs its own group");
         // Hidden is not forbidden: a hidden tool can still be called.
-        let tab = Some(TabFacts { kind: TabKind::Browser, shared: true });
+        let tab = Some(TabFacts { kind: TabKind::Browser, shared: true, private: false });
         assert!(authorize(&s, "click", Some("p1"), tab).is_ok());
         s.compact_tools = false;
         assert!(names(&s).contains(&"run_script") && names(&s).contains(&"click"));
@@ -1542,7 +1558,7 @@ mod tests {
     #[test]
     fn the_error_tools_need_console_or_network() {
         let mut s = on(Scope::Shared);
-        let tab = Some(TabFacts { kind: TabKind::Browser, shared: true });
+        let tab = Some(TabFacts { kind: TabKind::Browser, shared: true, private: false });
         s.groups.console = false;
         assert!(authorize(&s, "errors", Some("p1"), tab).is_ok());
         s.groups.network = false;
@@ -1571,7 +1587,7 @@ mod tests {
         let mut s = on(Scope::Shared);
         assert!(!s.groups.fetch && !Groups::default().fetch);
         assert!(!visible_tools(&s).iter().any(|t| t.name == "page_fetch"));
-        let tab = Some(TabFacts { kind: TabKind::Browser, shared: true });
+        let tab = Some(TabFacts { kind: TabKind::Browser, shared: true, private: false });
         assert!(matches!(authorize(&s, "page_fetch", Some("p1"), tab), Err(Denied::GroupOff("page_fetch"))));
         // Interact on is not enough.
         assert!(s.groups.interact);
@@ -1606,7 +1622,7 @@ mod tests {
         assert!(!s.groups.stream_send && !Groups::default().stream_send);
         let names: Vec<&str> = visible_tools(&s).iter().map(|t| t.name).collect();
         assert!(names.contains(&"streams_list") && !names.contains(&"stream_send"));
-        let tab = Some(TabFacts { kind: TabKind::Browser, shared: true });
+        let tab = Some(TabFacts { kind: TabKind::Browser, shared: true, private: false });
         let err = authorize(&s, "stream_send", Some("p1"), tab).unwrap_err();
         assert_eq!(err, Denied::GroupOff("stream_send"));
         assert!(err.to_string().contains("Send to streams"), "{err}");
@@ -1614,7 +1630,7 @@ mod tests {
         on_.groups.stream_send = true;
         assert!(authorize(&on_, "stream_send", Some("p1"), tab).is_ok());
         // An unshared tab is as unreachable for it as for any tool.
-        assert!(matches!(authorize(&on_, "stream_send", Some("p1"), Some(TabFacts { kind: TabKind::Browser, shared: false })), Err(Denied::TabUnreachable(_))));
+        assert!(matches!(authorize(&on_, "stream_send", Some("p1"), Some(TabFacts { kind: TabKind::Browser, shared: false, private: false })), Err(Denied::TabUnreachable(_))));
         // The network group off hides the readers but not the send's own switch.
         on_.groups.network = false;
         assert!(authorize(&on_, "streams_list", Some("p1"), tab).is_err() && authorize(&on_, "stream_send", Some("p1"), tab).is_ok());
@@ -1633,7 +1649,7 @@ mod tests {
         let mut s = on(Scope::Shared);
         assert!(!s.groups.upload && !Groups::default().upload);
         assert!(!visible_tools(&s).iter().any(|t| t.name == "upload"));
-        let tab = Some(TabFacts { kind: TabKind::Browser, shared: true });
+        let tab = Some(TabFacts { kind: TabKind::Browser, shared: true, private: false });
         assert!(matches!(authorize(&s, "upload", Some("p1"), tab), Err(Denied::GroupOff("upload"))));
         // Interact and fetch on are not enough.
         s.groups.interact = true;
@@ -1642,7 +1658,7 @@ mod tests {
         s.groups.upload = true;
         assert!(authorize(&s, "upload", Some("p1"), tab).is_ok());
         // An unshared tab is refused like any other tool's.
-        assert!(matches!(authorize(&s, "upload", Some("p1"), Some(TabFacts { kind: TabKind::Browser, shared: false })), Err(Denied::TabUnreachable(_))));
+        assert!(matches!(authorize(&s, "upload", Some("p1"), Some(TabFacts { kind: TabKind::Browser, shared: false, private: false })), Err(Denied::TabUnreachable(_))));
         // An old settings file without the key keeps it off.
         let old: Settings = serde_json::from_str(r#"{"enabled":true,"groups":{"interact":true}}"#).unwrap();
         assert!(!old.groups.upload);
@@ -1663,11 +1679,26 @@ mod tests {
             (Scope::BrowserAndStreaming, Streaming, false, true),
         ];
         for (scope, kind, shared, want) in cases {
-            assert_eq!(tab_reachable(&on(scope), kind, shared), want, "{scope:?} {kind:?} shared={shared}");
+            assert_eq!(tab_reachable(&on(scope), kind, shared, false), want, "{scope:?} {kind:?} shared={shared}");
         }
         let mut off = on(Scope::BrowserAndStreaming);
         off.enabled = false;
-        assert!(!tab_reachable(&off, Browser, true));
+        assert!(!tab_reachable(&off, Browser, true, false));
+    }
+
+    #[test]
+    fn a_users_private_tab_needs_an_explicit_share_in_every_scope() {
+        use TabKind::Browser;
+        for scope in [Scope::Shared, Scope::Browser, Scope::BrowserAndStreaming] {
+            assert!(!tab_reachable(&on(scope), Browser, false, true), "{scope:?}: private and unshared");
+            assert!(tab_reachable(&on(scope), Browser, true, true), "{scope:?}: private but shared by the person");
+        }
+        let denied = authorize(&on(Scope::Browser), "snapshot", Some("p1"), Some(TabFacts { kind: Browser, shared: false, private: true }));
+        assert!(matches!(denied, Err(Denied::TabUnreachable(_))));
+        assert!(is_user_private_tab("panel-1", true));
+        assert!(!is_user_private_tab("panel-1", false));
+        assert!(!is_user_private_tab("panel-mcp-ab", true), "an agent's own test tab");
+        assert!(!is_user_private_tab("panel-chat-ab", true), "the chat's tab");
     }
 
     #[test]
@@ -1687,7 +1718,7 @@ mod tests {
 
     #[test]
     fn every_group_gates_its_tools_on_call() {
-        let tab = Some(TabFacts { kind: TabKind::Browser, shared: true });
+        let tab = Some(TabFacts { kind: TabKind::Browser, shared: true, private: false });
         for t in CATALOG {
             let mut s = on(Scope::Shared);
             s.groups.evaluate = true;
@@ -1724,10 +1755,10 @@ mod tests {
     #[test]
     fn a_missing_tab_and_an_unshared_tab_are_indistinguishable() {
         let s = on(Scope::Shared);
-        let unshared = authorize(&s, "snapshot", Some("p1"), Some(TabFacts { kind: TabKind::Browser, shared: false })).map(|t| t.name);
+        let unshared = authorize(&s, "snapshot", Some("p1"), Some(TabFacts { kind: TabKind::Browser, shared: false, private: false })).map(|t| t.name);
         let missing = authorize(&s, "snapshot", Some("p1"), None).map(|t| t.name);
         assert_eq!(unshared, missing);
-        let streaming = authorize(&on(Scope::Browser), "snapshot", Some("p1"), Some(TabFacts { kind: TabKind::Streaming, shared: true })).map(|t| t.name);
+        let streaming = authorize(&on(Scope::Browser), "snapshot", Some("p1"), Some(TabFacts { kind: TabKind::Streaming, shared: true, private: false })).map(|t| t.name);
         assert_eq!(streaming, missing);
     }
 

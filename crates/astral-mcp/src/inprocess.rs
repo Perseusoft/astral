@@ -649,7 +649,7 @@ impl<H: InProcessHost> InProcess<H> {
             })
             .collect();
         let tab = tab_id.and_then(|id| tabs.iter().find(|t| t.id == id));
-        let facts = tab.map(|t| TabFacts { kind: t.kind, shared: t.shared });
+        let facts = tab.map(|t| TabFacts { kind: t.kind, shared: t.shared, private: t.user_private() });
         let spec = policy::authorize(&settings, tool, tab_id, facts).map_err(|e| Failure::new(codes::DENIED, e.to_string()))?;
 
         match tool {

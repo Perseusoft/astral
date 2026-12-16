@@ -338,7 +338,7 @@ impl<H: Host> Handler<H> {
         let settings = host.settings();
         let tabs = host.list_tabs().await;
         let t = tabs.into_iter().find(|t| t.id == tab);
-        let facts = t.as_ref().map(|t| policy::TabFacts { kind: t.kind, shared: t.shared });
+        let facts = t.as_ref().map(|t| policy::TabFacts { kind: t.kind, shared: t.shared, private: t.user_private() });
         policy::authorize(&settings, tool, Some(tab), facts).map_err(|e| e.to_string())?;
         self.shared.guard_tab(self.session, tool, tab)?;
         t.map(|t| (settings, t)).ok_or_else(|| format!("tab {tab} does not exist or is not shared with AI"))
@@ -434,7 +434,7 @@ impl<H: Host> Handler<H> {
             self.allowed("list_tabs", t).await.ok();
             self.shared.guard_tab(self.session, "test_run", t)?;
             let tabs = self.shared.host.list_tabs().await;
-            if !tabs.iter().any(|x| &x.id == t && policy::tab_reachable(settings, x.kind, x.shared)) {
+            if !tabs.iter().any(|x| &x.id == t && policy::tab_reachable(settings, x.kind, x.shared, x.user_private())) {
                 return Err(format!("tab {} does not exist or is not shared with AI", clean_text(t, 80, false)));
             }
         }
@@ -809,7 +809,7 @@ impl<H: Host> Handler<H> {
             return ev;
         };
         let host = &*self.shared.host;
-        let Ok((settings, info)) = self.allowed("list_tabs", &tab).await.and_then(|x| if policy::tab_reachable(&x.0, x.1.kind, x.1.shared) { Ok(x) } else { Err(String::new()) }) else {
+        let Ok((settings, info)) = self.allowed("list_tabs", &tab).await.and_then(|x| if policy::tab_reachable(&x.0, x.1.kind, x.1.shared, x.1.user_private()) { Ok(x) } else { Err(String::new()) }) else {
             r.note_once(&mut ev, format!("tab {tab} is no longer shared or does not exist"));
             return ev;
         };
@@ -1587,7 +1587,7 @@ impl<H: Host> Handler<H> {
                 // Permissions are read fresh for every frame.
                 let settings = shared.host.settings();
                 let tabs = shared.host.list_tabs().await;
-                let facts = tabs.iter().find(|t| t.id == tab).map(|t| policy::TabFacts { kind: t.kind, shared: t.shared });
+                let facts = tabs.iter().find(|t| t.id == tab).map(|t| policy::TabFacts { kind: t.kind, shared: t.shared, private: t.user_private() });
                 if policy::authorize(&settings, "screenshot", Some(&tab), facts).is_err() || !settings.groups.allows(ToolGroup::Tests) {
                     v.notes.push("recording stopped: the tab or the screenshot tool group became unavailable".into());
                     break;
@@ -1959,7 +1959,7 @@ impl<H: Host> Handler<H> {
             }
             let tab = tab.as_deref().ok_or("no tab: pass tabId to run_script or to the call")?;
             let tabs = host.list_tabs().await;
-            let facts = tabs.iter().find(|t| t.id == tab).map(|t| policy::TabFacts { kind: t.kind, shared: t.shared });
+            let facts = tabs.iter().find(|t| t.id == tab).map(|t| policy::TabFacts { kind: t.kind, shared: t.shared, private: t.user_private() });
             policy::authorize(&settings, "type", Some(tab), facts).map_err(|e| e.to_string())?;
             self.shared.guard_tab(self.session, "type", tab)?;
             Ok(tab.to_owned())
@@ -2010,7 +2010,7 @@ impl<H: Host> Handler<H> {
         let tab = tab.ok_or("no tab: pass tabId to run_script or to the call")?;
         let tabs = host.list_tabs().await;
         let info = tabs.iter().find(|t| t.id == tab);
-        let facts = info.map(|t| policy::TabFacts { kind: t.kind, shared: t.shared });
+        let facts = info.map(|t| policy::TabFacts { kind: t.kind, shared: t.shared, private: t.user_private() });
         policy::authorize(&settings, "type", Some(tab), facts).map_err(|e| e.to_string())?;
         self.shared.guard_tab(self.session, "type", tab)?;
         // Where the tab is, as WebKit says — never what the page claims.
