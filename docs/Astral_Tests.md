@@ -227,7 +227,7 @@ Cualquier agente MCP, tenga o no acceso a archivos, puede leer una petición gua
 
 Un escenario es una variante de la misma petición (mismo método y URL): cuerpo válido, duplicado, campo obligatorio ausente que da 400, sin autenticación que da 401. Otro método u otro endpoint es una petición aparte, y un flujo de varias peticiones es una colección. Lo que el agente guarda se ve y se ejecuta a mano en el panel Requests.
 
-Límite conocido: el panel Requests no vigila el disco. Un cambio hecho por un agente aparece cuando se vuelve a elegir el proyecto o tras una acción del propio panel, no al instante.
+Límite conocido: el panel Requests no vigila el disco. Un cambio hecho por un agente aparece cuando se vuelve a elegir el proyecto, tras una acción del propio panel o cuando la ventana recupera el foco: entonces relee la lista y la petición abierta, y conserva las ediciones sin guardar.
 
 ## Colecciones y entornos protegidos (#36)
 

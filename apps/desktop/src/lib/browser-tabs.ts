@@ -13,6 +13,7 @@
 
 import type { TabProfile } from './commands';
 import { sameProfile } from './browser-profile';
+import { isMac } from './platform';
 
 /** One tab of a browser panel: its id (also its webview's) and the URL it opens on. */
 export interface BrowserTabEntry {
@@ -145,7 +146,8 @@ export function isTornOff(pointerY: number, strip: { top: number; bottom: number
 
 /**
  * Keyboard: what a key does to the tabs of the focused browser panel, or `null`.
- * ⌘T / Ctrl+T new tab, ⌘W / Ctrl+W close the shown tab, ⌘⇧] / ⌘⇧[ and
+ * ⌘T new tab, ⌘W close the shown tab (Ctrl+T / Ctrl+W on Windows and Linux; on macOS Ctrl+T and Ctrl+W are
+ * text-editing keys, so only ⌘ counts there), ⌘⇧] / ⌘⇧[ and
  * Ctrl+Tab / Ctrl+Shift+Tab move between tabs. Physical keys are matched too,
  * since Shift turns `[` into `{` and layouts move brackets around. Alt is left
  * out so AltGr combinations never trigger them.
@@ -154,10 +156,11 @@ export type TabShortcut = { kind: 'new' } | { kind: 'close' } | { kind: 'cycle';
 
 export function tabShortcutFor(
   e: Pick<KeyboardEvent, 'key' | 'code' | 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey'>,
+  mac: boolean = isMac(),
 ): TabShortcut | null {
   if (e.altKey) return null;
   if (e.ctrlKey && !e.metaKey && (e.key === 'Tab' || e.code === 'Tab')) return { kind: 'cycle', step: e.shiftKey ? -1 : 1 };
-  if (!(e.metaKey || e.ctrlKey)) return null;
+  if (!(mac ? e.metaKey : e.ctrlKey)) return null;
   const key = e.key.toLowerCase();
   if (!e.shiftKey && (key === 't' || e.code === 'KeyT')) return { kind: 'new' };
   if (!e.shiftKey && (key === 'w' || e.code === 'KeyW')) return { kind: 'close' };

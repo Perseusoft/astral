@@ -293,13 +293,52 @@ describe('grouping panels', () => {
     expect(runAgentAction).not.toHaveBeenCalled();
   });
 
-  it('a drop between other kinds still runs the AI join', async () => {
+  const twoDataPanels = async () => {
     const s1 = dataStore.addRawData('svc-a', { items: [{ uadp_type: 'uadp:post', id: '1', label: 'one' }] });
     const s2 = dataStore.addRawData('svc-b', { items: [{ uadp_type: 'uadp:post', id: '2', label: 'two' }] });
     await settle();
-    const overlay = await dropOnto(s1.panelId!, s2.panelId!);
+    return [s1.panelId!, s2.panelId!] as const;
+  };
+
+  it('a drop between data panels asks first, and Combine runs the AI join', async () => {
+    const [a, b] = await twoDataPanels();
+    const overlay = await dropOnto(a, b);
     expect(overlay?.dataset.dropOverlay).toBe('join');
+    expect(q('[data-ai-ask]')).not.toBeNull();
+    expect(q('[data-ai-ask]')!.textContent).toContain('Combine these panels with AI?');
+    expect(runAgentAction).not.toHaveBeenCalled();
+    q<HTMLButtonElement>('[data-ai-ask-combine]')!.click();
+    await settle();
+    expect(q('[data-ai-ask]')).toBeNull();
     expect(runAgentAction).toHaveBeenCalledWith('join', expect.any(Array));
+  });
+
+  it('"Just move it" on the AI question runs no join', async () => {
+    const [a, b] = await twoDataPanels();
+    await dropOnto(a, b);
+    q<HTMLButtonElement>('[data-ai-ask-move]')!.click();
+    await settle();
+    expect(q('[data-ai-ask]')).toBeNull();
+    expect(runAgentAction).not.toHaveBeenCalled();
+    expect(dataStore.panels.some((p) => p.id === a)).toBe(true);
+  });
+
+  it('a browser panel dropped on a data panel is only a move: no overlay, no question, no join', async () => {
+    const [, d] = await twoDataPanels();
+    const b = await openPanel('https://b.test/');
+    const overlay = await dropOnto(b, d);
+    expect(overlay?.dataset?.dropOverlay).toBeUndefined();
+    expect(q('[data-ai-ask]')).toBeNull();
+    expect(q('[data-group-ask]')).toBeNull();
+    expect(runAgentAction).not.toHaveBeenCalled();
+  });
+
+  it('a data panel dropped on a browser panel is only a move too', async () => {
+    const [d] = await twoDataPanels();
+    const b = await openPanel('https://b.test/');
+    await dropOnto(d, b);
+    expect(q('[data-ai-ask]')).toBeNull();
+    expect(runAgentAction).not.toHaveBeenCalled();
   });
 });
 
@@ -398,6 +437,13 @@ describe('agents (MCP)', () => {
 });
 
 describe('keyboard', () => {
+  // The tab keys are Cmd on macOS and Ctrl elsewhere; these tests use the Mac set.
+  const realPlatform = Object.getOwnPropertyDescriptor(Navigator.prototype, 'platform');
+  beforeEach(() => Object.defineProperty(navigator, 'platform', { value: 'MacIntel', configurable: true }));
+  afterEach(() => {
+    delete (navigator as unknown as Record<string, unknown>).platform;
+    if (realPlatform) Object.defineProperty(Navigator.prototype, 'platform', realPlatform);
+  });
   const press = (key: string, init: KeyboardEventInit = {}) => {
     const e = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init });
     return tabs.handleTabShortcut(e);
@@ -441,7 +487,7 @@ describe('keyboard', () => {
   });
 
   it('Cmd+T with no browser panel focused opens a new browser panel, as before', async () => {
-    expect(press('t', { ctrlKey: true })).toBe(true);
+    expect(press('t', { metaKey: true })).toBe(true);
     await settle();
     expect(dataStore.panels).toHaveLength(1);
     expect(dataStore.panels[0].kind).toBe('browser');

@@ -27,6 +27,29 @@ beforeEach(() => {
   dataStore.clear();
 });
 
+describe('tab keys and a detached page', () => {
+  it('the tab keys ignore a focused panel whose page is in its own window, and detaching clears the focus', async () => {
+    const { focusPanel, focusedPanelId } = await import('./panel-focus');
+    const { applyTabShortcut, newTab } = await import('./browser-tabs');
+    const id = dataStore.spawnBrowserPanel('https://example.com/');
+    focusPanel(id);
+    tabwin.handleDetached({ tabId: id, windowLabel: 'astral-tabwin-1' });
+    expect(focusedPanelId()).toBeNull();
+    // Even if the focus comes back (a click on the empty shell), the keys do not act on it.
+    focusPanel(id);
+    expect(applyTabShortcut({ kind: 'close' })).toBe(false);
+    expect(dataStore.panels.some((p) => p.id === id)).toBe(true);
+    expect(newTab(id)).toBeNull();
+    expect(dataStore.panels.find((p) => p.id === id)?.browserTabs?.length ?? 1).toBe(1);
+  });
+
+  it('newTab still works in a panel whose page is attached', async () => {
+    const { newTab } = await import('./browser-tabs');
+    const id = dataStore.spawnBrowserPanel('https://example.com/');
+    expect(newTab(id)).not.toBeNull();
+  });
+});
+
 describe('detached and attached events', () => {
   it('browser:detached marks the tab as in its window, with the window label', () => {
     tabwin.handleDetached({ tabId: 'panel-a', windowLabel: 'astral-tabwin-1' });

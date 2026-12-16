@@ -126,12 +126,27 @@ describe('strip geometry', () => {
 });
 
 describe('tab shortcuts', () => {
-  const key = (k: string, mods: Partial<KeyboardEvent> = {}, code = '') =>
-    tabShortcutFor({ key: k, code, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, ...mods });
+  const keyOn = (mac: boolean) => (k: string, mods: Partial<KeyboardEvent> = {}, code = '') =>
+    tabShortcutFor({ key: k, code, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, ...mods }, mac);
+  const key = keyOn(true);
 
-  it('maps Cmd/Ctrl+T, Cmd/Ctrl+W and the tab switches', () => {
+  it('on macOS only Cmd opens and closes tabs (Ctrl+T and Ctrl+W are text-editing keys)', () => {
     expect(key('t', { metaKey: true })).toEqual({ kind: 'new' });
-    expect(key('T', { ctrlKey: true })).toEqual({ kind: 'new' });
+    expect(key('w', { metaKey: true })).toEqual({ kind: 'close' });
+    expect(key('T', { ctrlKey: true })).toBeNull();
+    expect(key('w', { ctrlKey: true })).toBeNull();
+  });
+
+  it('on Windows and Linux only Ctrl opens and closes tabs, and Ctrl+Tab cycles everywhere', () => {
+    const win = keyOn(false);
+    expect(win('T', { ctrlKey: true })).toEqual({ kind: 'new' });
+    expect(win('w', { ctrlKey: true })).toEqual({ kind: 'close' });
+    expect(win('t', { metaKey: true })).toBeNull();
+    expect(win('Tab', { ctrlKey: true })).toEqual({ kind: 'cycle', step: 1 });
+  });
+
+  it('maps Cmd+T, Cmd+W and the tab switches', () => {
+    expect(key('t', { metaKey: true })).toEqual({ kind: 'new' });
     expect(key('w', { metaKey: true })).toEqual({ kind: 'close' });
     expect(key('}', { metaKey: true, shiftKey: true }, 'BracketRight')).toEqual({ kind: 'cycle', step: 1 });
     expect(key('{', { metaKey: true, shiftKey: true }, 'BracketLeft')).toEqual({ kind: 'cycle', step: -1 });

@@ -18,13 +18,17 @@ import {
   type BrowserAttachedEvent, type BrowserDetachedEvent, type TabWinSummary,
 } from '../tabwin/types';
 import { dataStore } from './data';
-import { findPanelOfTab, panelTabs } from '../lib/browser-tabs';
+import { activeTabOf as activeTabOfPanel, findPanelOfTab, panelTabs } from '../lib/browser-tabs';
+import { clearPanelFocus } from './panel-focus';
 import { applyWindows, isDetached, markAttached, markDetached } from './tabwin-state';
 
 export { detachedInfo, isDetached, tabWindows, windowOfTab } from './tabwin-state';
 
 export function handleDetached(e: BrowserDetachedEvent): void {
   markDetached(e.tabId, e.windowLabel, e.restored === true);
+  // The page left the panel: the tab keys must not act on it any more.
+  const panel = findPanelOfTab(dataStore.panels, e.tabId);
+  if (panel && activeTabOfPanel(panel) === e.tabId) clearPanelFocus(panel.id);
 }
 
 export function handleAttached(e: BrowserAttachedEvent): void {

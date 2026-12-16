@@ -73,7 +73,7 @@ import { ComparisonTableView } from './ComparisonTableView';
 import { parseComparisonTable } from '../../lib/comparison-table';
 import { BrowserPanelBody } from '../browser/BrowserPanelBody';
 import { BrowserTabStrip } from '../browser/BrowserTabStrip';
-import { activeTabOf, panelTabs } from '../../lib/browser-tabs';
+import { activeTabOf, isTabGroupDrop, panelTabs } from '../../lib/browser-tabs';
 import { AnchoredPopover } from '../dev/AnchoredPopover';
 import { detachTab, groupPanels, groupRefusalFor, isGroupDrop, newTab, panelDisplayTitle, panelMeta, panelTooltip } from '../../store/browser-tabs';
 import { Favicon } from '../browser/Favicon';
@@ -887,8 +887,14 @@ const FloatingPanel: Component<Props> = (props) => {
 
   /** A browser panel dropped on another one: the panel it may join as a tab, while the question is open. */
   const [groupAsk, setGroupAsk] = createSignal<string | null>(null);
+  /** Two data panels dropped on each other: the panel the AI may combine this one with, while the question is open. */
+  const [aiAsk, setAiAsk] = createSignal<string | null>(null);
   const groupAskTarget = () => {
     const id = groupAsk();
+    return id ? dataStore.panels.find((p) => p.id === id) : undefined;
+  };
+  const aiAskTarget = () => {
+    const id = aiAsk();
     return id ? dataStore.panels.find((p) => p.id === id) : undefined;
   };
   const answerGroupAsk = (join: boolean) => {
@@ -896,13 +902,27 @@ const FloatingPanel: Component<Props> = (props) => {
     setGroupAsk(null);
     if (join && target && dataStore.panels.some((p) => p.id === target)) setTimeout(() => groupPanels(props.panel.id, target), 0);
   };
+  const answerAiAsk = (combine: boolean) => {
+    const target = aiAsk();
+    setAiAsk(null);
+    if (!combine || !target) return;
+    const src = dataStore.panels.find((p) => p.id === props.panel.id);
+    const dst = dataStore.panels.find((p) => p.id === target);
+    if (!src || !dst) return;
+    const sources = [...src.items, ...dst.items].slice(0, 20);
+    if (sources.length >= 2) runAgentAction('join', sources).catch(() => {});
+  };
 
   /**
    * The panel dropped on (#214, and the AI join before it): the topmost shown panel under the pointer, other
    * than the dragged one. Canvas coordinates.
    */
   function panelUnder(point: { x: number; y: number }, dragged: string): string | null {
+    const src = dataStore.panels.find((p) => p.id === dragged);
     const hit = dataStore.panels
+      // Only pairs a drop can act on: two browser panels (tabs) or two panels with items (AI join).
+      // A browser panel next to any other kind is only a move: no target, no overlay.
+      .filter((p) => (isTabGroupDrop(src, p) || (src?.kind !== 'browser' && p.kind !== 'browser' && (src?.items.length ?? 0) > 0 && p.items.length > 0)))
       .filter((p) => p.id !== dragged && !p.hidden && !(p.kind === 'browser' ? panelTabs(p).length === 1 && isDetached(panelTabs(p)[0]!.id) : isDetached(p.id)))
       .filter((p) => point.x >= p.x && point.x <= p.x + p.width && point.y >= p.y && point.y <= p.y + (p.minimized ? 36 : p.height))
       .sort((a, b) => b.zIndex - a.zIndex)[0];
@@ -911,7 +931,7 @@ const FloatingPanel: Component<Props> = (props) => {
 
   /**
    * Drop one panel on another. Two browser panels: the dragged one's tabs join the target (#214), unless their
-   * profiles differ (the overlay said so). Any other pair: the AI join. Not while a snap is armed: panels sit
+   * profiles differ (the overlay said so). Two panels with items: ask, then the AI join. Not while a snap is armed: panels sit
    * 10px from the canvas edge, so a drag into an edge zone passes over whatever is parked there, and "merge
    * these two" and "put this panel in the left half" are far apart; the snap has a preview, so it wins.
    * After the dragged panel's own mouseup: grouping closes that panel, and its drag must have ended first.
@@ -924,10 +944,10 @@ const FloatingPanel: Component<Props> = (props) => {
     }
     const srcPanel = dataStore.panels.find((p) => p.id === srcId);
     const dstPanel = dataStore.panels.find((p) => p.id === targetId);
-    if (srcPanel && dstPanel) {
-      const sources = [...srcPanel.items, ...dstPanel.items].slice(0, 20);
-      if (sources.length >= 2) runAgentAction('join', sources).catch(() => {});
-    }
+    // A browser panel next to another kind, or an empty panel, is only a move. Otherwise ask first.
+    if (!srcPanel || !dstPanel || srcPanel.kind === 'browser' || dstPanel.kind === 'browser') return;
+    if (srcPanel.items.length === 0 || dstPanel.items.length === 0) return;
+    setAiAsk(targetId);
   }
 
   /**
@@ -1048,6 +1068,32 @@ const FloatingPanel: Component<Props> = (props) => {
               </button>
               <button type="button" data-group-ask-join onClick={() => answerGroupAsk(true)} style={{ background: 'var(--accent)', border: '1px solid var(--accent)', 'border-radius': 'var(--radius-md)', color: 'var(--accent-contrast, #fff)', cursor: 'pointer', 'font-family': 'inherit', 'font-size': 'var(--font-small)', 'font-weight': '600', padding: '4px 10px' }}>
                 {t('panel.group_ask_join')}
+              </button>
+            </div>
+          </div>
+        </AnchoredPopover>
+      </Show>
+      <Show when={aiAsk() && headerRef && aiAskTarget()}>
+        <AnchoredPopover
+          anchor={headerRef!}
+          role="alertdialog"
+          label={t('panel.ai_ask_title')}
+          width={300}
+          trapFocus
+          onClose={() => answerAiAsk(false)}
+          attrs={{ 'data-ai-ask': '' }}
+        >
+          <div style={{ padding: '12px', display: 'flex', 'flex-direction': 'column', gap: '10px' }}>
+            <div style={{ 'font-size': 'var(--font-ui)', 'font-weight': '600', color: 'var(--text-primary)' }}>{t('panel.ai_ask_title')}</div>
+            <div style={{ 'font-size': 'var(--font-small)', color: 'var(--text-secondary)', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>
+              {t('panel.ai_ask_body', { target: panelDisplayTitle(aiAskTarget()!) })}
+            </div>
+            <div style={{ display: 'flex', gap: '6px', 'justify-content': 'flex-end' }}>
+              <button type="button" data-ai-ask-move onClick={() => answerAiAsk(false)} style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', 'border-radius': 'var(--radius-md)', color: 'var(--text-primary)', cursor: 'pointer', 'font-family': 'inherit', 'font-size': 'var(--font-small)', padding: '4px 10px' }}>
+                {t('panel.group_ask_move')}
+              </button>
+              <button type="button" data-ai-ask-combine onClick={() => answerAiAsk(true)} style={{ background: 'var(--accent)', border: '1px solid var(--accent)', 'border-radius': 'var(--radius-md)', color: 'var(--accent-contrast, #fff)', cursor: 'pointer', 'font-family': 'inherit', 'font-size': 'var(--font-small)', 'font-weight': '600', padding: '4px 10px' }}>
+                {t('panel.ai_ask_combine')}
               </button>
             </div>
           </div>

@@ -38,7 +38,7 @@ import { browserStore, type PageMeta } from './browser';
 import { dataStore, newBrowserTabId, type FloatingPanel } from './data';
 import { focusedPanelId, focusPanel } from './panel-focus';
 import { searchHome } from './search-engine';
-import { detachPanel } from './tabwin';
+import { detachPanel, isDetached } from './tabwin';
 
 /** The browser panel holding `tabId`. Reactive. */
 export function panelOfTab(tabId: string): FloatingPanel | undefined {
@@ -72,6 +72,8 @@ function liveTabs(panel: FloatingPanel): BrowserTabEntry[] {
 export function newTab(panelId: string, url: string = searchHome(), opts: { activate?: boolean } = {}): string | null {
   const panel = dataStore.panels.find((p) => p.id === panelId && p.kind === 'browser');
   if (!panel) return null;
+  // A panel whose only tab lives in its own window has no page here to add a tab next to.
+  if (isDetached(activeTabOf(panel)) && panelTabs(panel).length === 1) return null;
   const id = newBrowserTabId();
   const active = activeTabOf(panel);
   const tabs = insertTab(liveTabs(panel), { id, url }, active);
@@ -245,7 +247,9 @@ export async function detachTab(tabId: string): Promise<void> {
 function focusedBrowserPanel(): FloatingPanel | undefined {
   const id = focusedPanelId();
   const panel = id ? dataStore.panels.find((p) => p.id === id) : undefined;
-  return panel && panel.kind === 'browser' && !panel.hidden && !panel.minimized ? panel : undefined;
+  if (!panel || panel.kind !== 'browser' || panel.hidden || panel.minimized) return undefined;
+  // The shown tab is in its own window: the keys belong to that window, not to this panel.
+  return isDetached(activeTabOf(panel)) ? undefined : panel;
 }
 
 /**
