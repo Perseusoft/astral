@@ -7,7 +7,7 @@ import type { FloatingPanel as PanelType, DataItem } from '../../store/data';
 import { dataStore } from '../../store/data';
 import { searchHome } from '../../store/search-engine';
 import { cartStore } from '../../store/cart';
-import { selectionStore, draggingPanelId, setDraggingPanelId, setResizingPanelId, beginPanelExit, endPanelExit } from '../../store/selection';
+import { selectionStore, draggingPanelId, setDraggingPanelId, setResizingPanelId, beginPanelExit, endPanelExit, panelDropTargetId, setPanelDropTargetId } from '../../store/selection';
 import { notesStore } from '../../store/notes';
 import { runAgentAction } from '../../lib/agent-action';
 import { setSnapPreview, snapArmed, snapPreview } from '../../store/arrangement';
@@ -188,7 +188,7 @@ const FloatingPanel: Component<Props> = (props) => {
   onCleanup(() => clearPanelFocus(props.panel.id));
   const [entered, setEntered] = createSignal(false);
   /** Drop-target highlight: shown when another panel is dragged over this one. */
-  const [isDropTarget, setIsDropTarget] = createSignal(false);
+  const isDropTarget = () => panelDropTargetId() === props.panel.id;
   /**
    * Motion: hasMounted controls the new CSS entrance animation.
    * false → apply .panel-entering class (400ms slide-from-left).
@@ -756,6 +756,8 @@ const FloatingPanel: Component<Props> = (props) => {
       const target = snapTargetAt(point, canvas, { enabled: !ev.altKey });
       const rect = target ? snapRect(target, canvas) : null;
       setSnapPreview(target && rect ? { target, rect, panelId: props.panel.id } : null);
+      // A snap wins over a drop (see dropOnto): no drop target while one is armed.
+      setPanelDropTargetId(target ? null : panelUnder(point, props.panel.id));
     };
     const onMove = (ev: MouseEvent) => {
       if (!leftSlot) {
@@ -780,7 +782,9 @@ const FloatingPanel: Component<Props> = (props) => {
         updatePreview();
       }
       const armed = snapPreview();
+      const dropOn = panelDropTargetId();
       setSnapPreview(null);
+      setPanelDropTargetId(null);
       setDragging(false);
       setDraggingPanelId(null);
       window.removeEventListener('mousemove', onMove);
@@ -806,12 +810,14 @@ const FloatingPanel: Component<Props> = (props) => {
       // than teleporting — `panelTransitionStyles` suppresses transitions while
       // `dragging` is true.
       if (armed && armed.panelId === props.panel.id) snapPanelTo(props.panel.id, armed.target);
+      else if (dropOn && dropOn !== props.panel.id) dropOnto(props.panel.id, dropOn);
     };
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
     cleanupDrag = () => {
       if (frame) cancelAnimationFrame(frame);
       setSnapPreview(null);
+      setPanelDropTargetId(null);
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
     };
@@ -879,6 +885,38 @@ const FloatingPanel: Component<Props> = (props) => {
   };
 
   /**
+   * The panel dropped on (#214, and the AI join before it): the topmost shown panel under the pointer, other
+   * than the dragged one. Canvas coordinates.
+   */
+  function panelUnder(point: { x: number; y: number }, dragged: string): string | null {
+    const hit = dataStore.panels
+      .filter((p) => p.id !== dragged && !p.hidden && !(p.kind === 'browser' ? panelTabs(p).length === 1 && isDetached(panelTabs(p)[0]!.id) : isDetached(p.id)))
+      .filter((p) => point.x >= p.x && point.x <= p.x + p.width && point.y >= p.y && point.y <= p.y + (p.minimized ? 36 : p.height))
+      .sort((a, b) => b.zIndex - a.zIndex)[0];
+    return hit?.id ?? null;
+  }
+
+  /**
+   * Drop one panel on another. Two browser panels: the dragged one's tabs join the target (#214), unless their
+   * profiles differ (the overlay said so). Any other pair: the AI join. Not while a snap is armed: panels sit
+   * 10px from the canvas edge, so a drag into an edge zone passes over whatever is parked there, and "merge
+   * these two" and "put this panel in the left half" are far apart; the snap has a preview, so it wins.
+   * After the dragged panel's own mouseup: grouping closes that panel, and its drag must have ended first.
+   */
+  function dropOnto(srcId: string, targetId: string): void {
+    if (isGroupDrop(srcId, targetId)) {
+      if (!groupRefusalFor(srcId, targetId)) setTimeout(() => groupPanels(srcId, targetId), 0);
+      return;
+    }
+    const srcPanel = dataStore.panels.find((p) => p.id === srcId);
+    const dstPanel = dataStore.panels.find((p) => p.id === targetId);
+    if (srcPanel && dstPanel) {
+      const sources = [...srcPanel.items, ...dstPanel.items].slice(0, 20);
+      if (sources.length >= 2) runAgentAction('join', sources).catch(() => {});
+    }
+  }
+
+  /**
    * A browser panel dragged onto this browser panel joins it as tabs (#214);
    * any other pair keeps the AI join. `refused` when their profiles differ.
    */
@@ -929,44 +967,6 @@ const FloatingPanel: Component<Props> = (props) => {
       }}
       onFocusIn={() => focusPanel(props.panel.id)}
       onMouseDown={() => dataStore.bringToFront(props.panel.id)}
-      onMouseEnter={() => {
-        // Show drop-to-merge affordance when another panel is being dragged over this one
-        if (draggingPanelId() && draggingPanelId() !== props.panel.id) {
-          setIsDropTarget(true);
-        }
-      }}
-      onMouseLeave={() => setIsDropTarget(false)}
-      onMouseUp={() => {
-        // If a foreign panel was dropped onto this one, trigger a merge.
-        //
-        // Not while a snap is armed. Panels sit 10px from the canvas edge, so a
-        // drag into the left edge zone passes over whatever is already parked
-        // there — and "merge these two services into one synthesis" and "put
-        // this panel in the left half" are about as far apart as two outcomes of
-        // one gesture can be. The snap wins because it is the one with a
-        // preview: the user can see what is about to happen and has chosen it.
-        const srcId = draggingPanelId();
-        if (srcId && srcId !== props.panel.id && isDropTarget() && !snapArmed()) {
-          setIsDropTarget(false);
-          // Two browser panels: the dragged one's tabs join this one (#214),
-          // unless their profiles differ (the overlay said so). After the
-          // dragged panel's own mouseup has run: grouping closes that panel,
-          // and its drag must have ended first.
-          if (isGroupDrop(srcId, props.panel.id)) {
-            const target = props.panel.id;
-            if (!groupRefusalFor(srcId, target)) setTimeout(() => groupPanels(srcId, target), 0);
-            return;
-          }
-          const srcPanel = dataStore.panels.find(p => p.id === srcId);
-          const dstPanel = dataStore.panels.find(p => p.id === props.panel.id);
-          if (srcPanel && dstPanel) {
-            const sources = [...srcPanel.items, ...dstPanel.items].slice(0, 20);
-            if (sources.length >= 2) {
-              runAgentAction('join', sources).catch(() => {});
-            }
-          }
-        }
-      }}
     >
       {/* Drop-to-merge overlay — suppressed while a snap is armed, for the reason
           given on the mouseup handler above. */}

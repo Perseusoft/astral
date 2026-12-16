@@ -2,7 +2,7 @@ import { type Component, Show, Suspense, lazy, onMount, onCleanup, createEffect,
 import { t } from '../../i18n';
 import { browserStore, browserOverlays } from '../../store/browser';
 import { isDetached } from '../../store/tabwin-state';
-import { draggingPanelId, isPanelExiting, resizingPanelId } from '../../store/selection';
+import { draggingPanelId, isPanelExiting, panelDropTargetId, resizingPanelId } from '../../store/selection';
 import { dataStore } from '../../store/data';
 import { nativeOcclusion } from '../../store/native-occlusion';
 import { nativeLayers } from '../../store/native-layers';
@@ -191,6 +191,11 @@ export const BrowserPanelBody: Component<Props> = (props) => {
       hideWebview(props.minimized ? 'minimized' : 'global');
       return;
     }
+    // Another panel is held over this one: the page steps aside so the drop hint drawn in the panel shows.
+    if (panelDropTargetId() === hostId()) {
+      hideWebview('drop');
+      return;
+    }
     // The reader view is drawn by Astral over the page area: the native
     // webview would paint above it, so it stays parked while the view is open.
     if (readerOpen()) {
@@ -353,11 +358,12 @@ export const BrowserPanelBody: Component<Props> = (props) => {
     // The canvas narrowing (a sidebar opens) can leave a panel off it (#185).
     void nativeLayers.canvas();
     const exiting = isPanelExiting(hostId());
-    const shouldHide = exiting || props.minimized || browserOverlays.isBlocked();
+    const dropTarget = panelDropTargetId() === hostId();
+    const shouldHide = exiting || props.minimized || browserOverlays.isBlocked() || dropTarget;
     if (props.inactive) {
       requestAnimationFrame(() => syncBounds());
     } else if (shouldHide) {
-      hideWebview(exiting ? 'closing' : props.minimized ? 'minimized' : 'global');
+      hideWebview(exiting ? 'closing' : props.minimized ? 'minimized' : dropTarget ? 'drop' : 'global');
     } else {
       requestAnimationFrame(() => syncBounds());
     }

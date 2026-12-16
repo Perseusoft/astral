@@ -24,6 +24,7 @@ const { For } = await import('solid-js');
 const FloatingPanel = (await import('../canvas/FloatingPanel')).default;
 const { dataStore } = await import('../../store/data');
 const { setDraggingPanelId } = await import('../../store/selection');
+const { occlusionLog } = await import('../../store/occlusion-log');
 const tabs = await import('../../store/browser-tabs');
 const { focusPanel } = await import('../../store/panel-focus');
 const { handleActivateTab, handleCloseTab } = await import('../../store/devmcp');
@@ -222,16 +223,24 @@ describe('which webview is shown', () => {
 });
 
 describe('grouping panels', () => {
+  // A real header drag: the target is found by where the pointer is, never by mouseenter (the pointer is over
+  // the dragged panel, and a page's native webview reports no HTML events). Alt turns snapping off.
   async function dropOnto(src: string, dst: string) {
-    setDraggingPanelId(src);
-    const target = q(`[data-panel-id="${dst}"]`)!;
-    target.dispatchEvent(new MouseEvent('mouseenter'));
+    dataStore.movePanel(dst, 300, 200);
+    dataStore.resizePanel(dst, 400, 300);
+    dataStore.movePanel(src, 20, 20);
+    await settle();
+    invoke.mockClear();
+    const header = q(`[data-panel-id="${src}"] [data-tour="panel-header"]`)!;
+    header.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, clientX: 40, clientY: 30 }));
+    window.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 450, clientY: 320, altKey: true }));
+    await new Promise((r) => setTimeout(r, 40));
     await settle();
     const overlay = q(`[data-panel-id="${dst}"] [data-drop-overlay]`);
-    target.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
-    setDraggingPanelId(null);
+    const hidTarget = dst.startsWith('browser') ? occlusionLog.reasonOf(dst) === 'drop' : null;
+    window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 450, clientY: 320 }));
     await settle();
-    return overlay;
+    return Object.assign(overlay ?? {}, { hidTarget }) as (HTMLElement & { hidTarget: boolean | null }) | null;
   }
 
   it('dropping a browser panel on another moves its tabs in and closes it, reusing the webviews', async () => {
@@ -240,12 +249,15 @@ describe('grouping panels', () => {
     const overlay = await dropOnto(b, a);
     expect(overlay?.dataset.dropOverlay).toBe('group');
     expect(overlay?.textContent).toContain('Drop to add as tabs');
+    // The target's page stepped aside so the hint could be seen.
+    expect(overlay?.hidTarget).toBe(true);
     expect(dataStore.panels.map((p) => p.id)).toEqual([a]);
     expect(panelTabIds(panelById(a))).toEqual([a, b]);
     expect(activeTabOf(panelById(a))).toBe(b);
     // The moved tab was not closed nor opened again: its webview is the same one.
+    // (Calls are counted from the start of the drag.)
     expect(tabIdsOf('browser_tab_close')).toEqual([]);
-    expect(tabIdsOf('browser_tab_open')).toEqual([a, b]);
+    expect(tabIdsOf('browser_tab_open')).toEqual([]);
     expect(browserStore.isOpen(b)).toBe(true);
     expect(runAgentAction).not.toHaveBeenCalled();
   });
