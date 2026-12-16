@@ -17,6 +17,10 @@
 //! default menu has no Reload item, so the key is free, and with the menu
 //! owning it a Cmd+R can never reach the main webview's own reload.
 //!
+//! New private window (#213): File → New Private Window (Shift+Cmd+N) emits
+//! `browser:private-window-shortcut` to the main window, which opens the panel
+//! (a page webview with focus never lets the main window's keydown see the key).
+//!
 //! Labels are English: the app has no Rust-side locale (the UI language lives in
 //! the frontend).
 //!
@@ -47,6 +51,9 @@ const FIND: &str = "astral-find";
 const FIND_NEXT: &str = "astral-find-next";
 #[cfg(target_os = "macos")]
 const FIND_PREV: &str = "astral-find-prev";
+
+#[cfg(target_os = "macos")]
+const PRIVATE_WINDOW: &str = "astral-private-window";
 
 #[cfg(target_os = "macos")]
 const RELOAD: &str = "astral-reload";
@@ -112,6 +119,16 @@ fn try_install(app: &AppHandle) -> tauri::Result<()> {
             &MenuItem::with_id(app, FIND_PREV, "Find Previous", true, Some("CmdOrCtrl+Shift+G"))?,
         ])?;
     }
+    let file = menu.items()?.into_iter().find_map(|item| match item {
+        MenuItemKind::Submenu(sub) if sub.text().is_ok_and(|t| t == "File") => Some(sub),
+        _ => None,
+    });
+    if let Some(file) = file {
+        file.prepend_items(&[
+            &MenuItem::with_id(app, PRIVATE_WINDOW, "New Private Window", true, Some("CmdOrCtrl+Shift+N"))?,
+            &PredefinedMenuItem::separator(app)?,
+        ])?;
+    }
     let Some(view) = view else {
         app.set_menu(menu)?;
         return Ok(());
@@ -139,6 +156,14 @@ pub fn on_menu_event(app: &AppHandle, event: &MenuEvent) {
     // window: its chrome acts on that window's active tab (#165).
     let target = crate::tabwin::focused_tabwin_label(app)
         .unwrap_or_else(|| crate::commands::browser::MAIN_WINDOW.to_string());
+    if event.id().as_ref() == PRIVATE_WINDOW {
+        // The new panel lives on the canvas, so the main window is the target, and comes forward.
+        if let Some(main) = tauri::Manager::get_webview_window(app, crate::commands::browser::MAIN_WINDOW) {
+            let _ = main.set_focus();
+        }
+        let _ = app.emit_to(tauri::EventTarget::webview(crate::commands::browser::MAIN_WINDOW), "browser:private-window-shortcut", serde_json::json!({}));
+        return;
+    }
     if let Some(action) = find_action_for(event.id().as_ref()) {
         let _ = app.emit_to(
             tauri::EventTarget::webview(&target),
@@ -182,6 +207,13 @@ mod tests {
         assert_eq!(reload_action_for(FIND), None);
         assert_eq!(action_for(RELOAD), None);
         assert_eq!(find_action_for(HARD_RELOAD), None);
+    }
+
+    #[test]
+    fn the_private_window_item_is_not_a_zoom_find_or_reload_action() {
+        assert_eq!(action_for(PRIVATE_WINDOW), None);
+        assert_eq!(find_action_for(PRIVATE_WINDOW), None);
+        assert_eq!(reload_action_for(PRIVATE_WINDOW), None);
     }
 
     #[test]

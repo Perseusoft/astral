@@ -547,6 +547,13 @@ impl DevHub {
         self.feed.forget(tab);
     }
 
+    /// A private tab closed: its page addresses leave the per-page
+    /// performance histories too (the user's feed and the agent's copy).
+    pub fn forget_private(&self, tab: &str) {
+        self.feed.forget_perf_history_of(tab);
+        self.perf_book(|b| b.forget_history_of(tab));
+    }
+
     /// Forget a tab's network and console log but keep its Error Inbox (the
     /// tab is no longer reachable by agents, but still captured for errors).
     pub fn forget_log(&self, tab: &str) {

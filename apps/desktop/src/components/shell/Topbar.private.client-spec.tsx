@@ -54,4 +54,13 @@ describe('New private window', () => {
     press({ key: 'N', code: 'KeyN', metaKey: true, shiftKey: true });
     expect(privatePanels()).toHaveLength(2);
   });
+
+  it('the native menu route opens one panel, and a keydown that follows the same press is dropped', async () => {
+    const { shouldOpenPrivate } = await import('../../store/browser-profiles');
+    const t = Date.now() + 60_000;
+    expect(shouldOpenPrivate('menu', t)).toBe(true);
+    expect(shouldOpenPrivate('dom', t + 20)).toBe(false);
+    expect(shouldOpenPrivate('dom', t + 1_000)).toBe(true);
+    expect(shouldOpenPrivate('dom', t + 1_010)).toBe(true);
+  });
 });

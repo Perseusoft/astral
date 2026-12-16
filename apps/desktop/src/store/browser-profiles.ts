@@ -12,6 +12,7 @@
  */
 
 import { PRIVATE_PROFILE, isPrivateShortcut } from '../lib/private-browsing';
+import { listen } from '@tauri-apps/api/event';
 import { createSignal } from 'solid-js';
 
 import {
@@ -80,15 +81,43 @@ export function openPrivateWindow(url?: string): string {
   return dataStore.spawnBrowserPanel(url, { profile: PRIVATE_PROFILE });
 }
 
-/** ⌘⇧N / Ctrl+Shift+N opens a private window. Returns the uninstall function. */
+const PRIVATE_DUPLICATE_MS = 80;
+let lastPrivatePress: { source: 'dom' | 'menu'; at: number } | null = null;
+
+/** False when the other source just delivered this same press (menu and keydown can both fire). */
+export function shouldOpenPrivate(source: 'dom' | 'menu', now = Date.now()): boolean {
+  const last = lastPrivatePress;
+  lastPrivatePress = { source, at: now };
+  return !(last && last.source !== source && now - last.at < PRIVATE_DUPLICATE_MS);
+}
+
+/**
+ * ⌘⇧N / Ctrl+Shift+N opens a private window. Two routes: the keydown (only while
+ * Astral's own UI has focus) and, on macOS, the native File menu item that emits
+ * `browser:private-window-shortcut` even while a page webview has focus.
+ * Returns the uninstall function.
+ */
 export function installPrivateWindowShortcut(target: Pick<Window, 'addEventListener' | 'removeEventListener'> = window): () => void {
   const onKey = (e: KeyboardEvent) => {
     if (!isPrivateShortcut(e)) return;
     e.preventDefault();
-    openPrivateWindow();
+    if (shouldOpenPrivate('dom')) openPrivateWindow();
   };
   target.addEventListener('keydown', onKey as EventListener);
-  return () => target.removeEventListener('keydown', onKey as EventListener);
+  let unlisten: (() => void) | null = null;
+  let disposed = false;
+  if (isTauri()) {
+    listen('browser:private-window-shortcut', () => {
+      if (shouldOpenPrivate('menu')) openPrivateWindow();
+    })
+      .then((u) => (disposed ? u() : (unlisten = u)))
+      .catch(() => {});
+  }
+  return () => {
+    target.removeEventListener('keydown', onKey as EventListener);
+    disposed = true;
+    unlisten?.();
+  };
 }
 
 /** For tests. */

@@ -564,6 +564,17 @@ impl PerfHistory {
         self.pages.clear();
         self.order.clear();
     }
+
+    /// Drop every load a tab made (a private tab, once it closes: its page
+    /// addresses must not outlive it, even in memory).
+    pub fn forget_tab(&mut self, tab: &str) {
+        for list in self.pages.values_mut() {
+            list.retain(|s| s.tab_id != tab);
+        }
+        self.pages.retain(|_, l| !l.is_empty());
+        let pages = &self.pages;
+        self.order.retain(|k| pages.contains_key(k));
+    }
 }
 
 /// The agent's copy: per tab rings and a history, fed only while an agent
@@ -588,6 +599,11 @@ impl PerfBook {
 
     pub fn forget(&mut self, tab: &str) {
         self.tabs.remove(tab);
+    }
+
+    /// [`PerfHistory::forget_tab`] for the agent's copy.
+    pub fn forget_history_of(&mut self, tab: &str) {
+        self.history.forget_tab(tab);
     }
 
     pub fn clear(&mut self) {

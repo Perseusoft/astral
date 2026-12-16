@@ -1731,6 +1731,22 @@ pub fn popup_opened(tab_id: &str, url: &str) {
     }
 }
 
+/// A private tab of the user (ephemeral profile; not an agent's or the chat's,
+/// whose test data is theirs to keep) closed: its page addresses leave the
+/// in-memory perf histories too (#213). Call before the profile is forgotten.
+pub fn private_tab_closing(tab_id: &str) {
+    if !is_user_private(tab_id, crate::commands::browser_profile::known_profile_of(tab_id).as_ref()) {
+        return;
+    }
+    if let Ok(st) = state() {
+        st.hub.forget_private(tab_id);
+    }
+}
+
+fn is_user_private(tab_id: &str, profile: Option<&TabProfile>) -> bool {
+    profile == Some(&TabProfile::Ephemeral) && !tab_id.starts_with("panel-mcp-") && !tab_id.starts_with("panel-chat-")
+}
+
 /// A tab is gone: drop its buffers, its share flag and its install record.
 pub fn tab_closed(tab_id: &str) {
     let Ok(st) = state() else { return };
@@ -2627,6 +2643,15 @@ mod tests {
         for k in ["navId", "seq", "url", "ts", "phase", "navType", "vitals", "loadMs", "transferBytes", "resourceCount"] {
             assert!(hist[0].get(k).is_some(), "{k} missing: {hist}");
         }
+    }
+
+    #[test]
+    fn only_a_users_private_tab_is_scrubbed_from_the_perf_history() {
+        assert!(is_user_private("panel-1", Some(&TabProfile::Ephemeral)));
+        assert!(!is_user_private("panel-1", Some(&TabProfile::Default)));
+        assert!(!is_user_private("panel-1", None));
+        assert!(!is_user_private("panel-mcp-ab", Some(&TabProfile::Ephemeral)), "an agent's test tab");
+        assert!(!is_user_private("panel-chat-ab", Some(&TabProfile::Ephemeral)), "the chat's tab");
     }
 
     #[test]

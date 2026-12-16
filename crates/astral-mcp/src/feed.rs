@@ -718,6 +718,12 @@ impl DevFeed {
         self.tabs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(tab);
     }
 
+    /// Drop a tab's loads from the per-page performance history (a private
+    /// tab that closed).
+    pub fn forget_perf_history_of(&self, tab: &str) {
+        self.history.lock().unwrap_or_else(std::sync::PoisonError::into_inner).forget_tab(tab);
+    }
+
     /// Keep only the tabs `keep` says yes to.
     pub fn retain(&self, keep: impl Fn(&str) -> bool) {
         self.tabs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|t, _| keep(t));
@@ -1141,6 +1147,19 @@ mod tests {
         assert!(feed.perf("t", 0).0.is_empty());
         feed.clear_all();
         assert!(feed.perf_history("http://h/a", 10).is_empty());
+    }
+
+    #[test]
+    fn a_private_tabs_loads_leave_the_perf_history_but_others_stay() {
+        let feed = DevFeed::new();
+        feed.ingest_resources("priv", &perf_drain("d1", "http://secret.test/a", NOW, "loaded", 100.0));
+        feed.ingest_resources("other", &perf_drain("d2", "http://h/a", NOW, "loaded", 200.0));
+        feed.ingest_resources("other", &perf_drain("d3", "http://secret.test/a", NOW + 9000, "loaded", 300.0));
+        feed.forget_perf_history_of("priv");
+        let h = feed.perf_history("http://secret.test/a", 10);
+        assert_eq!(h.len(), 1, "only the other tab's load stays");
+        assert_eq!(h[0].tab_id, "other");
+        assert_eq!(feed.perf_history("http://h/a", 10).len(), 1);
     }
 
     #[test]

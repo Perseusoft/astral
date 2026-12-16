@@ -347,9 +347,18 @@ impl Registry {
     /// The records worth keeping across a restart: detached panels with a known place.
     #[must_use]
     pub fn detached_records(&self) -> Vec<DetachedRecord> {
+        self.detached_records_where(|_| true)
+    }
+
+    /// [`Self::detached_records`] for the tabs `keep` says yes to. A private
+    /// (ephemeral) tab is never kept (#213): its id and its window title (the
+    /// page title) must not reach the disk, and nothing of it comes back.
+    #[must_use]
+    pub fn detached_records_where(&self, keep: impl Fn(&str) -> bool) -> Vec<DetachedRecord> {
         self.wins
             .iter()
             .filter(|(_, w)| w.kind == WinKind::Detached)
+            .filter(|(_, w)| w.tabs.first().is_some_and(|t| keep(t)))
             .filter_map(|(label, w)| {
                 let b = w.bounds?;
                 Some(DetachedRecord { tab_id: w.tabs.first()?.clone(), window_label: label.clone(), title: w.title.clone(), x: b.x, y: b.y, w: b.w, h: b.h })
@@ -701,5 +710,25 @@ mod tests {
             reg.detached_records(),
             vec![DetachedRecord { tab_id: "panel-1".into(), window_label: "astral-tabwin-1".into(), title: "Shop".into(), x: 10.0, y: 20.0, w: 800.0, h: 600.0 }]
         );
+    }
+
+    #[test]
+    fn a_tab_the_filter_rejects_is_not_saved() {
+        let mut reg = Registry::default();
+        for (label, tab, title) in [("astral-tabwin-1", "panel-1", "Shop"), ("astral-tabwin-2", "panel-2", "Secret page title")] {
+            let mut d = WinRec::new(WinKind::Detached, title.into(), None, None);
+            d.tabs = vec![tab.into()];
+            d.bounds = Some(Bounds { x: 1.0, y: 2.0, w: 800.0, h: 600.0 });
+            reg.insert_window(label, d);
+        }
+        let kept = reg.detached_records_where(|t| t != "panel-2");
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].tab_id, "panel-1");
+        let dir = std::env::temp_dir().join(format!("astral-tabwin-private-{}", std::process::id()));
+        let path = dir.join("tabwin.json");
+        save(Some(&path), &kept).unwrap();
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(!raw.contains("panel-2") && !raw.contains("Secret"), "{raw}");
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

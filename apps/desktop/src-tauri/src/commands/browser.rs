@@ -1068,6 +1068,7 @@ pub async fn browser_tab_close(app: AppHandle, tab_id: String) -> Result<(), Str
     super::streaming_media::forget_mini(&label);
     super::streaming_media::forget(&app, &label);
     // An ephemeral tab's jar dies with its webview (and any popup it opened).
+    crate::devmcp::private_tab_closing(&tab_id);
     super::browser_profile::forget(&tab_id);
     crate::devmcp::tab_closed(&tab_id);
     crate::adblock::tab_closed(&tab_id);
