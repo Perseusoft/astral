@@ -1,6 +1,8 @@
 import { type Component, type JSX, Show, For, createSignal, createMemo, createUniqueId, createEffect, onCleanup } from 'solid-js';
 import { dataStore, type FloatingPanel } from '../../store/data';
 import { attachPanel, isDetached } from '../../store/tabwin';
+import { panelTabs } from '../../lib/browser-tabs';
+import { panelDisplayTitle } from '../../store/browser-tabs';
 import { notesStore, type NoteItem } from '../../store/notes';
 import { SERVICE_COLORS } from '@astral/uadp-core';
 import { t } from '../../i18n';
@@ -167,7 +169,13 @@ const PanelRow: Component<{
 }> = (props) => {
   const panel = props.panel;
   const color = SERVICE_COLORS[panel.serviceId] || 'var(--accent)';
-  const off = () => !!(panel.hidden || panel.minimized || isDetached(panel.id));
+  // A browser panel's page is in its own window (#165) only with its one tab (#214).
+  const detachedTab = (): string | null => {
+    if (panel.kind !== 'browser') return isDetached(panel.id) ? panel.id : null;
+    const tabs = panelTabs(panel);
+    return tabs.length === 1 && isDetached(tabs[0]!.id) ? tabs[0]!.id : null;
+  };
+  const off = () => !!(panel.hidden || panel.minimized || detachedTab());
   const activate = () => {
     if (panel.hidden) {
       dataStore.showPanel(panel.id);
@@ -209,10 +217,20 @@ const PanelRow: Component<{
             display: 'block', 'font-size': 'var(--font-ui)', 'font-weight': '500',
             overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap',
           }}>
-            {panel.title}
+            {panelDisplayTitle(panel)}
+            <Show when={panel.kind === 'browser' && panelTabs(panel).length > 1}>
+              <span
+                data-ws-tab-count={panel.id}
+                aria-label={t('workspace.tab_count', { count: String(panelTabs(panel).length) })}
+                title={t('workspace.tab_count', { count: String(panelTabs(panel).length) })}
+                style={{ 'margin-left': '6px', 'font-size': 'var(--font-caption)', 'font-weight': '400', color: 'var(--text-muted)' }}
+              >
+                {panelTabs(panel).length}
+              </span>
+            </Show>
           </span>
           {props.secondary}
-          <Show when={isDetached(panel.id)}>
+          <Show when={detachedTab()}>
             <span
               data-ws-detached={panel.id}
               style={{
@@ -232,11 +250,11 @@ const PanelRow: Component<{
         </Show>
       </button>
       {props.trailing}
-      <Show when={isDetached(panel.id)}>
+      <Show when={detachedTab()}>
         <button
           type="button"
           data-ws-return={panel.id}
-          onClick={() => void attachPanel(panel.id).catch((e) => console.warn('[tabwin] attach failed:', e))}
+          onClick={() => void attachPanel(detachedTab() ?? panel.id).catch((e) => console.warn('[tabwin] attach failed:', e))}
           title={t('workspace.return_to_canvas')}
           aria-label={t('workspace.return_to_canvas')}
           style={{ ...rowIconButton, color: 'var(--accent-text)' }}
@@ -599,7 +617,8 @@ const WorkspaceSidebar: Component<Props> = (props) => {
       if (panel.kind === 'plugin') continue;
       // So is the Tests panel, from the TESTS row.
       if (panel.kind === 'tests' || panel.kind === 'services' || panel.kind === 'requests') continue;
-      if (!matches(panel.title)) continue;
+      // The name the row shows (a browser panel's page title), and the panel's own.
+      if (!matches(panelDisplayTitle(panel), panel.title)) continue;
       const g = panelGroup(panel);
       if (!groups[g]) groups[g] = [];
       groups[g].push(panel);

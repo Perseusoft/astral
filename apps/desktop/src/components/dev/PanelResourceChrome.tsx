@@ -7,6 +7,8 @@ import type { TabProfile } from '../../lib/commands';
 import { isDefaultProfile, projectDisplayName } from '../../lib/browser-profile';
 import { HEAVY_TAB_BYTES, formatBytes, formatCpu, sharedPeers } from '../../lib/resources-format';
 import { dataStore } from '../../store/data';
+import { browserStore } from '../../store/browser';
+import { findPanelOfTab } from '../../lib/browser-tabs';
 import { streamingStore } from '../../store/streaming';
 import { openResourcesView, resourcesSnapshotSignal, tabUsage, useResources } from '../../store/resources';
 
@@ -96,6 +98,9 @@ export const ProfileBadge: Component<{ profile: TabProfile | null | undefined; c
 /** A webview label (`astral-tab-<id>`) as the panel title the user knows, else the label. */
 export function tabLabelName(label: string): string {
   const id = label.startsWith('astral-tab-') ? label.slice('astral-tab-'.length) : label;
+  // A browser tab is named after its page (#214: a panel can hold several).
+  const tabPanel = findPanelOfTab(dataStore.panels, id);
+  if (tabPanel) return browserStore.title(id) ?? tabPanel.title;
   const panel = dataStore.panels.find((p) => p.id === id || (p.kind === 'streaming' && streamingStore.tabId(p.id) === id));
   if (panel) return panel.title;
   // An agent's tab lives in its window and has no canvas panel (#165): name the window.

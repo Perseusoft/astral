@@ -74,6 +74,8 @@ import { t } from '../i18n';
 import { browserStore } from './browser';
 import { noteChatTabOpened } from './browser-agent';
 import { dataStore } from './data';
+import { findPanelOfTab } from '../lib/browser-tabs';
+import { closeTab, revealTab } from './browser-tabs';
 
 /** How long a panel's "being controlled" banner stays after the agent's last call there. */
 export const BANNER_IDLE_MS = 5_000;
@@ -461,17 +463,18 @@ export function handleOpenTabRequest(req: DevMcpOpenTabRequest): string | null {
   // shares cookies or logins with the user's own tabs. An external agent's tab
   // (no chat owner) keeps the default profile, as before.
   const profile: TabProfile | undefined = chatOwner !== null || req.profile?.kind === 'ephemeral' ? { kind: 'ephemeral' } : undefined;
+  // An agent's tab is a panel of its own (#214: never a tab in the user's panel).
   const id = dataStore.spawnBrowserPanel(req.url, { id: req.tabId, ...(profile ? { profile } : {}) });
-  const panel = dataStore.panels.find((p) => p.id === id);
-  if (panel?.hidden) dataStore.showPanel(id);
+  const panel = findPanelOfTab(dataStore.panels, id);
+  if (panel?.hidden) dataStore.showPanel(panel.id);
   if (chatOwner !== null) {
-    dataStore.bringToFront(id);
+    if (panel) dataStore.bringToFront(panel.id);
     noteChatTabOpened(chatOwner, id, req.url);
   } else {
     applyTabShared({ tabId: id, shared: true });
   }
   setTimeout(() => {
-    const still = dataStore.panels.find((p) => p.id === id);
+    const still = findPanelOfTab(dataStore.panels, id);
     if (!still || browserStore.isOpen(id)) return;
     void browserStore.mountHidden(id, req.url, { w: Math.max(320, still.width - 12), h: Math.max(200, still.height - 90) }, profile);
   }, OPEN_TAB_FALLBACK_MS);
@@ -487,12 +490,8 @@ export function handleOpenTabRequest(req: DevMcpOpenTabRequest): string | null {
  */
 export function handleActivateTab(e: DevMcpTabEvent): boolean {
   if (!e || typeof e.tabId !== 'string' || !TAB_ID.test(e.tabId)) return false;
-  const panel = dataStore.panels.find((p) => p.id === e.tabId && p.kind === 'browser');
-  if (!panel) return false;
-  if (panel.hidden) dataStore.showPanel(panel.id);
-  if (panel.minimized) dataStore.toggleMinimize(panel.id);
-  dataStore.bringToFront(panel.id);
-  return true;
+  // A tab inside a panel with others (#214) also becomes the shown one.
+  return !!revealTab(e.tabId);
 }
 
 /**
@@ -503,11 +502,10 @@ export function handleActivateTab(e: DevMcpTabEvent): boolean {
  */
 export function handleCloseTab(e: DevMcpTabEvent): boolean {
   if (!e || typeof e.tabId !== 'string' || !TAB_ID.test(e.tabId)) return false;
-  const panel = dataStore.panels.find((p) => p.id === e.tabId && p.kind === 'browser');
-  if (!panel) return false;
-  dataStore.closePanel(panel.id);
-  // The panel's own cleanup closes the webview; this covers a panel whose body was not mounted.
-  void browserStore.close(panel.id);
+  // One tab of its panel (#214): the panel closes with its last tab.
+  if (!closeTab(e.tabId)) return false;
+  // The tab's body closes the webview when it unmounts; this covers a panel whose body was not mounted.
+  void browserStore.close(e.tabId);
   return true;
 }
 

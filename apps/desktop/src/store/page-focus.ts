@@ -1,5 +1,6 @@
 import { listen } from '@tauri-apps/api/event';
 import { dataStore } from './data';
+import { findPanelOfTab } from '../lib/browser-tabs';
 import { focusPanel } from './panel-focus';
 
 /**
@@ -11,11 +12,12 @@ import { focusPanel } from './panel-focus';
  */
 export function focusFromPage(tabId: string): void {
   const panels = dataStore.panels;
-  const panel = panels.find((p) => p.id === tabId);
+  // The tab's panel (#214: a panel holds tabs; only the shown one gets clicks).
+  const panel = findPanelOfTab(panels, tabId) ?? panels.find((p) => p.id === tabId);
   if (!panel) return;
-  focusPanel(tabId);
+  focusPanel(panel.id);
   const top = panels.reduce((z, p) => Math.max(z, p.zIndex), 0);
-  if (panel.zIndex < top) dataStore.bringToFront(tabId);
+  if (panel.zIndex < top) dataStore.bringToFront(panel.id);
 }
 
 void listen<{ tab_id: string }>('browser:focused', (event) => focusFromPage(event.payload.tab_id)).catch(() => {});

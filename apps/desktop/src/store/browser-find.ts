@@ -19,7 +19,8 @@ import {
   type FindOptions, type FindResult, type FindTarget,
 } from '../lib/commands';
 import { clampIndex, findActionForKey, isFindAction, type FindAction } from '../lib/browser-find';
-import { dataStore, frontmostBrowserPanelId } from './data';
+import { dataStore, frontmostBrowserTabId } from './data';
+import { resolveZoomTarget } from '../lib/browser-zoom';
 import { lastUsedBrowserPanel, panelIdOf } from './browser-zoom';
 
 export const FIND_DEBOUNCE_MS = 150;
@@ -188,7 +189,7 @@ export function resetFindGuard(): void {
 
 /** The panel a find shortcut acts on, or null when there is no browser panel. */
 export function findTargetPanel(): string | null {
-  return lastUsedBrowserPanel() ?? frontmostBrowserPanelId(dataStore.panels);
+  return lastUsedBrowserPanel() ?? frontmostBrowserTabId(dataStore.panels);
 }
 
 function perform(panelId: string, action: FindAction): void {
@@ -204,8 +205,9 @@ function perform(panelId: string, action: FindAction): void {
 function onKeyDown(e: KeyboardEvent): void {
   const action = findActionForKey(e);
   if (!action) return;
-  const id = panelIdOf(e.target);
-  if (!id || !dataStore.panels.some((p) => p.id === id && p.kind === 'browser' && !p.hidden && !p.minimized)) return;
+  // The shown tab of the visible browser panel the key was pressed in (#214).
+  const id = resolveZoomTarget(panelIdOf(e.target), dataStore.panels);
+  if (!id) return;
   e.preventDefault();
   if (shouldHandle('dom', action)) perform(id, action);
 }

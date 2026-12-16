@@ -41,7 +41,8 @@ import { isTauri } from '../lib/platform';
 import { t } from '../i18n';
 import { browserStore } from './browser';
 import { chatStore } from './chat';
-import { dataStore, frontmostBrowserPanelId } from './data';
+import { dataStore, frontmostBrowserTabId } from './data';
+import { findPanelOfTab, panelTabs } from '../lib/browser-tabs';
 import { chatEnabled, registerChatOffHandler } from './chat-enabled';
 
 /** Rust's `TAB_ID` rule for the ids it accepts. */
@@ -168,8 +169,9 @@ function showChat(): void {
 
 /* ── Tabs ─────────────────────────────────────────────────────────────────── */
 
+/** The tab is open in some browser panel (a panel holds tabs since #214). */
 function panelExists(tabId: string): boolean {
-  return dataStore.panels.some((p) => p.id === tabId);
+  return !!findPanelOfTab(dataStore.panels, tabId);
 }
 
 function originOf(url: string | null | undefined): string | null {
@@ -189,10 +191,11 @@ export interface FocusedTab {
 
 /** The frontmost visible browser panel, the tab "attach" would give the chat. Reactive. */
 export function focusedBrowserTab(): FocusedTab | null {
-  const id = frontmostBrowserPanelId(dataStore.panels);
+  const id = frontmostBrowserTabId(dataStore.panels);
   if (!id || !TAB_ID.test(id)) return null;
-  const panel = dataStore.panels.find((p) => p.id === id);
-  return { tabId: id, url: browserStore.currentUrl(id) ?? panel?.browserUrl ?? null };
+  const panel = findPanelOfTab(dataStore.panels, id);
+  const opened = panel ? panelTabs(panel).find((t) => t.id === id)?.url : undefined;
+  return { tabId: id, url: browserStore.currentUrl(id) ?? (opened || null) };
 }
 
 /** The tab the chat controls, if its panel is still open. Reactive. */

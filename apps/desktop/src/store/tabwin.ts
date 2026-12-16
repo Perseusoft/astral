@@ -18,6 +18,7 @@ import {
   type BrowserAttachedEvent, type BrowserDetachedEvent, type TabWinSummary,
 } from '../tabwin/types';
 import { dataStore } from './data';
+import { findPanelOfTab, panelTabs } from '../lib/browser-tabs';
 import { applyWindows, isDetached, markAttached, markDetached } from './tabwin-state';
 
 export { detachedInfo, isDetached, tabWindows, windowOfTab } from './tabwin-state';
@@ -29,7 +30,13 @@ export function handleDetached(e: BrowserDetachedEvent): void {
 export function handleAttached(e: BrowserAttachedEvent): void {
   markAttached(e.tabId);
   // The tab closed in its window: there is no page to show, so no panel either.
-  if (e.closed === true && dataStore.panels.some((p) => p.id === e.tabId)) dataStore.closePanel(e.tabId);
+  // A tab of a panel with others (#214) leaves only itself.
+  if (e.closed !== true) return;
+  const panel = findPanelOfTab(dataStore.panels, e.tabId);
+  if (!panel) return;
+  const rest = panelTabs(panel).filter((t) => t.id !== e.tabId);
+  if (rest.length === 0) dataStore.closePanel(panel.id);
+  else dataStore.setBrowserTabs(panel.id, rest, panel.activeTabId && panel.activeTabId !== e.tabId ? panel.activeTabId : rest[0]!.id);
 }
 
 /** Asks Rust for the open tab windows and takes that as the truth. */

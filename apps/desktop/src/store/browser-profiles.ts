@@ -23,9 +23,9 @@ import {
   type TabProfile,
 } from '../lib/commands';
 import { isTauri } from '../lib/platform';
-import { browserStore } from './browser';
 import { searchHome } from './search-engine';
 import { dataStore } from './data';
+import { closeTab, panelOfTab, tabUrl } from './browser-tabs';
 
 const [profiles, setProfiles] = createSignal<readonly BrowserProfileInfo[] | null>(null);
 const [loadError, setLoadError] = createSignal<string | null>(null);
@@ -63,11 +63,11 @@ export async function deleteBrowserProfile(id: string): Promise<BrowserProfileDe
  * `panelId` is not a browser panel.
  */
 export function openPanelInProfile(panelId: string, profile: TabProfile, opts: { closeOld?: boolean } = {}): string | null {
-  const panel = dataStore.panels.find((p) => p.id === panelId);
-  if (!panel || panel.kind !== 'browser') return null;
-  const url = browserStore.currentUrl(panelId) ?? panel.browserUrl ?? searchHome();
+  // `panelId` is a tab (#214): the old one closes alone, its panel with its last tab.
+  if (!panelOfTab(panelId)) return null;
+  const url = tabUrl(panelId) ?? searchHome();
   const id = dataStore.spawnBrowserPanel(url, { profile });
-  if (opts.closeOld) dataStore.closePanel(panelId);
+  if (opts.closeOld) closeTab(panelId);
   // Rust adds a project to its index when the tab opens; pick it up shortly.
   if (profile.kind === 'project') setTimeout(() => void refreshBrowserProfiles(), 1_500);
   return id;

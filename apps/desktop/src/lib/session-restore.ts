@@ -10,6 +10,11 @@
  *  2. A browser tab is saved at the URL it is on NOW, not the URL it was opened
  *     with (`browserUrl` never changes after creation).
  *  3. "Start fresh" restores no panels.
+ *
+ * A browser panel with tabs (#214) saves each tab at its live URL, in strip
+ * order, and the shown one (`activeTabId`); `browserUrl` is its first tab's, so
+ * a build from before tabs opens the panel on a page it had. Private panels
+ * (all their tabs are private) are left out whole, as before.
  */
 import { persistablePanels } from '../store/data';
 import type { ActiveArrangement } from '../store/arrangement';
@@ -23,6 +28,8 @@ interface PanelLike {
   zIndex: number;
   browserUrl?: string;
   browserProfile?: unknown;
+  browserTabs?: readonly { id: string; url: string }[];
+  activeTabId?: string;
 }
 
 export interface SavedWorkspace<P> {
@@ -82,12 +89,19 @@ export function buildWorkspaceSnapshot<P extends PanelLike>(
   nextZ: number,
   opts: { currentUrl?: (panelId: string) => string | null; arrangement?: ActiveArrangement | null } = {},
 ): SavedWorkspace<P> {
+  // A tab sitting on a sign-in callback is saved without its one-shot parameters.
+  const urlNow = (tabId: string, fallback: string | undefined): string | undefined => {
+    const live = opts.currentUrl?.(tabId);
+    return (live && restorableUrl(live)) || fallback;
+  };
   const saved = persistablePanels(panels).map((p) => {
     if (p.kind !== 'browser') return p;
-    const live = opts.currentUrl?.(p.id);
-    if (!live) return p;
-    // A tab sitting on a sign-in callback is saved without its one-shot parameters.
-    const url = restorableUrl(live);
+    if (p.browserTabs && p.browserTabs.length > 0) {
+      const browserTabs = p.browserTabs.map((tab) => ({ id: tab.id, url: urlNow(tab.id, tab.url) ?? tab.url }));
+      const activeTabId = browserTabs.some((tab) => tab.id === p.activeTabId) ? p.activeTabId : browserTabs[0]!.id;
+      return { ...p, browserTabs, activeTabId, browserUrl: browserTabs[0]!.url };
+    }
+    const url = urlNow(p.id, undefined);
     return url ? { ...p, browserUrl: url } : p;
   });
   return {

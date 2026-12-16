@@ -129,6 +129,14 @@ type Bounds = { x: number; y: number; w: number; h: number };
 const lastBounds = new Map<string, Bounds>();
 const hiddenTabs = new Set<string>();
 
+/**
+ * Tabs moving to another panel (#214): grouped into a panel, or pulled out into
+ * their own. The body that drew the tab unmounts and the one in the new panel
+ * mounts; the first must not close the webview (nor forget its drawer, zoom or
+ * find state) on the way out. Taken once by that body's cleanup.
+ */
+const handedOff = new Set<string>();
+
 function sameBounds(a: Bounds, b: Bounds): boolean {
   return a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
 }
@@ -155,6 +163,16 @@ async function navigateOrFail(panelId: string, url: string, rollback?: () => voi
 export const browserStore = {
   getPanel(id: string): BrowserPanelState | undefined {
     return state.panels[id];
+  },
+
+  /** The tab is moving to another panel: its current body must not close it (#214). */
+  handOff(tabId: string) {
+    handedOff.add(tabId);
+  },
+
+  /** Called by a body's cleanup: true (once) when the tab moved rather than closed. */
+  takeHandOff(tabId: string): boolean {
+    return handedOff.delete(tabId);
   },
 
   /** Whether this tab's webview was already created (by `mount` or `mountHidden`). */

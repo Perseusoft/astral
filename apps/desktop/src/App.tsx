@@ -37,7 +37,8 @@ import { installTabwinBridge } from './store/tabwin';
 const TourGuide = lazy(() => import('./components/shell/TourGuide'));
 import { cartStore } from './store/cart';
 import { chatStore } from './store/chat';
-import { dataStore, frontmostBrowserPanelId } from './store/data';
+import { dataStore, frontmostBrowserTabId } from './store/data';
+import { installTabShortcuts, tabUrl } from './store/browser-tabs';
 import { browserStore } from './store/browser';
 const ResourcesView = lazy(() => import('./components/dev/ResourcesView').then((m) => ({ default: m.ResourcesView })));
 import { notesStore } from './store/notes';
@@ -423,7 +424,7 @@ const App: Component = () => {
     // reaches here while Astral's own UI has keyboard focus.
     const onDevtoolsShortcut = (e: KeyboardEvent) => {
       if (!isDevtoolsShortcut(e)) return;
-      const id = frontmostBrowserPanelId(dataStore.panels);
+      const id = frontmostBrowserTabId(dataStore.panels);
       if (!id) return;
       e.preventDefault();
       toggleDrawer(id);
@@ -484,15 +485,11 @@ const App: Component = () => {
       onCleanup(installTestsBridge());
     }
 
-    // Cmd+T / Ctrl+T — open a new browser FloatingPanel
-    const onTabShortcut = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 't') {
-        e.preventDefault();
-        dataStore.spawnBrowserPanel();
-      }
-    };
-    window.addEventListener('keydown', onTabShortcut);
-    onCleanup(() => window.removeEventListener('keydown', onTabShortcut));
+    // Tabs (#214): Cmd+T / Ctrl+T a new tab in the focused browser panel (else a
+    // new browser panel, as before), Cmd+W / Ctrl+W close its shown tab,
+    // Cmd+Shift+] / [ and Ctrl+Tab move between its tabs. Like the other
+    // shortcuts here, only while Astral's own UI has keyboard focus.
+    onCleanup(installTabShortcuts());
 
     // Cmd+Shift+N / Ctrl+Shift+N — a new private window (#213). Like Cmd+T it
     // needs Astral's own UI to have keyboard focus.
@@ -519,10 +516,10 @@ const App: Component = () => {
     // reaches here while Astral's own UI has keyboard focus.
     const onBookmarkShortcut = (e: KeyboardEvent) => {
       if (!isBookmarkShortcut(e)) return;
-      const id = frontmostBrowserPanelId(dataStore.panels);
+      const id = frontmostBrowserTabId(dataStore.panels);
       if (!id) return;
       e.preventDefault();
-      const url = browserStore.currentUrl(id) ?? dataStore.panels.find((p) => p.id === id)?.browserUrl ?? null;
+      const url = tabUrl(id);
       void toggleStarForPanel(id, url).then((error) => {
         if (error) console.warn('[bookmarks] could not bookmark the page:', error);
       });
@@ -571,7 +568,7 @@ const App: Component = () => {
     // Track a light signature, not the panels' contents: refreshing a panel's
     // data is not a reason to rewrite the session (the unload handler covers it).
     void snap.panels
-      .map((p) => `${p.id}:${p.x}:${p.y}:${p.width}:${p.height}:${p.minimized}:${p.hidden}:${p.zIndex}:${p.browserUrl ?? ''}`)
+      .map((p) => `${p.id}:${p.x}:${p.y}:${p.width}:${p.height}:${p.minimized}:${p.hidden}:${p.zIndex}:${p.browserUrl ?? ''}:${p.activeTabId ?? ''}:${(p.browserTabs ?? []).map((tab) => tab.url).join(',')}`)
       .join('|');
     void activeArrangement();
     if (!workspaceRestored) return;

@@ -60,7 +60,7 @@ import {
 import { EMPTY_ACTIVITY, applyActivity, type ActivityState } from '../lib/devtools';
 import { pageKey } from '../lib/devtools-perf';
 import { isTauri } from '../lib/platform';
-import { dataStore } from './data';
+import { revealTab } from './browser-tabs';
 import { devmcpEnabled, isTabReachable } from './devmcp';
 
 /** How many items the first list asks for, per kind. */
@@ -423,12 +423,8 @@ export function applyDevtoolsShow(e: DevMcpDevtoolsShowEvent | null | undefined)
   }
   const view = typeof e.view === 'string' ? VIEW_OF[e.view] : undefined;
   if (!view) return false;
-  const panel = dataStore.panels.find((p) => p.id === e.tabId);
-  if (panel) {
-    if (panel.hidden) dataStore.showPanel(panel.id);
-    if (panel.minimized) dataStore.toggleMinimize(panel.id);
-    dataStore.bringToFront(panel.id);
-  }
+  // Its panel in front, and the tab the one shown in it (#214).
+  revealTab(e.tabId);
   const focus: DrawerFocus = { view, seq: ++focusSeq };
   if (view === 'network' && typeof e.requestId === 'string' && e.requestId) {
     focus.requestId = e.requestId;

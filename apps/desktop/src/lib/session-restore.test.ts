@@ -36,6 +36,49 @@ describe('buildWorkspaceSnapshot', () => {
   });
 });
 
+describe('buildWorkspaceSnapshot with tabs (#214)', () => {
+  type Tabbed = ReturnType<typeof panel> & { browserTabs: { id: string; url: string }[]; activeTabId: string };
+  const tabbed = panel('p', {
+    browserTabs: [
+      { id: 'p', url: 'https://one.test/' },
+      { id: 't2', url: 'https://two.test/' },
+    ],
+    activeTabId: 't2',
+  }) as Tabbed;
+
+  it('saves every tab of a panel at its live URL, in order, with the shown one', () => {
+    const snap = buildWorkspaceSnapshot([tabbed], 3, {
+      currentUrl: (id) => (id === 't2' ? 'https://two.test/now' : id === 'p' ? 'https://one.test/cb?code=x' : null),
+    });
+    const saved = snap.panels[0] as Tabbed;
+    expect(saved.browserTabs).toEqual([
+      { id: 'p', url: 'https://one.test/cb' },
+      { id: 't2', url: 'https://two.test/now' },
+    ]);
+    expect(saved.activeTabId).toBe('t2');
+    // An older build reads browserUrl: it gets the first tab's page.
+    expect(saved.browserUrl).toBe('https://one.test/cb');
+  });
+
+  it('keeps a tab URL it has no live one for, and repairs a stale active id', () => {
+    const snap = buildWorkspaceSnapshot([{ ...tabbed, activeTabId: 'gone' }], 3);
+    const saved = snap.panels[0] as Tabbed;
+    expect(saved.browserTabs).toEqual(tabbed.browserTabs);
+    expect(saved.activeTabId).toBe('p');
+  });
+
+  it('leaves a private panel out with all its tabs', () => {
+    const snap = buildWorkspaceSnapshot([{ ...tabbed, browserProfile: { kind: 'ephemeral' } }], 3);
+    expect(snap.panels).toEqual([]);
+  });
+
+  it('saves a panel without tabs exactly as before', () => {
+    const snap = buildWorkspaceSnapshot([panel('a')], 3, { currentUrl: () => 'https://now.example/' });
+    expect(snap.panels[0]).not.toHaveProperty('browserTabs');
+    expect(snap.panels[0].browserUrl).toBe('https://now.example/');
+  });
+});
+
 describe('planRestore', () => {
   const saved = { panels: [panel('a'), panel('b')], nextZ: 7, activeId: 'b' };
   it('continue restores the panels and the active tab', () => {

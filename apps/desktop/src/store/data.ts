@@ -32,16 +32,30 @@ import {
 } from '../lib/panel-snap';
 import type { TabProfile } from '../lib/commands';
 import { isDefaultProfile, parseTabProfile } from '../lib/browser-profile';
+import { activeTabOf, findPanelOfTab, parseSavedTabs, type BrowserTabEntry, type TabbedPanelLike } from '../lib/browser-tabs';
 import { searchHome } from './search-engine';
 
+type StackedPanel = TabbedPanelLike & { hidden?: boolean; minimized: boolean; zIndex: number };
+
 /** The visible browser panel on top of the stack, or `null`. */
-export function frontmostBrowserPanelId(panels: readonly { id: string; kind?: string; hidden?: boolean; minimized: boolean; zIndex: number }[]): string | null {
-  let best: { id: string; zIndex: number } | null = null;
+export function frontmostBrowserPanelId(panels: readonly StackedPanel[]): string | null {
+  let best: StackedPanel | null = null;
   for (const p of panels) {
     if (p.kind !== 'browser' || p.hidden || p.minimized) continue;
     if (!best || p.zIndex > best.zIndex) best = p;
   }
   return best?.id ?? null;
+}
+
+/**
+ * The shown tab of the visible browser panel on top of the stack, or `null`.
+ * What the shortcuts and the chat act on: a tab id, which is the panel id only
+ * for a panel that never had a second tab (#214).
+ */
+export function frontmostBrowserTabId(panels: readonly StackedPanel[]): string | null {
+  const id = frontmostBrowserPanelId(panels);
+  const panel = id ? panels.find((p) => p.id === id) : undefined;
+  return panel ? activeTabOf(panel) : null;
 }
 
 /**
@@ -287,6 +301,15 @@ export interface FloatingPanel {
    * `persistablePanels`.
    */
   browserProfile?: TabProfile;
+  /**
+   * For 'browser' panels with tabs (#214): the tabs in strip order, each its own
+   * webview keyed by its id. Absent = one tab whose id is the panel id, at
+   * `browserUrl` (every panel saved before tabs, and every panel that never
+   * had a second one). Read it through `lib/browser-tabs.ts` `panelTabs`.
+   */
+  browserTabs?: BrowserTabEntry[];
+  /** For 'browser' panels with tabs: the tab shown. Read it through `activeTabOf`. */
+  activeTabId?: string;
   /**
    * For `'streaming'` panels: which of Rust's eight this is, and **never a
    * URL**.
@@ -1047,15 +1070,24 @@ function createDataStore() {
    * chose, and resolves only when a webview of exactly that id exists. A panel
    * that already has the id is returned as-is rather than duplicated.
    */
-  function spawnBrowserPanel(url: string = searchHome(), opts: { id?: string; profile?: TabProfile } = {}): string {
-    if (opts.id && state.panels.some((p) => p.id === opts.id)) return opts.id;
+  function spawnBrowserPanel(
+    url: string = searchHome(),
+    opts: {
+      id?: string;
+      profile?: TabProfile;
+      /** Where the new panel goes (canvas px) and its size, instead of the placement rules: a tab pulled out of a strip (#214). */
+      rect?: { x: number; y: number; width: number; height: number };
+    } = {},
+  ): string {
+    // A tab (of any panel) already has this id: it is that tab.
+    if (opts.id && (state.panels.some((p) => p.id === opts.id) || findPanelOfTab(state.panels, opts.id))) return opts.id;
     // Same single placement path as every other spawner. It used to centre a
     // fixed 900x650 on the *window* (`innerWidth`), but panels live in
     // `.astral-canvas`, which is shorter (topbar, input bar) and narrower (chat
     // sidebar): on a ~1200px window the page ended up under the input bar.
-    const box = placePanel({ width: 900, height: 650, minWidth: 480, minHeight: 360 });
+    const box = opts.rect ?? placePanel({ width: 900, height: 650, minWidth: 480, minHeight: 360 });
     const { x, y, width: w, height: h } = box;
-    const id = opts.id ?? `browser-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+    const id = opts.id ?? newBrowserTabId();
     const panel: FloatingPanel = {
       id,
       serviceId: 'browser',
@@ -1076,6 +1108,20 @@ function createDataStore() {
     setState('panels', (prev) => [...prev, panel]);
     setState('nextZ', (z) => z + 1);
     return id;
+  }
+
+  /**
+   * Replace a browser panel's tabs and the shown one (#214). The store-level
+   * write only: `store/browser-tabs.ts` decides what the list becomes and hands
+   * the webviews over. `browserUrl` follows the first tab, so an older build
+   * reading the session opens the panel on a page it had.
+   */
+  function setBrowserTabs(panelId: string, tabs: BrowserTabEntry[], activeTabId: string) {
+    setState('panels', (p) => p.id === panelId && p.kind === 'browser', produce((p) => {
+      p.browserTabs = tabs.map((t) => ({ ...t }));
+      p.activeTabId = activeTabId;
+      if (tabs[0]) p.browserUrl = tabs[0].url;
+    }));
   }
 
   /**
@@ -1286,6 +1332,7 @@ function createDataStore() {
    * right way to say so.
    */
   function restorePanels(panels: FloatingPanel[], nextZ?: number) {
+    const takenTabs = new Set<string>();
     setState(
       'panels',
       persistablePanels(panels).map((panel) => {
@@ -1304,6 +1351,19 @@ function createDataStore() {
           const profile = parseTabProfile(next.browserProfile);
           if (profile) next.browserProfile = profile;
           else delete next.browserProfile;
+          // Tabs read back from disk are checked, not trusted (#214); a tab id
+          // an earlier panel already holds is dropped, so one webview never
+          // has two panels.
+          const tabs = parseSavedTabs(next.browserTabs, takenTabs);
+          if (tabs) {
+            next.browserTabs = tabs;
+            next.activeTabId = tabs.some((tab) => tab.id === next.activeTabId) ? next.activeTabId : tabs[0]!.id;
+            next.browserUrl = tabs[0]!.url;
+          } else {
+            delete next.browserTabs;
+            delete next.activeTabId;
+          }
+          for (const tab of tabs ?? [{ id: next.id }]) takenTabs.add(tab.id);
         }
         if (next.refresh?.status === 'pending') delete next.refresh;
         if (next.synthesis?.status === 'streaming') {
@@ -1341,6 +1401,7 @@ function createDataStore() {
     applyTranslatedItems,
     spawnNotePanel,
     spawnBrowserPanel,
+    setBrowserTabs,
     spawnStreamingPanel,
     openPluginPanel,
     openTestsPanel,
@@ -1433,6 +1494,17 @@ function hintsToViewMode(hints: RenderHints, _items: DataItem[]): FloatingPanel[
   if (dv === 'table') return 'table';
   // Default to list — the FloatingPanel will auto-render based on content type anyway
   return 'list';
+}
+
+let tabSeq = 0;
+/**
+ * A fresh browser tab id, in the shape Rust's tab ids take (`browser-<ms>-<n>`).
+ * The counter keeps two ids made in the same millisecond apart (⌘T pressed
+ * twice, a group of tabs split at once).
+ */
+export function newBrowserTabId(): string {
+  tabSeq = (tabSeq + 1) % 1000;
+  return `browser-${Date.now()}-${Math.floor(Math.random() * 1000)}${tabSeq}`;
 }
 
 export const dataStore = createDataStore();

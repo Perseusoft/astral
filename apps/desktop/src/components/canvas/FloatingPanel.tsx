@@ -67,11 +67,14 @@ import { SourceBadge, sourceBadgeTitle } from './SourceBadge';
 import { UadpInspector, InspectorDemoBar } from './UadpInspector';
 import { demoMode } from '../../store/demoMode';
 import { browserStore, useBrowserBlocker } from '../../store/browser';
-import { detachPanel, isDetached } from '../../store/tabwin';
+import { isDetached } from '../../store/tabwin';
 import { releasedOutside } from '../../lib/panel-detach';
 import { ComparisonTableView } from './ComparisonTableView';
 import { parseComparisonTable } from '../../lib/comparison-table';
 import { BrowserPanelBody } from '../browser/BrowserPanelBody';
+import { BrowserTabStrip } from '../browser/BrowserTabStrip';
+import { activeTabOf, panelTabs } from '../../lib/browser-tabs';
+import { detachTab, groupPanels, groupRefusalFor, isGroupDrop, newTab, panelDisplayTitle } from '../../store/browser-tabs';
 import { StreamingPanelBody } from '../streaming/StreamingPanelBody';
 import { PluginPanelBody } from '../plugins/PluginPanelBody';
 // Loaded when first shown, so they stay out of the startup bundle (as the dialogs in App.tsx).
@@ -259,7 +262,8 @@ const FloatingPanel: Component<Props> = (props) => {
   );
 
   // A browser panel is named by its page: the <title>, else the host without `www.`.
-  const headerTitle = () => (props.panel.kind === 'browser' ? browserStore.title(props.panel.id) ?? props.panel.title : props.panel.title);
+  // With tabs (#214), the shown tab's.
+  const headerTitle = () => panelDisplayTitle(props.panel);
 
   /**
    * The service's map of itself, as far as it published one.
@@ -512,7 +516,7 @@ const FloatingPanel: Component<Props> = (props) => {
    */
   const devTabId = (): string | null =>
     props.panel.kind === 'browser'
-      ? props.panel.id
+      ? activeTabOf(props.panel)
       : props.panel.kind === 'streaming'
         ? streamingStore.tabId(props.panel.id)
         : null;
@@ -785,7 +789,7 @@ const FloatingPanel: Component<Props> = (props) => {
       // (#165). The panel goes back to where it was grabbed, so "Return to
       // canvas" finds it there. Only a live browser panel, and only a real drag.
       if (
-        isBrowser() && !props.panel.minimized && browserStore.isOpen(props.panel.id) &&
+        isBrowser() && !props.panel.minimized && browserStore.isOpen(activeTabOf(props.panel)) &&
         releasedOutside({
           x: ev.clientX, y: ev.clientY,
           viewport: { width: window.innerWidth, height: window.innerHeight },
@@ -793,7 +797,8 @@ const FloatingPanel: Component<Props> = (props) => {
         })
       ) {
         dataStore.movePanel(props.panel.id, grabbed.px, grabbed.py);
-        void detachPanel(props.panel.id).catch((err) => console.warn('[tabwin] detach failed:', err));
+        // With tabs (#214) only the shown one goes; it gets a panel of its own first.
+        void detachTab(activeTabOf(props.panel)).catch((err) => console.warn('[tabwin] detach failed:', err));
         return;
       }
       // After the drag flags are cleared, so the move animates into place rather
@@ -865,6 +870,23 @@ const FloatingPanel: Component<Props> = (props) => {
   // Private browsing (#213): a browser panel on the ephemeral profile gets the violet frame.
   const isPrivate = () => props.panel.kind === 'browser' && isPrivateProfile(props.panel.browserProfile);
 
+  /** The panel's page lives in its own window (#165). A browser panel is detached only with its one tab. */
+  const detached = () => {
+    if (props.panel.kind !== 'browser') return isDetached(props.panel.id);
+    const tabs = panelTabs(props.panel);
+    return tabs.length === 1 && isDetached(tabs[0]!.id);
+  };
+
+  /**
+   * A browser panel dragged onto this browser panel joins it as tabs (#214);
+   * any other pair keeps the AI join. `refused` when their profiles differ.
+   */
+  const dropKind = (): 'group' | 'refused' | 'join' => {
+    const src = draggingPanelId();
+    if (!src || !isGroupDrop(src, props.panel.id)) return 'join';
+    return groupRefusalFor(src, props.panel.id) ? 'refused' : 'group';
+  };
+
   return (
     <div data-private-panel={isPrivate() ? 'true' : undefined} style={{
       position: 'absolute',
@@ -877,7 +899,7 @@ const FloatingPanel: Component<Props> = (props) => {
       "-webkit-backdrop-filter": 'var(--panel-blur)',
       border: `1px solid ${isPrivate() ? 'var(--private-border)' : focused() ? 'var(--panel-focus-ring)' : maximized() ? color() + '40' : 'var(--border-default)'}`,
       "border-radius": maximized() ? '0' : '10px',
-      overflow: 'hidden', display: isDetached(props.panel.id) ? 'none' : 'flex', "flex-direction": 'column',
+      overflow: 'hidden', display: detached() ? 'none' : 'flex', "flex-direction": 'column',
       // The ring is border-colour plus a box-shadow glow: width never changes,
       // so the native webview bounds do not move.
       "box-shadow": maximized()
@@ -925,6 +947,15 @@ const FloatingPanel: Component<Props> = (props) => {
         const srcId = draggingPanelId();
         if (srcId && srcId !== props.panel.id && isDropTarget() && !snapArmed()) {
           setIsDropTarget(false);
+          // Two browser panels: the dragged one's tabs join this one (#214),
+          // unless their profiles differ (the overlay said so). After the
+          // dragged panel's own mouseup has run: grouping closes that panel,
+          // and its drag must have ended first.
+          if (isGroupDrop(srcId, props.panel.id)) {
+            const target = props.panel.id;
+            if (!groupRefusalFor(srcId, target)) setTimeout(() => groupPanels(srcId, target), 0);
+            return;
+          }
           const srcPanel = dataStore.panels.find(p => p.id === srcId);
           const dstPanel = dataStore.panels.find(p => p.id === props.panel.id);
           if (srcPanel && dstPanel) {
@@ -939,12 +970,12 @@ const FloatingPanel: Component<Props> = (props) => {
       {/* Drop-to-merge overlay — suppressed while a snap is armed, for the reason
           given on the mouseup handler above. */}
       <Show when={isDropTarget() && !snapArmed()}>
-        <div style={{
+        <div data-drop-overlay={dropKind()} style={{
           position: 'absolute',
           inset: '0',
           'border-radius': 'inherit',
-          border: '2px solid #FF7A3D',
-          'box-shadow': '0 0 0 4px rgba(255,122,61,0.18), inset 0 0 32px rgba(255,122,61,0.10)',
+          border: `2px solid ${dropKind() === 'refused' ? 'var(--text-muted)' : '#FF7A3D'}`,
+          'box-shadow': dropKind() === 'refused' ? 'none' : '0 0 0 4px rgba(255,122,61,0.18), inset 0 0 32px rgba(255,122,61,0.10)',
           'z-index': '200',
           display: 'flex',
           'align-items': 'center',
@@ -962,11 +993,22 @@ const FloatingPanel: Component<Props> = (props) => {
             'border-radius': '10px',
             'backdrop-filter': 'blur(10px)',
           }}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#FF7A3D" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M6 3v12a4 4 0 004 4h8M18 3v6" />
-              <path d="m14 7 4-4 4 4" />
-            </svg>
-            <span style={{ 'font-size': '12px', 'font-weight': '600', color: '#FF7A3D' }}>{t('panel.drop_to_merge')}</span>
+            <Show
+              when={dropKind() === 'join'}
+              fallback={
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={dropKind() === 'refused' ? 'currentColor' : '#FF7A3D'} stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style={{ color: 'var(--text-muted)' }}>
+                  {dropKind() === 'refused' ? <><circle cx="12" cy="12" r="9" /><path d="m5.6 5.6 12.8 12.8" /></> : <><rect x="3" y="7" width="18" height="13" rx="2" /><path d="M3 7l2-3h6l2 3" /></>}
+                </svg>
+              }
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#FF7A3D" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M6 3v12a4 4 0 004 4h8M18 3v6" />
+                <path d="m14 7 4-4 4 4" />
+              </svg>
+            </Show>
+            <span style={{ 'font-size': '12px', 'font-weight': '600', color: dropKind() === 'refused' ? 'var(--text-secondary)' : '#FF7A3D' }}>
+              {t(dropKind() === 'group' ? 'panel.drop_to_group' : dropKind() === 'refused' ? 'panel.drop_refused_profile' : 'panel.drop_to_merge')}
+            </span>
           </div>
         </div>
       </Show>
@@ -1021,7 +1063,7 @@ const FloatingPanel: Component<Props> = (props) => {
               open this page in a profile and clear site data live here. Any
               panel gets it when badges did not fit (see the header budget). */}
           <Show when={menuAlways() || overflowEntries().length > 0}>
-            <BrowserDevMenu panelId={props.panel.id} accent={color()} siteActions={isBrowser()} extra={overflowEntries()} />
+            <BrowserDevMenu panelId={isBrowser() ? activeTabOf(props.panel) : props.panel.id} accent={color()} siteActions={isBrowser()} extra={overflowEntries()} />
           </Show>
           <Show when={inboxOpen() && devTabId()}>
             <Suspense>
@@ -1340,13 +1382,31 @@ const FloatingPanel: Component<Props> = (props) => {
           Always mounted (never conditionally removed) so the webview persists
           across minimize/restore cycles. The component handles hide/show internally. */}
       <Show when={props.panel.kind === 'browser'}>
-        <BrowserPanelBody
-          panelId={props.panel.id}
-          initialUrl={props.panel.browserUrl ?? searchHome()}
-          minimized={props.panel.minimized ?? false}
-          onResizeStart={onResizeStart}
-          profile={props.panel.browserProfile}
-        />
+        {/* Tabs (#214): one body per tab, each its own webview. Only the shown
+            tab's body is drawn; the others keep their webview alive, parked.
+            Keyed by tab id, so a reorder never remounts (or reloads) a tab. */}
+        <Show when={!props.panel.minimized && panelTabs(props.panel).length > 1}>
+          <BrowserTabStrip
+            panelId={props.panel.id}
+            tabs={panelTabs(props.panel)}
+            activeId={activeTabOf(props.panel)}
+            private={isPrivate()}
+          />
+        </Show>
+        <For each={panelTabs(props.panel).map((tab) => tab.id)}>
+          {(tabId) => (
+            <BrowserPanelBody
+              panelId={tabId}
+              hostId={props.panel.id}
+              inactive={activeTabOf(props.panel) !== tabId}
+              initialUrl={panelTabs(props.panel).find((tab) => tab.id === tabId)?.url || searchHome()}
+              minimized={props.panel.minimized ?? false}
+              onResizeStart={onResizeStart}
+              onNewTab={panelTabs(props.panel).length === 1 ? () => newTab(props.panel.id) : undefined}
+              profile={props.panel.browserProfile}
+            />
+          )}
+        </For>
       </Show>
 
       {/* A streaming service mounted inside Astral. Same always-mounted rule as

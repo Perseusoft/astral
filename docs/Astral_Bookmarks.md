@@ -106,3 +106,19 @@ Sin verificar en Windows ni en Linux. En Windows el título de la página no se 
 - **Pestañas emergentes**: comparten el almacén privado de la pestaña que las abrió.
 
 Sin verificar en un webview real ni en Windows ni en Linux (solo macOS tiene el almacén no persistente por pestaña).
+
+## Pestañas en un panel
+
+Un panel del navegador puede tener varias pestañas, como un navegador tradicional. Cada pestaña es su propio webview nativo con su propio id (el que usan el modo desarrollador, DevTools, zoom, buscar, marcadores y ventanas propias). Ver #214.
+
+- **Modelo**: `FloatingPanel.browserTabs` (`{ id, url }` en orden) y `activeTabId`; se leen con `lib/browser-tabs.ts` (`panelTabs`, `activeTabOf`, `findPanelOfTab`). Un panel sin `browserTabs` (todas las sesiones anteriores) es una pestaña cuyo id es el del panel. Las operaciones están en `store/browser-tabs.ts`.
+- **Barra de pestañas**: aparece bajo la cabecera con dos pestañas o más (título de la página, si no el dominio, un monograma del sitio y ×). Con una sola pestaña, el "+" está en la barra de direcciones. Clic muestra, clic central o × cierra, arrastrar reordena, arrastrar fuera de la barra (más de 24 px) abre la pestaña en su propio panel donde se suelta. Menú contextual: "Mover a un panel nuevo", "Cerrar las otras pestañas", "Cerrar pestaña". Las pestañas se encogen hasta 72 px y luego la barra se desplaza.
+- **Teclado** (solo con el foco en la interfaz de Astral, no en la página): ⌘T / Ctrl+T pestaña nueva en el panel del navegador con foco (sin él, un panel nuevo, como antes); ⌘W / Ctrl+W cierra la pestaña visible (la última cierra el panel); ⌘⇧] / ⌘⇧[ y Ctrl+Tab / Ctrl+Mayús+Tab cambian de pestaña.
+- **Agrupar**: soltar un panel del navegador sobre otro mueve sus pestañas al de destino sin recargarlas y cierra el de origen. Se rechaza si los perfiles son distintos (privado y normal, o dos proyectos), con el aviso en la capa de soltar. Soltar otros tipos de panel sigue lanzando la fusión con IA.
+- **Pestañas ocultas**: solo se ve el webview de la pestaña visible; las demás se aparcan fuera de pantalla (`browser_tab_hide`) sin destruirse, así que conservan estado, scroll y sesiones. Al restaurar una sesión se crean todas aparcadas, para que `list_tabs` las liste.
+- **Perfil**: es del panel. Una pestaña nueva en un panel privado también es privada (su propio almacén efímero) y mantiene el aspecto violeta.
+- **Agentes (MCP)**: `open_tab` de un agente sigue creando su propio panel; `activate_tab` muestra la pestaña dentro de su panel y `close_tab` cierra solo esa pestaña. "Abrir en ventana nueva" o arrastrar el panel fuera de la ventana actúa sobre la pestaña visible: primero pasa a su propio panel.
+- **Sesión**: se guardan las pestañas de cada panel en orden, cada una en la URL en la que está, y la visible; `browserUrl` es la de la primera, para que una versión anterior abra el panel en una página que tenía. Los paneles privados no se guardan.
+- **Nombre**: la cabecera del panel y la fila de la lista del Espacio de trabajo usan el mismo nombre (`panelDisplayTitle`): el título de la página de la pestaña visible, si no su dominio sin `www.`; el filtro de la lista busca por ese nombre y la fila muestra cuántas pestañas tiene.
+
+Sin verificar en la app en ejecución (webviews reales, arrastre sobre una página) ni en Windows ni en Linux. En macOS, ⌘W puede llegar antes al menú nativo "Close Window" que a la interfaz.

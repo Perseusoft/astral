@@ -105,6 +105,7 @@ interface RecentHistory {
 const NO_PROJECT = '';
 import { t } from '../i18n';
 import { dataStore } from './data';
+import { revealTab } from './browser-tabs';
 import { devmcpEnabled } from './devmcp';
 
 export interface RunOptions {
@@ -494,11 +495,7 @@ export function focusRunTab(tabId: string, timeoutMs = FOCUS_TAB_TIMEOUT_MS): Pr
   return new Promise((resolve) => {
     const deadline = Date.now() + timeoutMs;
     const tryFocus = () => {
-      const panel = dataStore.panels.find((p) => p.id === tabId);
-      if (panel) {
-        if (panel.hidden) dataStore.showPanel(panel.id);
-        if (panel.minimized) dataStore.toggleMinimize(panel.id);
-        dataStore.bringToFront(panel.id);
+      if (revealTab(tabId)) {
         resolve(true);
         return;
       }

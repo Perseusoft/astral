@@ -45,6 +45,8 @@ const logos = read('../../lib/provider-logos.tsx');
 const app = read('../../App.tsx');
 const canvas = read('../canvas/Canvas.tsx');
 const commandBar = read('../command/CommandBar.tsx');
+// The tab shortcuts (⌘T, ⌘W, ⌘⇧[ / ], Ctrl+Tab) moved out of App.tsx (#214).
+const tabKeys = read('../../lib/browser-tabs.ts');
 
 /** Source with block and line comments stripped, so prose cannot satisfy a test. */
 function code(source: string): string {
@@ -94,13 +96,14 @@ describe('the keyboard shortcut', () => {
     // The four other global modifier shortcuts, pinned so a future collision
     // shows up here rather than as a key that does two things.
     expect(code(topbar)).toMatch(/e\.key\.toLowerCase\(\) === 'l'/); // URL pill
-    expect(code(app)).toMatch(/e\.key\.toLowerCase\(\) === 't'/); // new browser panel
+    expect(code(tabKeys)).toMatch(/key === 't'/); // new tab / new browser panel
     expect(code(commandBar)).toMatch(/e\.key === 'k'/); // command bar
     expect(code(canvas)).toMatch(/e\.key\.toLowerCase\(\) !== 'z'/); // arrangement undo
 
     for (const [name, source] of [
       ['Topbar', topbar],
       ['App', app],
+      ['browser tabs', tabKeys],
       ['Canvas', canvas],
       ['CommandBar', commandBar],
     ] as const) {

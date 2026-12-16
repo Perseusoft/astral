@@ -56,7 +56,8 @@ import { devmcpEnabled } from '../../store/devmcp';
 import { browserProfiles, openPanelInProfile, refreshBrowserProfiles } from '../../store/browser-profiles';
 import { dataStore } from '../../store/data';
 import { nativeOcclusion } from '../../store/native-occlusion';
-import { detachPanel } from '../../store/tabwin';
+import { detachTab, tabUrl } from '../../store/browser-tabs';
+import { findPanelOfTab } from '../../lib/browser-tabs';
 import { openResourcesView } from '../../store/resources';
 import { profileName } from './PanelResourceChrome';
 
@@ -106,9 +107,10 @@ export const BrowserDevMenu: Component<{
   let buttonRef: HTMLButtonElement | undefined;
   let menuRef: HTMLDivElement | undefined;
 
-  const panel = () => dataStore.panels.find((p) => p.id === props.panelId);
+  // `panelId` is a browser tab (the panel's shown one, #214) or a non-browser panel.
+  const panel = () => findPanelOfTab(dataStore.panels, props.panelId) ?? dataStore.panels.find((p) => p.id === props.panelId);
   const profile = (): TabProfile | undefined => panel()?.browserProfile;
-  const url = () => browserStore.currentUrl(props.panelId) ?? panel()?.browserUrl ?? null;
+  const url = () => browserStore.currentUrl(props.panelId) ?? (panel()?.kind === 'browser' ? tabUrl(props.panelId) : null);
   const host = createMemo(() => webHostOf(url()));
   const newId = () => projectIdFromName(newName());
 
@@ -253,7 +255,8 @@ export const BrowserDevMenu: Component<{
   /** "Open in new window" (#165): the page moves to a window of its own, not reloaded. */
   async function openInWindow() {
     try {
-      await detachPanel(props.panelId);
+      // The shown tab: with others in the panel it gets a panel of its own first (#214).
+      await detachTab(props.panelId);
       closeMenu(false);
     } catch (error) {
       setStatus({ tone: 'error', text: t('devmenu.new_window_failed', { error: String(error) }) });

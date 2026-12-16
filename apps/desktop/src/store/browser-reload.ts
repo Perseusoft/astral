@@ -12,7 +12,7 @@
 
 import { listen } from '@tauri-apps/api/event';
 import { isReloadAction, reloadActionForKey, resolveReloadTarget, type ReloadAction } from '../lib/browser-reload';
-import { dataStore, frontmostBrowserPanelId } from './data';
+import { dataStore, frontmostBrowserTabId } from './data';
 import { browserStore } from './browser';
 import { lastUsedBrowserPanel } from './browser-zoom';
 
@@ -32,7 +32,7 @@ export function resetReloadGuard(): void {
 
 /** Reload the panel a shortcut targets, if any. Returns the panel id acted on. */
 export function reloadShortcutTarget(action: ReloadAction): string | null {
-  const t = resolveReloadTarget(false, lastUsedBrowserPanel(), frontmostBrowserPanelId(dataStore.panels));
+  const t = resolveReloadTarget(false, lastUsedBrowserPanel(), frontmostBrowserTabId(dataStore.panels));
   if (t.kind !== 'panel') return null;
   const run = action === 'hard' ? browserStore.hardReload(t.id) : browserStore.reload(t.id);
   void run.catch((error) => console.warn('[browser] reload failed:', error));
