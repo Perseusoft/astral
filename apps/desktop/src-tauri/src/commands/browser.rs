@@ -457,13 +457,10 @@ pub struct PageTitlePayload {
     pub title: String,
 }
 
-/// A page title as one short line: whitespace collapsed, at most 160 characters.
+/// A page title as one short line: control, zero-width and bidi-override characters dropped (a title is page
+/// text and reaches the header and the Workspace), whitespace collapsed, at most 160 characters.
 fn tidy_page_title(raw: &str) -> String {
-    let one_line = raw.split_whitespace().collect::<Vec<_>>().join(" ");
-    match one_line.char_indices().nth(160) {
-        Some((cut, _)) => format!("{}…", one_line[..cut].trim_end()),
-        None => one_line,
-    }
+    super::page_meta::clean_text(raw, 160)
 }
 
 /// Reads the title after a load and sends it to the panel. Many pages set it from script a moment later, so an
@@ -497,6 +494,12 @@ mod page_title_tests {
         let cut = tidy_page_title(&long);
         assert_eq!(cut.chars().count(), 161);
         assert!(cut.ends_with('…'));
+    }
+
+    #[test]
+    fn a_page_title_loses_bidi_overrides_zero_width_and_control_characters() {
+        assert_eq!(tidy_page_title("\u{202E}gnp.exe\u{202C} Inv\u{200B}oice\u{7}\u{0}"), "gnp.exe Invoice");
+        assert_eq!(tidy_page_title("\u{FEFF}\u{2066}x\u{2069}"), "x");
     }
 }
 

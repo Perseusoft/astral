@@ -184,6 +184,33 @@ fn try_install(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+/// The label of the focused webview window, whichever kind it is.
+#[cfg(target_os = "macos")]
+fn focused_window_label(app: &AppHandle) -> Option<String> {
+    tauri::Manager::webview_windows(app).into_iter().find(|(_, w)| w.is_focused().unwrap_or(false)).map(|(label, _)| label)
+}
+
+/// What a tab key (New Tab, Close Tab, next, previous) does for the focused window.
+#[cfg(any(target_os = "macos", test))]
+#[derive(Debug, PartialEq, Eq)]
+enum TabKeyRoute {
+    /// Tell the main window's chrome (it owns the tabs of its panels).
+    MainChrome,
+    /// Close this window: ⌘W on a window that has no tabs of its own.
+    CloseWindow(String),
+    Ignore,
+}
+
+/// Route a tab key by the focused window (`None`: none reported, so the main window, as before).
+#[cfg(any(target_os = "macos", test))]
+fn tab_key_route(focused: Option<&str>, action: &str) -> TabKeyRoute {
+    match focused {
+        None | Some(crate::commands::browser::MAIN_WINDOW) => TabKeyRoute::MainChrome,
+        Some(label) if action == "close" => TabKeyRoute::CloseWindow(label.to_owned()),
+        Some(_) => TabKeyRoute::Ignore,
+    }
+}
+
 /// Forward a zoom or find menu click to the key tab window, else the main window.
 #[cfg(target_os = "macos")]
 pub fn on_menu_event(app: &AppHandle, event: &MenuEvent) {
@@ -200,20 +227,24 @@ pub fn on_menu_event(app: &AppHandle, event: &MenuEvent) {
         return;
     }
     if let Some(action) = tab_action_for(event.id().as_ref()) {
-        if target != crate::commands::browser::MAIN_WINDOW {
-            // A tab window holds one tab: ⌘W closes it, as "Close Window" did; the other tab keys do nothing there.
-            if action == "close" {
-                if let Some(w) = tauri::Manager::get_webview_window(app, &target) {
+        // These keys act by the window that is focused, whichever it is (Mini TV, a streaming app window, a
+        // tab window, the main window): the predefined "Close Window" they replaced closed any of them.
+        let focused = focused_window_label(app);
+        match tab_key_route(focused.as_deref(), action) {
+            TabKeyRoute::MainChrome => {
+                let _ = app.emit_to(
+                    tauri::EventTarget::webview(crate::commands::browser::MAIN_WINDOW),
+                    "browser:tab-shortcut",
+                    serde_json::json!({ "action": action }),
+                );
+            }
+            TabKeyRoute::CloseWindow(label) => {
+                if let Some(w) = tauri::Manager::get_webview_window(app, &label) {
                     let _ = w.close();
                 }
             }
-            return;
+            TabKeyRoute::Ignore => {}
         }
-        let _ = app.emit_to(
-            tauri::EventTarget::webview(crate::commands::browser::MAIN_WINDOW),
-            "browser:tab-shortcut",
-            serde_json::json!({ "action": action }),
-        );
         return;
     }
     if let Some(action) = find_action_for(event.id().as_ref()) {
@@ -236,6 +267,27 @@ pub fn on_menu_event(app: &AppHandle, event: &MenuEvent) {
             "browser:zoom-shortcut",
             serde_json::json!({ "action": action }),
         );
+    }
+}
+
+#[cfg(test)]
+mod route_tests {
+    use super::{tab_key_route, TabKeyRoute};
+
+    #[test]
+    fn tab_keys_act_by_the_focused_window() {
+        let main = crate::commands::browser::MAIN_WINDOW;
+        for action in ["new", "close", "next", "prev"] {
+            assert_eq!(tab_key_route(Some(main), action), TabKeyRoute::MainChrome, "{action}");
+            assert_eq!(tab_key_route(None, action), TabKeyRoute::MainChrome, "{action}: no window reported");
+        }
+        // A tab window, Mini TV and a streaming app window: Close Tab closes the window, the rest does nothing.
+        for label in ["astral-tabwin-3", "pip", "astral-app-netflix", "settings"] {
+            assert_eq!(tab_key_route(Some(label), "close"), TabKeyRoute::CloseWindow(label.to_owned()), "{label}");
+            for action in ["new", "next", "prev"] {
+                assert_eq!(tab_key_route(Some(label), action), TabKeyRoute::Ignore, "{label} {action}");
+            }
+        }
     }
 }
 

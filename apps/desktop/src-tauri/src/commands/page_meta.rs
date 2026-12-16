@@ -25,7 +25,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use astral_mcp::server::TabProfile;
 use base64::Engine as _;
@@ -330,17 +330,29 @@ pub(crate) fn accept_data_icon(href: &str) -> Option<String> {
 
 // ── Fetching ──────────────────────────────────────────────────────────────────
 
-fn client(public: bool) -> Result<&'static Client, String> {
+/// The favicon HTTP client. `no_proxy` on both: a proxy would resolve the host itself and skip the
+/// public-address resolver. `pooled` false is for a tab that does not use the shared cache (private or
+/// unknown): a client of its own that keeps no idle connection, so no socket outlives the fetch and no
+/// connection is shared with another tab's icons.
+fn client(public: bool, pooled: bool) -> Result<std::borrow::Cow<'static, Client>, String> {
+    use std::borrow::Cow;
+    fn build(public: bool, pooled: bool) -> Result<Client, String> {
+        let mut b = Client::builder().timeout(FETCH_TIMEOUT).redirect(reqwest::redirect::Policy::none()).user_agent(USER_AGENT).no_proxy();
+        if public {
+            b = b.dns_resolver(Arc::new(super::fetch_url::PublicOnlyResolver));
+        }
+        if !pooled {
+            b = b.pool_max_idle_per_host(0);
+        }
+        b.build().map_err(|e| format!("favicon client: {e}"))
+    }
+    if !pooled {
+        return build(public, false).map(Cow::Owned);
+    }
     static PUBLIC: OnceLock<Result<Client, String>> = OnceLock::new();
     static LOCAL: OnceLock<Result<Client, String>> = OnceLock::new();
     let cell = if public { &PUBLIC } else { &LOCAL };
-    cell.get_or_init(|| {
-        let mut b = Client::builder().timeout(FETCH_TIMEOUT).redirect(reqwest::redirect::Policy::none()).user_agent(USER_AGENT);
-        b = if public { b.dns_resolver(Arc::new(super::fetch_url::PublicOnlyResolver)) } else { b.no_proxy() };
-        b.build().map_err(|e| format!("favicon client: {e}"))
-    })
-    .as_ref()
-    .map_err(Clone::clone)
+    cell.get_or_init(|| build(public, true)).as_ref().map(Cow::Borrowed).map_err(Clone::clone)
 }
 
 fn same_origin(a: &Url, b: &Url) -> bool {
@@ -360,13 +372,14 @@ fn hop_allowed(url: &Url, page: &Url) -> Option<bool> {
 }
 
 /// Fetch one icon and return it as a `data:` URL, or why not. Follows at most [`MAX_REDIRECTS`] redirects,
-/// re-checking every hop.
-pub(crate) async fn fetch_icon(start: &Url, page: &Url) -> Result<String, String> {
+/// re-checking every hop. `pooled` false (a tab outside the shared cache) uses a one-off client with no
+/// idle connections.
+pub(crate) async fn fetch_icon(start: &Url, page: &Url, pooled: bool) -> Result<String, String> {
     let mut current = start.clone();
     let mut hops = 0;
     let mut resp = loop {
         let public = hop_allowed(&current, page).ok_or_else(|| "the icon is on a private address".to_owned())?;
-        let resp = client(public)?
+        let resp = client(public, pooled)?
             .get(current.as_str())
             .header(reqwest::header::ACCEPT, "image/png,image/*;q=0.8,*/*;q=0.5")
             .send()
@@ -415,7 +428,14 @@ pub(crate) async fn fetch_icon(start: &Url, page: &Url) -> Result<String, String
 pub(crate) struct IconCache {
     map: HashMap<String, String>,
     order: VecDeque<String>,
+    /// Page origin → when no usable icon was found there (see [`MISS_TTL`]).
+    misses: HashMap<String, Instant>,
 }
+
+/// How long a page origin with no usable icon is not asked again.
+const MISS_TTL: Duration = Duration::from_secs(10 * 60);
+/// Page origins remembered as having no icon.
+const MISS_CAP: usize = 256;
 
 impl IconCache {
     fn get(&mut self, key: &str) -> Option<String> {
@@ -434,6 +454,30 @@ impl IconCache {
                 self.map.remove(&old);
             }
         }
+    }
+
+    /// Was no usable icon found for this page origin less than [`MISS_TTL`] ago?
+    fn recently_missed(&mut self, origin: &str, now: Instant) -> bool {
+        match self.misses.get(origin) {
+            Some(at) if now.saturating_duration_since(*at) < MISS_TTL => true,
+            Some(_) => {
+                self.misses.remove(origin);
+                false
+            }
+            None => false,
+        }
+    }
+
+    fn note_miss(&mut self, origin: String, now: Instant) {
+        if self.misses.len() >= MISS_CAP && !self.misses.contains_key(&origin) {
+            self.misses.retain(|_, at| now.saturating_duration_since(*at) < MISS_TTL);
+            if self.misses.len() >= MISS_CAP {
+                if let Some(oldest) = self.misses.iter().min_by_key(|(_, at)| **at).map(|(k, _)| k.clone()) {
+                    self.misses.remove(&oldest);
+                }
+            }
+        }
+        self.misses.insert(origin, now);
     }
 
     #[cfg(test)]
@@ -458,27 +502,45 @@ fn lock(c: &Mutex<IconCache>) -> std::sync::MutexGuard<'_, IconCache> {
 }
 
 /// The first candidate that yields an image, as a `data:` URL.
+///
+/// With a cache, a page origin where no icon was usable is remembered for [`MISS_TTL`] (memory only), so a
+/// page that is loaded again does not fetch up to [`MAX_TRIES`] URLs each time. Without one (a private or
+/// unknown tab) nothing is remembered.
 pub(crate) async fn resolve_favicon(page: &Url, candidates: &[Candidate], cache: Option<&Mutex<IconCache>>) -> Option<String> {
+    let origin = page.origin().ascii_serialization();
     let work = async {
         let mut tries = 0;
         for cand in candidates {
             match cand {
                 Candidate::Inline(d) => return Some(d.clone()),
                 Candidate::Fetch(url) => {
+                    // Before the cache: an address this page may not make us request is never served either.
+                    if hop_allowed(url, page).is_none() {
+                        continue;
+                    }
                     if let Some(hit) = cache.and_then(|c| lock(c).get(url.as_str())) {
                         return Some(hit);
+                    }
+                    if cache.is_some_and(|c| lock(c).recently_missed(&origin, Instant::now())) {
+                        continue;
                     }
                     if tries >= MAX_TRIES {
                         continue;
                     }
                     tries += 1;
-                    if let Ok(data) = fetch_icon(url, page).await {
+                    if let Ok(data) = fetch_icon(url, page, cache.is_some()).await {
                         if let Some(c) = cache {
                             lock(c).put(url.to_string(), data.clone());
                         }
                         return Some(data);
                     }
                 }
+            }
+        }
+        // Every try failed (not a timeout, not a skipped fetch): do not ask this origin again for a while.
+        if tries > 0 {
+            if let Some(c) = cache {
+                lock(c).note_miss(origin.clone(), Instant::now());
             }
         }
         None
@@ -723,7 +785,7 @@ mod tests {
     async fn a_local_page_fetches_its_own_icon() {
         let port = serve(vec![("/i.png", png_response())]).await;
         let p = page(&format!("http://127.0.0.1:{port}/"));
-        let got = fetch_icon(&p.join("/i.png").unwrap(), &p).await.unwrap();
+        let got = fetch_icon(&p.join("/i.png").unwrap(), &p, true).await.unwrap();
         assert!(got.starts_with("data:image/png;base64,"));
     }
 
@@ -732,12 +794,12 @@ mod tests {
         let port = serve(vec![("/i.png", png_response())]).await;
         let other = serve(vec![("/i.png", png_response())]).await;
         let p = page(&format!("http://127.0.0.1:{port}/"));
-        let err = fetch_icon(&page(&format!("http://127.0.0.1:{other}/i.png")), &p).await.unwrap_err();
+        let err = fetch_icon(&page(&format!("http://127.0.0.1:{other}/i.png")), &p, true).await.unwrap_err();
         assert!(err.contains("private"), "{err}");
         // A public page pointing at the loopback is refused too.
         let public_page = page("https://example.test/");
-        assert!(fetch_icon(&page(&format!("http://127.0.0.1:{port}/i.png")), &public_page).await.is_err());
-        assert!(fetch_icon(&page("http://169.254.169.254/latest"), &public_page).await.is_err());
+        assert!(fetch_icon(&page(&format!("http://127.0.0.1:{port}/i.png")), &public_page, true).await.is_err());
+        assert!(fetch_icon(&page("http://169.254.169.254/latest"), &public_page, true).await.is_err());
     }
 
     #[tokio::test]
@@ -752,10 +814,10 @@ mod tests {
         ])
         .await;
         let p = page(&format!("http://127.0.0.1:{port}/"));
-        assert!(fetch_icon(&p.join("/r1").unwrap(), &p).await.is_ok(), "3 hops");
-        let err = fetch_icon(&p.join("/r4").unwrap(), &p).await.unwrap_err();
+        assert!(fetch_icon(&p.join("/r1").unwrap(), &p, true).await.is_ok(), "3 hops");
+        let err = fetch_icon(&p.join("/r4").unwrap(), &p, true).await.unwrap_err();
         assert!(err.contains("redirects"), "{err}");
-        let err = fetch_icon(&p.join("/out").unwrap(), &p).await.unwrap_err();
+        let err = fetch_icon(&p.join("/out").unwrap(), &p, true).await.unwrap_err();
         assert!(err.contains("private"), "a hop to another private host is refused: {err}");
     }
 
@@ -779,10 +841,10 @@ mod tests {
         .await;
         let p = page(&format!("http://127.0.0.1:{port}/"));
         for (path, why) in [("/declared", "large"), ("/streamed", "large"), ("/html", "raster"), ("/svg", "raster"), ("/liar", "PNG"), ("/octet", "raster"), ("/missing", "404")] {
-            let err = fetch_icon(&p.join(path).unwrap(), &p).await.unwrap_err();
+            let err = fetch_icon(&p.join(path).unwrap(), &p, true).await.unwrap_err();
             assert!(err.contains(why), "{path}: {err}");
         }
-        assert!(fetch_icon(&p.join("/ico").unwrap(), &p).await.unwrap().starts_with("data:image/x-icon;"));
+        assert!(fetch_icon(&p.join("/ico").unwrap(), &p, true).await.unwrap().starts_with("data:image/x-icon;"));
     }
 
     #[tokio::test]
@@ -804,5 +866,59 @@ mod tests {
             resolve_favicon(&p, &cands, Some(&hit)).await.as_deref(),
             Some("data:image/png;base64,AA==")
         );
+    }
+
+    #[test]
+    fn a_miss_is_remembered_per_origin_for_ten_minutes_and_bounded() {
+        let mut c = IconCache::default();
+        let t0 = Instant::now();
+        assert!(!c.recently_missed("https://a.test", t0));
+        c.note_miss("https://a.test".into(), t0);
+        assert!(c.recently_missed("https://a.test", t0 + Duration::from_secs(599)));
+        assert!(!c.recently_missed("https://b.test", t0), "per origin");
+        assert!(!c.recently_missed("https://a.test", t0 + MISS_TTL), "expired");
+        assert!(c.misses.is_empty(), "an expired entry is dropped");
+        for i in 0..MISS_CAP + 10 {
+            c.note_miss(format!("https://h{i}.test"), t0 + Duration::from_secs(i as u64));
+        }
+        assert_eq!(c.misses.len(), MISS_CAP);
+        assert!(c.recently_missed(&format!("https://h{}.test", MISS_CAP + 9), t0 + Duration::from_secs(1)), "the newest stay");
+        assert!(!c.recently_missed("https://h0.test", t0 + Duration::from_secs(1)), "the oldest went");
+    }
+
+    #[tokio::test]
+    async fn a_page_with_no_usable_icon_is_not_fetched_again_but_a_private_tab_leaves_no_trace() {
+        let port = serve(vec![("/bad.png", http("404 Not Found", &[], b"")), ("/good.png", png_response())]).await;
+        let p = page(&format!("http://127.0.0.1:{port}/x"));
+        let origin = p.origin().ascii_serialization();
+        let fetch = |path: &str| vec![Candidate::Fetch(p.join(path).unwrap())];
+        let cache = Mutex::new(IconCache::default());
+        assert!(resolve_favicon(&p, &fetch("/bad.png"), Some(&cache)).await.is_none());
+        assert!(lock(&cache).recently_missed(&origin, Instant::now()));
+        // The icon exists now, but the origin is not asked again within the window.
+        assert!(resolve_favicon(&p, &fetch("/good.png"), Some(&cache)).await.is_none());
+        // Another cache (another session of the app) is not told.
+        assert!(resolve_favicon(&p, &fetch("/good.png"), Some(&Mutex::new(IconCache::default()))).await.is_some());
+        // No cache (private or unknown tab): nothing remembered, and it can fetch every time.
+        assert!(resolve_favicon(&p, &fetch("/bad.png"), None).await.is_none());
+        assert!(resolve_favicon(&p, &fetch("/good.png"), None).await.is_some());
+    }
+
+    #[tokio::test]
+    async fn an_address_the_page_may_not_request_is_refused_before_the_cache_answers() {
+        let port = serve(vec![]).await;
+        let other = serve(vec![]).await;
+        let p = page(&format!("http://127.0.0.1:{port}/"));
+        let foreign = format!("http://127.0.0.1:{other}/i.png");
+        let cache = Mutex::new(IconCache::default());
+        lock(&cache).put(foreign.clone(), "data:image/png;base64,AA==".into());
+        assert!(resolve_favicon(&p, &[Candidate::Fetch(page(&foreign))], Some(&cache)).await.is_none(), "a cached entry for a forbidden hop is not served");
+    }
+
+    #[test]
+    fn the_one_off_client_for_uncached_tabs_builds() {
+        assert!(client(true, false).is_ok());
+        assert!(client(false, false).is_ok());
+        assert!(client(true, true).is_ok());
     }
 }
