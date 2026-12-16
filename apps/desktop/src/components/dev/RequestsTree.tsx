@@ -139,7 +139,9 @@ export const RequestsTree: Component<{ needle: string; creatingFolder?: boolean;
   const [actions, setActions] = createSignal<{ path: string; view: 'main' | 'confirm'; anchor: HTMLElement } | null>(null);
   const [subfolderOf, setSubfolderOf] = createSignal<string | null>(null);
 
+  const [topDropReady, setTopDropReady] = createSignal(false);
   const clearDrag = () => {
+    setTopDropReady(false);
     setDrag(null);
     setDrop(null);
   };
@@ -156,6 +158,10 @@ export const RequestsTree: Component<{ needle: string; creatingFolder?: boolean;
       e.dataTransfer.setData('text/plain', d.id);
     }
     setDrag(d);
+    // The "top level" drop box appears only after dragstart: it sits above the tree and moves every row down
+    // under the pointer, and WebKit cancels a drag whose layout changes inside dragstart. That is why folders
+    // below the top level (the only ones that show the box) could not be dragged.
+    setTimeout(() => setTopDropReady(drag() !== null), 0);
   };
   const rowMark = (id: string) => {
     const d = drop();
@@ -543,7 +549,7 @@ export const RequestsTree: Component<{ needle: string; creatingFolder?: boolean;
   /** While something is dragged to the top level, show where: always for a folder from a folder, for a request when nothing sits there. */
   const showTopDrop = () => {
     const d = drag();
-    if (!d) return false;
+    if (!d || !topDropReady()) return false;
     return d.kind === 'folder' ? parentOf(d.id) !== TOP : tree().items.length === 0;
   };
 
