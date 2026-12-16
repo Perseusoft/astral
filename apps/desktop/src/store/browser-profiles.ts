@@ -11,6 +11,7 @@
  * therefore a **new panel** with the same URL, optionally closing the old one.
  */
 
+import { PRIVATE_PROFILE, isPrivateShortcut } from '../lib/private-browsing';
 import { createSignal } from 'solid-js';
 
 import {
@@ -69,6 +70,25 @@ export function openPanelInProfile(panelId: string, profile: TabProfile, opts: {
   // Rust adds a project to its index when the tab opens; pick it up shortly.
   if (profile.kind === 'project') setTimeout(() => void refreshBrowserProfiles(), 1_500);
   return id;
+}
+
+/**
+ * "New private window" (#213): a browser panel on the ephemeral profile, on the
+ * search home. Used by the topbar button and ⌘⇧N / Ctrl+Shift+N. Returns the id.
+ */
+export function openPrivateWindow(url?: string): string {
+  return dataStore.spawnBrowserPanel(url, { profile: PRIVATE_PROFILE });
+}
+
+/** ⌘⇧N / Ctrl+Shift+N opens a private window. Returns the uninstall function. */
+export function installPrivateWindowShortcut(target: Pick<Window, 'addEventListener' | 'removeEventListener'> = window): () => void {
+  const onKey = (e: KeyboardEvent) => {
+    if (!isPrivateShortcut(e)) return;
+    e.preventDefault();
+    openPrivateWindow();
+  };
+  target.addEventListener('keydown', onKey as EventListener);
+  return () => target.removeEventListener('keydown', onKey as EventListener);
 }
 
 /** For tests. */

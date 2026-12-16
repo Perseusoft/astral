@@ -227,3 +227,16 @@ export const SaveAsIcon = svg(() => <>
   <line x1="12" y1="12" x2="12" y2="18" />
   <line x1="9" y1="15" x2="15" y2="15" />
 </>);
+
+/**
+ * Private browsing (#213): a hat with a pair of glasses, the usual "incognito"
+ * idea drawn from scratch (a brim, a crown and two lenses). Line style like the
+ * rest of the set, so it inherits `currentColor`.
+ */
+export const PrivateIcon = svg(() => <>
+  <path d="M3 10.5h18" />
+  <path d="M5.5 10.5 7.2 4.5a1 1 0 0 1 1-.75h7.6a1 1 0 0 1 1 .75l1.7 6" />
+  <circle cx="7.5" cy="16.5" r="3" />
+  <circle cx="16.5" cy="16.5" r="3" />
+  <path d="M10.5 16c.9-.6 2.1-.6 3 0" />
+</>);

@@ -86,6 +86,7 @@ import { devmcpEnabled } from '../../store/devmcp';
 import { errorCounts } from '../../store/devtools-errors';
 import { openResourcesView } from '../../store/resources';
 import { isDefaultProfile } from '../../lib/browser-profile';
+import { isPrivateProfile } from '../../lib/private-browsing';
 import { planHeader, type HeaderItem } from '../../lib/panel-header-layout';
 import { ProfileBadge, ResourceChip, profileName, resourceChipLabel, resourceChipShown } from '../dev/PanelResourceChrome';
 import BrowserDevMenu, { type OverflowEntry } from '../dev/BrowserDevMenu';
@@ -861,8 +862,11 @@ const FloatingPanel: Component<Props> = (props) => {
     }
   }
 
+  // Private browsing (#213): a browser panel on the ephemeral profile gets the violet frame.
+  const isPrivate = () => props.panel.kind === 'browser' && isPrivateProfile(props.panel.browserProfile);
+
   return (
-    <div style={{
+    <div data-private-panel={isPrivate() ? 'true' : undefined} style={{
       position: 'absolute',
       left: `${props.panel.x}px`, top: `${props.panel.y}px`,
       width: `${props.panel.width}px`,
@@ -871,7 +875,7 @@ const FloatingPanel: Component<Props> = (props) => {
       background: 'var(--panel-bg)',
       "backdrop-filter": 'var(--panel-blur)',
       "-webkit-backdrop-filter": 'var(--panel-blur)',
-      border: `1px solid ${focused() ? 'var(--panel-focus-ring)' : maximized() ? color() + '40' : 'var(--border-default)'}`,
+      border: `1px solid ${isPrivate() ? 'var(--private-border)' : focused() ? 'var(--panel-focus-ring)' : maximized() ? color() + '40' : 'var(--border-default)'}`,
       "border-radius": maximized() ? '0' : '10px',
       overflow: 'hidden', display: isDetached(props.panel.id) ? 'none' : 'flex', "flex-direction": 'column',
       // The ring is border-colour plus a box-shadow glow: width never changes,
@@ -970,8 +974,8 @@ const FloatingPanel: Component<Props> = (props) => {
       {/* Header */}
       <div ref={headerRef} data-tour="panel-header" data-header-width={headerWidth()} data-tip-side={props.panel.kind === 'browser' || props.panel.kind === 'streaming' ? 'above' : undefined} onMouseDown={onDragStart} style={{
         height: '36px', "flex-shrink": '0', display: 'flex', "align-items": 'center', "justify-content": 'space-between',
-        padding: '0 10px', background: 'var(--surface-1)',
-        "border-bottom": props.panel.minimized ? 'none' : '1px solid var(--border-subtle)',
+        padding: '0 10px', background: isPrivate() ? 'var(--private-bg)' : 'var(--surface-1)',
+        "border-bottom": props.panel.minimized ? 'none' : `1px solid ${isPrivate() ? 'var(--private-border)' : 'var(--border-subtle)'}`,
         cursor: maximized() ? 'default' : 'grab', "user-select": 'none',
       }}>
         <div style={{ display: 'flex', "align-items": 'center', gap: '8px', "min-width": '0', flex: '1' }}>

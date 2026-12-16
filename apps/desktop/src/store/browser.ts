@@ -45,6 +45,9 @@ interface State {
 
 const [state, setState] = createStore<State>({ panels: {} });
 
+/** Tabs opened on the ephemeral profile (#213): nothing they do may be persisted. */
+const privateTabs = new Set<string>();
+
 // ── Overlay blockers ──────────────────────────────────────────────────────────
 // Native webviews live in the OS layer and always render above the HTML, so any
 // modal / sheet / dropdown rendered with z-index would be covered by the
@@ -189,6 +192,8 @@ export const browserStore = {
       });
     }
     opened.add(panelId);
+    // Before the webview exists, so its first page-load already counts as private.
+    if (profile?.kind === 'ephemeral') privateTabs.add(panelId);
     lastBounds.set(panelId, bounds);
     hiddenTabs.delete(panelId);
     try {
@@ -333,6 +338,7 @@ export const browserStore = {
 
   async close(panelId: string) {
     opened.delete(panelId);
+    privateTabs.delete(panelId);
     lastBounds.delete(panelId);
     hiddenTabs.delete(panelId);
     await browserTabClose(panelId).catch(() => {});
@@ -375,7 +381,9 @@ listen<{ tab_id: string; url: string }>('browser:page-loaded', (event) => {
   // webview rendered, not on what was asked for. Recorded before the panel
   // guard below because a load is a load whether or not we still track the
   // panel it happened in.
-  recordSiteVisit(url);
+  // A private (ephemeral) tab leaves no trace: its sites never reach the list,
+  // which is persisted in localStorage (#213).
+  if (!privateTabs.has(tab_id)) recordSiteVisit(url);
   if (!state.panels[tab_id]) return;
   setState('panels', tab_id, (prev) => {
     let { history, current } = prev;

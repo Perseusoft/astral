@@ -94,3 +94,15 @@ Astral guarda un historial local de las páginas que visitas, solo para sugerirl
 - **Cómo borrarlo**: `history_remove` quita una dirección, `history_clear` borra todo de forma segura: borrado seguro de SQLite, compactación y vaciado del registro WAL (en Ajustes → General → Historial: "Borrar historial"). También puedes borrar `history.sqlite` con Astral cerrado.
 
 Sin verificar en Windows ni en Linux. En Windows el título de la página no se lee (se guarda vacío y la interfaz muestra el dominio).
+
+## Navegación privada
+
+"Nueva ventana privada" abre un panel del navegador con el perfil efímero (`TabProfile::Ephemeral`): un almacén de cookies propio y no persistente, que Rust descarta al cerrar el panel. Ver #213.
+
+- **Cómo se abre**: botón con la máscara en la barra superior, ⌘⇧N / Ctrl+Mayús+N (solo con el foco en la interfaz de Astral, igual que ⌘T) o, como antes, el selector de perfil de la barra de direcciones y el menú de desarrollador del panel.
+- **Cómo se reconoce**: marco, cabecera y barra de direcciones en violeta (`--private*` en `index.css`, con valores para tema claro y oscuro), el icono `PrivateIcon` (sombrero y gafas, dibujo propio) con la etiqueta "Privado" y el tooltip "Privado: no se guarda nada al cerrarlo". No depende solo del color. Un panel privado nuevo muestra un aviso breve (qué se conserva y qué no) que se cierra una vez para siempre.
+- **Qué no deja**: historial (Rust, `history.rs`), sitios visitados del menú Conectores (`store/browser.ts`), sugerencias del buscador, contraseñas (la pestaña no es elegible), restauración de sesión, zoom por sitio y direcciones escritas a mano para el ranking.
+- **Qué sí se conserva**: las descargas y los marcadores que guardes tú (la estrella sigue siendo un clic explícito; nada se guarda solo). Tu red, tu empresa o tu centro aún pueden ver tu tráfico.
+- **Pestañas emergentes**: comparten el almacén privado de la pestaña que las abrió.
+
+Sin verificar en un webview real ni en Windows ni en Linux (solo macOS tiene el almacén no persistente por pestaña).

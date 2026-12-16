@@ -75,6 +75,11 @@
   /* Ink for text painted on an --accent fill, both themes. */
   --on-accent: #0A0A14;
   --accent-text: #FFB84D;
+  /* Private browsing (#213): one violet for the marker, header and address bar
+     of a private panel. Dark theme values; the light block overrides them. */
+  --private: #B79CFF;
+  --private-bg: rgba(167,139,250,0.14);
+  --private-border: rgba(167,139,250,0.60);
   --amber: #FFB84D;
   --tangerine: #FF7A3D;
   --horizon: #00C9DB;
@@ -197,6 +202,9 @@
   --accent: #C45B24;
   --accent-bg: rgba(196,91,36,0.10);
   --accent-text: #A54C1C;
+  --private: #5B2FC0;
+  --private-bg: rgba(91,47,192,0.09);
+  --private-border: rgba(91,47,192,0.55);
   --amber: #A46F1E;
   --tangerine: #C45B24;
   --horizon: #00707C;

@@ -18,7 +18,8 @@ import { noteTypedAddress } from '../../lib/history-suggest';
 import { SearchSuggestList, createSearchSuggest } from '../browser/SearchSuggest';
 import { splitStatusText } from '../../lib/status-text';
 import { projectDisplayName } from '../../lib/browser-profile';
-import { browserProfiles, refreshBrowserProfiles } from '../../store/browser-profiles';
+import { browserProfiles, openPrivateWindow, refreshBrowserProfiles } from '../../store/browser-profiles';
+import { PrivateIcon } from '../../lib/icons';
 import { devmcpEnabled } from '../../store/devmcp';
 import { closeResourcesView, openResourcesView, resourcesViewOpen } from '../../store/resources';
 import {
@@ -314,6 +315,18 @@ const Topbar: Component<Props> = (props) => {
             reach a site before this existed, and this is the labelled version
             of the same capability plus the other three families. */}
         <ConnectorsMenu />
+
+        {/* ── New private window — ephemeral profile, ⌘⇧N (#213) ───── */}
+        <button
+          class="icon-btn"
+          data-private-new
+          onClick={() => openPrivateWindow()}
+          title={t('private.new_tip')}
+          aria-label={t('private.new')}
+          style={{ color: 'var(--private)', 'margin-left': '2px', 'flex-shrink': '0' }}
+        >
+          <PrivateIcon size={15} />
+        </button>
       </div>
 
       {/* Center: what a streaming service is playing, when it played last */}

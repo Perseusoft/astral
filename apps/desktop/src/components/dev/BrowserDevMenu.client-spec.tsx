@@ -118,7 +118,7 @@ describe('profile badge', () => {
     await settle();
     expect(q(`[data-panel-id="${a}"] [data-profile-badge]`)).toBeNull();
     expect(q(`[data-panel-id="${b}"] [data-profile-badge]`)!.getAttribute('data-profile-badge')).toBe('ephemeral');
-    expect(q(`[data-panel-id="${b}"] [data-profile-badge]`)!.textContent).toContain('Ephemeral');
+    expect(q(`[data-panel-id="${b}"] [data-profile-badge]`)!.textContent).toContain('Private');
     const project = q(`[data-panel-id="${c}"] [data-profile-badge]`)!;
     expect(project.getAttribute('data-profile-badge')).toBe('project');
     expect(project.textContent).toContain('Shop staging');

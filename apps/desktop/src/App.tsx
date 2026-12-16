@@ -27,6 +27,7 @@ const ErrorReportsNotice = lazy(() => import('./components/shell/ErrorReportsNot
 const AgentFilesNotice = lazy(() => import('./components/shell/AgentFilesNotice'));
 const UpdateNotice = lazy(() => import('./components/shell/UpdateNotice'));
 const BookmarksImportDialog = lazy(() => import('./components/bookmarks/BookmarksImportDialog'));
+import { installPrivateWindowShortcut } from './store/browser-profiles';
 import { isBookmarkShortcut, toggleStarForPanel } from './components/bookmarks/BookmarkStar';
 import { installBookmarksBridge } from './store/bookmarks';
 import { installBrowserZoomBridge } from './store/browser-zoom';
@@ -492,6 +493,10 @@ const App: Component = () => {
     };
     window.addEventListener('keydown', onTabShortcut);
     onCleanup(() => window.removeEventListener('keydown', onTabShortcut));
+
+    // Cmd+Shift+N / Ctrl+Shift+N — a new private window (#213). Like Cmd+T it
+    // needs Astral's own UI to have keyboard focus.
+    onCleanup(installPrivateWindowShortcut());
 
     // Reload (#169): the native menu's Cmd+R / Shift+Cmd+R, and the keydown fallback.
     onCleanup(installBrowserReloadBridge());

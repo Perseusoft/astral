@@ -2,6 +2,7 @@ import { windowOfTab } from '../../store/tabwin-state';
 import { type Component, Show } from 'solid-js';
 
 import { t } from '../../i18n';
+import { PrivateIcon } from '../../lib/icons';
 import type { TabProfile } from '../../lib/commands';
 import { isDefaultProfile, projectDisplayName } from '../../lib/browser-profile';
 import { HEAVY_TAB_BYTES, formatBytes, formatCpu, sharedPeers } from '../../lib/resources-format';
@@ -26,7 +27,6 @@ export function profileName(p: TabProfile | null | undefined): string {
   return t('profile.project', { name: projectDisplayName(p) });
 }
 
-const EPHEMERAL = '#0ea5e9';
 const PROJECT = '#10b981';
 
 export const ProfileBadge: Component<{ profile: TabProfile | null | undefined; compact?: boolean }> = (props) => (
@@ -43,7 +43,9 @@ export const ProfileBadge: Component<{ profile: TabProfile | null | undefined; c
           ? t('profile.badge.project_tip', { name: projectDisplayName(v) })
           : t('profile.badge.ephemeral_tip');
       };
-      const tone = () => (ephemeral() ? EPHEMERAL : PROJECT);
+      const tone = () => (ephemeral() ? 'var(--private)' : PROJECT);
+      const border = () => (ephemeral() ? 'var(--private-border)' : `${PROJECT}66`);
+      const fill = () => (ephemeral() ? 'var(--private-bg)' : `${PROJECT}14`);
       return (
         <span
           data-profile-badge={p().kind}
@@ -59,8 +61,8 @@ export const ProfileBadge: Component<{ profile: TabProfile | null | undefined; c
             height: '16px',
             padding: '0 6px',
             'border-radius': '999px',
-            border: `1px solid ${tone()}66`,
-            background: `${tone()}14`,
+            border: `1px solid ${border()}`,
+            background: fill(),
             color: tone(),
             'font-size': '9px',
             'font-weight': '700',
@@ -80,10 +82,7 @@ export const ProfileBadge: Component<{ profile: TabProfile | null | undefined; c
               </svg>
             }
           >
-            <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" />
-              <path d="M4 4l16 16" />
-            </svg>
+            <PrivateIcon size={11} />
           </Show>
           <Show when={!props.compact}>
             <span style={{ overflow: 'hidden', 'text-overflow': 'ellipsis' }}>{text()}</span>

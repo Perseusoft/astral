@@ -29,6 +29,8 @@ import { PasswordSuggest } from '../passwords/PasswordSuggest';
 import { searchUrlFor } from '../../store/search-engine';
 import { SearchSuggestList, createSearchSuggest } from './SearchSuggest';
 import { noteTypedAddress } from '../../lib/history-suggest';
+import { PrivateIcon } from '../../lib/icons';
+import { dismissPrivateHint, isPrivateProfile, privateHintDismissed } from '../../lib/private-browsing';
 
 // The drawer (Network, Console, Performance) loads when first opened.
 const DevtoolsDrawer = lazy(() => import('../dev/DevtoolsDrawer'));
@@ -490,6 +492,14 @@ export const BrowserPanelBody: Component<Props> = (props) => {
     }
   }
 
+  // Private browsing (#213): violet toolbar and address bar, and a first-use hint
+  // while the panel is still on its first page. Dismissing it is a UI preference.
+  const isPrivate = () => isPrivateProfile(props.profile);
+  const [hintDismissed, setHintDismissed] = createSignal(privateHintDismissed());
+  const showPrivateHint = () =>
+    !props.minimized && isPrivate() && !hintDismissed() && (panelState()?.history.length ?? 1) <= 1;
+  const addressBorder = () => (isPrivate() ? 'var(--private-border)' : 'var(--border-subtle)');
+
   return (
     <div data-browser-panel={props.panelId} style={{
       display: 'flex',
@@ -508,8 +518,8 @@ export const BrowserPanelBody: Component<Props> = (props) => {
           'align-items': 'center',
           gap: '4px',
           padding: '5px 8px',
-          'border-bottom': '1px solid var(--border-subtle)',
-          background: 'var(--surface-1)',
+          'border-bottom': `1px solid ${isPrivate() ? 'var(--private-border)' : 'var(--border-subtle)'}`,
+          background: isPrivate() ? 'var(--private-bg)' : 'var(--surface-1)',
           'flex-shrink': '0',
         }}>
           <NavBtn
@@ -552,6 +562,17 @@ export const BrowserPanelBody: Component<Props> = (props) => {
             }
           />
 
+          <Show when={isPrivate()}>
+            <span
+              data-private-address-icon
+              role="img"
+              title={t('profile.badge.ephemeral_tip')}
+              aria-label={t('profile.badge.ephemeral_tip')}
+              style={{ display: 'inline-flex', color: 'var(--private)', 'flex-shrink': '0' }}
+            >
+              <PrivateIcon size={14} />
+            </span>
+          </Show>
           <input
             ref={urlInputRef}
             type="text"
@@ -575,14 +596,14 @@ export const BrowserPanelBody: Component<Props> = (props) => {
               'font-size': 'var(--font-small)',
               color: 'var(--text-primary)',
               background: 'var(--surface-2)',
-              border: '1px solid var(--border-subtle)',
+              border: `1px solid ${addressBorder()}`,
               'border-radius': '6px',
               outline: 'none',
               'font-family': 'inherit',
               transition: 'border-color 150ms',
             }}
-            onFocusIn={(e) => { e.currentTarget.style.borderColor = 'var(--accent)'; }}
-            onFocusOut={(e) => { e.currentTarget.style.borderColor = 'var(--border-subtle)'; }}
+            onFocusIn={(e) => { e.currentTarget.style.borderColor = isPrivate() ? 'var(--private)' : 'var(--accent)'; }}
+            onFocusOut={(e) => { e.currentTarget.style.borderColor = addressBorder(); }}
           />
 
           {/* Saved-login suggestions (#116): beside the address field when the
@@ -625,6 +646,42 @@ export const BrowserPanelBody: Component<Props> = (props) => {
           <DevtoolsButton tabId={props.panelId} disabled={!panelState()} />
         </div>
         <SearchSuggestList id={`suggest-${props.panelId}`} controller={suggest} onPick={pickSuggestion} onPickUrl={pickHistoryUrl} />
+      </Show>
+
+      <Show when={showPrivateHint()}>
+        <div
+          role="note"
+          data-private-hint
+          style={{
+            display: 'flex',
+            'align-items': 'flex-start',
+            gap: '8px',
+            padding: '8px 10px',
+            'font-size': 'var(--font-caption)',
+            color: 'var(--text-secondary)',
+            background: 'var(--private-bg)',
+            'border-bottom': '1px solid var(--private-border)',
+            'flex-shrink': '0',
+            'line-height': '1.45',
+          }}
+        >
+          <span style={{ color: 'var(--private)', display: 'inline-flex', 'margin-top': '1px' }}><PrivateIcon size={14} /></span>
+          <span style={{ flex: '1', 'min-width': '0' }}>
+            <strong style={{ color: 'var(--private)', 'font-weight': '700' }}>{t('private.hint.title')}. </strong>
+            {t('private.hint.body')}
+          </span>
+          <button
+            type="button"
+            data-private-hint-dismiss
+            onClick={() => { dismissPrivateHint(); setHintDismissed(true); }}
+            style={{
+              'flex-shrink': '0', padding: '2px 9px', 'border-radius': '6px', cursor: 'pointer',
+              border: '1px solid var(--private-border)', background: 'transparent', color: 'var(--private)', font: 'inherit',
+            }}
+          >
+            {t('private.hint.dismiss')}
+          </button>
+        </div>
       </Show>
 
       {/* Stays mounted while minimised (hidden): the offer lives in the component. */}
