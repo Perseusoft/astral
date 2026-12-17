@@ -16,6 +16,7 @@ import {
   clampZoom, loadZoomFor, resolveZoomTarget, saveZoomFor, stepZoom, zoomActionForKey, zoomOriginOf, type ZoomAction,
 } from '../lib/browser-zoom';
 import { dataStore, persistablePanels } from './data';
+import { findPanelOfTab, panelTabIds } from '../lib/browser-tabs';
 import { browserStore } from './browser';
 
 const [zoomState, setZoomState] = createStore<Record<string, number>>({});
@@ -60,7 +61,7 @@ export function resetZoomGuard(): void {
  * Their zoom still works, for the life of the tab.
  */
 function isPersistable(panelId: string): boolean {
-  return persistablePanels(dataStore.panels).some((p) => p.id === panelId && p.kind === 'browser');
+  return !!findPanelOfTab(persistablePanels(dataStore.panels), panelId);
 }
 
 // Per-tab sequencing: the state moves at once (so fast clicks keep their
@@ -113,12 +114,16 @@ export async function setTabZoom(panelId: string, factor: number): Promise<numbe
   if (url && isPersistable(panelId)) {
     saveZoomFor(url, applied);
     const origin = zoomOriginOf(url);
+    // Every tab of every persistable browser panel, shown or not (#214).
     for (const p of persistablePanels(dataStore.panels)) {
-      if (p.kind !== 'browser' || p.id === panelId) continue;
-      const other = browserStore.currentUrl(p.id);
-      if (!other || zoomOriginOf(other) !== origin || tabZoom(p.id) === applied) continue;
-      setZoomState(p.id, applied);
-      void send(p.id, applied);
+      if (p.kind !== 'browser') continue;
+      for (const tabId of panelTabIds(p)) {
+        if (tabId === panelId) continue;
+        const other = browserStore.currentUrl(tabId);
+        if (!other || zoomOriginOf(other) !== origin || tabZoom(tabId) === applied) continue;
+        setZoomState(tabId, applied);
+        void send(tabId, applied);
+      }
     }
   }
   return applied;
@@ -154,7 +159,8 @@ export function panelIdOf(target: EventTarget | null): string | null {
   const own = target.closest<HTMLElement>('[data-browser-panel]');
   if (own) return own.dataset.browserPanel ?? null;
   const frame = target.closest('.astral-floating-panel');
-  return frame?.querySelector<HTMLElement>('[data-browser-panel]')?.dataset.browserPanel ?? null;
+  // The shown tab's body (#214); the others are in the frame too, not drawn.
+  return frame?.querySelector<HTMLElement>('[data-browser-panel][data-tab-active]')?.dataset.browserPanel ?? null;
 }
 
 /** The browser panel the user last used (chrome focus or pointer), if still open and visible. */

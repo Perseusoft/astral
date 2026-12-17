@@ -20,6 +20,7 @@ vi.mock('@tauri-apps/api/event', () => ({
 
 const ba = await import('./browser-agent');
 const { chatStore } = await import('./chat');
+const { setChatEnabled } = await import('./chat-enabled');
 const { dataStore } = await import('./data');
 import type { BrowserTurnResult } from '../lib/commands';
 
@@ -50,6 +51,7 @@ function deferTurn(): { resolve: (r: BrowserTurnResult) => void; reject: (e: unk
 const lastAssistant = () => [...chatStore.messages].reverse().find((m) => m.role === 'assistant')!;
 
 beforeEach(() => {
+  setChatEnabled(true); // browser mode needs the agentic chat (#209)
   invoke.mockReset();
   invoke.mockResolvedValue(null);
   handlers.clear();
@@ -102,6 +104,33 @@ describe('privacy notice', () => {
     ba.acceptPrivacyNotice();
     expect(shown).toHaveBeenCalledTimes(1);
     window.removeEventListener(ba.SHOW_CHAT_EVENT, shown);
+  });
+});
+
+describe('turning the agentic chat off', () => {
+  it('turns Browse mode off and dismisses a pending privacy notice', () => {
+    ba.setBrowseMode(true);
+    ba.acceptPrivacyNotice();
+    expect(ba.browseEnabled()).toBe(true);
+    setChatEnabled(false);
+    expect(ba.browseEnabled()).toBe(false);
+    setChatEnabled(true);
+    expect(ba.browseEnabled()).toBe(false);
+
+    ba.resetBrowserAgentForTests('chat-a');
+    ba.setBrowseMode(true);
+    expect(ba.privacyNoticePending()).toBe(true);
+    setChatEnabled(false);
+    expect(ba.privacyNoticePending()).toBe(false);
+  });
+
+  it('accepting a notice does nothing while the chat is off', () => {
+    ba.setBrowseMode(true);
+    expect(ba.privacyNoticePending()).toBe(true);
+    setChatEnabled(false);
+    ba.acceptPrivacyNotice();
+    setChatEnabled(true);
+    expect(ba.browseEnabled()).toBe(false);
   });
 });
 
@@ -252,5 +281,16 @@ describe('restored history', () => {
       },
     ]);
     expect(chatStore.messages[0].browser).toMatchObject({ status: 'stopped', errorCode: 'stopped', steps: [{ status: 'error', errorCode: 'not_run' }] });
+  });
+
+  it('does nothing while the agentic chat is off: no mode, no event', () => {
+    setChatEnabled(false);
+    const shown = vi.fn();
+    window.addEventListener(ba.SHOW_CHAT_EVENT, shown);
+    expect(ba.setBrowseMode(true)).toBe(false);
+    expect(ba.browseEnabled()).toBe(false);
+    expect(ba.privacyNoticePending()).toBe(false);
+    expect(shown).not.toHaveBeenCalled();
+    window.removeEventListener(ba.SHOW_CHAT_EVENT, shown);
   });
 });

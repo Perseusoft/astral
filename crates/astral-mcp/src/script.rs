@@ -94,8 +94,9 @@ fn returns(tool: &str) -> &'static str {
         "stream_messages" => "{messages:[{n, ts, dir: in|out|meta, type, size, data?, hex?, initiator?}], nextSince, more}",
         "stream_wait" => "{matched, stream?, message?, waitedMs, nextSince}; matched is false (not an error) on a timeout; astral.expect.stream(match, {streamId, timeoutMs}) records it as an assertion",
         "stream_send" => "{sent, stream, n, type, size, initiator: 'agent'}: the message goes out on the page's own WebSocket",
-        "request_run" => "{status, ok, ms, size, headers:{name: value}, body, expects:[{check, pass, detail}], headline, repeat?, runId, request, response, samples, stats, error?}: ok = it answered and every assertion held; body is redacted text; astral.request('orders/create-order', {env: 'local', repeat: 5}) or astral.request({from: 'curl …'})",
-        "request_list" => "{requests:[{id, name, method, url, ticket, transport, expect}]}",
+        "request_run" => "{status, ok, ms, size, headers:{name: value}, body, expects:[{check, pass, detail}], headline, repeat?, runId, request, response, samples, stats, error?}: ok = it answered and every assertion held; body is redacted text; astral.request('orders/create-order', {env: 'local', repeat: 5}); a scenario of it: astral.request('orders/create-order', {scenario: 'Empty cart'}); or astral.request({from: 'curl …'})",
+        "request_list" => "{requests:[{id, name, method, url, ticket, transport, expect, scenarios:[name]}]}",
+        "request_collections" => "{collections:[{id, name, items, stopOnFailure}]}",
         "request_history" => "{runs:[{runId, requestId?, name, env?, at, status?, ms?, passed, repeats, gitHead?}]}",
         "test_run_export" => "{dir, reportHtml, files, bytes, warnings}: the exported folder, its report.html and the copied file names",
         _ => "the same object the tool returns",
@@ -183,7 +184,7 @@ const STREAM_TOOLS: &[&str] = &["streams_list", "stream_messages", "stream_wait"
 
 /// Saved-test tools: one line in the overview instead of one each.
 /// The saved-request tools (#173): one line in the overview.
-const REQUEST_TOOLS: &[&str] = &["request_list", "request_run", "request_save", "request_history", "request_evidence"];
+const REQUEST_TOOLS: &[&str] = &["request_list", "request_get", "request_run", "request_save", "request_scenario", "request_history", "request_evidence", "request_collections", "request_collection_run", "request_openapi_import", "request_folder", "request_move", "request_delete", "request_collection_save", "request_collection_delete", "request_env"];
 
 const SAVED_TOOLS: &[&str] = &["test_save", "test_list", "test_get", "test_run", "test_delete", "test_open_in_astral", "astral_project_info", "collections_list", "collection_run", "test_history", "test_run_export", "guide_export", "task_create", "task_list", "task_get", "task_update", "task_delete"];
 
@@ -497,7 +498,7 @@ impl<H: Host> Handler<H> {
         let settings = host.settings();
         let outcome = if tool == "run_script" {
             Err("run_script cannot call itself".to_owned())
-        } else if tool == "test_run" || tool == "collection_run" || tool == "guide_export" || tool == "task_create" || tool == "task_update" || tool == "task_delete" || tool == "services_list" || tool == "request_evidence" || tool == "request_save" {
+        } else if tool == "test_run" || tool == "collection_run" || tool == "guide_export" || tool == "task_create" || tool == "task_update" || tool == "task_delete" || tool == "services_list" || tool == "request_evidence" || tool == "request_save" || tool == "request_get" || tool == "request_collection_run" || crate::requests::manage::WRITE_TOOLS.contains(&tool) {
             Err(format!("{tool} cannot run inside a script: call the {tool} tool directly"))
         } else if !settings.groups.script || !settings.enabled {
             Err("run_script was turned off by the user (Astral → Settings → Developer)".to_owned())
@@ -511,7 +512,7 @@ impl<H: Host> Handler<H> {
             let tab_id = args.get("tabId").and_then(Value::as_str).map(str::to_owned);
             let tabs = host.list_tabs().await;
             let tab = tab_id.as_deref().and_then(|id| tabs.iter().find(|t| t.id == id));
-            let facts = tab.map(|t| policy::TabFacts { kind: t.kind, shared: t.shared });
+            let facts = tab.map(|t| policy::TabFacts { kind: t.kind, shared: t.shared, private: t.user_private() });
             match policy::authorize(&settings, tool, tab_id.as_deref(), facts) {
                 // A script never confirms a write on a protected env: the engine refuses it.
                 Ok(spec) if spec.name == "request_run" => self.request_run(&args, crate::requests::exec::Caller::Script).await.map(Out::into_script_value),

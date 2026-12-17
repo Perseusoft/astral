@@ -405,11 +405,17 @@ fn note_bounds(app: &AppHandle, label: &str) {
 
 // ── Persistence ──────────────────────────────────────────────────────────────
 
+/// Is this tab a private (ephemeral) one? Unknown tabs are not.
+fn is_private(tab_id: &str) -> bool {
+    crate::commands::browser_profile::known_profile_of(tab_id) == Some(astral_mcp::server::TabProfile::Ephemeral)
+}
+
 /// Write the detached windows (and the ones still waiting to be restored).
 fn persist_now() {
-    let mut records = lock(registry()).detached_records();
+    // A private tab (#213) is never written: not its id, not its window title.
+    let mut records = lock(registry()).detached_records_where(|t| !is_private(t));
     let live: Vec<String> = records.iter().map(|r| r.tab_id.clone()).collect();
-    records.extend(lock(pending_restores()).values().filter(|r| !live.contains(&r.tab_id)).cloned());
+    records.extend(lock(pending_restores()).values().filter(|r| !live.contains(&r.tab_id) && !is_private(&r.tab_id)).cloned());
     if let Err(e) = model::save(data_path().as_deref(), &records) {
         tracing::warn!("tabwin: {e}");
     }
@@ -1077,6 +1083,19 @@ mod tests {
         assert_eq!(kind_of_tab("panel-canvas"), None);
         lock(registry()).remove_window("astral-agentwin-test-mod");
         assert!(!in_own_window("panel-mod-1"));
+    }
+
+    #[test]
+    fn a_private_tab_is_known_as_private_and_forgotten_with_its_tab() {
+        use crate::commands::browser_profile::{forget, remember};
+        use astral_mcp::server::TabProfile;
+        assert!(!is_private("panel-priv-unknown"), "an unknown tab is not private");
+        remember("panel-priv-1", TabProfile::Ephemeral);
+        remember("panel-priv-2", TabProfile::Default);
+        assert!(is_private("panel-priv-1"));
+        assert!(!is_private("panel-priv-2"));
+        forget("panel-priv-1");
+        forget("panel-priv-2");
     }
 
     #[test]

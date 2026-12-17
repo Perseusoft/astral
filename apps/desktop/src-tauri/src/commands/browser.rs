@@ -449,6 +449,60 @@ pub struct PageLoadedPayload {
     pub url: String,
 }
 
+/// The page's `<title>`, for the panel header (`browser:page-title`). Empty when the page has none: the UI
+/// then shows the host without `www.`.
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct PageTitlePayload {
+    pub tab_id: String,
+    pub title: String,
+}
+
+/// A page title as one short line: control, zero-width and bidi-override characters dropped (a title is page
+/// text and reaches the header and the Workspace), whitespace collapsed, at most 160 characters.
+fn tidy_page_title(raw: &str) -> String {
+    super::page_meta::clean_text(raw, 160)
+}
+
+/// Reads the title after a load and sends it to the panel. Many pages set it from script a moment later, so an
+/// empty title is read once more. Not verified on Windows: reading it there needs a CDP session per load, so
+/// nothing is sent and the header keeps the host.
+async fn emit_page_title(app: &tauri::AppHandle, webview: &tauri::Webview, tab_id: String) {
+    #[cfg(windows)]
+    {
+        let _ = (app, webview, tab_id);
+    }
+    #[cfg(not(windows))]
+    {
+        let mut title = tidy_page_title(&crate::devmcp::engine::title(webview).await.unwrap_or_default());
+        if title.is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(900)).await;
+            title = tidy_page_title(&crate::devmcp::engine::title(webview).await.unwrap_or_default());
+        }
+        let _ = app.emit_to(EventTarget::webview(MAIN_WINDOW), "browser:page-title", PageTitlePayload { tab_id, title });
+    }
+}
+
+#[cfg(test)]
+mod page_title_tests {
+    use super::tidy_page_title;
+
+    #[test]
+    fn a_page_title_is_one_trimmed_line_of_at_most_160_characters() {
+        assert_eq!(tidy_page_title("  Facebook \n  – log in  "), "Facebook – log in");
+        assert_eq!(tidy_page_title("   "), "");
+        let long = "é".repeat(200);
+        let cut = tidy_page_title(&long);
+        assert_eq!(cut.chars().count(), 161);
+        assert!(cut.ends_with('…'));
+    }
+
+    #[test]
+    fn a_page_title_loses_bidi_overrides_zero_width_and_control_characters() {
+        assert_eq!(tidy_page_title("\u{202E}gnp.exe\u{202C} Inv\u{200B}oice\u{7}\u{0}"), "gnp.exe Invoice");
+        assert_eq!(tidy_page_title("\u{FEFF}\u{2066}x\u{2069}"), "x");
+    }
+}
+
 // ── Public Tauri commands ─────────────────────────────────────────────────────
 
 /// Open or focus a tab. Creates the webview if it does not exist yet.
@@ -632,6 +686,7 @@ pub(crate) async fn browser_tab_open_in(
                 super::history::on_page_finished(wv.clone(), tab_id_for_handler.clone(), url.clone());
                 let tid = tab_id_for_handler.clone();
                 let app = app_for_handler.clone();
+                let title_wv = wv.clone();
                 crate::tabwin::page_changed(&app, &tab_id_for_handler);
                 tauri::async_runtime::spawn(async move {
                     // Brief delay so document.title is populated by the page.
@@ -639,8 +694,10 @@ pub(crate) async fn browser_tab_open_in(
                     let _ = app.emit_to(
                         EventTarget::webview(MAIN_WINDOW),
                         "browser:page-loaded",
-                        PageLoadedPayload { tab_id: tid, url },
+                        PageLoadedPayload { tab_id: tid.clone(), url },
                     );
+                    emit_page_title(&app, &title_wv, tid.clone()).await;
+                    super::page_meta::emit_page_meta(&app, &title_wv, tid).await;
                 });
             }
         });
@@ -1015,6 +1072,7 @@ pub async fn browser_tab_close(app: AppHandle, tab_id: String) -> Result<(), Str
     super::streaming_media::forget_mini(&label);
     super::streaming_media::forget(&app, &label);
     // An ephemeral tab's jar dies with its webview (and any popup it opened).
+    crate::devmcp::private_tab_closing(&tab_id);
     super::browser_profile::forget(&tab_id);
     crate::devmcp::tab_closed(&tab_id);
     crate::adblock::tab_closed(&tab_id);

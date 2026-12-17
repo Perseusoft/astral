@@ -71,3 +71,12 @@ export function canvasSize(): Size {
     height: Math.max(320, vh - ASSUMED_VERTICAL_CHROME),
   };
 }
+
+/** The canvas size when `.astral-canvas` is mounted and laid out, else `null`: never a guess. */
+export function measuredCanvasSize(): Size | null {
+  if (typeof document === 'undefined') return null;
+  const el = document.querySelector('.astral-canvas');
+  if (!el) return null;
+  const rect = el.getBoundingClientRect();
+  return rect.width >= 1 && rect.height >= 1 ? { width: Math.round(rect.width), height: Math.round(rect.height) } : null;
+}

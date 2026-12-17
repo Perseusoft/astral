@@ -111,7 +111,7 @@ mod tests {
     fn the_whats_new_prompt() {
         assert!(list().iter().any(|p| p.name == WHATS_NEW));
         let v = serde_json::to_value(get(WHATS_NEW, None).unwrap()).unwrap().to_string();
-        assert!(v.contains("New in ") && v.contains("services_list") && v.contains("request_run"), "{v}");
+        assert!(v.contains("New in ") && v.contains("request_scenario") && v.contains("request_run"), "{v}");
     }
 
     #[test]

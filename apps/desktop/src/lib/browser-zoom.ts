@@ -3,6 +3,8 @@
  * per-origin memory. Pure logic; the store (`store/browser-zoom.ts`) applies it.
  */
 
+import { activeTabOf, findPanelOfTab, type TabbedPanelLike } from './browser-tabs';
+
 export type ZoomAction = 'in' | 'out' | 'reset';
 
 /** Chrome's zoom levels. */
@@ -109,11 +111,13 @@ export function saveZoomFor(
  */
 export function resolveZoomTarget(
   focusedId: string | null,
-  panels: readonly { id: string; kind?: string; hidden?: boolean; minimized: boolean }[],
+  panels: readonly (TabbedPanelLike & { hidden?: boolean; minimized: boolean })[],
 ): string | null {
   if (!focusedId) return null;
-  const p = panels.find((x) => x.id === focusedId);
-  return p && p.kind === 'browser' && !p.hidden && !p.minimized ? p.id : null;
+  // `focusedId` is a tab; with tabs (#214) the panel's shown tab is the one
+  // acted on (the user may have switched tabs since).
+  const p = findPanelOfTab(panels, focusedId);
+  return p && !p.hidden && !p.minimized ? activeTabOf(p) : null;
 }
 
 /** Index in `ZOOM_STEPS` of the step nearest to `factor`. */

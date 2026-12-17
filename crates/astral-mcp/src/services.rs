@@ -48,6 +48,31 @@ pub struct LocalService {
     /// listener. Set by the desktop scan.
     #[serde(default)]
     pub relevant: bool,
+    /// The project the service belongs to (set by the desktop scan; absent
+    /// when none is found). Additive: the MCP text output does not use it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<ProjectRef>,
+}
+
+/// A project folder a service belongs to, for grouping rows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectRef {
+    /// Absolute folder of the project (the git root, the Astral project root
+    /// or the Compose working directory).
+    pub root: String,
+    /// The `"project"` name of its `.astral/config.json`, the Compose project
+    /// name, or the folder name.
+    pub name: String,
+    pub kind: ProjectKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProjectKind {
+    Git,
+    Compose,
+    Astral,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

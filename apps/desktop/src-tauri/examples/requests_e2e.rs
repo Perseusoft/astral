@@ -23,6 +23,10 @@
 //!   `{{authToken}}` variable, and the token is in no file under
 //!   `request-recents` (the tab is opened and the form clicked by this
 //!   example, not by an MCP client);
+//! * `request_get` reads a saved request in full and `request_scenario` adds,
+//!   updates (null removes an override) and deletes scenarios; a delete or a
+//!   `request_save` overwrite the user declines writes nothing, and neither is
+//!   callable from a script (#212);
 //! * the `requests` group switched off: `request_*` leave `tools/list` and a
 //!   call by name is refused.
 //!
@@ -268,6 +272,76 @@ async fn scenario(app: tauri::AppHandle, home: PathBuf) {
         let modes: Vec<u32> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.metadata().unwrap().permissions().mode() & 0o777).collect();
         c.check("9. the recents file is 0600", !modes.is_empty() && modes.iter().all(|m| *m == 0o600), &format!("{modes:?}"));
     }
+
+    // 10. Setting a project up as an agent would (#212): the DevLab spec by URL into a folder, an env, a collection.
+    let pre = text(&mcp.call("request_openapi_import", json!({"url": format!("{base}/openapi.json"), "folder": "devlab-api", "preview": true})).await);
+    let sha = pre.split("specSha256 ").nth(1).and_then(|r| r.split_whitespace().next()).unwrap_or_default().to_owned();
+    c.check("10. a preview of DevLab's openapi.json lists operations under the folder and a hash", pre.contains("devlab-api/orders/") && sha.len() == 64 && !root.join(".astral/requests/devlab-api").exists(), &pre);
+    let r = mcp.call("request_openapi_import", json!({"url": format!("{base}/openapi.json"), "folder": "devlab-api", "specSha256": "0".repeat(64)})).await;
+    c.check("10. an import with another hash is refused", r["isError"] == true && text(&r).contains("changed since the preview"), &text(&r));
+    let r = mcp.call("request_openapi_import", json!({"url": format!("{base}/openapi.json"), "folder": "devlab-api", "specSha256": sha})).await;
+    c.check("10. the import saves one request per operation, tags as folders", r["isError"] != true && root.join(".astral/requests/devlab-api/orders").is_dir() && text(&r).contains("0 failed"), &text(&r));
+    let r = mcp.call("request_openapi_import", json!({"url": format!("http://127.0.0.1:{undeclared}/openapi.json"), "preview": true})).await;
+    c.check("10. a spec on a loopback port nobody declared asks the user, who said no", r["isError"] == true, &text(&r));
+    let r = mcp.call("request_env", json!({"action": "set", "env": "demo", "baseUrl": format!("http://127.0.0.1:{undeclared}")})).await;
+    c.check("10. a new env in a project the user added asks the user (no) and writes nothing", r["isError"] == true && text(&r).contains("confirmation") && !std::fs::read_to_string(root.join(".astral/config.json")).unwrap().contains("demo"), &text(&r));
+    #[cfg(debug_assertions)]
+    astral_desktop::apireq::CONFIRM_ANSWER_FOR_EXAMPLES.store(1, std::sync::atomic::Ordering::SeqCst);
+    let r = mcp.call("request_env", json!({"action": "set", "env": "demo", "baseUrl": format!("http://127.0.0.1:{undeclared}"), "vars": {"authToken": {"keychain": "devlab-api.token"}}})).await;
+    c.check("10. …and with a yes the env and the variable reference are written, with no secret", r["isError"] != true, &text(&r));
+    #[cfg(debug_assertions)]
+    astral_desktop::apireq::CONFIRM_ANSWER_FOR_EXAMPLES.store(2, std::sync::atomic::Ordering::SeqCst);
+    let cfg = std::fs::read_to_string(root.join(".astral/config.json")).unwrap();
+    c.check("10. config.json holds the reference and never the token", cfg.contains("devlab-api.token") && !cfg.contains(TOKEN), &cfg);
+    let r = mcp.call("request_env", json!({"action": "set", "env": "guarded", "protected": false})).await;
+    c.check("10. an agent cannot turn a protected env off", r["isError"] == true && text(&r).contains("cannot turn protection off"), &text(&r));
+    let r = mcp.call("request_env", json!({"action": "set", "env": "local", "vars": {"leak": TOKEN}})).await;
+    c.check("10. a secret-looking value is refused", r["isError"] == true, &text(&r));
+    let first = pre.lines().find(|l| l.starts_with("devlab-api/orders/")).and_then(|l| l.split(' ').next()).unwrap_or_default().to_owned();
+    let r = mcp.call("request_collection_save", json!({"id": "devlab-smoke", "collection": {"name": "DevLab smoke", "items": [{"id": first}]}})).await;
+    c.check("10. a collection of an imported request is saved", r["isError"] != true && root.join(".astral/requests/_collections/devlab-smoke.json").is_file(), &text(&r));
+    let r = mcp.call("request_delete", json!({"id": first})).await;
+    c.check("10. a delete without confirm is refused", r["isError"] == true && text(&r).contains("confirm: true"), &text(&r));
+    // confirm: true alone is not enough: the native dialog (answered no here) must approve.
+    let r = mcp.call("request_folder", json!({"action": "delete", "folder": "devlab-api", "deleteRequests": true, "confirm": true})).await;
+    c.check("10. a folder delete the user declines in the dialog deletes nothing", r["isError"] == true && text(&r).contains("Nothing was deleted") && root.join(".astral/requests/devlab-api").exists(), &text(&r));
+    let r = mcp.call("request_delete", json!({"id": first, "confirm": true})).await;
+    c.check("10. a request delete the user declines deletes nothing", r["isError"] == true && root.join(format!(".astral/requests/{first}.json")).is_file(), &text(&r));
+    #[cfg(debug_assertions)]
+    astral_desktop::apireq::CONFIRM_ANSWER_FOR_EXAMPLES.store(1, std::sync::atomic::Ordering::SeqCst);
+    let r = mcp.call("request_folder", json!({"action": "delete", "folder": "devlab-api", "deleteRequests": true, "confirm": true})).await;
+    c.check("10. …and once the user approves, the tree is removed", r["isError"] != true && !root.join(".astral/requests/devlab-api").exists(), &text(&r));
+    #[cfg(debug_assertions)]
+    astral_desktop::apireq::CONFIRM_ANSWER_FOR_EXAMPLES.store(2, std::sync::atomic::Ordering::SeqCst);
+    let r = mcp.call("run_script", json!({"code": "return await astral.requestEnv({action: 'list'});"})).await;
+    c.check("10. a script cannot call the setup tools", text(&r).contains("cannot run inside a script") || r["isError"] == true, &text(&r));
+
+    // 11. request_get and request_scenario (#212): read in full, edit only the scenarios, ask before a delete or an overwrite.
+    let file = root.join(".astral/requests/orders/create-order.json");
+    let r = mcp.call("request_get", json!({"id": "orders/create-order"})).await;
+    c.check("11. request_get returns the whole request in an untrusted block", r["isError"] != true && text(&r).contains("UNTRUSTED") && text(&r).contains("{{baseUrl}}/api/orders") && text(&r).contains("0 scenario(s)"), &text(&r));
+    let r = mcp.call("request_scenario", json!({"id": "orders/create-order", "action": "add", "name": "Missing items", "scenario": {"body": {"type": "json", "json": {}}, "expect": {"status": 400}}})).await;
+    let on_disk: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap_or_default()).unwrap_or(Value::Null);
+    c.check("11. request_scenario add writes one scenario and leaves the request alone", r["isError"] != true && on_disk["scenarios"].as_array().map(Vec::len) == Some(1) && on_disk["method"] == "POST", &text(&r));
+    let r = mcp.call("request_scenario", json!({"id": "orders/create-order", "action": "update", "name": "missing items", "scenario": {"body": null}})).await;
+    let on_disk: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap_or_default()).unwrap_or(Value::Null);
+    c.check("11. update with null removes the override", r["isError"] != true && on_disk["scenarios"][0].get("body").is_none() && on_disk["scenarios"][0]["expect"]["status"] == 400, &text(&r));
+    let r = mcp.call("request_scenario", json!({"id": "orders/create-order", "action": "add", "name": "Default"})).await;
+    c.check("11. the name Default is refused", r["isError"] == true, &text(&r));
+    let before = std::fs::read_to_string(&file).unwrap_or_default();
+    let r = mcp.call("request_scenario", json!({"id": "orders/create-order", "action": "delete", "name": "Missing items"})).await;
+    c.check("11. a scenario delete the user declines deletes nothing", r["isError"] == true && std::fs::read_to_string(&file).unwrap_or_default() == before, &text(&r));
+    let r = mcp.call("request_save", json!({"name": "Create order", "folder": "orders", "replace": true, "request": {"method": "GET", "url": "{{baseUrl}}/api/orders"}})).await;
+    c.check("11. an overwrite the user declines writes nothing", r["isError"] == true && std::fs::read_to_string(&file).unwrap_or_default() == before, &text(&r));
+    #[cfg(debug_assertions)]
+    astral_desktop::apireq::CONFIRM_ANSWER_FOR_EXAMPLES.store(1, std::sync::atomic::Ordering::SeqCst);
+    let r = mcp.call("request_scenario", json!({"id": "orders/create-order", "action": "delete", "name": "Missing items"})).await;
+    let on_disk: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap_or_default()).unwrap_or(Value::Null);
+    c.check("11. …and once approved the scenario is gone", r["isError"] != true && on_disk.get("scenarios").is_none(), &text(&r));
+    #[cfg(debug_assertions)]
+    astral_desktop::apireq::CONFIRM_ANSWER_FOR_EXAMPLES.store(2, std::sync::atomic::Ordering::SeqCst);
+    let r = mcp.call("run_script", json!({"code": "return await astral.call('request_get', {id: 'orders/create-order'});"})).await;
+    c.check("11. a script cannot call request_get", text(&r).contains("cannot run inside a script") || r["isError"] == true, &text(&r));
 
     // 8. The group off.
     let mut settings = astral_mcp::policy::Settings { enabled: true, ..Default::default() };

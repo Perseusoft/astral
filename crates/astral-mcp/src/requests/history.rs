@@ -73,6 +73,8 @@ pub struct RunMeta<'a> {
     pub project_root: Option<&'a Path>,
     /// When the run started, epoch ms.
     pub at: i64,
+    /// The scenario that was run (#212); `None` is the request itself.
+    pub scenario: Option<&'a str>,
 }
 
 /// What `run.json` holds.
@@ -92,6 +94,9 @@ pub struct StoredRun {
     /// `Perseusoft/astral#173`, from the saved request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ticket: Option<String>,
+    /// The scenario that was run, when not the request itself (#212).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scenario: Option<String>,
     /// When it started, epoch ms (UTC).
     pub at: i64,
     pub astral_version: String,
@@ -121,6 +126,9 @@ pub struct HistoryEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
     pub name: String,
+    /// The scenario that was run, when not the request itself (#212).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scenario: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub env: Option<String>,
     pub at: i64,
@@ -245,6 +253,7 @@ pub fn record(runs_root: &Path, meta: &RunMeta<'_>, outcome: &RunOutcome, secret
         project: meta.project_root.map(canonical),
         name,
         ticket: meta.template.and_then(|t| t.ticket.clone()),
+        scenario: meta.scenario.map(str::to_owned),
         at: meta.at,
         astral_version: env!("CARGO_PKG_VERSION").to_owned(),
         git,
@@ -295,6 +304,7 @@ fn entry_of(r: &StoredRun) -> HistoryEntry {
         request_id: r.request_id.clone(),
         project: r.project.clone(),
         name: r.name.clone(),
+        scenario: r.scenario.clone(),
         env: o.get("env").and_then(Value::as_str).map(str::to_owned),
         at: r.at,
         status: o.pointer("/response/status").and_then(Value::as_u64).and_then(|s| u16::try_from(s).ok()),
@@ -395,7 +405,7 @@ pub fn line(e: &HistoryEntry) -> String {
         if e.passed { "PASS" } else { "FAIL" },
         e.env.as_deref().unwrap_or("-"),
         e.request_id.as_deref().unwrap_or(&e.name)
-    )
+    ) + &e.scenario.as_deref().map(|s| format!(" [{s}]")).unwrap_or_default()
 }
 
 /// Read one run back.
@@ -490,7 +500,7 @@ mod tests {
     const T0: i64 = 1_796_307_120_000; // 2026-12-03 14:12:00 UTC
 
     fn meta<'a>(t: &'a SavedRequest, id: &'a str, at: i64) -> RunMeta<'a> {
-        RunMeta { request_id: Some(id), template: Some(t), project_root: None, at }
+        RunMeta { request_id: Some(id), template: Some(t), project_root: None, at, scenario: None }
     }
 
     #[test]
@@ -502,7 +512,7 @@ mod tests {
         std::fs::create_dir_all(&b).unwrap();
         let t = template();
         let rec = |p: Option<&Path>, at: i64| {
-            let m = RunMeta { request_id: Some("ping"), template: Some(&t), project_root: p, at };
+            let m = RunMeta { request_id: Some("ping"), template: Some(&t), project_root: p, at, scenario: None };
             record(&root, &m, &outcome("{}"), &[], DEFAULT_KEEP).unwrap()
         };
         let ra = rec(Some(&a), T0);
@@ -514,6 +524,26 @@ mod tests {
         assert_eq!(seen[0].run_id, ra.run_id);
         assert_eq!(query_in(&root, None, 10, &[a, b]).len(), 2, "a run with no project is in nobody's history");
         assert!(query_in(&root, None, 10, &[]).is_empty());
+    }
+
+    #[test]
+    fn a_run_records_its_scenario_and_old_history_files_still_load() {
+        let d = tempfile::tempdir().unwrap();
+        let root = runs_root(d.path());
+        let t = template();
+        let m = RunMeta { scenario: Some("Empty cart"), ..meta(&t, "orders/create-order", T0) };
+        let run = record(&root, &m, &outcome("{}"), &[], DEFAULT_KEEP).unwrap();
+        assert_eq!(run.scenario.as_deref(), Some("Empty cart"));
+        let entries = query(&root, Some("orders/create-order"), 5);
+        assert_eq!(entries[0].scenario.as_deref(), Some("Empty cart"));
+        assert!(line(&entries[0]).ends_with("[Empty cart]"));
+        assert_eq!(read_run(&root, &run.run_id).unwrap().scenario.as_deref(), Some("Empty cart"));
+        // A run of the request itself writes no `scenario` key; a line from before scenarios existed loads.
+        let plain = record(&root, &meta(&t, "ping", T0 + 5000), &outcome("{}"), &[], DEFAULT_KEEP).unwrap();
+        assert!(plain.scenario.is_none());
+        assert!(!serde_json::to_string(&entry_of(&plain)).unwrap().contains("scenario"));
+        let old = r#"{"runId":"20261203-141200-ping","requestId":"ping","name":"Ping","at":1,"passed":true,"repeats":1}"#;
+        assert!(serde_json::from_str::<HistoryEntry>(old).unwrap().scenario.is_none());
     }
 
     #[test]

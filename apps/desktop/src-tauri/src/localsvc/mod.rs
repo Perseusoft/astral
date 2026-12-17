@@ -6,6 +6,8 @@
 //! | `listen_mac`, `listen_linux`, `listen_windows` | the listening sockets of the current user, one backend per OS |
 //! | `docker` | read-only `GET /containers/json` over the Docker socket |
 //! | `merge` | joins a container to the socket on its published port |
+//! | `project` | the project (git root, Astral project, Compose) each row belongs to |
+//! | `stop` | stops one listening process, after a native confirmation |
 //! | `probe` | one loopback HTTP request per port: status and title |
 //!
 //! Rules that hold for every file here: never read another process's argv or
@@ -30,7 +32,9 @@ pub mod listen_mac;
 pub mod listen_windows;
 pub mod merge;
 pub mod probe;
+pub mod project;
 pub mod relevance;
+pub mod stop;
 
 /// More services than this are cut and the snapshot says so.
 pub const MAX_SERVICES: usize = 256;
@@ -201,6 +205,15 @@ pub async fn scan_with(opts: ScanOptions, env: &Env, backoff: &docker::Backoff) 
     snap.docker = dock.status;
     snap.services = merge::merge(rows, dock.containers, opts.include_all, opts.include_stopped);
     relevance::mark(&mut snap.services, dirs::home_dir().as_deref(), std::process::id());
+    // Folder checks (a few stats per row), kept off the async threads.
+    let mut services = std::mem::take(&mut snap.services);
+    services = tokio::task::spawn_blocking(move || {
+        project::annotate(&mut services, dirs::home_dir().as_deref());
+        services
+    })
+    .await
+    .unwrap_or_default();
+    snap.services = services;
     if snap.services.len() > MAX_SERVICES {
         snap.services.truncate(MAX_SERVICES);
         snap.truncated = true;

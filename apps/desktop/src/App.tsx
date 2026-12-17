@@ -27,6 +27,7 @@ const ErrorReportsNotice = lazy(() => import('./components/shell/ErrorReportsNot
 const AgentFilesNotice = lazy(() => import('./components/shell/AgentFilesNotice'));
 const UpdateNotice = lazy(() => import('./components/shell/UpdateNotice'));
 const BookmarksImportDialog = lazy(() => import('./components/bookmarks/BookmarksImportDialog'));
+import { installPrivateWindowShortcut } from './store/browser-profiles';
 import { isBookmarkShortcut, toggleStarForPanel } from './components/bookmarks/BookmarkStar';
 import { installBookmarksBridge } from './store/bookmarks';
 import { installBrowserZoomBridge } from './store/browser-zoom';
@@ -36,11 +37,18 @@ import { installTabwinBridge } from './store/tabwin';
 const TourGuide = lazy(() => import('./components/shell/TourGuide'));
 import { cartStore } from './store/cart';
 import { chatStore } from './store/chat';
-import { dataStore, frontmostBrowserPanelId, persistablePanels } from './store/data';
+import { dataStore, frontmostBrowserTabId } from './store/data';
+import { installTabShortcuts, tabUrl } from './store/browser-tabs';
 import { browserStore } from './store/browser';
 const ResourcesView = lazy(() => import('./components/dev/ResourcesView').then((m) => ({ default: m.ResourcesView })));
 import { notesStore } from './store/notes';
 import { debouncedSave, loadSession } from './store/persist';
+import { chatEnabled, adoptExistingByok, setChatEnabled, hasSavedWorkspace } from './store/chat-enabled';
+import { chatMode, restoreChatMode, setChatMode } from './store/chat-mode';
+import { startupMode } from './store/startup';
+import { buildWorkspaceSnapshot, planRestore } from './lib/session-restore';
+import { activeArrangement, restoreArrangement } from './store/arrangement';
+import { byokLlmHasKey } from './lib/commands';
 import { demoMode } from './store/demoMode';
 import { useBrowserBlocker } from './store/browser';
 import { useNativeOccluderWatch } from './store/native-occlusion';
@@ -93,7 +101,12 @@ function isDevtoolsShortcut(e: Pick<KeyboardEvent, 'code' | 'key' | 'altKey' | '
 }
 
 const App: Component = () => {
-  const [chatMode, setChatMode] = createSignal<'sidebar' | 'bubble' | 'hidden'>('sidebar');
+  // The chat's position is `store/chat-mode.ts` (saved), and whether the chat
+  // exists at all is `store/chat-enabled.ts` (#209). Every place that shows it
+  // below checks `chatEnabled()` first.
+  // Saving the workspace is held back until the restore below has run, so an
+  // empty canvas at startup cannot overwrite the saved one.
+  let workspaceRestored = false;
 
   // ── Hide native browser webviews when overlays open ─────────────────
   // Native webviews always render above HTML (OS layer), so any modal/sheet/
@@ -164,12 +177,26 @@ const App: Component = () => {
       chatStore.restoreMessages(savedChat.messages);
       if (import.meta.env.DEV) console.log(`[session] Restored ${savedChat.messages.length} chat messages`);
     }
-    // Restore workspace panels
-    const savedWork = loadSession<{ panels: any[]; nextZ: number }>('workspace');
-    if (savedWork?.panels?.length) {
-      dataStore.restorePanels(savedWork.panels, savedWork.nextZ);
-      if (import.meta.env.DEV) console.log(`[session] Restored ${savedWork.panels.length} panels`);
+    // Restore workspace panels: same tabs, same order, the same one in front,
+    // each browser tab at the URL it was on. "Start fresh" restores none.
+    // Read before anything can overwrite it: a saved workspace means this is not a new install.
+    const hadWorkspace = hasSavedWorkspace(localStorage);
+    const savedWork = loadSession<{ panels: any[]; nextZ: number; activeId?: string | null; arrangement?: any }>('workspace');
+    const plan = planRestore(startupMode(), savedWork);
+    if (plan) {
+      dataStore.restorePanels(plan.panels, plan.nextZ);
+      if (plan.activeId) dataStore.bringToFront(plan.activeId);
+      if (plan.arrangement) restoreArrangement(plan.arrangement);
+      if (import.meta.env.DEV) console.log(`[session] Restored ${plan.panels.length} panels`);
     }
+    // The chat's position follows the same setting.
+    if (startupMode() === 'continue') restoreChatMode();
+    workspaceRestored = true;
+
+    // Chat on for users who saved a BYOK key before the setting existed (#209).
+    void adoptExistingByok(byokLlmHasKey).then((found) => {
+      if (found) setChatEnabled(true);
+    });
     // Restore notes/todos/clipboard
     const savedNotes = loadSession<{ items: any[] }>('notes');
     if (savedNotes?.items?.length) {
@@ -182,7 +209,8 @@ const App: Component = () => {
     // empty canvas, and whether the canvas is empty is not known until the
     // session has had its chance to fill it. Self-guarded and never throws —
     // see `store/first-run.ts`.
-    void introduceAstral();
+    // "Start fresh" for someone who already has a workspace is a choice, not a first run.
+    if (!(startupMode() === 'fresh' && hadWorkspace)) void introduceAstral();
 
     // ── "Read in agentic mode" — transforms a web URL into a UADP object ──
     // Strategy, in order:
@@ -381,7 +409,10 @@ const App: Component = () => {
     onCleanup(installBrowserAgentBridge());
     // The browsing agent's "allow this?" prompts (`chat:confirm-request`).
     onCleanup(installChatConfirmBridge());
-    const showChat = () => setChatMode('sidebar');
+    // With the agentic chat off nothing may reveal it: the event is ignored.
+    const showChat = () => {
+      if (chatEnabled()) setChatMode('sidebar');
+    };
     window.addEventListener(SHOW_CHAT_EVENT, showChat);
     onCleanup(() => window.removeEventListener(SHOW_CHAT_EVENT, showChat));
     onCleanup(installDevtoolsErrorsBridge());
@@ -393,7 +424,7 @@ const App: Component = () => {
     // reaches here while Astral's own UI has keyboard focus.
     const onDevtoolsShortcut = (e: KeyboardEvent) => {
       if (!isDevtoolsShortcut(e)) return;
-      const id = frontmostBrowserPanelId(dataStore.panels);
+      const id = frontmostBrowserTabId(dataStore.panels);
       if (!id) return;
       e.preventDefault();
       toggleDrawer(id);
@@ -454,15 +485,15 @@ const App: Component = () => {
       onCleanup(installTestsBridge());
     }
 
-    // Cmd+T / Ctrl+T — open a new browser FloatingPanel
-    const onTabShortcut = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 't') {
-        e.preventDefault();
-        dataStore.spawnBrowserPanel();
-      }
-    };
-    window.addEventListener('keydown', onTabShortcut);
-    onCleanup(() => window.removeEventListener('keydown', onTabShortcut));
+    // Tabs (#214): Cmd+T / Ctrl+T a new tab in the focused browser panel (else a
+    // new browser panel, as before), Cmd+W / Ctrl+W close its shown tab,
+    // Cmd+Shift+] / [ and Ctrl+Tab move between its tabs. Like the other
+    // shortcuts here, only while Astral's own UI has keyboard focus.
+    onCleanup(installTabShortcuts());
+
+    // Cmd+Shift+N / Ctrl+Shift+N — a new private window (#213). Like Cmd+T it
+    // needs Astral's own UI to have keyboard focus.
+    onCleanup(installPrivateWindowShortcut());
 
     // Reload (#169): the native menu's Cmd+R / Shift+Cmd+R, and the keydown fallback.
     onCleanup(installBrowserReloadBridge());
@@ -485,10 +516,10 @@ const App: Component = () => {
     // reaches here while Astral's own UI has keyboard focus.
     const onBookmarkShortcut = (e: KeyboardEvent) => {
       if (!isBookmarkShortcut(e)) return;
-      const id = frontmostBrowserPanelId(dataStore.panels);
+      const id = frontmostBrowserTabId(dataStore.panels);
       if (!id) return;
       e.preventDefault();
-      const url = browserStore.currentUrl(id) ?? dataStore.panels.find((p) => p.id === id)?.browserUrl ?? null;
+      const url = tabUrl(id);
       void toggleStarForPanel(id, url).then((error) => {
         if (error) console.warn('[bookmarks] could not bookmark the page:', error);
       });
@@ -523,12 +554,25 @@ const App: Component = () => {
     debouncedSave('notes', { items });
   });
 
-  // Auto-save workspace on change (debounced 800ms — panels change more often)
+  // Auto-save workspace on change (debounced 800ms — panels change more often).
+  // Tracks what the snapshot reads: geometry, stacking (the active tab), each
+  // browser tab's live URL and the active arrangement. An empty canvas is saved
+  // too (after the restore), otherwise closing the last tab brought it back.
+  const workspaceSnapshot = () =>
+    buildWorkspaceSnapshot(dataStore.panels, dataStore.nextZ, {
+      currentUrl: (id) => browserStore.currentUrl(id),
+      arrangement: activeArrangement(),
+    });
   createEffect(() => {
-    const panels = dataStore.panels;
-    const _sig = panels.map(p => `${p.id}:${p.x}:${p.y}:${p.width}:${p.height}:${p.minimized}:${p.hidden}`).join('|');
-    if (panels.length === 0) return;
-    debouncedSave('workspace', { panels: persistablePanels(panels), nextZ: dataStore.nextZ }, 800);
+    const snap = workspaceSnapshot();
+    // Track a light signature, not the panels' contents: refreshing a panel's
+    // data is not a reason to rewrite the session (the unload handler covers it).
+    void snap.panels
+      .map((p) => `${p.id}:${p.x}:${p.y}:${p.width}:${p.height}:${p.minimized}:${p.hidden}:${p.zIndex}:${p.browserUrl ?? ''}:${p.activeTabId ?? ''}:${(p.browserTabs ?? []).map((tab) => tab.url).join(',')}`)
+      .join('|');
+    void activeArrangement();
+    if (!workspaceRestored) return;
+    debouncedSave('workspace', snap, 800);
   });
 
   // Save before page unload
@@ -537,8 +581,7 @@ const App: Component = () => {
       try {
         const msgs = chatStore.messages.slice(-MAX_PERSISTED_MESSAGES);
         if (msgs.length) localStorage.setItem('astral:session:chat', JSON.stringify({ v: 1, ts: Date.now(), data: { messages: msgs } }));
-        const panels = persistablePanels(dataStore.panels);
-        if (panels.length) localStorage.setItem('astral:session:workspace', JSON.stringify({ v: 1, ts: Date.now(), data: { panels, nextZ: dataStore.nextZ } }));
+        if (workspaceRestored) localStorage.setItem('astral:session:workspace', JSON.stringify({ v: 1, ts: Date.now(), data: workspaceSnapshot() }));
         const notes = notesStore.items;
         if (notes.length) localStorage.setItem('astral:session:notes', JSON.stringify({ v: 1, ts: Date.now(), data: { items: notes } }));
       } catch {}
@@ -573,7 +616,7 @@ const App: Component = () => {
         <div class="astral-canvas-wrap" style={{ flex: '1', "min-width": '0', overflow: 'hidden' }}>
           <Canvas />
         </div>
-        <Show when={chatMode() === 'sidebar'}>
+        <Show when={chatEnabled() && chatMode() === 'sidebar'}>
           <ChatPanel mode="sidebar" onModeChange={setChatMode} />
         </Show>
       </div>
@@ -586,7 +629,7 @@ const App: Component = () => {
 
       {/* Floating chat bubble — surfaces when the sidebar is hidden.
           Sits above the input bar so it's always a thumb away. */}
-      <Show when={chatMode() === 'hidden'}>
+      <Show when={chatEnabled() && chatMode() === 'hidden'}>
         <button
           class="astral-chat-fab"
           data-native-shell

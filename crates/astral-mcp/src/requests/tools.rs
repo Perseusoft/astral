@@ -23,10 +23,12 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Map, Value};
 
+use super::collections;
 use super::exec::{self, Caller, RunInput, RunOutcome};
 use super::history::{self, RunMeta};
 use super::import::{self, ImportOptions};
-use super::model::{self, SavedRequest, Transport, REQUESTS_REL};
+use super::model::{self, SavedRequest, Transport, MAX_SCENARIO_NAME, REQUESTS_REL};
+use super::openapi::{self, OpenApiOptions, OpenApiPreview};
 use super::{evidence, MAX_FILE_BYTES, MAX_REPEAT, MAX_REQUESTS};
 use crate::capture::clean_text;
 use crate::policy;
@@ -47,12 +49,13 @@ const DEFAULT_HISTORY: usize = 20;
 
 // ── the request files ────────────────────────────────────────────────────────
 
-/// `<root>/.astral/requests[/folder]`, with no symlink on the way. A part that
-/// does not exist yet is fine. Messages carry relative paths only.
-fn plain_dir(root: &Path, folder: Option<&str>) -> Result<PathBuf, String> {
+/// `<root>/.astral/requests[/a/b/c]`, with no symlink on the way, checked at
+/// every level. A part that does not exist yet is fine. Messages carry relative
+/// paths only. `folder` is a `/`-separated path; callers validate it.
+pub(crate) fn plain_dir(root: &Path, folder: Option<&str>) -> Result<PathBuf, String> {
     let mut p = root.to_path_buf();
     let mut shown = String::new();
-    for part in [".astral", "requests"].into_iter().chain(folder) {
+    for part in [".astral", "requests"].into_iter().chain(folder.into_iter().flat_map(|f| f.split('/'))) {
         p.push(part);
         if !shown.is_empty() {
             shown.push('/');
@@ -75,6 +78,16 @@ fn plain_dir(root: &Path, folder: Option<&str>) -> Result<PathBuf, String> {
 ///
 /// A missing, linked, oversized or invalid file.
 pub fn read_saved(root: &Path, id: &str) -> Result<SavedRequest, String> {
+    read_saved_raw(root, id).map(|(req, _)| req)
+}
+
+/// [`read_saved`], and the file's text as it was read (to detect a change by a
+/// digest of it: see [`super::scenarios`]).
+///
+/// # Errors
+///
+/// As [`read_saved`].
+pub fn read_saved_raw(root: &Path, id: &str) -> Result<(SavedRequest, String), String> {
     let path = model::path_for(root, id)?;
     plain_dir(root, model::split_id(id).0)?;
     let m = std::fs::symlink_metadata(&path).map_err(|_| format!("no saved request {id:?} in this project (request_list shows them)"))?;
@@ -86,46 +99,67 @@ pub fn read_saved(root: &Path, id: &str) -> Result<SavedRequest, String> {
     }
     let raw = std::fs::read_to_string(&path).map_err(|e| format!("could not read {id}: {e}"))?;
     // Our own words: a parse error quotes the file, and the file is untrusted text.
-    SavedRequest::parse(&raw).map_err(|_| match serde_json::from_str::<Value>(&raw) {
+    let req = SavedRequest::parse(&raw).map_err(|_| match serde_json::from_str::<Value>(&raw) {
         Err(e) => format!("{id} is not valid JSON (line {}, column {})", e.line(), e.column()),
         Ok(_) => format!("{id} is not a valid saved request: a field is missing, unknown, mistyped or refused by the checks (fix the file by hand or save it again)"),
-    })
+    })?;
+    Ok((req, raw))
 }
 
-/// The ids of the request files of a project (one folder level), sorted, at most [`MAX_REQUESTS`].
+/// The ids of the request files of a project, sorted, at most [`MAX_REQUESTS`].
+/// Walks up to three folder levels; deeper directories and names that are not
+/// valid segments (`_order.json`, `_collections/`) are ignored. With `folder`
+/// (a folder path) only the requests in it and in its subfolders.
 ///
 /// # Errors
 ///
-/// A symlink or a non-folder on the way.
+/// A bad folder path, a symlink or a non-folder on the way.
 pub fn saved_ids(root: &Path, folder: Option<&str>) -> Result<Vec<String>, String> {
-    let base = plain_dir(root, None)?;
-    let Ok(rd) = std::fs::read_dir(&base) else { return Ok(Vec::new()) };
-    let json_stem = |name: &str| name.strip_suffix(".json").filter(|s| model::valid_segment(s)).map(str::to_owned);
+    if let Some(f) = folder {
+        model::check_folder_path(f)?;
+    }
+    let base = plain_dir(root, folder)?;
     let mut ids = Vec::new();
+    walk_ids(&base, folder, model::folder_depth(folder.unwrap_or("")), &mut ids);
+    ids.sort();
+    ids.truncate(MAX_REQUESTS);
+    Ok(ids)
+}
+
+fn walk_ids(dir: &Path, prefix: Option<&str>, depth: usize, out: &mut Vec<String>) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
     for e in rd.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
         // `file_type` does not follow a symlink: a link is neither a file nor a folder here.
         let Ok(ft) = e.file_type() else { continue };
-        if ft.is_dir() && model::valid_segment(&name) {
-            if folder.is_some_and(|f| f != name) {
-                continue;
+        let full = |n: &str| prefix.map_or_else(|| n.to_owned(), |p| format!("{p}/{n}"));
+        if ft.is_dir() {
+            if depth < model::MAX_FOLDER_DEPTH && model::valid_segment(&name) {
+                walk_ids(&e.path(), Some(&full(&name)), depth + 1, out);
             }
-            for e2 in std::fs::read_dir(e.path()).into_iter().flatten().flatten() {
-                if e2.file_type().is_ok_and(|t| t.is_file()) {
-                    if let Some(stem) = json_stem(&e2.file_name().to_string_lossy()) {
-                        ids.push(format!("{name}/{stem}"));
-                    }
-                }
-            }
-        } else if ft.is_file() && folder.is_none() {
-            if let Some(stem) = json_stem(&name) {
-                ids.push(stem);
+        } else if ft.is_file() {
+            if let Some(stem) = name.strip_suffix(".json").filter(|s| model::valid_segment(s)) {
+                out.push(full(stem));
             }
         }
     }
-    ids.sort();
-    ids.truncate(MAX_REQUESTS);
-    Ok(ids)
+}
+
+/// One `request_save` at a time: its check, the person's answer and its write.
+static SAVE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Is there anything at the path of this id (a link included, never followed)?
+///
+/// # Errors
+///
+/// A bad id, or the file system refusing to say.
+pub fn exists_at(root: &Path, id: &str) -> Result<bool, String> {
+    let path = model::path_for(root, id)?;
+    match std::fs::symlink_metadata(&path) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!("could not look at {id}: {e}")),
+    }
 }
 
 /// Write a request file under `.astral/requests`.
@@ -189,6 +223,27 @@ pub fn refuse_secret_literals(req: &SavedRequest) -> Result<(), String> {
     ))
 }
 
+/// The id a save goes to: `id`, or `folder/<slug of name>`, or the slug of the name.
+///
+/// # Errors
+///
+/// Both `id` and `folder`, a bad folder path, an invalid id.
+pub fn choose_id(id: Option<&str>, folder: Option<&str>, name: &str) -> Result<String, String> {
+    let id = match (id, folder) {
+        (Some(_), Some(_)) => return Err("give id (folder/name) or folder, not both".into()),
+        (Some(id), None) => id.to_owned(),
+        (None, Some(f)) => {
+            model::check_folder_path(f)?;
+            format!("{f}/{}", model::slug(name))
+        }
+        (None, None) => model::slug(name),
+    };
+    if !model::valid_id(&id) {
+        return Err(format!("{id:?} is not a request id: use name or folder/name, up to 3 folder levels (a/b/c/name), each 1-64 of a-z, 0-9, - (e.g. orders/create-order)"));
+    }
+    Ok(id)
+}
+
 /// Normalise, check for credential literals, choose the id and write the file:
 /// the common tail of `request_save` and the panel's save. Returns `(id, path)`.
 ///
@@ -198,16 +253,7 @@ pub fn refuse_secret_literals(req: &SavedRequest) -> Result<(), String> {
 pub fn finish_save(root: &Path, id: Option<&str>, folder: Option<&str>, req: &mut SavedRequest, replace: bool) -> Result<(String, String), String> {
     req.normalize()?;
     refuse_secret_literals(req)?;
-    let id = match (id, folder) {
-        (Some(_), Some(_)) => return Err("give id (folder/name) or folder, not both".into()),
-        (Some(id), None) => id.to_owned(),
-        (None, Some(f)) if model::valid_segment(f) => format!("{f}/{}", model::slug(&req.name)),
-        (None, Some(_)) => return Err("folder is one folder name of a-z, 0-9, -".into()),
-        (None, None) => model::slug(&req.name),
-    };
-    if !model::valid_id(&id) {
-        return Err(format!("{id:?} is not a request id: use name or folder/name, each 1-64 of a-z, 0-9, - (e.g. orders/create-order)"));
-    }
+    let id = choose_id(id, folder, &req.name)?;
     let path = write_saved(root, &id, req, replace)?;
     Ok((id, path))
 }
@@ -231,18 +277,43 @@ pub fn base_url_for(root: &Path, env: Option<&str>) -> Result<Option<String>, St
     Ok(cfg.env(env)?.map(|e| e.base_url.as_str().to_owned()))
 }
 
+/// An API description given as pasted `text`, or fetched by Astral from `url`
+/// ([`exec::fetch_spec`]: a GET with no cookies, only to loopback, to the origin
+/// of an env of a project the user added, or to `fallback_origin` when it
+/// resolves to a public address; a first request to an undeclared loopback port
+/// asks the user in a native dialog), then parsed. Shared by the Requests panel
+/// and `request_openapi_import`, so both obey the same rules.
+///
+/// # Errors
+///
+/// Neither or both of `text` and `url`, a URL the safety rules refuse or that
+/// does not answer 2xx with a document under 1 MB, a document over 5 MB, not
+/// JSON, not `OpenAPI` / Swagger.
+pub async fn load_spec<H: Host>(host: &H, text: Option<String>, url: Option<String>, fallback_origin: Option<String>) -> Result<OpenApiPreview, String> {
+    let text = match (text.filter(|t| !t.trim().is_empty()), url.filter(|u| !u.trim().is_empty())) {
+        (Some(_), Some(_)) => return Err("give the spec as text or as a url, not both".into()),
+        (None, None) => return Err("give the spec as text or as a url".into()),
+        (Some(t), None) => t,
+        (None, Some(u)) => exec::fetch_spec(host, &u, &host.user_projects(), fallback_origin.as_deref()).await?,
+    };
+    if text.len() > openapi::MAX_DOC_BYTES {
+        return Err(format!("the spec is larger than {} MB", openapi::MAX_DOC_BYTES / (1024 * 1024)));
+    }
+    tokio::task::spawn_blocking(move || openapi::parse(&text, &OpenApiOptions { fallback_origin: fallback_origin.as_deref() })).await.map_err(|e| e.to_string())?
+}
+
 /// Keep a run: `run.json` and the index. `(run id, a note when it was not recorded)`.
 ///
 /// # Errors
 ///
 /// The blocking task failed to join; a failed write is the note, not an error.
-pub async fn record_run<H: Host>(host: &H, outcome: &RunOutcome, req: &SavedRequest, id: Option<&str>, root: Option<&Path>, at: i64) -> Result<(Option<String>, Option<String>), String> {
+pub async fn record_run<H: Host>(host: &H, outcome: &RunOutcome, req: &SavedRequest, id: Option<&str>, scenario: Option<&str>, root: Option<&Path>, at: i64) -> Result<(Option<String>, Option<String>), String> {
     match host.request_runs_dir() {
         Some(runs) => {
             let keep = host.settings().request_runs_keep();
-            let (o2, t2, id2, root2) = (outcome.clone(), req.clone(), id.map(str::to_owned), root.map(Path::to_path_buf));
+            let (o2, t2, id2, root2, sc2) = (outcome.clone(), req.clone(), id.map(str::to_owned), root.map(Path::to_path_buf), scenario.map(str::to_owned));
             let stored = tokio::task::spawn_blocking(move || {
-                history::record(&runs, &RunMeta { request_id: id2.as_deref(), template: Some(&t2), project_root: root2.as_deref(), at }, &o2, &[], keep)
+                history::record(&runs, &RunMeta { request_id: id2.as_deref(), template: Some(&t2), project_root: root2.as_deref(), at, scenario: sc2.as_deref() }, &o2, &[], keep)
             })
             .await
             .map_err(|e| e.to_string())?;
@@ -276,6 +347,9 @@ pub fn parse_vars(args: &Map<String, Value>) -> Result<BTreeMap<String, String>,
         if !project::valid_name(k) {
             return Err(format!("{k:?} is not a variable name (1-64 of letters, digits, . _ -)"));
         }
+        if project::reserved_var_name(k) {
+            return Err(format!("{k} is a built-in variable (baseUrl, env, $uuid…): a run cannot override it"));
+        }
         let text = match v {
             Value::String(s) => s.clone(),
             Value::Number(n) => n.to_string(),
@@ -301,7 +375,7 @@ fn parse_transport(args: &Map<String, Value>) -> Result<Option<Transport>, Strin
 }
 
 /// A one-line, bounded, printable form of text a file or an agent wrote.
-fn tidy(s: &str, max: usize) -> String {
+pub(crate) fn tidy(s: &str, max: usize) -> String {
     clean_text(s, max, false)
 }
 
@@ -358,11 +432,23 @@ fn script_data(outcome: &RunOutcome, run_id: Option<&str>) -> Value {
     v
 }
 
+/// A run that was sent and recorded.
+struct Ran {
+    outcome: RunOutcome,
+    run_id: Option<String>,
+    /// Why the run was not recorded, if so.
+    note: Option<String>,
+    /// The scenario that was run (`None`: the request itself).
+    scenario: Option<String>,
+    /// The request's name.
+    name: String,
+}
+
 // ── the tools ────────────────────────────────────────────────────────────────
 
 impl<H: Host> Handler<H> {
     /// The project a request tool works in: the named one, else the first known.
-    async fn request_project(&self, args: &Map<String, Value>) -> Result<PathBuf, String> {
+    pub(crate) async fn request_project(&self, args: &Map<String, Value>) -> Result<PathBuf, String> {
         self.pick_project(arg_str(args, "project")).await?.map(|(p, _)| p).ok_or_else(|| {
             "no project: the client advertised no roots with .astral/ or a git repo and the user added none in Astral → Settings → Developer → Projects".to_owned()
         })
@@ -376,24 +462,33 @@ impl<H: Host> Handler<H> {
         let root = self.request_project(args).await?;
         let folder = match arg_str(args, "folder") {
             None => None,
-            Some(f) if model::valid_segment(f) => Some(f.to_owned()),
-            Some(_) => return Err("folder is one folder name of a-z, 0-9, -".into()),
+            Some(f) => {
+                model::check_folder_path(f)?;
+                Some(f.to_owned())
+            }
         };
         let (r2, f2) = (root.clone(), folder.clone());
-        let listed = tokio::task::spawn_blocking(move || {
-            saved_ids(&r2, f2.as_deref()).map(|ids| ids.into_iter().map(|id| (read_saved(&r2, &id), id)).collect::<Vec<_>>())
+        let (listed, tree) = tokio::task::spawn_blocking(move || -> Result<_, String> {
+            let listed = saved_ids(&r2, f2.as_deref())?.into_iter().map(|id| (read_saved(&r2, &id), id)).collect::<Vec<_>>();
+            let tree = super::folders::folder_dirs(&r2)?.into_iter().filter(|f| f2.as_deref().is_none_or(|p| f == p || f.starts_with(&format!("{p}/")))).collect::<Vec<_>>();
+            Ok((listed, tree))
         })
         .await
         .map_err(|e| e.to_string())??;
+        // Folder names are `a-z0-9-` only (valid segments), so they may sit in our own line.
+        let counts: Vec<(String, usize)> = tree.iter().map(|f| (f.clone(), listed.iter().filter(|(_, id)| model::split_id(id).0 == Some(f.as_str())).count())).collect();
         let mut lines = Vec::new();
         let mut data = Vec::new();
         for (r, id) in &listed {
             match r {
                 Ok(req) => {
-                    lines.push(tidy(&req.summary(id), 300));
+                    let n = req.scenarios.len();
+                    let more = if n == 0 { String::new() } else { format!(" scenarios={n}") };
+                    lines.push(tidy(&format!("{}{more}", req.summary(id)), 300));
+                    let scenarios: Vec<String> = req.scenario_names().iter().map(|s| tidy(s, 80)).collect();
                     data.push(json!({
                         "id": id, "name": tidy(&req.name, 120), "method": req.method, "url": tidy(&req.url, 300),
-                        "ticket": req.ticket, "transport": req.transport, "expect": req.expect,
+                        "ticket": req.ticket, "transport": req.transport, "expect": req.expect, "scenarios": scenarios,
                     }));
                 }
                 Err(e) => {
@@ -402,12 +497,16 @@ impl<H: Host> Handler<H> {
                 }
             }
         }
-        let body = if lines.is_empty() { "(no saved requests: request_save adds one, or run one without saving with request_run({from}))".to_owned() } else { lines.join("\n") };
+        let body = if lines.is_empty() { "(no saved requests: request_save adds one, request_openapi_import loads a whole API from its OpenAPI document, or run one without saving with request_run({from}))".to_owned() } else { lines.join("\n") };
         Ok(Out::Lines {
             what: "the saved requests of the project (names and URLs are written by agents and people)".into(),
             body,
-            trailer: format!("{} shown · request_run({{id}}) sends one, request_save adds one.", lines.len()),
-            data: json!({ "requests": data }),
+            trailer: format!(
+                "{} shown · request_run({{id}}) sends one, request_save adds one.{}",
+                lines.len(),
+                if counts.is_empty() { String::new() } else { format!("\nfolders: {}", counts.iter().map(|(f, n)| format!("{f} ({n})")).collect::<Vec<_>>().join(", ")) }
+            ),
+            data: json!({ "requests": data, "folders": counts.iter().map(|(f, n)| json!({ "folder": f, "requests": n })).collect::<Vec<_>>() }),
         })
     }
 
@@ -450,8 +549,28 @@ impl<H: Host> Handler<H> {
     }
 
     /// `request_run` / `astral.request`.
-    #[allow(clippy::too_many_lines)] // arguments, the request, the tab rules, the run, the record, the answer
     pub(crate) async fn request_run(&self, args: &Map<String, Value>, caller: Caller) -> ToolOut {
+        let ran = self.run_once(args, caller).await?;
+        let body_chars = usize::try_from(arg_u64(args, "bodyChars").unwrap_or(DEFAULT_BODY_CHARS as u64)).unwrap_or(MAX_BODY_CHARS).min(MAX_BODY_CHARS);
+        let mut text = ran.outcome.render(body_chars);
+        if let Some(r) = &ran.run_id {
+            let _ = write!(text, "\nrun {r} · request_evidence({{runId: \"{r}\"}}) writes the markdown for a ticket");
+        }
+        if let Some(n) = ran.note {
+            text.push('\n');
+            text.push_str(&n);
+        }
+        // The scenario's name is text a file chose: it goes in the data, never in a line of ours.
+        let mut data = script_data(&ran.outcome, ran.run_id.as_deref());
+        if let (Some(sc), Some(o)) = (&ran.scenario, data.as_object_mut()) {
+            o.insert("scenario".into(), json!(tidy(sc, MAX_SCENARIO_NAME)));
+        }
+        Ok(Out::Rendered { text, data })
+    }
+
+    /// Everything `request_run` does up to and including recording the run.
+    #[allow(clippy::too_many_lines)] // arguments, the request, the tab rules, the run, the record
+    async fn run_once(&self, args: &Map<String, Value>, caller: Caller) -> Result<Ran, String> {
         let host = &*self.shared.host;
         let id = arg_str(args, "id").map(str::to_owned);
         let from = arg_str(args, "from").map(str::to_owned);
@@ -469,7 +588,6 @@ impl<H: Host> Handler<H> {
             None | Some(Value::Null) => None,
             Some(v) => Some(serde_json::from_value::<model::Expect>(v.clone()).map_err(|e| format!("expect is not valid: {e}"))?),
         };
-        let body_chars = usize::try_from(arg_u64(args, "bodyChars").unwrap_or(DEFAULT_BODY_CHARS as u64)).unwrap_or(MAX_BODY_CHARS).min(MAX_BODY_CHARS);
 
         // The people's projects widen the allowlist; the client's roots only protect.
         if self.session != 0 {
@@ -479,7 +597,7 @@ impl<H: Host> Handler<H> {
         let protect = self.shared.all_client_roots();
 
         // The request, and the project its secrets and env come from.
-        let (req, root, imported_vars) = if let Some(id) = &id {
+        let (saved, root, imported_vars) = if let Some(id) = &id {
             let projects = self.projects().await;
             let hint = match arg_str(args, "project") {
                 Some(_) => self.pick_project(arg_str(args, "project")).await?.map(|(p, _)| p),
@@ -516,13 +634,16 @@ impl<H: Host> Handler<H> {
             (imported.request, picked, imported.variables.into_iter().map(|v| v.name).collect::<Vec<_>>())
         };
 
+        // A scenario replaces fields of the request; what is sent and recorded is the result.
+        let (req, scenario) = saved.resolve_named(arg_str(args, "scenario"))?;
+
         // `tab`: the same rules as page_fetch (the fetch group, scope, the share, another agent's tab).
         let effective = transport.unwrap_or(req.transport);
         let tab_id = arg_str(args, "tabId").map(str::to_owned);
         if effective == Transport::Tab {
             let tab = tab_id.as_deref().ok_or("transport tab needs a tabId: a tab shared with agents on the site the request goes to")?;
             let tabs = host.list_tabs().await;
-            let facts = tabs.iter().find(|t| t.id == tab).map(|t| policy::TabFacts { kind: t.kind, shared: t.shared });
+            let facts = tabs.iter().find(|t| t.id == tab).map(|t| policy::TabFacts { kind: t.kind, shared: t.shared, private: t.user_private() });
             policy::authorize(&host.settings(), "page_fetch", Some(tab), facts).map_err(|e| format!("transport tab: {e}"))?;
             self.shared.guard_tab(self.session, "page_fetch", tab)?;
         }
@@ -552,18 +673,8 @@ impl<H: Host> Handler<H> {
         })?;
 
         // The run is kept: request_history, request_evidence.
-        let (run_id, note) = record_run(host, &outcome, &req, id.as_deref(), root.as_deref(), at).await?;
-
-        let mut text = outcome.render(body_chars);
-        if let Some(r) = &run_id {
-            let _ = write!(text, "\nrun {r} · request_evidence({{runId: \"{r}\"}}) writes the markdown for a ticket");
-        }
-        if let Some(n) = note {
-            text.push('\n');
-            text.push_str(&n);
-        }
-        let data = script_data(&outcome, run_id.as_deref());
-        Ok(Out::Rendered { text, data })
+        let (run_id, note) = record_run(host, &outcome, &req, id.as_deref(), scenario.as_deref(), root.as_deref(), at).await?;
+        Ok(Ran { outcome, run_id, note, scenario, name: req.name.clone() })
     }
 
     /// [`base_url_for`] off the async threads.
@@ -608,10 +719,30 @@ impl<H: Host> Handler<H> {
             req.ticket = Some(t);
         }
         let (id_arg, folder_arg) = (arg_str(args, "id").map(str::to_owned), arg_str(args, "folder").map(str::to_owned));
-        let replace = arg_bool(args, "replace");
+        let mut replace = arg_bool(args, "replace");
+        // Check, ask and write as one step: a second save must not slip in between.
+        let _saving = SAVE_LOCK.lock().await;
+        if replace {
+            // Overwriting a request is a delete of what was there: the person approves it, as for an OpenAPI import.
+            // Check the request first, so nothing invalid ever opens a dialog.
+            req.normalize()?;
+            refuse_secret_literals(&req)?;
+            let target = choose_id(id_arg.as_deref(), folder_arg.as_deref(), &req.name)?;
+            let (r3, t3) = (root.clone(), target.clone());
+            // The file itself, not the capped id list: past 500 requests a listing no longer shows every file.
+            let existed = tokio::task::spawn_blocking(move || exists_at(&r3, &t3)).await.map_err(|e| e.to_string())??;
+            if existed {
+                self.approve_delete(&root, format!("the saved request {:?}, which this save (replace: true) would overwrite", tidy(&target, 100)))
+                    .await
+                    .map_err(|e| e.replace("Nothing was deleted", "Nothing was saved"))?;
+            }
+            // Only a file that was there when the person was asked may be overwritten.
+            replace = existed;
+        }
         let (r2, q2) = (root.clone(), req.clone());
         let (id, path) = tokio::task::spawn_blocking(move || {
             let mut q = q2;
+            let _write = super::scenarios::WRITE_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             finish_save(&r2, id_arg.as_deref(), folder_arg.as_deref(), &mut q, replace)
         })
         .await
@@ -669,6 +800,112 @@ impl<H: Host> Handler<H> {
             }),
         })
     }
+
+    /// `request_collections`.
+    pub(crate) async fn request_collections(&self, args: &Map<String, Value>) -> ToolOut {
+        let root = self.request_project(args).await?;
+        let listed = tokio::task::spawn_blocking(move || collections::collection_ids(&root).map(|ids| ids.into_iter().map(|id| (collections::read_collection(&root, &id), id)).collect::<Vec<_>>()))
+            .await
+            .map_err(|e| e.to_string())??;
+        let mut lines = Vec::new();
+        let mut data = Vec::new();
+        for (c, id) in &listed {
+            match c {
+                Ok(c) => {
+                    lines.push(tidy(&format!("{id}  {}  {} items{}", c.name, c.items.len(), if c.stop_on_failure { "  stopOnFailure" } else { "" }), 300));
+                    data.push(json!({ "id": id, "name": tidy(&c.name, 120), "items": c.items.len(), "stopOnFailure": c.stop_on_failure }));
+                }
+                Err(e) => {
+                    lines.push(format!("{id} (not valid: {})", tidy(e, 160)));
+                    data.push(json!({ "id": id, "error": tidy(e, 200) }));
+                }
+            }
+        }
+        let body = if lines.is_empty() { "(no request collections: the Requests panel in Astral makes them)".to_owned() } else { lines.join("\n") };
+        Ok(Out::Lines {
+            what: "the request collections of the project (names come from files)".into(),
+            body,
+            trailer: format!("{} shown · request_collection_run({{id}}) runs one in order.", lines.len()),
+            data: json!({ "collections": data }),
+        })
+    }
+
+    /// `request_collection_run`: each item goes through [`Self::run_once`], the
+    /// path `request_run` takes, so every rule and confirmation applies per item.
+    pub(crate) async fn request_collection_run(&self, args: &Map<String, Value>) -> ToolOut {
+        let id = require(args, "id")?.to_owned();
+        let root = self.request_project(args).await?;
+        let env = arg_str(args, "env").map(str::to_owned);
+        let (r2, id2) = (root.clone(), id.clone());
+        let coll = tokio::task::spawn_blocking(move || collections::read_collection(&r2, &id2)).await.map_err(|e| e.to_string())??;
+        let (this, env_ref, root_text) = (self, env.as_deref(), root.display().to_string());
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let run = collections::run(
+            &id,
+            &coll,
+            env_ref,
+            &cancel,
+            |item| {
+                let root_text = &root_text;
+                async move {
+                    let mut a = Map::new();
+                    a.insert("id".into(), json!(item.id));
+                    a.insert("project".into(), json!(root_text));
+                    if let Some(s) = &item.scenario {
+                        a.insert("scenario".into(), json!(s));
+                    }
+                    if let Some(e) = env_ref {
+                        a.insert("env".into(), json!(e));
+                    }
+                    match this.run_once(&a, Caller::Interactive).await {
+                        Ok(ran) => collections::ItemOutcome::from_run(&ran.outcome, Some(ran.name), ran.run_id),
+                        Err(e) => collections::ItemOutcome { error: Some(tidy(&e, 300)), ..collections::ItemOutcome::default() },
+                    }
+                }
+            },
+            |_, _, _| {},
+        )
+        .await;
+        let mut lines = vec![tidy(&format!("collection {}", run.name), 200)];
+        for i in &run.items {
+            let verdict = if i.skipped { "SKIP" } else if i.passed { "PASS" } else { "FAIL" };
+            let sc = i.scenario.as_deref().map(|s| format!(" [{s}]")).unwrap_or_default();
+            let st = i.status.map_or_else(String::new, |s| format!(" {s}"));
+            let ms = i.ms.map_or_else(String::new, |m| format!(" {m:.0} ms"));
+            let er = i.error.as_deref().map(|e| format!(" · {e}")).unwrap_or_default();
+            lines.push(tidy(&format!("{verdict} {}{sc}{st}{ms}{er}", i.id), 400));
+        }
+        let mut data = serde_json::to_value(&run).map_err(|e| e.to_string())?;
+        scrub_json(&mut data);
+        Ok(Out::Lines {
+            what: "the items of a request collection run (names, scenarios and errors come from files and servers)".into(),
+            body: lines.join("\n"),
+            trailer: format!("{} · request_history({{id}}) and request_evidence({{runId}}) work per item.", run.counts()),
+            data,
+        })
+    }
+}
+
+/// Every string through the full detector ([`crate::redact::redact_secret_values`]):
+/// registered literals, JWTs, `Bearer` runs and the known key formats. For a
+/// value shown to an agent that may hold a credential in a place no rule
+/// names (the ticket, an expectation, a scenario's notes, a header value).
+pub(crate) fn redact_json_strings(v: &mut Value) {
+    match v {
+        Value::String(s) => *s = crate::redact::redact_secret_values(s),
+        Value::Array(a) => a.iter_mut().for_each(redact_json_strings),
+        Value::Object(m) => m.values_mut().for_each(redact_json_strings),
+        _ => {}
+    }
+}
+
+pub(crate) fn scrub_json(v: &mut Value) {
+    match v {
+        Value::String(s) => *s = crate::redact::scrub_literals(s),
+        Value::Array(a) => a.iter_mut().for_each(scrub_json),
+        Value::Object(m) => m.values_mut().for_each(scrub_json),
+        _ => {}
+    }
 }
 
 #[cfg(test)]
@@ -708,6 +945,26 @@ mod tests {
         }
         assert!(read_saved(d.path(), "c").unwrap_err().contains("not valid JSON (line 1"));
         assert!(read_saved(d.path(), "a").unwrap_err().contains("not a valid saved request"));
+    }
+
+    #[test]
+    fn existence_is_checked_at_the_path_not_in_the_capped_listing() {
+        let d = tempfile::tempdir().unwrap();
+        assert!(!exists_at(d.path(), "ping").unwrap());
+        write_saved(d.path(), "ping", &req(), false).unwrap();
+        assert!(exists_at(d.path(), "ping").unwrap());
+        // Past the cap the listing stops showing files; the path check still sees them.
+        let dir = d.path().join(".astral/requests/bulk");
+        std::fs::create_dir_all(&dir).unwrap();
+        let raw = serde_json::to_string(&req()).unwrap();
+        for i in 0..MAX_REQUESTS {
+            std::fs::write(dir.join(format!("r{i:04}.json")), &raw).unwrap();
+        }
+        assert_eq!(saved_ids(d.path(), None).unwrap().len(), MAX_REQUESTS);
+        assert!(exists_at(d.path(), "bulk/r0001").unwrap());
+        assert!(exists_at(d.path(), "Bad Id").is_err());
+        // A file that appears after the check is never overwritten by a save that saw none.
+        assert!(write_saved(d.path(), "ping", &req(), false).unwrap_err().contains("already exists"));
     }
 
     #[cfg(unix)]

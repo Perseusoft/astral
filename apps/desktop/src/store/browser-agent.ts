@@ -41,7 +41,9 @@ import { isTauri } from '../lib/platform';
 import { t } from '../i18n';
 import { browserStore } from './browser';
 import { chatStore } from './chat';
-import { dataStore, frontmostBrowserPanelId } from './data';
+import { dataStore, frontmostBrowserTabId } from './data';
+import { findPanelOfTab, panelTabs } from '../lib/browser-tabs';
+import { chatEnabled, registerChatOffHandler } from './chat-enabled';
 
 /** Rust's `TAB_ID` rule for the ids it accepts. */
 const TAB_ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -115,6 +117,9 @@ export const privacyNoticePending = (): boolean => noticeFor() === chatId();
  */
 export function setBrowseMode(on: boolean): boolean {
   const id = chatId();
+  // Its steps render in the chat. With the agentic chat off there is nowhere to
+  // show them, so turning the mode on does nothing (Settings → General has the switch).
+  if (on && !chatEnabled()) return false;
   if (!on) {
     if (noticeFor() === id) setNoticeFor(null);
     patch(id, { enabled: false });
@@ -135,7 +140,7 @@ export function toggleBrowseMode(): boolean {
 
 export function acceptPrivacyNotice(): void {
   const id = noticeFor();
-  if (!id) return;
+  if (!id || !chatEnabled()) return;
   setNoticeFor(null);
   patch(id, { noticeAccepted: true, enabled: true });
   showChat();
@@ -145,6 +150,12 @@ export function dismissPrivacyNotice(): void {
   setNoticeFor(null);
 }
 
+// Turning the agentic chat off takes Browse mode and its privacy notice with it (#209).
+registerChatOffHandler(() => {
+  setBrowseMode(false);
+  dismissPrivacyNotice();
+});
+
 export function setAttachFocused(on: boolean): void {
   patch(chatId(), { attachFocused: on });
 }
@@ -152,13 +163,15 @@ export function setAttachFocused(on: boolean): void {
 /** Ask the shell to show the chat sidebar, where the steps render. */
 export const SHOW_CHAT_EVENT = 'astral:show-chat';
 function showChat(): void {
+  if (!chatEnabled()) return;
   if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(SHOW_CHAT_EVENT));
 }
 
 /* ── Tabs ─────────────────────────────────────────────────────────────────── */
 
+/** The tab is open in some browser panel (a panel holds tabs since #214). */
 function panelExists(tabId: string): boolean {
-  return dataStore.panels.some((p) => p.id === tabId);
+  return !!findPanelOfTab(dataStore.panels, tabId);
 }
 
 function originOf(url: string | null | undefined): string | null {
@@ -178,10 +191,11 @@ export interface FocusedTab {
 
 /** The frontmost visible browser panel, the tab "attach" would give the chat. Reactive. */
 export function focusedBrowserTab(): FocusedTab | null {
-  const id = frontmostBrowserPanelId(dataStore.panels);
+  const id = frontmostBrowserTabId(dataStore.panels);
   if (!id || !TAB_ID.test(id)) return null;
-  const panel = dataStore.panels.find((p) => p.id === id);
-  return { tabId: id, url: browserStore.currentUrl(id) ?? panel?.browserUrl ?? null };
+  const panel = findPanelOfTab(dataStore.panels, id);
+  const opened = panel ? panelTabs(panel).find((t) => t.id === id)?.url : undefined;
+  return { tabId: id, url: browserStore.currentUrl(id) ?? (opened || null) };
 }
 
 /** The tab the chat controls, if its panel is still open. Reactive. */

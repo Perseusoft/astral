@@ -6,6 +6,11 @@ export const buttonStyle = {
   padding: '3px 9px', 'white-space': 'nowrap',
 } as const;
 
+/** A button that shares a row: grows to fill it, and shrinks with an ellipsis instead of overflowing its column. */
+export const fitButtonStyle = {
+  flex: '1 1 auto', 'min-width': '0', overflow: 'hidden', 'text-overflow': 'ellipsis',
+} as const;
+
 export const primaryButtonStyle = {
   ...buttonStyle, background: 'var(--accent)', border: '1px solid var(--accent)', color: 'var(--accent-contrast, #fff)',
   'font-weight': '600',

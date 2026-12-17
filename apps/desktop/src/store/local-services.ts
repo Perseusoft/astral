@@ -13,10 +13,13 @@ import { createSignal } from 'solid-js';
 import {
   localServicesProbe,
   localServicesScan,
+  localServicesStop,
+  localServicesStopMany,
   type LocalServiceProbe,
   type LocalServicesSnapshot,
 } from '../lib/commands';
 import { t } from '../i18n';
+import { emptyLayout, parseLayout, serializeLayout, summarizeStopMany, type Layout, type StopManyOutcome } from '../lib/local-services';
 import { dataStore } from './data';
 import { devmcpEnabled } from './devmcp';
 
@@ -28,6 +31,146 @@ const [error, setError] = createSignal<string | null>(null);
 const [probes, setProbes] = createSignal<Record<string, LocalServiceProbe>>({});
 const [checking, setChecking] = createSignal<ReadonlySet<string>>(new Set());
 const [showAll, setShowAllSignal] = createSignal(false);
+
+// Collapsed groups and hidden rows or groups live in localStorage (tolerant: a throwing or absent storage means
+// "nothing remembered"). Hiding stops nothing; it only filters the list.
+const COLLAPSED_KEY = 'astral.localServices.collapsed';
+const HIDDEN_KEY = 'astral.localServices.hidden';
+
+function readList(key: string): Set<string> {
+  try {
+    const raw = localStorage.getItem(key);
+    const v: unknown = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+  } catch {
+    return new Set();
+  }
+}
+function writeList(key: string, v: ReadonlySet<string>): void {
+  try {
+    localStorage.setItem(key, JSON.stringify([...v]));
+  } catch {
+    /* storage refused: the choice lasts until the panel closes */
+  }
+}
+
+const [collapsed, setCollapsed] = createSignal<ReadonlySet<string>>(readList(COLLAPSED_KEY));
+const [hidden, setHidden] = createSignal<ReadonlySet<string>>(readList(HIDDEN_KEY));
+const [showHidden, setShowHiddenSignal] = createSignal(false);
+
+export const localServicesCollapsed = collapsed;
+export const localServicesShowHidden = showHidden;
+export const setLocalServicesShowHidden = setShowHiddenSignal;
+/** Hidden entries: a row is `r:<hide key>`, a group is `g:<project root>`. */
+export const localServicesHidden = hidden;
+
+function toggleIn(set: ReadonlySet<string>, id: string, on: boolean): Set<string> {
+  const next = new Set(set);
+  if (on) next.add(id);
+  else next.delete(id);
+  return next;
+}
+export function toggleLocalServicesGroup(groupId: string): void {
+  const next = toggleIn(collapsed(), groupId, !collapsed().has(groupId));
+  setCollapsed(next);
+  writeList(COLLAPSED_KEY, next);
+}
+export function setLocalServicesHidden(id: string, on: boolean): void {
+  const next = toggleIn(hidden(), id, on);
+  setHidden(next);
+  writeList(HIDDEN_KEY, next);
+}
+
+// The manual layout (custom groups, assignments, order): one JSON value, tolerant of a throwing storage.
+const LAYOUT_KEY = 'astral.localServices.layout';
+function readLayout(): Layout {
+  try {
+    return parseLayout(localStorage.getItem(LAYOUT_KEY));
+  } catch {
+    return emptyLayout();
+  }
+}
+const [layout, setLayout] = createSignal<Layout>(readLayout());
+export const localServicesLayout = layout;
+/** Apply a pure layout reducer and persist the result. */
+export function updateLocalServicesLayout(fn: (l: Layout) => Layout): void {
+  const next = fn(layout());
+  if (next === layout()) return;
+  setLayout(next);
+  try {
+    localStorage.setItem(LAYOUT_KEY, serializeLayout(next));
+  } catch {
+    /* storage refused: the arrangement lasts until the panel closes */
+  }
+}
+
+export type StopState = { phase: 'stopping' | 'still' } | { phase: 'error'; message: string };
+const [stops, setStops] = createSignal<Readonly<Record<string, StopState>>>({});
+export const localServicesStops = stops;
+function setStop(key: string, st: StopState | null) {
+  const next = { ...stops() };
+  if (st) next[key] = st;
+  else delete next[key];
+  setStops(next);
+}
+
+/**
+ * Stop the process behind a row. Rust asks for a native confirmation; declining is silent. After a confirmed stop the
+ * list is rescanned, and a process that survived SIGTERM shows "Still running" so the user can force it. A refusal
+ * (not your process, Astral itself, a container, Windows) shows inline on the row. Never throws.
+ */
+export async function stopLocalService(key: string, force = false): Promise<void> {
+  if (stops()[key]?.phase === 'stopping') return;
+  setStop(key, { phase: 'stopping' });
+  try {
+    const r = await localServicesStop(key, force);
+    if (!r.confirmed) {
+      setStop(key, null);
+      return;
+    }
+    await refreshLocalServices();
+    setStop(key, r.stillRunning ? { phase: 'still' } : null);
+  } catch (e) {
+    setStop(key, { phase: 'error', message: String(e) });
+  }
+}
+
+export type GroupStopState =
+  | { phase: 'stopping' }
+  | { phase: 'done'; outcome: StopManyOutcome }
+  | { phase: 'error'; message: string };
+const [groupStops, setGroupStops] = createSignal<Readonly<Record<string, GroupStopState>>>({});
+export const localServicesGroupStops = groupStops;
+function setGroupStop(id: string, st: GroupStopState | null) {
+  const next = { ...groupStops() };
+  if (st) next[id] = st;
+  else delete next[id];
+  setGroupStops(next);
+}
+
+/**
+ * Stop several process rows of a group with ONE native confirmation (`local_services_stop_many`). Declining is silent.
+ * After a confirmed call the list is rescanned and the group shows a summary; the survivors are kept so "Force stop"
+ * can call again with `force` and only those keys. Never throws.
+ */
+export async function stopLocalServicesMany(groupId: string, keys: string[], force = false): Promise<void> {
+  if (keys.length === 0 || groupStops()[groupId]?.phase === 'stopping') return;
+  setGroupStop(groupId, { phase: 'stopping' });
+  try {
+    const r = await localServicesStopMany(keys, force);
+    if (!r.confirmed) {
+      setGroupStop(groupId, null);
+      return;
+    }
+    await refreshLocalServices();
+    setGroupStop(groupId, { phase: 'done', outcome: summarizeStopMany(r) });
+  } catch (e) {
+    setGroupStop(groupId, { phase: 'error', message: String(e) });
+  }
+}
+export function dismissGroupStop(groupId: string): void {
+  setGroupStop(groupId, null);
+}
 
 export const localServicesSnapshot = snapshot;
 export const localServicesError = error;
@@ -96,6 +239,12 @@ export async function refreshLocalServices(): Promise<void> {
       }
     }
     for (const k of Object.keys(nextProbes)) if (!live.has(k)) delete nextProbes[k];
+    const staleStops = Object.keys(stops()).filter((k) => !live.has(k));
+    if (staleStops.length > 0) {
+      const next = { ...stops() };
+      for (const k of staleStops) delete next[k];
+      setStops(next);
+    }
     for (const k of [...seen]) if (!live.has(k)) seen.delete(k);
     setProbes(nextProbes);
     scanning = false;
@@ -150,6 +299,12 @@ export function resetLocalServicesForTests(): void {
   setProbes({});
   setChecking(new Set<string>());
   setShowAllSignal(false);
+  setCollapsed(readList(COLLAPSED_KEY));
+  setHidden(readList(HIDDEN_KEY));
+  setShowHiddenSignal(false);
+  setStops({});
+  setGroupStops({});
+  setLayout(readLayout());
 }
 
 /** Open (or bring forward) the Local services panel. Developer mode only; returns '' when off. */

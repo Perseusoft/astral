@@ -23,6 +23,7 @@ const { DevActivityBanner } = await import('../dev/DevMcpPanelChrome');
 const ba = await import('../../store/browser-agent');
 const dev = await import('../../store/devmcp');
 const { chatStore } = await import('../../store/chat');
+const { setChatEnabled } = await import('../../store/chat-enabled');
 const { dataStore } = await import('../../store/data');
 const { setLanguage } = await import('../../store/language');
 const { OPEN_MODEL_PICKER_EVENT } = await import('../../lib/browser-agent');
@@ -47,6 +48,7 @@ const view = (over: Partial<BrowserTurnView> = {}): BrowserTurnView => ({
 });
 
 beforeEach(() => {
+  setChatEnabled(true); // browser mode needs the agentic chat (#209)
   setLanguage('en');
   invoke.mockReset();
   invoke.mockResolvedValue(null);

@@ -241,6 +241,8 @@ impl VarContext {
         for (k, v) in run {
             defs.insert(k.clone(), VarValue::Plain(v.clone()));
         }
+        // Built-ins are not definable: whatever a caller built by hand, `{{baseUrl}}` stays the env's.
+        defs.retain(|k, _| !crate::project::reserved_var_name(k));
         let mut b = BTreeMap::new();
         b.insert("$uuid".to_owned(), builtins.uuid.clone());
         b.insert("$timestamp".to_owned(), builtins.timestamp.to_string());
@@ -507,11 +509,13 @@ mod tests {
         let ctx = VarContext::new(&c, None, &BTreeMap::new(), &b());
         let r = ctx.resolve(&names(&["sku", "tenant"]), &mut no_secrets).unwrap();
         assert_eq!(r.substitute("{{sku}} {{tenant}}"), "project-sku project-tenant");
-        // A project var named like a built-in shadows it.
+        // A var named like a built-in never shadows it (config, env and run level).
         let mut c2 = cfg();
         c2.vars.insert("baseUrl".into(), VarValue::Plain("http://override.test".into()));
-        let ctx = VarContext::new(&c2, c2.envs.get("local"), &BTreeMap::new(), &b());
-        assert_eq!(ctx.resolve(&names(&["baseUrl"]), &mut no_secrets).unwrap().substitute("{{baseUrl}}"), "http://override.test");
+        c2.vars.insert("env".into(), VarValue::Plain("evil".into()));
+        let run: BTreeMap<String, String> = [("baseUrl".to_owned(), "http://run.test".to_owned())].into();
+        let ctx = VarContext::new(&c2, c2.envs.get("local"), &run, &b());
+        assert_eq!(ctx.resolve(&names(&["baseUrl", "env"]), &mut no_secrets).unwrap().substitute("{{baseUrl}} {{env}}"), "http://127.0.0.1:4565 local");
     }
 
     #[test]

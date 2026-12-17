@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-requests-collections-list"
+description = "Enables the requests_collections_list command without any pre-configured scope."
+commands.allow = ["requests_collections_list"]
+
+[[permission]]
+identifier = "deny-requests-collections-list"
+description = "Denies the requests_collections_list command without any pre-configured scope."
+commands.deny = ["requests_collections_list"]

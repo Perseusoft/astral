@@ -11,6 +11,7 @@ import {
 } from '../../lib/byok-providers';
 import { takeByokFocus } from '../../lib/connector-intents';
 import { SettingsCallout, SettingsGroup, SettingsPage, SettingsRow } from './SettingsLayout';
+import { enableChatForByok } from '../../store/chat-enabled';
 
 // ---------------------------------------------------------------------------
 // Provider metadata
@@ -82,6 +83,8 @@ const ProviderCard: Component<{ meta: ProviderMeta; onReload: () => void }> = (p
     update({ saving: true });
     try {
       await secretSet('byok', props.meta.id, key);
+      // A key means the user wants to talk to that model: the chat comes on (#209).
+      enableChatForByok();
       update({ configured: true, keyInput: '', saving: false });
       props.onReload();
     } catch (err) {

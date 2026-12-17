@@ -69,6 +69,11 @@ pub enum Mode {
     Loopback,
     /// The origin of a known project's env.
     Known,
+    /// The origin of the page the user is looking at, and nothing else vouches
+    /// for it: every resolved address must be public (no loopback, private,
+    /// link-local), so a name that rebinds to this computer or the LAN is
+    /// refused. Loopback itself never gets this mode (it needs the port rules).
+    Page,
 }
 
 // ── addresses ────────────────────────────────────────────────────────────────
@@ -79,6 +84,8 @@ pub enum IpClass {
     Loopback,
     /// `169.254/16`, `fe80::/10`.
     LinkLocal,
+    /// RFC 1918, shared address space `100.64/10` and `fc00::/7`.
+    Private,
     /// A cloud metadata address.
     Metadata,
     /// `0.0.0.0`, `::`, multicast, broadcast.
@@ -138,6 +145,8 @@ fn class_v4(a: Ipv4Addr) -> IpClass {
         IpClass::LinkLocal
     } else if a.is_unspecified() || a.is_multicast() || a.is_broadcast() {
         IpClass::Unusable
+    } else if a.is_private() || (a.octets()[0] == 100 && (a.octets()[1] & 0xc0) == 64) {
+        IpClass::Private
     } else {
         IpClass::Other
     }
@@ -153,6 +162,8 @@ fn class_v6(a: Ipv6Addr) -> IpClass {
         IpClass::LinkLocal
     } else if a.is_unspecified() || a.is_multicast() {
         IpClass::Unusable
+    } else if (a.segments()[0] & 0xfe00) == 0xfc00 {
+        IpClass::Private
     } else {
         IpClass::Other
     }
@@ -168,8 +179,9 @@ pub fn check_addr(mode: Mode, ip: IpAddr) -> Result<(), String> {
         IpClass::Metadata => Err("refused: that address is a cloud metadata service".into()),
         IpClass::LinkLocal => Err("refused: link-local addresses (169.254.0.0/16, fe80::/10) are never requested".into()),
         IpClass::Unusable => Err("refused: that address (unspecified, multicast or broadcast) is never requested".into()),
-        IpClass::Other if mode == Mode::Loopback => Err("refused: the name resolves outside loopback, and this request was allowed only as a loopback one".into()),
-        IpClass::Loopback | IpClass::Other => Ok(()),
+        IpClass::Other | IpClass::Private if mode == Mode::Loopback => Err("refused: the name resolves outside loopback, and this request was allowed only as a loopback one".into()),
+        IpClass::Loopback | IpClass::Private if mode == Mode::Page => Err("refused: the page's own origin may only resolve to a public address, not to this computer or a private network".into()),
+        IpClass::Loopback | IpClass::Private | IpClass::Other => Ok(()),
     }
 }
 
@@ -225,6 +237,9 @@ pub struct Targets {
     /// Every known project's `.astral/config.json` was read. When not, a
     /// protected env cannot be ruled out, so writes fail closed.
     complete: bool,
+    /// The origin of the page the user is looking at (the `OpenAPI` importer
+    /// only): allowed as [`Mode::Page`], never trusted for a loopback port.
+    page_origin: Option<String>,
 }
 
 /// Two loopback URLs on the same port (default per scheme): every loopback
@@ -241,7 +256,15 @@ impl Targets {
     pub fn new(trusted: Vec<ProjectConfig>, protect_only: Vec<ProjectConfig>, complete: bool) -> Self {
         let mut all = trusted.clone();
         all.extend(protect_only);
-        Self { trusted, all, complete }
+        Self { trusted, all, complete, page_origin: None }
+    }
+
+    /// Also allow `origin` (a page's) as a public-address-only target. It never
+    /// widens [`Self::loopback_port_trusted`].
+    #[must_use]
+    pub fn with_page_origin(mut self, origin: &Url) -> Self {
+        self.page_origin = Some(project::origin_of(origin));
+        self
     }
 
     /// Where `u` may be requested: loopback, or a trusted env's origin.
@@ -270,6 +293,9 @@ impl Targets {
         }
         if self.trusted.iter().any(|c| project::env_origins(c).contains(&shown)) {
             return Ok(Mode::Known);
+        }
+        if self.page_origin.as_deref() == Some(shown.as_str()) {
+            return Ok(Mode::Page);
         }
         Err(format!(
             "refused: {shown} is not an allowed target. Saved requests go to loopback (localhost, 127.0.0.1, ::1) or to the baseUrl of an env in .astral/config.json of a project added in Astral (Settings → Developer → Projects)"
@@ -509,6 +535,17 @@ pub enum ConfirmKind {
     /// A loopback port no project of the user's points at (asked once per
     /// port per app session).
     LoopbackPort,
+    /// An agent adds an env, or changes an env's `baseUrl`, in a project the
+    /// user added: that origin becomes a target of the project's requests
+    /// (#212).
+    EnvBaseUrl,
+    /// An agent attaches a new or changed secret reference (`env` / `local` /
+    /// `keychain`) to an env, or to the whole project, in a project the user
+    /// added (#212). `target` says which references and where they would go.
+    EnvSecretRef,
+    /// An agent deletes a saved request, a folder or a collection (#212).
+    /// `target` says what, already bounded and quoted.
+    Delete,
 }
 
 /// What a person is asked to confirm.
@@ -536,12 +573,54 @@ impl ConfirmNotice {
         match self.kind {
             ConfirmKind::ProtectedWrite => "Write on a protected env",
             ConfirmKind::LoopbackPort => "Request to a local port",
+            ConfirmKind::EnvBaseUrl => "Point an env at a server",
+            ConfirmKind::EnvSecretRef => "Use a secret in an env",
+            ConfirmKind::Delete => "Delete from Requests",
+        }
+    }
+
+    /// The label of the button that says yes.
+    #[must_use]
+    pub fn ok_label(&self) -> &'static str {
+        match self.kind {
+            ConfirmKind::EnvBaseUrl | ConfirmKind::EnvSecretRef => "Allow",
+            ConfirmKind::Delete => "Delete",
+            ConfirmKind::ProtectedWrite | ConfirmKind::LoopbackPort => "Send",
         }
     }
 
     /// The text of the native dialog.
     #[must_use]
     pub fn message(&self) -> String {
+        if self.kind == ConfirmKind::Delete {
+            let mut m = format!("An agent asks to delete {}", self.target);
+            if let Some(p) = &self.project {
+                let _ = write!(m, " from the project {p:?}");
+            }
+            m.push_str(".\n\nThe files are removed from disk; Astral cannot bring them back (in a git repo you can restore them from git). Only continue if you asked for it.");
+            return m;
+        }
+        if self.kind == ConfirmKind::EnvSecretRef {
+            let mut m = String::from("An agent asks to let ");
+            m.push_str(&self.target);
+            if let Some(p) = &self.project {
+                let _ = write!(m, " (project {p:?})");
+            }
+            m.push_str(".\n\nOnce it is saved, Astral resolves each reference (the keychain, an environment variable or .astral/secrets.local.json) and sends the value there with the project's requests. Only continue if you asked for it.");
+            return m;
+        }
+        if self.kind == ConfirmKind::EnvBaseUrl {
+            let mut m = format!("An agent asks to point the env {:?}", self.env.as_deref().unwrap_or("?"));
+            if let Some(p) = &self.project {
+                let _ = write!(m, " of the project {p:?}");
+            }
+            let _ = write!(
+                m,
+                " at {}.\n\nOnce it is saved, Astral sends this project's requests there, with the variables they use: that includes secrets read from environment variables or .astral/secrets.local.json. Only continue if you asked for it.",
+                self.target
+            );
+            return m;
+        }
         if self.kind == ConfirmKind::LoopbackPort {
             let port = self.port.map_or_else(|| "?".to_owned(), |p| p.to_string());
             let mut m = format!("Send {} {}?", self.method, self.target);

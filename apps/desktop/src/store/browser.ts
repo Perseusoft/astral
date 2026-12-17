@@ -20,11 +20,32 @@ import { searchHome, searchUrlFor } from './search-engine';
 import { isDetached } from './tabwin-state';
 import { nativeLayers } from './native-layers';
 
+/**
+ * Standard metadata of the page a tab shows, read and sanitised by Rust (`browser:page-meta`). Memory only:
+ * never persisted, so a private tab leaves nothing behind. `favicon` is a `data:image/` URL Rust fetched (the
+ * main window's CSP is not loosened for page images).
+ */
+export interface PageMeta {
+  /** The page it describes. A meta for another host than the tab's current one is dropped. */
+  url: string;
+  favicon: string | null;
+  themeColor: string | null;
+  siteName: string;
+  description: string;
+  ogTitle: string;
+  ogImage: string | null;
+  ogType: string;
+  canonical: string | null;
+  lang: string;
+}
+
 export interface BrowserPanelState {
   history: string[];
   current: number;
   title: string;
   isLoading: boolean;
+  /** See [`PageMeta`]. Cleared when the tab moves to another host. */
+  meta?: PageMeta;
   /**
    * Why the webview could not be created (Rust's message), e.g. a project
    * profile on macOS before 14. Shown by the panel instead of a blank page.
@@ -44,6 +65,9 @@ interface State {
 }
 
 const [state, setState] = createStore<State>({ panels: {} });
+
+/** Tabs opened on the ephemeral profile (#213): nothing they do may be persisted. */
+const privateTabs = new Set<string>();
 
 // ── Overlay blockers ──────────────────────────────────────────────────────────
 // Native webviews live in the OS layer and always render above the HTML, so any
@@ -126,6 +150,14 @@ type Bounds = { x: number; y: number; w: number; h: number };
 const lastBounds = new Map<string, Bounds>();
 const hiddenTabs = new Set<string>();
 
+/**
+ * Tabs moving to another panel (#214): grouped into a panel, or pulled out into
+ * their own. The body that drew the tab unmounts and the one in the new panel
+ * mounts; the first must not close the webview (nor forget its drawer, zoom or
+ * find state) on the way out. Taken once by that body's cleanup.
+ */
+const handedOff = new Set<string>();
+
 function sameBounds(a: Bounds, b: Bounds): boolean {
   return a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
 }
@@ -154,9 +186,29 @@ export const browserStore = {
     return state.panels[id];
   },
 
+  /** The tab is moving to another panel: its current body must not close it (#214). */
+  handOff(tabId: string) {
+    handedOff.add(tabId);
+  },
+
+  /** Called by a body's cleanup: true (once) when the tab moved rather than closed. */
+  takeHandOff(tabId: string): boolean {
+    return handedOff.delete(tabId);
+  },
+
   /** Whether this tab's webview was already created (by `mount` or `mountHidden`). */
   isOpen(panelId: string): boolean {
     return opened.has(panelId);
+  },
+
+  /** What the panel header shows: the page's `<title>`, else its host without `www.`, else null (not loaded yet). */
+  title(panelId: string): string | null {
+    return state.panels[panelId]?.title || null;
+  },
+
+  /** The page's standard metadata (favicon, theme colour, site name, description), or `undefined` until read. */
+  meta(panelId: string): PageMeta | undefined {
+    return state.panels[panelId]?.meta;
   },
 
   /** The URL the tab is on now (as far as page-loaded events said), or `null`. */
@@ -184,6 +236,8 @@ export const browserStore = {
       });
     }
     opened.add(panelId);
+    // Before the webview exists, so its first page-load already counts as private.
+    if (profile?.kind === 'ephemeral') privateTabs.add(panelId);
     lastBounds.set(panelId, bounds);
     hiddenTabs.delete(panelId);
     try {
@@ -328,6 +382,7 @@ export const browserStore = {
 
   async close(panelId: string) {
     opened.delete(panelId);
+    privateTabs.delete(panelId);
     lastBounds.delete(panelId);
     hiddenTabs.delete(panelId);
     await browserTabClose(panelId).catch(() => {});
@@ -355,6 +410,50 @@ function urlsEqual(a: string, b: string): boolean {
   return norm(a) === norm(b);
 }
 
+// The page's <title>, read by Rust after a load. An empty one leaves the host the load already put there.
+listen<{ tab_id: string; title: string }>('browser:page-title', (event) => {
+  const { tab_id, title } = event.payload;
+  const clean = typeof title === 'string' ? title.trim() : '';
+  if (!clean || !state.panels[tab_id]) return;
+  setState('panels', tab_id, 'title', clean);
+}).catch(() => {});
+
+function hostOf(url: string | null | undefined): string {
+  try {
+    return url ? new URL(url).host : '';
+  } catch {
+    return '';
+  }
+}
+
+const str = (v: unknown, max: number): string => (typeof v === 'string' ? v.slice(0, max) : '');
+const orNull = (v: unknown, max: number): string | null => str(v, max) || null;
+
+// The page's standard metadata (Rust: `commands/page_meta.rs`), after the title. Rust already sanitised it; the
+// favicon is still required to be a data: image here, so nothing else can reach an <img src>.
+listen<Record<string, unknown>>('browser:page-meta', (event) => {
+  const p = event.payload;
+  const tabId = str(p.tab_id, 200);
+  if (!tabId || !state.panels[tabId]) return;
+  const url = str(p.url, 2048);
+  // A late answer for the page the tab just left.
+  if (!url || hostOf(url) !== hostOf(browserStore.currentUrl(tabId))) return;
+  const favicon = orNull(p.favicon, 200_000);
+  const meta: PageMeta = {
+    url,
+    favicon: favicon && /^data:image\/(png|x-icon|jpeg|gif|webp);base64,/.test(favicon) ? favicon : null,
+    themeColor: orNull(p.theme_color, 48),
+    siteName: str(p.site_name, 80),
+    description: str(p.description, 300),
+    ogTitle: str(p.og_title, 160),
+    ogImage: orNull(p.og_image, 2048),
+    ogType: str(p.og_type, 40),
+    canonical: orNull(p.canonical, 2048),
+    lang: str(p.lang, 35),
+  };
+  setState('panels', tabId, 'meta', meta);
+}).catch(() => {});
+
 listen<{ tab_id: string; url: string }>('browser:page-loaded', (event) => {
   const { tab_id, url } = event.payload;
   // The "Por navegador" family of the Conectores menu is this list, and this is
@@ -362,8 +461,12 @@ listen<{ tab_id: string; url: string }>('browser:page-loaded', (event) => {
   // webview rendered, not on what was asked for. Recorded before the panel
   // guard below because a load is a load whether or not we still track the
   // panel it happened in.
-  recordSiteVisit(url);
+  // A private (ephemeral) tab leaves no trace: its sites never reach the list,
+  // which is persisted in localStorage (#213).
+  if (!privateTabs.has(tab_id)) recordSiteVisit(url);
   if (!state.panels[tab_id]) return;
+  // Another site: its predecessor's icon must not linger while the new metadata is read.
+  if (hostOf(state.panels[tab_id]!.meta?.url) !== hostOf(url)) setState('panels', tab_id, 'meta', undefined);
   setState('panels', tab_id, (prev) => {
     let { history, current } = prev;
 

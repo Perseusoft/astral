@@ -340,7 +340,7 @@ impl<H: Host> Handler<H> {
                     let hidden = |t: &TabInfo| self.shared.owners.get(&t.id).is_some_and(|o| Some(&o.key) != me.as_ref() && self.shared.guard_tab(self.session, "snapshot", &t.id).is_err());
                     let visible: Vec<&TabInfo> = tabs
                         .iter()
-                        .filter(|t| policy::tab_reachable(settings, t.kind, t.shared))
+                        .filter(|t| policy::tab_reachable(settings, t.kind, t.shared, t.user_private()))
                         // The url filter looks at shared tabs only.
                         .filter(|t| wanted.is_none_or(|u| t.shared && !hidden(t) && listing::url_matches(&t.url, u)))
                         .collect();
@@ -535,8 +535,19 @@ impl<H: Host> Handler<H> {
                 "request_list" => self.request_list(args).await,
                 "request_run" => self.request_run_tool(args).await,
                 "request_save" => self.request_save(args).await,
+                "request_get" => self.request_get(args).await,
+                "request_scenario" => self.request_scenario(args).await,
                 "request_history" => self.request_history(args).await,
                 "request_evidence" => self.request_evidence(args).await,
+                "request_collections" => self.request_collections(args).await,
+                "request_collection_run" => self.request_collection_run(args).await,
+                "request_openapi_import" => self.request_openapi_import(args).await,
+                "request_folder" => self.request_folder(args).await,
+                "request_move" => self.request_move(args).await,
+                "request_delete" => self.request_delete(args).await,
+                "request_collection_save" => self.request_collection_save(args).await,
+                "request_collection_delete" => self.request_collection_delete(args).await,
+                "request_env" => self.request_env(args).await,
                 "test_run_get" => self.test_run_get(args, settings).await,
                 "guide_export" => self.guide_export_tool(args).await,
                 "test_run_export" => self.test_run_export_tool(args).await,
@@ -1641,7 +1652,7 @@ impl<H: Host> Handler<H> {
         if steps.is_empty() || steps.len() > MAX_BATCH_STEPS {
             return Err(format!("a batch has 1 to {MAX_BATCH_STEPS} steps"));
         }
-        let facts = tab.map(|t| policy::TabFacts { kind: t.kind, shared: t.shared });
+        let facts = tab.map(|t| policy::TabFacts { kind: t.kind, shared: t.shared, private: t.user_private() });
         let mut results = Vec::with_capacity(steps.len());
         let mut stopped_at = None;
         for (i, step) in steps.iter().enumerate() {

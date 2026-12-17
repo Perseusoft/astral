@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-requests-order-set"
+description = "Enables the requests_order_set command without any pre-configured scope."
+commands.allow = ["requests_order_set"]
+
+[[permission]]
+identifier = "deny-requests-order-set"
+description = "Denies the requests_order_set command without any pre-configured scope."
+commands.deny = ["requests_order_set"]

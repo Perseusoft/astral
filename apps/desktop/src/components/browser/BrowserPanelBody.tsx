@@ -2,7 +2,7 @@ import { type Component, Show, Suspense, lazy, onMount, onCleanup, createEffect,
 import { t } from '../../i18n';
 import { browserStore, browserOverlays } from '../../store/browser';
 import { isDetached } from '../../store/tabwin-state';
-import { draggingPanelId, isPanelExiting, resizingPanelId } from '../../store/selection';
+import { draggingPanelId, isPanelExiting, panelDropTargetId, resizingPanelId } from '../../store/selection';
 import { dataStore } from '../../store/data';
 import { nativeOcclusion } from '../../store/native-occlusion';
 import { nativeLayers } from '../../store/native-layers';
@@ -10,6 +10,7 @@ import { occlusionLog, occluderKind, type HideReason } from '../../store/occlusi
 import { type TabProfile } from '../../lib/commands';
 import { followPanelMotion, isPanelTransformAnimating, panelFrameOf, type PanelMotion } from '../../lib/panel-motion';
 import { DevtoolsButton } from '../dev/DevtoolsButton';
+import { OpenApiOffer } from '../dev/OpenApiOffer';
 import { drawerHeight, forgetTab, isDrawerOpen } from '../../store/devtools-activity';
 import { BookmarkStar } from '../bookmarks/BookmarkStar';
 import { ZoomDial } from './ZoomDial';
@@ -28,14 +29,33 @@ import { PasswordSuggest } from '../passwords/PasswordSuggest';
 import { searchUrlFor } from '../../store/search-engine';
 import { SearchSuggestList, createSearchSuggest } from './SearchSuggest';
 import { noteTypedAddress } from '../../lib/history-suggest';
+import { PrivateIcon } from '../../lib/icons';
+import { dismissPrivateHint, isPrivateProfile, privateHintDismissed } from '../../lib/private-browsing';
+import { activeTabOf } from '../../lib/browser-tabs';
 
 // The drawer (Network, Console, Performance) loads when first opened.
 const DevtoolsDrawer = lazy(() => import('../dev/DevtoolsDrawer'));
 
 interface Props {
+  /** The tab this body draws: its webview's id. A one-tab panel's id. */
   panelId: string;
+  /**
+   * The canvas panel the tab is in (#214), for stacking, drag and exit checks.
+   * Defaults to `panelId`, which is right for a panel that never had a second tab.
+   */
+  hostId?: string;
+  /**
+   * Another tab of the panel is shown (#214): this one's webview is parked
+   * off-screen, alive (state, scroll and logins kept), and its chrome is not drawn.
+   */
+  inactive?: boolean;
   initialUrl: string;
   minimized: boolean;
+  /**
+   * Draws a "+" (new tab) in the toolbar, for a panel with one tab: with more,
+   * the tab strip above has its own (#214).
+   */
+  onNewTab?: () => void;
   /** FloatingPanel resize start handler — passed down so we can render our own
    * resize grip on top of the placeholder area. The native FloatingPanel grips
    * sit underneath the OS-level webview and become unclickable. */
@@ -67,6 +87,10 @@ export const BrowserPanelBody: Component<Props> = (props) => {
   let motion: PanelMotion | undefined;
   /** This webview in `store/native-occlusion.ts`'s registry. */
   const surfaceKey = () => `panel:${props.panelId}`;
+  /** The canvas panel this tab is in. */
+  const hostId = () => props.hostId ?? props.panelId;
+  /** Not drawn: the panel is minimised, or another of its tabs is shown. */
+  const folded = () => props.minimized || props.inactive === true;
   // Tracks whether the native webview is currently hidden (occluded by a
   // sibling panel, clipped by a sidebar, minimized, or blocked by an overlay)
   // so the placeholder can show something more intentional than a blank box.
@@ -114,10 +138,10 @@ export const BrowserPanelBody: Component<Props> = (props) => {
    * otherwise stay hidden behind the browser's webview instead of covering it.
    */
   function isOccludedBySiblingPanel(rect: DOMRect): boolean {
-    const own = dataStore.panels.find(p => p.id === props.panelId);
+    const own = dataStore.panels.find(p => p.id === hostId());
     if (!own) return false;
     for (const p of dataStore.panels) {
-      if (p.id === props.panelId || p.hidden || p.minimized || p.zIndex <= own.zIndex || isDetached(p.id)) continue;
+      if (p.id === hostId() || p.hidden || p.minimized || p.zIndex <= own.zIndex || isDetached(activeTabOf(p))) continue;
       const el = document.querySelector(`[data-panel-id="${p.id}"]`) as HTMLElement | null;
       if (!el) continue;
       const other = el.getBoundingClientRect();
@@ -143,8 +167,19 @@ export const BrowserPanelBody: Component<Props> = (props) => {
     }
     // The panel's exit animation (close to sidebar, minimize) has begun: a
     // native webview cannot follow it, so the page goes now, not when it ends.
-    if (isPanelExiting(props.panelId)) {
+    if (isPanelExiting(hostId())) {
       hideWebview('closing');
+      return;
+    }
+    // Another tab of the panel is shown (#214). Its webview is created now,
+    // parked, if it does not exist yet, so an agent's `list_tabs` sees every tab
+    // of the panel and showing it later is instant.
+    if (props.inactive) {
+      hideWebview('inactive');
+      if (!mounted) {
+        mounted = true;
+        if (!browserStore.isOpen(props.panelId)) void browserStore.mountHidden(props.panelId, props.initialUrl, undefined, props.profile);
+      }
       return;
     }
     // Minimized, or a full-screen sheet is up: stay hidden. Every caller —
@@ -154,6 +189,11 @@ export const BrowserPanelBody: Component<Props> = (props) => {
     // top of the sheet.
     if (props.minimized || browserOverlays.isBlocked()) {
       hideWebview(props.minimized ? 'minimized' : 'global');
+      return;
+    }
+    // Another panel is held over this one: the page steps aside so the drop hint drawn in the panel shows.
+    if (panelDropTargetId() === hostId()) {
+      hideWebview('drop');
       return;
     }
     // The reader view is drawn by Astral over the page area: the native
@@ -282,6 +322,9 @@ export const BrowserPanelBody: Component<Props> = (props) => {
       window.removeEventListener('resize', onResize);
       observer?.disconnect();
       motion?.dispose();
+      // The tab moved to another panel (#214): the body there draws it now, so
+      // nothing of it is forgotten and its webview stays open.
+      if (browserStore.takeHandOff(props.panelId)) return;
       nativeOcclusion.reportSurface(surfaceKey(), null);
       nativeLayers.report(props.panelId, null);
       forgetTab(props.panelId);
@@ -314,10 +357,13 @@ export const BrowserPanelBody: Component<Props> = (props) => {
     void nativeLayers.masks();
     // The canvas narrowing (a sidebar opens) can leave a panel off it (#185).
     void nativeLayers.canvas();
-    const exiting = isPanelExiting(props.panelId);
-    const shouldHide = exiting || props.minimized || browserOverlays.isBlocked();
-    if (shouldHide) {
-      hideWebview(exiting ? 'closing' : props.minimized ? 'minimized' : 'global');
+    const exiting = isPanelExiting(hostId());
+    const dropTarget = panelDropTargetId() === hostId();
+    const shouldHide = exiting || props.minimized || browserOverlays.isBlocked() || dropTarget;
+    if (props.inactive) {
+      requestAnimationFrame(() => syncBounds());
+    } else if (shouldHide) {
+      hideWebview(exiting ? 'closing' : props.minimized ? 'minimized' : dropTarget ? 'drop' : 'global');
     } else {
       requestAnimationFrame(() => syncBounds());
     }
@@ -342,10 +388,10 @@ export const BrowserPanelBody: Component<Props> = (props) => {
     });
   };
   createEffect(() => {
-    const own = dataStore.panels.find((p) => p.id === props.panelId);
+    const own = dataStore.panels.find((p) => p.id === hostId());
     if (own) { void own.x; void own.y; void own.width; void own.height; void own.zIndex; void own.hidden; void own.minimized; }
     for (const p of dataStore.panels) {
-      if (p.id === props.panelId) continue;
+      if (p.id === hostId()) continue;
       void p.zIndex; void p.hidden; void p.minimized;
       if (own && !p.hidden && !p.minimized && p.zIndex > own.zIndex) {
         void p.x; void p.y; void p.width; void p.height;
@@ -360,9 +406,9 @@ export const BrowserPanelBody: Component<Props> = (props) => {
   // pixel-perfectly. Stop as soon as the interaction ends + one final sync.
   let rafId: number | null = null;
   createEffect(() => {
-    const isDragging = draggingPanelId() === props.panelId;
-    const isResizing = resizingPanelId() === props.panelId;
-    const active = isDragging || isResizing;
+    const isDragging = draggingPanelId() === hostId();
+    const isResizing = resizingPanelId() === hostId();
+    const active = (isDragging || isResizing) && !props.inactive;
     if (active && rafId === null) {
       const tick = () => {
         syncBounds();
@@ -489,16 +535,24 @@ export const BrowserPanelBody: Component<Props> = (props) => {
     }
   }
 
+  // Private browsing (#213): violet toolbar and address bar, and a first-use hint
+  // while the panel is still on its first page. Dismissing it is a UI preference.
+  const isPrivate = () => isPrivateProfile(props.profile);
+  const [hintDismissed, setHintDismissed] = createSignal(privateHintDismissed());
+  const showPrivateHint = () =>
+    !folded() && isPrivate() && !hintDismissed() && (panelState()?.history.length ?? 1) <= 1;
+  const addressBorder = () => (isPrivate() ? 'var(--private-border)' : 'var(--border-subtle)');
+
   return (
-    <div data-browser-panel={props.panelId} style={{
-      display: 'flex',
+    <div data-browser-panel={props.panelId} data-browser-host={hostId()} data-tab-active={props.inactive ? undefined : 'true'} style={{
+      display: props.inactive ? 'none' : 'flex',
       'flex-direction': 'column',
       height: '100%',
       width: '100%',
       'min-height': '0',
     }}>
-      {/* Address bar — only visible when panel is not minimized */}
-      <Show when={!props.minimized}>
+      {/* Address bar — only visible when the tab is drawn */}
+      <Show when={!folded()}>
         {/* data-tip-side: the page's native webview starts right under this
             bar and paints over the DOM, so tooltips go above the buttons. */}
         <div data-browser-toolbar={props.panelId} data-tip-side="above" style={{
@@ -507,8 +561,8 @@ export const BrowserPanelBody: Component<Props> = (props) => {
           'align-items': 'center',
           gap: '4px',
           padding: '5px 8px',
-          'border-bottom': '1px solid var(--border-subtle)',
-          background: 'var(--surface-1)',
+          'border-bottom': `1px solid ${isPrivate() ? 'var(--private-border)' : 'var(--border-subtle)'}`,
+          background: isPrivate() ? 'var(--private-bg)' : 'var(--surface-1)',
           'flex-shrink': '0',
         }}>
           <NavBtn
@@ -551,6 +605,31 @@ export const BrowserPanelBody: Component<Props> = (props) => {
             }
           />
 
+          <Show when={props.onNewTab}>
+            <NavBtn
+              label={t('browser.tabs.new')}
+              tip={t('browser.tabs.new_tip')}
+              data-browser-toolbar-new-tab
+              onClick={() => props.onNewTab?.()}
+              icon={
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 5v14M5 12h14" />
+                </svg>
+              }
+            />
+          </Show>
+
+          <Show when={isPrivate()}>
+            <span
+              data-private-address-icon
+              role="img"
+              title={t('profile.badge.ephemeral_tip')}
+              aria-label={t('profile.badge.ephemeral_tip')}
+              style={{ display: 'inline-flex', color: 'var(--private)', 'flex-shrink': '0' }}
+            >
+              <PrivateIcon size={14} />
+            </span>
+          </Show>
           <input
             ref={urlInputRef}
             type="text"
@@ -574,14 +653,14 @@ export const BrowserPanelBody: Component<Props> = (props) => {
               'font-size': 'var(--font-small)',
               color: 'var(--text-primary)',
               background: 'var(--surface-2)',
-              border: '1px solid var(--border-subtle)',
+              border: `1px solid ${addressBorder()}`,
               'border-radius': '6px',
               outline: 'none',
               'font-family': 'inherit',
               transition: 'border-color 150ms',
             }}
-            onFocusIn={(e) => { e.currentTarget.style.borderColor = 'var(--accent)'; }}
-            onFocusOut={(e) => { e.currentTarget.style.borderColor = 'var(--border-subtle)'; }}
+            onFocusIn={(e) => { e.currentTarget.style.borderColor = isPrivate() ? 'var(--private)' : 'var(--accent)'; }}
+            onFocusOut={(e) => { e.currentTarget.style.borderColor = addressBorder(); }}
           />
 
           {/* Saved-login suggestions (#116): beside the address field when the
@@ -626,11 +705,48 @@ export const BrowserPanelBody: Component<Props> = (props) => {
         <SearchSuggestList id={`suggest-${props.panelId}`} controller={suggest} onPick={pickSuggestion} onPickUrl={pickHistoryUrl} />
       </Show>
 
-      {/* Stays mounted while minimised (hidden): the offer lives in the component. */}
-      <PasswordOfferBanner tabId={props.panelId} url={panelState()?.history[panelState()!.current] ?? null} hidden={props.minimized} />
-      <PasswordCopyBanner tabId={props.panelId} url={panelState()?.history[panelState()!.current] ?? null} hidden={props.minimized} />
+      <Show when={showPrivateHint()}>
+        <div
+          role="note"
+          data-private-hint
+          style={{
+            display: 'flex',
+            'align-items': 'flex-start',
+            gap: '8px',
+            padding: '8px 10px',
+            'font-size': 'var(--font-caption)',
+            color: 'var(--text-secondary)',
+            background: 'var(--private-bg)',
+            'border-bottom': '1px solid var(--private-border)',
+            'flex-shrink': '0',
+            'line-height': '1.45',
+          }}
+        >
+          <span style={{ color: 'var(--private)', display: 'inline-flex', 'margin-top': '1px' }}><PrivateIcon size={14} /></span>
+          <span style={{ flex: '1', 'min-width': '0' }}>
+            <strong style={{ color: 'var(--private)', 'font-weight': '700' }}>{t('private.hint.title')}. </strong>
+            {t('private.hint.body')}
+          </span>
+          <button
+            type="button"
+            data-private-hint-dismiss
+            onClick={() => { dismissPrivateHint(); setHintDismissed(true); }}
+            style={{
+              'flex-shrink': '0', padding: '2px 9px', 'border-radius': '6px', cursor: 'pointer',
+              border: '1px solid var(--private-border)', background: 'transparent', color: 'var(--private)', font: 'inherit',
+            }}
+          >
+            {t('private.hint.dismiss')}
+          </button>
+        </div>
+      </Show>
 
-      <Show when={!props.minimized && panelState()?.error}>
+      {/* Stays mounted while minimised (hidden): the offer lives in the component. */}
+      <PasswordOfferBanner tabId={props.panelId} url={panelState()?.history[panelState()!.current] ?? null} hidden={folded()} />
+      <PasswordCopyBanner tabId={props.panelId} url={panelState()?.history[panelState()!.current] ?? null} hidden={folded()} />
+      <OpenApiOffer tabId={props.panelId} url={panelState()?.history[panelState()!.current] ?? null} title={panelState()?.title} loading={panelState()?.isLoading} hidden={folded()} />
+
+      <Show when={!folded() && panelState()?.error}>
         <div
           role="alert"
           data-browser-nav-error
@@ -670,7 +786,7 @@ export const BrowserPanelBody: Component<Props> = (props) => {
         </div>
       </Show>
 
-      <Show when={!props.minimized && readerFailed()}>
+      <Show when={!folded() && readerFailed()}>
         <div
           role="alert"
           data-reader-failed
@@ -688,7 +804,7 @@ export const BrowserPanelBody: Component<Props> = (props) => {
         </div>
       </Show>
 
-      <Show when={!props.minimized && panelState()?.openError}>
+      <Show when={!folded() && panelState()?.openError}>
         <div
           role="alert"
           data-browser-open-error
@@ -713,7 +829,7 @@ export const BrowserPanelBody: Component<Props> = (props) => {
         flex: '1',
         position: 'relative',
         'min-height': '0',
-        display: props.minimized ? 'none' : 'block',
+        display: folded() ? 'none' : 'block',
       }}>
         {/* Transparent placeholder — Rust overlays the native webview here.
             While hidden (covered by another panel, clipped by a sidebar, or
@@ -795,7 +911,7 @@ export const BrowserPanelBody: Component<Props> = (props) => {
         {/* Reader view (#119): Astral's own rendering of the article; the
             native webview is parked while it is open (see syncBounds). */}
         <Show when={article()}>
-          {(a) => <ReaderView article={a()} images={readerShowsImages(props.panelId, dataStore.panels.find((p) => p.id === props.panelId)?.browserProfile ?? props.profile)} onClose={closeReader} onOpenLink={openReaderLink} />}
+          {(a) => <ReaderView article={a()} images={readerShowsImages(props.panelId, dataStore.panels.find((p) => p.id === hostId())?.browserProfile ?? props.profile)} onClose={closeReader} onOpenLink={openReaderLink} />}
         </Show>
         {/* Custom resize grip — rendered above the OS webview area so the user
             can grab it. Triggers the same resize logic as the FloatingPanel
@@ -825,13 +941,13 @@ export const BrowserPanelBody: Component<Props> = (props) => {
       </div>
 
       {/* Find in page (#156): a flex sibling too, so the webview shrinks for it. */}
-      <Show when={!props.minimized && isFindOpen(props.panelId)}>
+      <Show when={!folded() && isFindOpen(props.panelId)}>
         <FindStrip panelId={props.panelId} />
       </Show>
 
       {/* DevTools drawer: a flex sibling of the page wrapper, so opening or
           resizing it shrinks the placeholder and the native webview with it. */}
-      <Show when={!props.minimized && isDrawerOpen(props.panelId)}>
+      <Show when={!folded() && isDrawerOpen(props.panelId)}>
         {/* Reserve the drawer's height while it loads, so the page does not jump. */}
         <Suspense fallback={<div aria-busy="true" style={{ height: `${drawerHeight()}px`, 'flex-shrink': '0' }} />}>
           <DevtoolsDrawer tabId={props.panelId} />
@@ -849,10 +965,12 @@ interface NavBtnProps {
   disabled?: boolean;
   onClick: () => void;
   icon: any;
+  'data-browser-toolbar-new-tab'?: boolean;
 }
 
 const NavBtn: Component<NavBtnProps> = (props) => (
   <button
+    data-browser-toolbar-new-tab={props['data-browser-toolbar-new-tab'] ? '' : undefined}
     onClick={props.onClick}
     disabled={props.disabled}
     title={props.tip ?? props.label}

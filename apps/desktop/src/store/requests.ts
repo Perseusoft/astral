@@ -18,6 +18,7 @@ import {
   requestsHistory,
   requestsImport,
   requestsList,
+  requestsOrderGet,
   requestsProjects,
   requestsRecents,
   requestsRun,
@@ -33,17 +34,29 @@ import {
   type RequestRecent,
   type RequestRunArgs,
   type RequestRunResult,
+  type RequestsOrder,
   type RequestsProject,
 } from '../lib/commands';
 import {
+  DEFAULT_SCENARIO,
   clampRepeat,
   draftFromSaved,
   draftToRequest,
+  duplicateScenario,
+  effectiveDraft,
   emptyDraft,
+  findScenario,
   folderOf,
+  newScenarioDraft,
+  patchWithScenario,
+  resetScenarioGroup,
   runTransport,
+  scenarioNameError,
+  uniqueScenarioName,
   type RequestDraft,
+  type ScenarioGroup,
 } from '../lib/requests';
+import { normalizeOrder } from '../lib/requests-organize';
 import { t } from '../i18n';
 import { dataStore } from './data';
 import { devmcpEnabled } from './devmcp';
@@ -76,6 +89,9 @@ const [exporting, setExporting] = createSignal(false);
 const [varError, setVarError] = createSignal<string | null>(null);
 const [demo, setDemo] = createSignal(false);
 const [recents, setRecents] = createSignal<RequestRecent[]>([]);
+const [order, setOrder] = createSignal<RequestsOrder | null>(null);
+/** The scenario the editor shows (#212): null is the request itself, "Default". */
+const [scenario, setScenarioSignal] = createSignal<string | null>(null);
 
 export const requestsProjectsList = projects;
 export const requestsProjectRoot = projectRoot;
@@ -95,6 +111,7 @@ export const requestsHistoryList = history;
 export const requestsImported = imported;
 export const requestsImportError = importError;
 export const requestsSaveError = saveError;
+export const clearRequestsSaveError = () => setSaveError(null);
 export const requestsSaveNote = saveNote;
 export const requestsEvidence = evidence;
 export const requestsEvidenceError = evidenceError;
@@ -102,6 +119,9 @@ export const requestsExporting = exporting;
 export const requestsVarError = varError;
 export const requestsDemo = demo;
 export const requestsRecentList = recents;
+export const requestsOrder = order;
+export const setRequestsOrder = setOrder;
+export const requestsScenario = scenario;
 export const setRequestsDemo = setDemo;
 export const setRequestsEnv = setEnv;
 export const setRequestsRunVar = (name: string, value: string) => setRunVars({ ...runVars(), [name]: value });
@@ -118,11 +138,139 @@ export function setRequestsRepeat(n: number): void {
   setRepeatSignal(clampRepeat(n));
 }
 
-/** Edit the draft. */
+/** What the editor shows: the request, with the selected scenario's overrides laid over it. */
+export const requestsEffective = (): RequestDraft => effectiveDraft(draft(), scenario());
+
+/** Edit the draft. With a scenario selected, a body / query / headers / expect / notes edit becomes that scenario's override. */
 export function patchDraft(patch: Partial<RequestDraft>): void {
-  setDraft({ ...draft(), ...patch });
+  setDraft(patchWithScenario(draft(), scenario(), patch));
   setDirty(true);
   setSaveNote(null);
+}
+
+// ── Scenarios (#212) ────────────────────────────────────────────────────────
+// The last scenario chosen for a request is remembered in localStorage (tolerant: no storage, nothing remembered).
+
+const scenarioKey = (id: string) => `astral.requests.scenario.${projectRoot() ?? ''}|${id}`;
+
+function rememberScenario(id: string | undefined, name: string | null): void {
+  if (!id) return;
+  try {
+    if (name) localStorage.setItem(scenarioKey(id), name);
+    else localStorage.removeItem(scenarioKey(id));
+  } catch {
+    /* storage refused: the choice lasts until the panel closes */
+  }
+}
+
+function recalledScenario(id: string | undefined): string | null {
+  if (!id) return null;
+  try {
+    return localStorage.getItem(scenarioKey(id));
+  } catch {
+    return null;
+  }
+}
+
+/** Select a scenario of the open request (null or "Default": the request itself). */
+export function selectScenario(name: string | null): void {
+  const next = name && name !== DEFAULT_SCENARIO && findScenario(draft(), name) ? name : null;
+  setScenarioSignal(next);
+  rememberScenario(draft().id, next);
+}
+
+const [scenarioErr, setScenarioErr] = createSignal<string | null>(null);
+export const scenarioError = (): string | null => scenarioErr();
+
+function scenarioNameProblem(name: string, except?: string): string | null {
+  const code = scenarioNameError(name, draft().scenarios.map((s) => s.name), except);
+  return code ? t(`requests.scenario_err_${code}`) : null;
+}
+
+/** A new scenario, blank (it inherits everything) or a copy of what the editor shows. Selects it. */
+export function addScenario(name: string, blank: boolean): boolean {
+  const n = name.trim();
+  const problem = scenarioNameProblem(n);
+  setScenarioErr(problem);
+  if (problem) return false;
+  const d = draft();
+  setDraft({ ...d, scenarios: [...d.scenarios, newScenarioDraft(d, scenario(), n, blank)] });
+  setDirty(true);
+  selectScenario(n);
+  return true;
+}
+
+/** A copy of the selected scenario under a free name; selects it. */
+export function duplicateSelectedScenario(): void {
+  const from = scenario();
+  if (!from) return;
+  const d = draft();
+  const name = uniqueScenarioName(from, d.scenarios.map((s) => s.name));
+  const copy = duplicateScenario(d, from, name);
+  if (!copy) return;
+  setScenarioErr(null);
+  setDraft({ ...d, scenarios: [...d.scenarios, copy] });
+  setDirty(true);
+  selectScenario(name);
+}
+
+export function renameSelectedScenario(name: string): boolean {
+  const from = scenario();
+  if (!from) return false;
+  const n = name.trim();
+  if (n === from) {
+    setScenarioErr(null);
+    return true;
+  }
+  const problem = scenarioNameProblem(n, from);
+  setScenarioErr(problem);
+  if (problem) return false;
+  const d = draft();
+  rememberScenario(d.id, null);
+  setDraft({ ...d, scenarios: d.scenarios.map((s) => (s.name === from ? { ...s, name: n } : s)) });
+  setDirty(true);
+  selectScenario(n);
+  return true;
+}
+
+export function deleteSelectedScenario(): void {
+  const from = scenario();
+  if (!from) return;
+  const d = draft();
+  setScenarioErr(null);
+  setDraft({ ...d, scenarios: d.scenarios.filter((s) => s.name !== from) });
+  setDirty(true);
+  selectScenario(null);
+}
+
+/** Drop one override of the selected scenario: that group inherits the request's again. */
+export function resetScenarioOverride(group: ScenarioGroup): void {
+  const name = scenario();
+  if (!name) return;
+  setDraft(resetScenarioGroup(draft(), name, group));
+  setDirty(true);
+  setSaveNote(null);
+}
+
+export const clearScenarioError = () => setScenarioErr(null);
+
+/** After a folder rename or a move: the open request's id follows (null clears the editor). */
+export function remapDraftId(map: (id: string) => string | null): void {
+  const id = draft().id;
+  if (!id) return;
+  const next = map(id);
+  if (next === id) return;
+  if (next === null) {
+    setDraft(emptyDraft());
+    setDirty(false);
+    setScenarioSignal(null);
+    setHistory([]);
+    resetEditorOutputs();
+  } else {
+    const keep = scenario();
+    setDraft({ ...draft(), id: next });
+    rememberScenario(next, keep);
+  }
 }
 
 function resetEditorOutputs(): void {
@@ -171,8 +319,10 @@ export async function selectRequestsProject(root: string): Promise<void> {
   setRunning(false);
   selectProjectLocal(p);
   setBriefs([]);
+  setOrder(null);
   setHistory([]);
   setDraft(emptyDraft());
+  setScenarioSignal(null);
   setDirty(false);
   resetEditorOutputs();
   await loadRequestsList();
@@ -184,9 +334,10 @@ export async function loadRequestsList(): Promise<void> {
   const mine = epoch;
   setLoading(true);
   try {
-    const list = await requestsList(root);
+    const [list, saved] = await Promise.all([requestsList(root), requestsOrderGet(root).then(normalizeOrder, () => null)]);
     if (mine === epoch) {
       setBriefs(list);
+      setOrder(saved);
       setError(null);
     }
   } catch (e) {
@@ -220,7 +371,11 @@ export async function openRequest(id: string): Promise<void> {
   try {
     const req = await requestsGet(root, id);
     if (mine !== epoch) return;
-    setDraft(draftFromSaved(req, id));
+    const opened = draftFromSaved(req, id);
+    setDraft(opened);
+    const remembered = recalledScenario(id);
+    setScenarioSignal(remembered && findScenario(opened, remembered) ? remembered : null);
+    setScenarioErr(null);
     setDirty(false);
     resetEditorOutputs();
     setError(null);
@@ -230,7 +385,33 @@ export async function openRequest(id: string): Promise<void> {
   }
 }
 
+/**
+ * Re-read the list and the open request from disk: an agent (request_save, request_scenario) or an editor may
+ * have changed them while the window was in the background. Unsaved edits win: a dirty draft is left alone.
+ * The last response stays on screen.
+ */
+export async function refreshRequestsFromDisk(): Promise<void> {
+  const root = projectRoot();
+  if (!root) return;
+  await loadRequestsList();
+  const id = draft().id;
+  if (!id || dirty()) return;
+  const mine = epoch;
+  try {
+    const req = await requestsGet(root, id);
+    if (mine !== epoch || draft().id !== id || dirty()) return;
+    const fresh = draftFromSaved(req, id);
+    setDraft(fresh);
+    const sel = scenario();
+    if (sel && !findScenario(fresh, sel)) setScenarioSignal(null);
+  } catch {
+    // Gone or unreadable now: the list shows that; keep what is on screen.
+  }
+}
+
 export function newRequest(): void {
+  setScenarioSignal(null);
+  setScenarioErr(null);
   setDraft({ ...emptyDraft(), url: currentEnvInfo() ? '{{baseUrl}}/' : '' });
   setDirty(false);
   setHistory([]);
@@ -250,8 +431,14 @@ export async function importRequestText(text: string): Promise<boolean> {
   }
 }
 
+/** The "imported" note has done its job (the first Send or Save) or the user closed it. */
+export function dismissRequestsImported(): void {
+  setImported(null);
+}
+
 /** Show a draft that came from outside the editor (a pasted text, a Network row, a recent call). */
 function showImported(res: RequestImported): void {
+  setScenarioSignal(null);
   setDraft(draftFromSaved(res.request));
   setDirty(true);
   setHistory([]);
@@ -316,7 +503,10 @@ export async function saveDraft(opts: { name?: string; folder?: string; asNew?: 
       replace,
     });
     setDraft({ ...d, id: saved.id });
+    if (opts.asNew) setScenarioSignal(null);
+    else rememberScenario(saved.id, scenario());
     setDirty(false);
+    setImported(null);
     setSaveNote(t('requests.saved', { path: saved.path }));
     await loadRequestsList();
     await loadRequestsHistory();
@@ -334,6 +524,7 @@ export async function deleteRequest(id: string): Promise<void> {
   try {
     await requestsDelete(root, id);
     if (draft().id === id) {
+      setScenarioSignal(null);
       setDraft(emptyDraft());
       setDirty(false);
       setHistory([]);
@@ -358,10 +549,12 @@ export async function sendRequest(): Promise<void> {
     repeat: repeat() > 1 ? repeat() : undefined,
     transport: runTransport(d),
     ...(d.id && !dirty() ? { id: d.id } : { request: draftToRequest(d) }),
+    ...(scenario() ? { scenario: scenario() ?? undefined } : {}),
   };
   const mine = epoch;
   setRunning(true);
   setRunStartedAt(Date.now());
+  setImported(null);
   setRunError(null);
   setEvidence(null);
   setEvidenceError(null);
@@ -384,7 +577,7 @@ export async function sendRequest(): Promise<void> {
 export async function openRun(runId: string): Promise<void> {
   try {
     const run = await requestsRunGet(runId);
-    setResult({ runId: run.runId, headline: run.headline, repeatLine: run.repeatLine, passed: run.passed, outcome: run.outcome });
+    setResult({ runId: run.runId, headline: run.headline, repeatLine: run.repeatLine, passed: run.passed, outcome: run.outcome, ...(run.scenario ? { scenario: run.scenario } : {}) });
     setRunError(null);
     setEvidence(null);
     setEvidenceError(null);
@@ -444,6 +637,9 @@ export function resetRequestsForTests(): void {
   setProjectRoot(null);
   setEnv(undefined);
   setBriefs([]);
+  setOrder(null);
+  setScenarioSignal(null);
+  setScenarioErr(null);
   setLoading(false);
   setError(null);
   setDraft(emptyDraft());

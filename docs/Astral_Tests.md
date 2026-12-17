@@ -124,7 +124,7 @@ proyecto ya no está en esa lista no se ejecuta.
 | `collections` | `{ "<id>": { "name": string, "tests": string[], "viewports"?: Viewport[], "layoutCheck"?: boolean } }` | Opcional. `tests` son ids de pruebas guardadas, en orden de ejecución; un id que no existe en `.astral/tests/` es un error. `viewports` y `layoutCheck`: ver «Viewports y validador de layout» |
 | `tests` | `{ "<id de prueba>": { "viewports"?: Viewport[], "layoutCheck"?: boolean } }` | Opcional (#39). Ajustes por prueba sin tocar su cabecera; el id debe existir en `.astral/tests/` |
 | `services` | `{ "<puerto>": { "health"?: "/ruta" } }` | Opcional (#172). Ruta que la comprobación HTTP de `services_list` y del panel «Servicios locales» pide en ese puerto en lugar de `/`. Empieza por una sola `/`, sin esquema ni host ni espacios, hasta 200 caracteres; si no, la entrada se descarta con un aviso (no impide cargar la configuración). Se leen las raíces de los agentes conectados y gana la primera que fija el puerto |
-| `vars` | `{ "<nombre>": texto \| SecretRef }` | Opcional (#173). Variables `{{nombre}}` de las peticiones guardadas, para todo el proyecto. Nombres de 1 a 64 letras, dígitos, `.`, `_`, `-`. Un nombre que parece un secreto (`token`, `password`, `apiKey`, …) con un valor en texto plano es un error |
+| `vars` | `{ "<nombre>": texto \| SecretRef }` | Opcional (#173). Variables `{{nombre}}` de las peticiones guardadas, para todo el proyecto. Nombres de 1 a 64 letras, dígitos, `.`, `_`, `-`. Un nombre que parece un secreto (`token`, `password`, `apiKey`, …) con un valor en texto plano es un error. `baseUrl`, `env` y los nombres con `$` son variables propias de la ejecución y no se pueden definir: Astral y los agentes se niegan a escribirlas, y un archivo que ya las tenga sigue cargando, pero esa variable se ignora y sale un aviso |
 | `envs.<n>.vars` | igual que `vars` | Opcional (#173). Variables de un entorno; ganan a las del proyecto y pierden contra las `vars` de la propia ejecución |
 | `layout` | `{ "ignore"?: string[], "thresholds"?: {…} }` | Opcional (#39). Selectores que el validador ignora y umbrales del proyecto |
 | `credentials` | `{ "<nombre>": Credencial }` | Nombres: letras, dígitos, `.`, `_`, `-` |
@@ -170,7 +170,7 @@ Reglas:
 | `astral.fill({tabId?, locator \| ref, credential, field?})` | `{typed: true, masked: true, credential, field, …}` |
 | `astral.fill({tabId?, locator \| ref, fromEval})` | `{typed: true, masked: true, …}`: escribe un valor calculado en la página, que no vuelve al script (#139) |
 | `astral.fetch(url, init?)` | `{status, ok, headers, body, …}`: petición del mismo origen con la sesión de la pestaña, registrada en Network (#138) |
-| `astral.request(id \| {from}, {env?, vars?, repeat?, expect?})` | `{status, ok, ms, size, headers, body, expects, headline, runId, …}`: una petición guardada (o un curl, sin guardarla) enviada por Astral, sin cookies, siempre depurada (#173) |
+| `astral.request(id \| {from}, {env?, scenario?, vars?, repeat?, expect?})` | `{status, ok, ms, size, headers, body, expects, headline, runId, …}`: una petición guardada (o un curl, sin guardarla) enviada por Astral, sin cookies, siempre depurada (#173) |
 
 `astral.type` acepta lo mismo. `field` por defecto es `"password"`; también
 `"username"`, `"otp"` (el código TOTP actual, calculado de `otpSecret`) o una
@@ -206,6 +206,8 @@ un secreto en el informe (`••••••`).
 
 ## Peticiones guardadas: formato y evidencia (#173)
 
+**Compatibilidad con Astral 0.2.13 (#212).** Una petición con `scenarios` o dentro de carpetas anidadas (hasta 3 niveles) solo la leen las versiones 0.2.14 o posteriores: la 0.2.13 rechaza un archivo con claves que no conoce. Astral nunca escribe `scenarios` cuando está vacío, así que las peticiones sin escenarios siguen siendo legibles por la 0.2.13. Si el repositorio lo comparten varias personas o un CI, todos necesitan la 0.2.14 antes de que alguien guarde escenarios o anide carpetas.
+
 `astral.request` (grupos `script` y `requests`) envía una petición guardada en `.astral/requests/` desde una prueba o un `run_script`, y comprueba la respuesta con `expect` o con las aserciones del archivo. Toma por defecto la carpeta del proyecto y el entorno de la prueba, y **nunca pregunta**: una escritura en un entorno protegido, o a un puerto de loopback que ningún proyecto declara, se rechaza. Los secretos (`vars` con referencia `keychain`, `env` o `local`) se envían pero no entran en QuickJS, en el informe ni en la evidencia. `ok` es `true` si respondió, se cumplen todas las aserciones y no hubo fallos.
 
 ```js
@@ -214,6 +216,18 @@ if (!r.ok) throw new Error(r.headline);
 ```
 
 El formato del archivo, las variables y los secretos, los destinos permitidos, los entornos protegidos, los tiempos, la evidencia (`<proyecto>/.astral/exports/requests/<runId>/evidence.md`) y las herramientas `request_*` están en [Astral_Developer.md](Astral_Developer.md), sección 3i.
+
+### Escenarios que mantiene un agente (#212)
+
+Cualquier agente MCP, tenga o no acceso a archivos, puede leer una petición guardada entera y mantener sus escenarios sin reescribir el resto:
+
+- `request_get({id, project?})` devuelve la petición completa (método, URL, `query`, cabeceras, cuerpo, `expect`, transporte, notas, ticket y cada escenario con todos sus campos) como datos dentro del bloque de contenido no fiable; el pie solo lleva recuentos. Un valor que parezca una credencial literal (solo puede estar si se editó el archivo a mano) se muestra como `[redacted]`. No se puede llamar desde `run_script`.
+- `request_scenario({id, action: add | update | rename | delete, name, scenario?, newName?, project?})` lee el archivo, cambia solo el array `scenarios` y lo escribe de forma atómica. `update` fusiona los campos dados; un campo a `null` quita ese override y el escenario vuelve a heredar el de la petición. Valen los mismos límites y la misma negativa a credenciales literales que en `request_save` (nombre de 1 a 80 caracteres, 50 como máximo, nunca `Default`, sin duplicados ignorando mayúsculas). Si el archivo cambió desde que se leyó (lo editaste en el panel o a mano, o lo cambió otro agente), la llamada falla y no escribe nada: se vuelve a leer con `request_get` y se repite. `delete` pide tu aprobación en un diálogo nativo de Astral. No se puede llamar desde `run_script`.
+- `request_save` con `replace: true` sobre un id que ya existe también pide aprobación en un diálogo nativo (el de un borrado, nombrando el id); si lo rechazas, se cierra o no hay respuesta en 60 s, no se escribe nada. Crear una petición nueva no abre ningún diálogo.
+
+Un escenario es una variante de la misma petición (mismo método y URL): cuerpo válido, duplicado, campo obligatorio ausente que da 400, sin autenticación que da 401. Otro método u otro endpoint es una petición aparte, y un flujo de varias peticiones es una colección. Lo que el agente guarda se ve y se ejecuta a mano en el panel Requests.
+
+Límite conocido: el panel Requests no vigila el disco. Un cambio hecho por un agente aparece cuando se vuelve a elegir el proyecto, tras una acción del propio panel o cuando la ventana recupera el foco: entonces relee la lista y la petición abierta, y conserva las ediciones sin guardar.
 
 ## Colecciones y entornos protegidos (#36)
 

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-requests-collection-cancel"
+description = "Enables the requests_collection_cancel command without any pre-configured scope."
+commands.allow = ["requests_collection_cancel"]
+
+[[permission]]
+identifier = "deny-requests-collection-cancel"
+description = "Denies the requests_collection_cancel command without any pre-configured scope."
+commands.deny = ["requests_collection_cancel"]

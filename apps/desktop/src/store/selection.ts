@@ -11,6 +11,11 @@ export const [actionBarHidden, setActionBarHidden] = createSignal(false);
  * Other panels read this to show a "drop to merge" affordance.
  */
 export const [draggingPanelId, setDraggingPanelId] = createSignal<string | null>(null);
+/**
+ * The panel under the pointer while another panel is dragged: the drop target (#214). Found by geometry, not by
+ * mouseenter: the pointer is over the dragged panel itself, and a page's native webview never reports HTML events.
+ */
+export const [panelDropTargetId, setPanelDropTargetId] = createSignal<string | null>(null);
 
 /**
  * ID of the panel currently being resized by the user.

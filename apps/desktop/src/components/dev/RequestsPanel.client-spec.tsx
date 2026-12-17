@@ -36,6 +36,14 @@ const settle = async () => {
 };
 const q = <T extends Element = HTMLElement>(sel: string) => host.querySelector(sel) as T | null;
 const qa = (sel: string) => [...host.querySelectorAll<HTMLElement>(sel)];
+/** The export menu is portaled to document.body, outside the host. */
+const qd = <T extends Element = HTMLElement>(sel: string) => document.body.querySelector(sel) as T | null;
+const clickDoc = async (sel: string) => {
+  const el = qd<HTMLElement>(sel);
+  if (!el) throw new Error(`no ${sel}`);
+  el.click();
+  await settle();
+};
 const click = async (sel: string) => {
   const el = q<HTMLElement>(sel);
   if (!el) throw new Error(`no ${sel}`);
@@ -230,15 +238,59 @@ describe('RequestsPanel send', () => {
     await open('ping');
     await click('[data-requests-send]');
     expect(calls('requests_run')[0]).toMatchObject({ args: { project: '/work/shop', id: 'ping', env: 'local' } });
-    expect(q('[data-requests-status]')?.textContent).toBe('200');
+    expect(q('[data-requests-status]')?.textContent).toBe('200 OK');
     expect(q('[data-requests-band]')?.dataset.requestsBand).toBe('2xx');
     expect(q('[data-requests-ms]')?.textContent).toBe('50 ms');
     expect(q('[data-requests-size]')?.textContent).toBe('312 B');
+    expect(q('[data-requests-target]')?.textContent).toBe('local');
     expect(q('[data-requests-verdict]')?.dataset.requestsVerdict).toBe('pass');
     const checks = qa('[data-requests-assertion]');
     expect(checks.map((c) => c.dataset.requestsAssertion)).toEqual(['pass', 'fail']);
     expect(checks[1].textContent).toContain('50 ms > 30 ms');
+    // The body is the first tab; timing is one click away.
+    expect(q('[data-requests-body-json]')).not.toBeNull();
+    expect(q('[data-requests-phase]')).toBeNull();
+    await click('[data-requests-view="timing"]');
     expect(qa('[data-requests-phase]').map((p) => p.dataset.requestsPhase)).toEqual(['dns', 'ttfb', 'download']);
+  });
+
+  it('shows the status with its reason and why the expectation failed', async () => {
+    runImpl = async () => runResult(
+      {
+        response: { status: 401, headers: [], body: '{"error":"no"}', binary: false, truncated: false, size: 137, redirected: false, location: null, remote_ip: null },
+        expects: [{ check: 'status 2xx', pass: false, detail: 'got 401' }],
+      },
+      { passed: false, headline: 'GET [local] 401 · 48 ms' },
+    );
+    await mount(() => <RequestsPanel />);
+    await open('ping');
+    await click('[data-requests-send]');
+    expect(q('[data-requests-status]')?.textContent).toBe('401 Unauthorized');
+    expect(q('[data-requests-band]')?.dataset.requestsBand).toBe('4xx');
+    expect(q('[data-requests-verdict]')?.textContent).toContain('FAIL');
+    expect(q('[data-requests-fail-reason]')?.textContent).toContain('expected 2xx, got 401');
+    // The same facts are not repeated in a second line.
+    expect(q('[data-requests-headline]')).toBeNull();
+  });
+
+  it('says nothing about a verdict when the request has no expectation', async () => {
+    runImpl = async () => runResult({ expects: [] });
+    await mount(() => <RequestsPanel />);
+    await open('ping');
+    await click('[data-requests-send]');
+    expect(q('[data-requests-verdict]')).toBeNull();
+    expect(q('[data-requests-assertions]')).toBeNull();
+  });
+
+  it('shows no statistics or histogram for a single run', async () => {
+    await mount(() => <RequestsPanel />);
+    await open('ping');
+    await click('[data-requests-send]');
+    await click('[data-requests-view="timing"]');
+    expect(q('[data-requests-phase]')).not.toBeNull();
+    expect(q('[data-requests-stats]')).toBeNull();
+    expect(q('[data-requests-histogram]')).toBeNull();
+    expect(q('[data-requests-cold]')).toBeNull();
   });
 
   it('sends the draft, not the id, once it was edited', async () => {
@@ -270,6 +322,8 @@ describe('RequestsPanel send', () => {
     await change('[data-requests-repeat]', '5');
     await click('[data-requests-send]');
     expect((calls('requests_run')[0].args as { repeat: number }).repeat).toBe(5);
+    expect(q('[data-requests-stats]')).toBeNull();
+    await click('[data-requests-view="timing"]');
     expect(q('[data-requests-stat="min"]')?.textContent).toContain('40 ms');
     expect(q('[data-requests-stat="median"]')?.textContent).toContain('42 ms');
     expect(q('[data-requests-stat="p95"]')?.textContent).toContain('90 ms');
@@ -362,6 +416,31 @@ describe('RequestsPanel import', () => {
     expect(q('[data-requests-dirty]')).not.toBeNull();
   });
 
+  it('hides the imported note after the first Send, and when it is dismissed', async () => {
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'requests_projects') return [project];
+      if (cmd === 'requests_list') return briefs;
+      if (cmd === 'requests_import') {
+        return { request: { version: 1, name: 'Imported', method: 'GET', url: '{{baseUrl}}/ping' }, variables: [], missing: [], notes: [] };
+      }
+      if (cmd === 'requests_run') return runImpl();
+      return null;
+    });
+    await mount(() => <RequestsPanel />);
+    await click('[data-requests-paste-toggle]');
+    await type('[data-requests-paste-text]', 'curl http://127.0.0.1:4555/ping');
+    await click('[data-requests-import]');
+    expect(q('[data-requests-imported]')).not.toBeNull();
+    await click('[data-requests-imported-dismiss]');
+    expect(q('[data-requests-imported]')).toBeNull();
+    await click('[data-requests-paste-toggle]');
+    await type('[data-requests-paste-text]', 'curl http://127.0.0.1:4555/ping');
+    await click('[data-requests-import]');
+    expect(q('[data-requests-imported]')).not.toBeNull();
+    await click('[data-requests-send]');
+    expect(q('[data-requests-imported]')).toBeNull();
+  });
+
   it('shows an import error', async () => {
     invoke.mockImplementation(async (cmd: string) => {
       if (cmd === 'requests_projects') return [project];
@@ -394,7 +473,8 @@ describe('RequestsPanel evidence', () => {
     await mount(() => <RequestsPanel />);
     await open('ping');
     await click('[data-requests-send]');
-    await click('[data-requests-export]');
+    await click('[data-requests-export-menu]');
+    await clickDoc('[data-requests-export]');
     expect(calls('requests_export_evidence')[0]).toEqual({ runId: 'rq-1', project: '/work/shop', includeScreenshot: false, panelRect: undefined });
     expect(qa('[data-requests-evidence-file]').map((e) => e.textContent)).toEqual(
       expect.arrayContaining([expect.stringContaining('evidence.md'), expect.stringContaining('panel.png')]),
@@ -409,8 +489,10 @@ describe('RequestsPanel evidence', () => {
     vi.spyOn(q('[data-requests-panel]')!, 'getBoundingClientRect').mockReturnValue({ x: 10, y: 20, width: 700, height: 500, top: 20, left: 10, right: 710, bottom: 520, toJSON: () => ({}) });
     await open('ping');
     await click('[data-requests-send]');
-    await click('[data-requests-screenshot]');
-    await click('[data-requests-export]');
+    await click('[data-requests-export-menu]');
+    await clickDoc('[data-requests-screenshot]');
+    await clickDoc('[data-requests-export]');
+    expect(qd('[data-requests-export-popover]')).toBeNull();
     expect(calls('requests_export_evidence')[0]).toEqual({
       runId: 'rq-1', project: '/work/shop', includeScreenshot: true, panelRect: { x: 10, y: 20, width: 700, height: 500 },
     });
@@ -428,7 +510,8 @@ describe('RequestsPanel evidence', () => {
     await mount(() => <RequestsPanel />);
     await open('ping');
     await click('[data-requests-send]');
-    await click('[data-requests-export]');
+    await click('[data-requests-export-menu]');
+    await clickDoc('[data-requests-export]');
     expect(q('[data-requests-evidence-error]')?.textContent).toContain('Could not capture');
   });
 });
@@ -557,6 +640,19 @@ describe('Recent on this site', () => {
     expect(q('[data-requests-recent]')?.textContent).toContain('3 seen');
   });
 
+  it('offers Save and Send again as icon buttons with tooltips, on the row itself', async () => {
+    recents = [recent];
+    await mount(() => <RequestsPanel />);
+    const row = q('[data-requests-recent-row]')!;
+    const save = row.querySelector<HTMLButtonElement>('[data-requests-recent-save]')!;
+    const resend = row.querySelector<HTMLButtonElement>('[data-requests-recent-resend]')!;
+    expect([save.getAttribute('aria-label'), save.title]).toEqual(['Save as a request', 'Save as a request']);
+    expect([resend.getAttribute('aria-label'), resend.title]).toEqual(['Send again', 'Send again']);
+    expect(save.textContent).toBe('');
+    expect(save.parentElement).toBe(row);
+    expect(resend.parentElement).toBe(row);
+  });
+
   it('Resend sends the call with the env origin as {{baseUrl}}', async () => {
     recents = [recent];
     await mount(() => <RequestsPanel />);
@@ -565,7 +661,8 @@ describe('Recent on this site', () => {
     expect(run.env).toBe('local');
     expect(run.request.url).toBe('{{baseUrl}}/api/orders/42');
     expect(run.request.headers?.authorization).toBe('Bearer {{authToken}}');
-    expect(q('[data-requests-imported-vars]')?.textContent ?? '').toContain('authToken');
+    // The note has done its job once the call was sent.
+    expect(q('[data-requests-imported]')).toBeNull();
   });
 
   it('Save files the call as a new request', async () => {

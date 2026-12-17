@@ -65,7 +65,7 @@ pub struct Groups {
     /// loopback only); a settings file from before it deserializes to `true`.
     pub services: bool,
     /// Saved API requests (#173): `request_list`, `request_run`,
-    /// `request_save`, `request_history`, `request_evidence` and
+    /// `request_get`, `request_save`, `request_scenario`, `request_history`, `request_evidence` and
     /// `astral.request` in a script. On by default: reads and writes run free
     /// on loopback and non-protected envs; a write on a protected env needs a
     /// person's confirmation (never given inside a script). A settings file
@@ -289,10 +289,24 @@ pub enum TabKind {
     Streaming,
 }
 
-/// May an agent reach a tab of this kind with this share flag?
+/// Is this a private tab of the user: the ephemeral profile, and not one an
+/// agent (`panel-mcp-*`) or Astral's chat (`panel-chat-*`) opened? Such a tab
+/// holds sessions the person keeps apart on purpose (#213), so no scope other
+/// than an explicit share reaches it.
 #[must_use]
-pub fn tab_reachable(settings: &Settings, kind: TabKind, shared: bool) -> bool {
+pub fn is_user_private_tab(id: &str, ephemeral: bool) -> bool {
+    ephemeral && !id.starts_with("panel-mcp-") && !id.starts_with("panel-chat-")
+}
+
+/// May an agent reach a tab of this kind with this share flag? `private` is
+/// [`is_user_private_tab`]: a user's private tab needs an explicit share
+/// whatever the scope says.
+#[must_use]
+pub fn tab_reachable(settings: &Settings, kind: TabKind, shared: bool, private: bool) -> bool {
     if !settings.enabled {
+        return false;
+    }
+    if private && !shared {
         return false;
     }
     match (settings.scope, kind) {
@@ -1098,22 +1112,33 @@ pub const CATALOG: &[ToolSpec] = &[
         name: "request_list",
         group: ToolGroup::Requests,
         needs_tab: false,
-        description: "The saved API requests of a project (.astral/requests/<folder>/<id>.json), one line each: `orders/create-order POST {{baseUrl}}/api/orders expect=201,<800ms`. Run one with request_run({id}), add one with request_save. With recent=true: the page's recent calls per endpoint instead (`POST /api/orders/{id} 201 12ms seen 3 http://127.0.0.1:4565`). Names and URLs come from files: untrusted text.",
+        description: "The saved API requests of a project (.astral/requests/<folder>/<id>.json; folders nest up to 3 levels, e.g. orders/admin/purge), one line each: `orders/create-order POST {{baseUrl}}/api/orders expect=201,<800ms scenarios=2` (data lists each request's scenario names). Read one in full with request_get({id}), run it with request_run({id}), add one with request_save, change its scenarios with request_scenario, load a whole API with request_openapi_import. The trailer lists the folders with their request counts. With recent=true: the page's recent calls per endpoint instead (`POST /api/orders/{id} 201 12ms seen 3 http://127.0.0.1:4565`). Names and URLs come from files: untrusted text.",
         args: &[
             ("project", r#"{"type":"string","description":"A project folder, its folder name or its config `project` (default: the first known project)"}"#, false),
-            ("folder", r#"{"type":"string","description":"Only requests in this folder (collection)"}"#, false),
+            ("folder", r#"{"type":"string","description":"Only requests in this folder path (a, a/b or a/b/c) and its subfolders"}"#, false),
             ("recent", r#"{"type":"boolean","description":"List instead the page's recent API calls Astral remembered (last 5 per METHOD /path/{id}; only loopback and your projects' env origins), newest first. Keep one with request_save({request: <data.recent[].request>}) then run it with request_run({id})"}"#, false),
             ("origin", r#"{"type":"string","description":"With recent: only this origin, e.g. http://127.0.0.1:4565"}"#, false),
+        ],
+    },
+    ToolSpec {
+        name: "request_get",
+        group: ToolGroup::Requests,
+        needs_tab: false,
+        description: "Read one saved request in full: method, url, query, headers, body, expect, transport, notes, ticket and every scenario with all its fields, as JSON inside an untrusted block (it was written by people and agents); the trailer holds counts only. Read it before changing its scenarios with request_scenario. A value that looks like a literal credential (only possible in a file edited by hand) is shown as [redacted]. Read only. Not callable from run_script. Example: request_get({id: \"orders/create-order\"}).",
+        args: &[
+            ("id", r#"{"type":"string","description":"A saved request id from request_list, e.g. orders/create-order"}"#, true),
+            PROJECT,
         ],
     },
     ToolSpec {
         name: "request_run",
         group: ToolGroup::Requests,
         needs_tab: false,
-        description: "Send a saved API request (id) or a pasted one (from: a curl command, a HAR entry, a {method,url,headers,body} object; it is not saved) and return one headline: `POST /api/orders [local] 201 · 142 ms (ttfb 138, dns 1) · 312 B · expects 3/3 PASS`, a repeat line (min, median, p95, max) when repeat > 1, the run id, and the redacted response body in an untrusted block. {{variables}} come from run vars, the env, the project (.astral/config.json `vars`, secrets by keychain/env/local reference) and built-ins (baseUrl, env, $uuid, $timestamp, $randomInt); secret values are sent but never shown, stored or returned. Targets: loopback, or the origin of an env of a project the user added in Astral; no cookies, redirects are reported, not followed. A write (POST, PUT, PATCH, DELETE) on a protected env asks the user in a native dialog each time; a request to a loopback port that no project declares asks once. transport `tab` sends it through a shared tab (needs the fetch group and a tabId). Each run is kept for request_history and request_evidence. Example: request_run({id: \"orders/create-order\", env: \"local\", repeat: 5}).",
+        description: "Send a saved API request (id) or a pasted one (from: a curl command, a HAR entry, a {method,url,headers,body} object; it is not saved) and return one headline: `POST /api/orders [local] 201 · 142 ms (ttfb 138, dns 1) · 312 B · expects 3/3 PASS`, a repeat line (min, median, p95, max) when repeat > 1, the run id, and the redacted response body in an untrusted block. {{variables}} come from run vars, the env, the project (.astral/config.json `vars`, secrets by keychain/env/local reference) and built-ins (baseUrl, env, $uuid, $timestamp, $randomInt); secret values are sent but never shown, stored or returned. Targets: loopback, or the origin of an env of a project the user added in Astral; no cookies, redirects are reported, not followed. A write (POST, PUT, PATCH, DELETE) on a protected env asks the user in a native dialog each time; a request to a loopback port that no project declares asks once. transport `tab` sends it through a shared tab (needs the fetch group and a tabId). Each run is kept for request_history and request_evidence. Example: request_run({id: \"orders/create-order\", env: \"local\", repeat: 5}); a named variant of the request: request_run({id: \"orders/create-order\", scenario: \"Empty cart\"}).",
         args: &[
             ("id", r#"{"type":"string","description":"A saved request id from request_list, e.g. orders/create-order. Give id or from"}"#, false),
             ("from", r#"{"type":"string","description":"A request to run without saving: curl command, HAR entry or {method,url,headers,body} JSON. Credentials in it become variables and are not sent"}"#, false),
+            ("scenario", r#"{"type":"string","description":"With id: run this scenario of the request (request_list shows their names). A scenario replaces whole fields (query, headers, body, expect, notes) of the request; the request itself is the scenario `Default`"}"#, false),
             ("project", r#"{"type":"string","description":"A project folder, its folder name or its config `project` (default: the one holding the id)"}"#, false),
             ("env", r#"{"type":"string","description":"An env name from .astral/config.json (default: its defaultEnv)"}"#, false),
             ("vars", r#"{"type":"object","additionalProperties":{"type":["string","number","boolean"]},"description":"Plain-text variables for this run; they win over the env and the project"}"#, false),
@@ -1130,17 +1155,31 @@ pub const CATALOG: &[ToolSpec] = &[
         name: "request_save",
         group: ToolGroup::Requests,
         needs_tab: false,
-        description: "Save a request as <project>/.astral/requests/<id>.json so it can be re-run and versioned. Give it from (a pasted curl command, HAR entry or request object: credentials become variables) or request ({method, url, headers, query, body: {type: json|text|form|none, ...}, expect, transport, notes}). Refused when a header, query value or body field holds a literal that looks like a credential: use a {{variable}} (define it in .astral/config.json `vars` with a keychain reference) instead. Never writes outside .astral/requests, never through a symlink. Not callable from run_script. Example: request_save({name: \"Create order\", ticket: \"Perseusoft/astral#173\", folder: \"orders\", request: {method: \"POST\", url: \"{{baseUrl}}/api/orders\", headers: {authorization: \"Bearer {{apiToken}}\"}, body: {type: \"json\", json: {items: []}}, expect: {status: 201}}}).",
+        description: "Save a request as <project>/.astral/requests/<id>.json so it can be re-run and versioned. Give it from (a pasted curl command, HAR entry or request object: credentials become variables) or request ({method, url, headers, query, body: {type: json|text|form|none, ...}, expect, transport, notes, scenarios: [{name, query?, headers?, body?, expect?, notes?}]}); a scenario is a named variant of the same method and URL whose present fields replace the request's (1-80 characters, at most 50, never `Default`; a different endpoint is another request, a flow is a collection). With replace: true over an existing id the person must approve the overwrite in a native dialog in Astral; a new id needs no dialog. To change only the scenarios of a saved request use request_scenario. Refused when a header, query value or body field holds a literal that looks like a credential: use a {{variable}} (define it in .astral/config.json `vars` with a keychain reference) instead. Never writes outside .astral/requests, never through a symlink. Not callable from run_script. Example: request_save({name: \"Create order\", ticket: \"Perseusoft/astral#173\", folder: \"orders\", request: {method: \"POST\", url: \"{{baseUrl}}/api/orders\", headers: {authorization: \"Bearer {{apiToken}}\"}, body: {type: \"json\", json: {items: []}}, expect: {status: 201}}}).",
         args: &[
             ("name", r#"{"type":"string","description":"A readable name, 1-120 characters (English)"}"#, true),
-            ("id", r#"{"type":"string","description":"Where to save it: name or folder/name of a-z, 0-9, - (default: folder/slug of the name)"}"#, false),
-            ("folder", r#"{"type":"string","description":"The folder (collection) when id is not given"}"#, false),
+            ("id", r#"{"type":"string","description":"Where to save it: name or folder/name of a-z, 0-9, -; folders nest up to 3 levels (a/b/c/name) (default: folder/slug of the name)"}"#, false),
+            ("folder", r#"{"type":"string","description":"The folder path (a, a/b or a/b/c; created if new) when id is not given"}"#, false),
             ("from", r#"{"type":"string","description":"A curl command, HAR entry or {method,url,headers,body} JSON to import"}"#, false),
-            ("request", r#"{"type":"object","description":"The request itself: {method, url, query?, headers?, body?, transport?, expect?, notes?}; version and name are filled in"}"#, false),
+            ("request", r#"{"type":"object","description":"The request itself: {method, url, query?, headers?, body?, transport?, expect?, notes?, scenarios?}; version and name are filled in"}"#, false),
             ("ticket", r#"{"type":"string","description":"The ticket it belongs to, e.g. Perseusoft/astral#173"}"#, false),
             ("project", r#"{"type":"string","description":"A project folder, its folder name or its config `project` (default: the first known project)"}"#, false),
             ("env", r#"{"type":"string","description":"With from: the env whose baseUrl becomes {{baseUrl}} in the URL (default: the project's default env)"}"#, false),
-            ("replace", r#"{"type":"boolean","description":"Overwrite an existing request with the same id (default false)"}"#, false),
+            ("replace", r#"{"type":"boolean","description":"Overwrite an existing request with the same id (default false); the person approves it in a native dialog"}"#, false),
+        ],
+    },
+    ToolSpec {
+        name: "request_scenario",
+        group: ToolGroup::Requests,
+        needs_tab: false,
+        description: "Add, change, rename or delete one scenario of a saved request, without rewriting the rest of it. A scenario is a named variant of the SAME method and URL (valid body, duplicate, missing field -> 400, no auth -> 401...): a present field (query, headers, body, expect, notes) replaces the request's, an absent one inherits it. A different method or endpoint is a separate request (request_save); an ordered flow across requests is a collection (request_collection_save). action add: scenario holds the fields. update: the given fields are merged into the scenario, and a field set to null removes that override so the scenario falls back to the request's. rename: newName. delete: asks the person in a native dialog in Astral (declined or no answer in 60 s: nothing is deleted). Same checks as request_save: name 1-80 characters, at most 50 per request, never `Default`, no duplicates ignoring case, and a literal that looks like a credential is refused (use a {{variable}}). The file is written atomically, and refused if it changed since it was read (the answer says to call request_get again). Not callable from run_script. Example: request_scenario({id: \"orders/create-order\", action: \"add\", name: \"Missing sku\", scenario: {body: {type: \"json\", json: {qty: 1}}, expect: {status: 400}}}).",
+        args: &[
+            ("id", r#"{"type":"string","description":"A saved request id from request_list, e.g. orders/create-order"}"#, true),
+            ("action", r#"{"type":"string","enum":["add","update","rename","delete"],"description":"What to do with the scenario"}"#, true),
+            ("name", r#"{"type":"string","description":"The scenario's name (1-80 characters; matched ignoring case for update, rename and delete)"}"#, true),
+            ("scenario", r#"{"type":"object","description":"For add and update: any of query ({name: value}), headers ({name: value}), body ({type: json|text|form|none, ...}), expect ({status, maxMs, contains, jsonPath, headers}), notes (text). With update, null removes that override","properties":{"query":{"type":["object","null"]},"headers":{"type":["object","null"]},"body":{"type":["object","null"]},"expect":{"type":["object","null"]},"notes":{"type":["string","null"]}},"additionalProperties":false}"#, false),
+            ("newName", r#"{"type":"string","description":"For rename: the new name"}"#, false),
+            PROJECT,
         ],
     },
     ToolSpec {
@@ -1161,6 +1200,115 @@ pub const CATALOG: &[ToolSpec] = &[
         args: &[
             ("runId", r#"{"type":"string","description":"A run id from request_run or request_history"}"#, true),
             ("project", r#"{"type":"string","description":"The project to export into (default: the first known project)"}"#, false),
+        ],
+    },
+    ToolSpec {
+        name: "request_collections",
+        group: ToolGroup::Requests,
+        needs_tab: false,
+        description: "The request collections of a project (.astral/requests/_collections/<id>.json), one line each: `checkout-smoke  Checkout smoke  4 items  stopOnFailure`. A collection is an ordered list of saved requests (each with an optional scenario) that request_collection_run sends in sequence. Names come from files: untrusted text.",
+        args: &[("project", r#"{"type":"string","description":"A project folder, its folder name or its config `project` (default: the first known project)"}"#, false)],
+    },
+    ToolSpec {
+        name: "request_collection_run",
+        group: ToolGroup::Requests,
+        needs_tab: false,
+        description: "Run a request collection in order and return one line per item (`PASS|FAIL|SKIP id [scenario] status ms`) and the totals. Each item is sent exactly as request_run({id, scenario, env}) would send it: same safety plan, same native confirmation for a write on a protected env or a first loopback port, same secrets, same recorded run. An item passes when it answered and its effective expect held (no expect: status below 400). A missing request or scenario fails that item; the run goes on unless the collection says stopOnFailure, then the rest are skipped. Not callable from run_script. Example: request_collection_run({id: \"checkout-smoke\", env: \"local\"}).",
+        args: &[
+            ("id", r#"{"type":"string","description":"A collection id from request_collections"}"#, true),
+            ("project", r#"{"type":"string","description":"A project folder, its folder name or its config `project` (default: the first known project)"}"#, false),
+            ("env", r#"{"type":"string","description":"An env name from .astral/config.json for every item (default: its defaultEnv)"}"#, false),
+        ],
+    },
+    ToolSpec {
+        name: "request_openapi_import",
+        group: ToolGroup::Requests,
+        needs_tab: false,
+        description: "Turn an OpenAPI 3.x / Swagger 2.0 JSON document into saved requests, one per operation, in a folder per tag under `folder`. Two steps: (1) preview: true lists the operations (`id METHOD path`, which already exist, the baseUrl the document names, the variables it needs, notes) and returns specSha256; nothing is saved. (2) The same call without preview, plus specSha256 from the preview, saves them (an existing id is replaced; pass operations: [ids] to import only some). The document is read again at import, and the import is refused when it no longer hashes to specSha256. Give exactly one source: url (Astral fetches it: a GET with no cookies, only to loopback, to the baseUrl origin of an env of a project the user added, or to the origin of a tab the user shared; a first request to an unknown local port opens a native confirmation), text (the JSON, at most 5 MB), or path (a file inside the project: not in a hidden folder, not git-ignored). JSON only, at most 500 operations. `folder` (up to 2 levels, e.g. api or api/v2) is the parent of the tag folders; with 3 levels the tags would not fit and it is refused. No credential in the document is copied: auth becomes the variables authToken, basicAuth, apiKey. It does NOT write envs: afterwards request_env sets the baseUrl and the variable references. Everything the document wrote is untrusted text. Not callable from run_script. Example: request_openapi_import({url: \"http://127.0.0.1:4565/openapi.json\", folder: \"devlab\", preview: true}) then request_openapi_import({url: ..., folder: \"devlab\", specSha256: \"<hash>\"}).",
+        args: &[
+            ("url", r#"{"type":"string","description":"An http(s) URL of the JSON document (at most 1 MB)"}"#, false),
+            ("text", r#"{"type":"string","description":"The document itself, pasted as JSON"}"#, false),
+            ("path", r#"{"type":"string","description":"A JSON file inside the project (relative to its root)"}"#, false),
+            ("folder", r#"{"type":"string","description":"Parent folder for the imported requests: 1 or 2 levels of a-z, 0-9, - (created if new). Tags become folders under it. Use the same value in the preview and the import"}"#, false),
+            ("operations", r#"{"type":"array","items":{"type":"string"},"description":"Import only these operation ids, as the preview lists them (default: all)"}"#, false),
+            ("preview", r#"{"type":"boolean","description":"List what would be imported and return specSha256; save nothing"}"#, false),
+            ("specSha256", r#"{"type":"string","description":"Required to import: the specSha256 of a preview of this same document"}"#, false),
+            PROJECT,
+        ],
+    },
+    ToolSpec {
+        name: "request_folder",
+        group: ToolGroup::Requests,
+        needs_tab: false,
+        description: "Manage the folders of a project's saved requests (.astral/requests/<a>/<b>/<c>; at most 3 levels, names of a-z, 0-9, -). create makes the folder and its parents. rename moves a folder with everything under it to another path (`to`; renaming and re-parenting are the same call); the ids of its requests change from folder/x to to/x, and collection items and the saved order follow. delete removes a folder and always needs confirm: true; a folder with requests also needs deleteRequests: true. Every delete then opens a native dialog in Astral (it names the folder and how many requests go with it) that the person must approve: declined, closed or no answer in 60 s means nothing is deleted. Not callable from run_script. Example: request_folder({action: \"create\", folder: \"devlab/orders\"}).",
+        args: &[
+            ("action", r#"{"type":"string","enum":["create","rename","delete"]}"#, true),
+            ("folder", r#"{"type":"string","description":"The folder path, e.g. orders or orders/admin"}"#, true),
+            ("to", r#"{"type":"string","description":"rename: the new folder path (must not exist)"}"#, false),
+            ("deleteRequests", r#"{"type":"boolean","description":"delete: also delete the saved requests inside (needs confirm: true)"}"#, false),
+            ("confirm", r#"{"type":"boolean","description":"Required for delete"}"#, false),
+            PROJECT,
+        ],
+    },
+    ToolSpec {
+        name: "request_move",
+        group: ToolGroup::Requests,
+        needs_tab: false,
+        description: "Move a saved request into another folder (or to the top level with folder: null). Returns its new id; collection items and the saved order follow. Refused when a request of that name is already there. Not callable from run_script. Example: request_move({id: \"orders/create-order\", folder: \"devlab/orders\"}).",
+        args: &[
+            ("id", r#"{"type":"string","description":"The request id, e.g. orders/create-order"}"#, true),
+            ("folder", r#"{"type":["string","null"],"description":"The folder path to move into, or null for the top level"}"#, true),
+            PROJECT,
+        ],
+    },
+    ToolSpec {
+        name: "request_delete",
+        group: ToolGroup::Requests,
+        needs_tab: false,
+        description: "Delete one saved request file. Destructive: needs confirm: true, then the person must approve it in a native dialog in Astral (declined, closed or no answer in 60 s: nothing is deleted); the file can be restored only if the project is in git. Collection items that pointed at it stay and fail when the collection runs. Not callable from run_script.",
+        args: &[
+            ("id", r#"{"type":"string","description":"The request id, e.g. orders/create-order"}"#, true),
+            ("confirm", r#"{"type":"boolean","description":"Must be true"}"#, true),
+            PROJECT,
+        ],
+    },
+    ToolSpec {
+        name: "request_collection_save",
+        group: ToolGroup::Requests,
+        needs_tab: false,
+        description: "Save a request collection (.astral/requests/_collections/<id>.json): an ordered list of saved requests, each with an optional scenario, that request_collection_run sends in sequence. Items may name requests that do not exist yet; the answer lists them (missingRequests, missingScenarios). Not callable from run_script. Example: request_collection_save({collection: {name: \"Checkout smoke\", stopOnFailure: true, items: [{id: \"orders/create-order\"}, {id: \"orders/get-order\", scenario: \"Not found\"}]}}).",
+        args: &[
+            ("collection", r#"{"type":"object","description":"{name (1-80 chars), items: [{id, scenario?}] (at most 200), stopOnFailure?, notes?}","properties":{"name":{"type":"string"},"items":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"scenario":{"type":"string"}},"required":["id"]}},"stopOnFailure":{"type":"boolean"},"notes":{"type":"string"}},"required":["name"]}"#, true),
+            ("id", r#"{"type":"string","description":"The collection id: a-z, 0-9, - (default: the slug of the name)"}"#, false),
+            ("replace", r#"{"type":"boolean","description":"Overwrite an existing collection with this id (default false)"}"#, false),
+            PROJECT,
+        ],
+    },
+    ToolSpec {
+        name: "request_collection_delete",
+        group: ToolGroup::Requests,
+        needs_tab: false,
+        description: "Delete a request collection file; the requests in it stay. Destructive: needs confirm: true, then the person must approve it in a native dialog in Astral (declined, closed or no answer in 60 s: nothing is deleted). Not callable from run_script.",
+        args: &[
+            ("id", r#"{"type":"string","description":"A collection id from request_collections"}"#, true),
+            ("confirm", r#"{"type":"boolean","description":"Must be true"}"#, true),
+            PROJECT,
+        ],
+    },
+    ToolSpec {
+        name: "request_env",
+        group: ToolGroup::Requests,
+        needs_tab: false,
+        description: "List, set or delete the envs of a project's .astral/config.json (name, baseUrl, protected, default) and the variables its requests use ({{name}}). list shows each env with its variables: a value, or a reference with whether its secret is set (never the secret). set adds or changes ONE env (env, baseUrl, protected, default) and/or variables: vars goes to that env, or to every env of the project when env is omitted. A variable is a reference — {keychain: \"<id>\"} (the user sets the value in Astral → Requests → variables), {env: \"ASTRAL_TEST_<NAME>\"} or {local: \"<key>\"} (.astral/secrets.local.json, git-ignored) — or a plain value that does not look like a credential; a secret value is refused: ask the user to enter it in Astral, never in chat. Safety: in a project the user added, a new env or a changed baseUrl opens a native confirmation (Astral then sends that project's requests there); an agent can set protected: true but never turn it off, delete a protected env or point it at another server (the user does that in Astral → Tests → Environments). delete removes an env with its variables and needs confirm: true. Not callable from run_script. Example: request_env({action: \"set\", env: \"local\", baseUrl: \"http://127.0.0.1:4565\", default: true, vars: {authToken: {keychain: \"devlab.token\"}}}).",
+        args: &[
+            ("action", r#"{"type":"string","enum":["list","set","delete"]}"#, true),
+            ("env", r#"{"type":"string","description":"The env name (1-64 of letters, digits, . _ -)"}"#, false),
+            ("baseUrl", r#"{"type":"string","description":"set: the env's base URL, http(s)://host[:port][/prefix], no user name or password; required for a new env"}"#, false),
+            ("vars", r#"{"type":"object","description":"set: variable name -> {keychain: id} | {env: ASTRAL_TEST_X} | {local: key} | a plain non-secret text, number or boolean (at most 50)"}"#, false),
+            ("protected", r#"{"type":"boolean","description":"set: true marks the env protected (a write on it asks the user). false is refused for an env that is protected"}"#, false),
+            ("default", r#"{"type":"boolean","description":"set: make this env the project's defaultEnv"}"#, false),
+            ("confirm", r#"{"type":"boolean","description":"Required for delete"}"#, false),
+            PROJECT,
         ],
     },
 ];
@@ -1225,6 +1373,8 @@ fn off_hint(tool: &str) -> &'static str {
 pub struct TabFacts {
     pub kind: TabKind,
     pub shared: bool,
+    /// A private tab of the user (see [`is_user_private_tab`]).
+    pub private: bool,
 }
 
 /// The whole permission decision for one call.
@@ -1252,7 +1402,7 @@ pub fn authorize(
     if spec.needs_tab {
         let id = tab_id.unwrap_or_default();
         match tab {
-            Some(f) if tab_reachable(settings, f.kind, f.shared) => {}
+            Some(f) if tab_reachable(settings, f.kind, f.shared, f.private) => {}
             _ => return Err(Denied::TabUnreachable(id.chars().take(80).collect())),
         }
     }
@@ -1316,7 +1466,7 @@ mod tests {
         s.groups.screenshot = false;
         assert!(!names(&s).contains(&"screenshot"), "each compact tool still needs its own group");
         // Hidden is not forbidden: a hidden tool can still be called.
-        let tab = Some(TabFacts { kind: TabKind::Browser, shared: true });
+        let tab = Some(TabFacts { kind: TabKind::Browser, shared: true, private: false });
         assert!(authorize(&s, "click", Some("p1"), tab).is_ok());
         s.compact_tools = false;
         assert!(names(&s).contains(&"run_script") && names(&s).contains(&"click"));
@@ -1364,7 +1514,10 @@ mod tests {
         let off: Settings = serde_json::from_str(r#"{"enabled":true,"groups":{"requests":false}}"#).unwrap();
         assert!(!off.groups.requests);
         let mut s = on(Scope::Shared);
-        let names = ["request_list", "request_run", "request_save", "request_history", "request_evidence"];
+        let names = [
+            "request_list", "request_get", "request_run", "request_save", "request_scenario", "request_history", "request_evidence", "request_collections", "request_collection_run", "request_openapi_import", "request_folder", "request_move", "request_delete",
+            "request_collection_save", "request_collection_delete", "request_env",
+        ];
         for n in names {
             assert!(authorize(&s, n, None, None).is_ok(), "{n} needs no tab");
             assert!(!COMPACT_TOOLS.contains(&n) && !crate::tools::BATCH_TOOLS.contains(&n));
@@ -1405,7 +1558,7 @@ mod tests {
     #[test]
     fn the_error_tools_need_console_or_network() {
         let mut s = on(Scope::Shared);
-        let tab = Some(TabFacts { kind: TabKind::Browser, shared: true });
+        let tab = Some(TabFacts { kind: TabKind::Browser, shared: true, private: false });
         s.groups.console = false;
         assert!(authorize(&s, "errors", Some("p1"), tab).is_ok());
         s.groups.network = false;
@@ -1434,7 +1587,7 @@ mod tests {
         let mut s = on(Scope::Shared);
         assert!(!s.groups.fetch && !Groups::default().fetch);
         assert!(!visible_tools(&s).iter().any(|t| t.name == "page_fetch"));
-        let tab = Some(TabFacts { kind: TabKind::Browser, shared: true });
+        let tab = Some(TabFacts { kind: TabKind::Browser, shared: true, private: false });
         assert!(matches!(authorize(&s, "page_fetch", Some("p1"), tab), Err(Denied::GroupOff("page_fetch"))));
         // Interact on is not enough.
         assert!(s.groups.interact);
@@ -1469,7 +1622,7 @@ mod tests {
         assert!(!s.groups.stream_send && !Groups::default().stream_send);
         let names: Vec<&str> = visible_tools(&s).iter().map(|t| t.name).collect();
         assert!(names.contains(&"streams_list") && !names.contains(&"stream_send"));
-        let tab = Some(TabFacts { kind: TabKind::Browser, shared: true });
+        let tab = Some(TabFacts { kind: TabKind::Browser, shared: true, private: false });
         let err = authorize(&s, "stream_send", Some("p1"), tab).unwrap_err();
         assert_eq!(err, Denied::GroupOff("stream_send"));
         assert!(err.to_string().contains("Send to streams"), "{err}");
@@ -1477,7 +1630,7 @@ mod tests {
         on_.groups.stream_send = true;
         assert!(authorize(&on_, "stream_send", Some("p1"), tab).is_ok());
         // An unshared tab is as unreachable for it as for any tool.
-        assert!(matches!(authorize(&on_, "stream_send", Some("p1"), Some(TabFacts { kind: TabKind::Browser, shared: false })), Err(Denied::TabUnreachable(_))));
+        assert!(matches!(authorize(&on_, "stream_send", Some("p1"), Some(TabFacts { kind: TabKind::Browser, shared: false, private: false })), Err(Denied::TabUnreachable(_))));
         // The network group off hides the readers but not the send's own switch.
         on_.groups.network = false;
         assert!(authorize(&on_, "streams_list", Some("p1"), tab).is_err() && authorize(&on_, "stream_send", Some("p1"), tab).is_ok());
@@ -1496,7 +1649,7 @@ mod tests {
         let mut s = on(Scope::Shared);
         assert!(!s.groups.upload && !Groups::default().upload);
         assert!(!visible_tools(&s).iter().any(|t| t.name == "upload"));
-        let tab = Some(TabFacts { kind: TabKind::Browser, shared: true });
+        let tab = Some(TabFacts { kind: TabKind::Browser, shared: true, private: false });
         assert!(matches!(authorize(&s, "upload", Some("p1"), tab), Err(Denied::GroupOff("upload"))));
         // Interact and fetch on are not enough.
         s.groups.interact = true;
@@ -1505,7 +1658,7 @@ mod tests {
         s.groups.upload = true;
         assert!(authorize(&s, "upload", Some("p1"), tab).is_ok());
         // An unshared tab is refused like any other tool's.
-        assert!(matches!(authorize(&s, "upload", Some("p1"), Some(TabFacts { kind: TabKind::Browser, shared: false })), Err(Denied::TabUnreachable(_))));
+        assert!(matches!(authorize(&s, "upload", Some("p1"), Some(TabFacts { kind: TabKind::Browser, shared: false, private: false })), Err(Denied::TabUnreachable(_))));
         // An old settings file without the key keeps it off.
         let old: Settings = serde_json::from_str(r#"{"enabled":true,"groups":{"interact":true}}"#).unwrap();
         assert!(!old.groups.upload);
@@ -1526,11 +1679,26 @@ mod tests {
             (Scope::BrowserAndStreaming, Streaming, false, true),
         ];
         for (scope, kind, shared, want) in cases {
-            assert_eq!(tab_reachable(&on(scope), kind, shared), want, "{scope:?} {kind:?} shared={shared}");
+            assert_eq!(tab_reachable(&on(scope), kind, shared, false), want, "{scope:?} {kind:?} shared={shared}");
         }
         let mut off = on(Scope::BrowserAndStreaming);
         off.enabled = false;
-        assert!(!tab_reachable(&off, Browser, true));
+        assert!(!tab_reachable(&off, Browser, true, false));
+    }
+
+    #[test]
+    fn a_users_private_tab_needs_an_explicit_share_in_every_scope() {
+        use TabKind::Browser;
+        for scope in [Scope::Shared, Scope::Browser, Scope::BrowserAndStreaming] {
+            assert!(!tab_reachable(&on(scope), Browser, false, true), "{scope:?}: private and unshared");
+            assert!(tab_reachable(&on(scope), Browser, true, true), "{scope:?}: private but shared by the person");
+        }
+        let denied = authorize(&on(Scope::Browser), "snapshot", Some("p1"), Some(TabFacts { kind: Browser, shared: false, private: true }));
+        assert!(matches!(denied, Err(Denied::TabUnreachable(_))));
+        assert!(is_user_private_tab("panel-1", true));
+        assert!(!is_user_private_tab("panel-1", false));
+        assert!(!is_user_private_tab("panel-mcp-ab", true), "an agent's own test tab");
+        assert!(!is_user_private_tab("panel-chat-ab", true), "the chat's tab");
     }
 
     #[test]
@@ -1550,7 +1718,7 @@ mod tests {
 
     #[test]
     fn every_group_gates_its_tools_on_call() {
-        let tab = Some(TabFacts { kind: TabKind::Browser, shared: true });
+        let tab = Some(TabFacts { kind: TabKind::Browser, shared: true, private: false });
         for t in CATALOG {
             let mut s = on(Scope::Shared);
             s.groups.evaluate = true;
@@ -1587,10 +1755,10 @@ mod tests {
     #[test]
     fn a_missing_tab_and_an_unshared_tab_are_indistinguishable() {
         let s = on(Scope::Shared);
-        let unshared = authorize(&s, "snapshot", Some("p1"), Some(TabFacts { kind: TabKind::Browser, shared: false })).map(|t| t.name);
+        let unshared = authorize(&s, "snapshot", Some("p1"), Some(TabFacts { kind: TabKind::Browser, shared: false, private: false })).map(|t| t.name);
         let missing = authorize(&s, "snapshot", Some("p1"), None).map(|t| t.name);
         assert_eq!(unshared, missing);
-        let streaming = authorize(&on(Scope::Browser), "snapshot", Some("p1"), Some(TabFacts { kind: TabKind::Streaming, shared: true })).map(|t| t.name);
+        let streaming = authorize(&on(Scope::Browser), "snapshot", Some("p1"), Some(TabFacts { kind: TabKind::Streaming, shared: true, private: false })).map(|t| t.name);
         assert_eq!(streaming, missing);
     }
 

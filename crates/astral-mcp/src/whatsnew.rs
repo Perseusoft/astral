@@ -54,7 +54,7 @@ mod tests {
 
     #[test]
     fn every_tool_it_names_exists() {
-        for tool in ["services_list", "request_list", "request_run", "request_save", "request_history", "request_evidence", "list_tabs", "open_tab", "layout_check"] {
+        for tool in ["request_run", "request_get", "request_scenario", "request_openapi_import", "request_folder", "request_move", "request_delete", "request_collection_save", "request_collection_delete", "request_env", "request_save", "list_tabs", "activate_tab", "close_tab", "open_tab"] {
             assert!(TEXT.contains(tool), "{tool} is not in the list");
             assert!(crate::policy::spec(tool).is_some(), "{tool} is not an MCP tool");
         }

@@ -37,6 +37,7 @@ import { createEffect, createRoot, createSignal } from 'solid-js';
 
 import { computeLayers, toRect, type LayerPanel, type LayerSync, type Rect } from '../lib/native-overlap';
 import { dataStore } from './data';
+import { activeTabOf } from '../lib/browser-tabs';
 import { nativeOcclusion } from './native-occlusion';
 
 const [masks, setMasks] = createSignal(false);
@@ -104,7 +105,9 @@ function snapshot(): LayerPanel[] {
     if (p.hidden || p.minimized) continue;
     const el = typeof document !== 'undefined' ? document.querySelector(`[data-panel-id="${p.id}"]`) : null;
     if (!el) continue;
-    out.push({ id: p.id, z: p.zIndex, rect: toRect(el.getBoundingClientRect()), surface: live.get(p.id) ?? null });
+    // A browser panel's webview is its shown tab's (#214); the tab id is what Rust stacks.
+    const id = p.kind === 'browser' ? activeTabOf(p) : p.id;
+    out.push({ id, z: p.zIndex, rect: toRect(el.getBoundingClientRect()), surface: live.get(id) ?? null });
   }
   return out;
 }
@@ -269,7 +272,7 @@ function start(): void {
       void surfaces();
       void nativeOcclusion.popupRects();
       for (const p of dataStore.panels) {
-        void p.x; void p.y; void p.width; void p.height; void p.zIndex; void p.hidden; void p.minimized;
+        void p.x; void p.y; void p.width; void p.height; void p.zIndex; void p.hidden; void p.minimized; void p.activeTabId;
       }
       schedule();
     });

@@ -7,7 +7,7 @@ import type { FloatingPanel as PanelType, DataItem } from '../../store/data';
 import { dataStore } from '../../store/data';
 import { searchHome } from '../../store/search-engine';
 import { cartStore } from '../../store/cart';
-import { selectionStore, draggingPanelId, setDraggingPanelId, setResizingPanelId, beginPanelExit, endPanelExit } from '../../store/selection';
+import { selectionStore, draggingPanelId, setDraggingPanelId, setResizingPanelId, beginPanelExit, endPanelExit, panelDropTargetId, setPanelDropTargetId } from '../../store/selection';
 import { notesStore } from '../../store/notes';
 import { runAgentAction } from '../../lib/agent-action';
 import { setSnapPreview, snapArmed, snapPreview } from '../../store/arrangement';
@@ -67,11 +67,16 @@ import { SourceBadge, sourceBadgeTitle } from './SourceBadge';
 import { UadpInspector, InspectorDemoBar } from './UadpInspector';
 import { demoMode } from '../../store/demoMode';
 import { browserStore, useBrowserBlocker } from '../../store/browser';
-import { detachPanel, isDetached } from '../../store/tabwin';
+import { isDetached } from '../../store/tabwin';
 import { releasedOutside } from '../../lib/panel-detach';
 import { ComparisonTableView } from './ComparisonTableView';
 import { parseComparisonTable } from '../../lib/comparison-table';
 import { BrowserPanelBody } from '../browser/BrowserPanelBody';
+import { BrowserTabStrip } from '../browser/BrowserTabStrip';
+import { activeTabOf, isTabGroupDrop, panelTabs } from '../../lib/browser-tabs';
+import { AnchoredPopover } from '../dev/AnchoredPopover';
+import { detachTab, groupPanels, groupRefusalFor, isGroupDrop, newTab, panelDisplayTitle, panelMeta, panelTooltip } from '../../store/browser-tabs';
+import { Favicon } from '../browser/Favicon';
 import { StreamingPanelBody } from '../streaming/StreamingPanelBody';
 import { PluginPanelBody } from '../plugins/PluginPanelBody';
 // Loaded when first shown, so they stay out of the startup bundle (as the dialogs in App.tsx).
@@ -86,6 +91,7 @@ import { devmcpEnabled } from '../../store/devmcp';
 import { errorCounts } from '../../store/devtools-errors';
 import { openResourcesView } from '../../store/resources';
 import { isDefaultProfile } from '../../lib/browser-profile';
+import { isPrivateProfile } from '../../lib/private-browsing';
 import { planHeader, type HeaderItem } from '../../lib/panel-header-layout';
 import { ProfileBadge, ResourceChip, profileName, resourceChipLabel, resourceChipShown } from '../dev/PanelResourceChrome';
 import BrowserDevMenu, { type OverflowEntry } from '../dev/BrowserDevMenu';
@@ -183,7 +189,7 @@ const FloatingPanel: Component<Props> = (props) => {
   onCleanup(() => clearPanelFocus(props.panel.id));
   const [entered, setEntered] = createSignal(false);
   /** Drop-target highlight: shown when another panel is dragged over this one. */
-  const [isDropTarget, setIsDropTarget] = createSignal(false);
+  const isDropTarget = () => panelDropTargetId() === props.panel.id;
   /**
    * Motion: hasMounted controls the new CSS entrance animation.
    * false → apply .panel-entering class (400ms slide-from-left).
@@ -256,6 +262,10 @@ const FloatingPanel: Component<Props> = (props) => {
   const serviceName = createMemo(
     () => providerIdentity(props.panel.provider)?.name ?? props.panel.title,
   );
+
+  // A browser panel is named by its page: the <title>, else the host without `www.`.
+  // With tabs (#214), the shown tab's.
+  const headerTitle = () => panelDisplayTitle(props.panel);
 
   /**
    * The service's map of itself, as far as it published one.
@@ -508,7 +518,7 @@ const FloatingPanel: Component<Props> = (props) => {
    */
   const devTabId = (): string | null =>
     props.panel.kind === 'browser'
-      ? props.panel.id
+      ? activeTabOf(props.panel)
       : props.panel.kind === 'streaming'
         ? streamingStore.tabId(props.panel.id)
         : null;
@@ -747,6 +757,8 @@ const FloatingPanel: Component<Props> = (props) => {
       const target = snapTargetAt(point, canvas, { enabled: !ev.altKey });
       const rect = target ? snapRect(target, canvas) : null;
       setSnapPreview(target && rect ? { target, rect, panelId: props.panel.id } : null);
+      // A snap wins over a drop (see dropOnto): no drop target while one is armed.
+      setPanelDropTargetId(target ? null : panelUnder(point, props.panel.id));
     };
     const onMove = (ev: MouseEvent) => {
       if (!leftSlot) {
@@ -771,7 +783,9 @@ const FloatingPanel: Component<Props> = (props) => {
         updatePreview();
       }
       const armed = snapPreview();
+      const dropOn = panelDropTargetId();
       setSnapPreview(null);
+      setPanelDropTargetId(null);
       setDragging(false);
       setDraggingPanelId(null);
       window.removeEventListener('mousemove', onMove);
@@ -781,7 +795,7 @@ const FloatingPanel: Component<Props> = (props) => {
       // (#165). The panel goes back to where it was grabbed, so "Return to
       // canvas" finds it there. Only a live browser panel, and only a real drag.
       if (
-        isBrowser() && !props.panel.minimized && browserStore.isOpen(props.panel.id) &&
+        isBrowser() && !props.panel.minimized && browserStore.isOpen(activeTabOf(props.panel)) &&
         releasedOutside({
           x: ev.clientX, y: ev.clientY,
           viewport: { width: window.innerWidth, height: window.innerHeight },
@@ -789,19 +803,22 @@ const FloatingPanel: Component<Props> = (props) => {
         })
       ) {
         dataStore.movePanel(props.panel.id, grabbed.px, grabbed.py);
-        void detachPanel(props.panel.id).catch((err) => console.warn('[tabwin] detach failed:', err));
+        // With tabs (#214) only the shown one goes; it gets a panel of its own first.
+        void detachTab(activeTabOf(props.panel)).catch((err) => console.warn('[tabwin] detach failed:', err));
         return;
       }
       // After the drag flags are cleared, so the move animates into place rather
       // than teleporting — `panelTransitionStyles` suppresses transitions while
       // `dragging` is true.
       if (armed && armed.panelId === props.panel.id) snapPanelTo(props.panel.id, armed.target);
+      else if (dropOn && dropOn !== props.panel.id) dropOnto(props.panel.id, dropOn);
     };
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
     cleanupDrag = () => {
       if (frame) cancelAnimationFrame(frame);
       setSnapPreview(null);
+      setPanelDropTargetId(null);
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
     };
@@ -858,8 +875,93 @@ const FloatingPanel: Component<Props> = (props) => {
     }
   }
 
+  // Private browsing (#213): a browser panel on the ephemeral profile gets the violet frame.
+  const isPrivate = () => props.panel.kind === 'browser' && isPrivateProfile(props.panel.browserProfile);
+
+  /** The panel's page lives in its own window (#165). A browser panel is detached only with its one tab. */
+  const detached = () => {
+    if (props.panel.kind !== 'browser') return isDetached(props.panel.id);
+    const tabs = panelTabs(props.panel);
+    return tabs.length === 1 && isDetached(tabs[0]!.id);
+  };
+
+  /** A browser panel dropped on another one: the panel it may join as a tab, while the question is open. */
+  const [groupAsk, setGroupAsk] = createSignal<string | null>(null);
+  /** Two data panels dropped on each other: the panel the AI may combine this one with, while the question is open. */
+  const [aiAsk, setAiAsk] = createSignal<string | null>(null);
+  const groupAskTarget = () => {
+    const id = groupAsk();
+    return id ? dataStore.panels.find((p) => p.id === id) : undefined;
+  };
+  const aiAskTarget = () => {
+    const id = aiAsk();
+    return id ? dataStore.panels.find((p) => p.id === id) : undefined;
+  };
+  const answerGroupAsk = (join: boolean) => {
+    const target = groupAsk();
+    setGroupAsk(null);
+    if (join && target && dataStore.panels.some((p) => p.id === target)) setTimeout(() => groupPanels(props.panel.id, target), 0);
+  };
+  const answerAiAsk = (combine: boolean) => {
+    const target = aiAsk();
+    setAiAsk(null);
+    if (!combine || !target) return;
+    const src = dataStore.panels.find((p) => p.id === props.panel.id);
+    const dst = dataStore.panels.find((p) => p.id === target);
+    if (!src || !dst) return;
+    const sources = [...src.items, ...dst.items].slice(0, 20);
+    if (sources.length >= 2) runAgentAction('join', sources).catch(() => {});
+  };
+
+  /**
+   * The panel dropped on (#214, and the AI join before it): the topmost shown panel under the pointer, other
+   * than the dragged one. Canvas coordinates.
+   */
+  function panelUnder(point: { x: number; y: number }, dragged: string): string | null {
+    const src = dataStore.panels.find((p) => p.id === dragged);
+    const hit = dataStore.panels
+      // Only pairs a drop can act on: two browser panels (tabs) or two panels with items (AI join).
+      // A browser panel next to any other kind is only a move: no target, no overlay.
+      .filter((p) => (isTabGroupDrop(src, p) || (src?.kind !== 'browser' && p.kind !== 'browser' && (src?.items.length ?? 0) > 0 && p.items.length > 0)))
+      .filter((p) => p.id !== dragged && !p.hidden && !(p.kind === 'browser' ? panelTabs(p).length === 1 && isDetached(panelTabs(p)[0]!.id) : isDetached(p.id)))
+      .filter((p) => point.x >= p.x && point.x <= p.x + p.width && point.y >= p.y && point.y <= p.y + (p.minimized ? 36 : p.height))
+      .sort((a, b) => b.zIndex - a.zIndex)[0];
+    return hit?.id ?? null;
+  }
+
+  /**
+   * Drop one panel on another. Two browser panels: the dragged one's tabs join the target (#214), unless their
+   * profiles differ (the overlay said so). Two panels with items: ask, then the AI join. Not while a snap is armed: panels sit
+   * 10px from the canvas edge, so a drag into an edge zone passes over whatever is parked there, and "merge
+   * these two" and "put this panel in the left half" are far apart; the snap has a preview, so it wins.
+   * After the dragged panel's own mouseup: grouping closes that panel, and its drag must have ended first.
+   */
+  function dropOnto(srcId: string, targetId: string): void {
+    if (isGroupDrop(srcId, targetId)) {
+      // The user may only be moving the panel: ask before it joins the other one's tabs.
+      if (!groupRefusalFor(srcId, targetId)) setGroupAsk(targetId);
+      return;
+    }
+    const srcPanel = dataStore.panels.find((p) => p.id === srcId);
+    const dstPanel = dataStore.panels.find((p) => p.id === targetId);
+    // A browser panel next to another kind, or an empty panel, is only a move. Otherwise ask first.
+    if (!srcPanel || !dstPanel || srcPanel.kind === 'browser' || dstPanel.kind === 'browser') return;
+    if (srcPanel.items.length === 0 || dstPanel.items.length === 0) return;
+    setAiAsk(targetId);
+  }
+
+  /**
+   * A browser panel dragged onto this browser panel joins it as tabs (#214);
+   * any other pair keeps the AI join. `refused` when their profiles differ.
+   */
+  const dropKind = (): 'group' | 'refused' | 'join' => {
+    const src = draggingPanelId();
+    if (!src || !isGroupDrop(src, props.panel.id)) return 'join';
+    return groupRefusalFor(src, props.panel.id) ? 'refused' : 'group';
+  };
+
   return (
-    <div style={{
+    <div data-private-panel={isPrivate() ? 'true' : undefined} style={{
       position: 'absolute',
       left: `${props.panel.x}px`, top: `${props.panel.y}px`,
       width: `${props.panel.width}px`,
@@ -868,9 +970,9 @@ const FloatingPanel: Component<Props> = (props) => {
       background: 'var(--panel-bg)',
       "backdrop-filter": 'var(--panel-blur)',
       "-webkit-backdrop-filter": 'var(--panel-blur)',
-      border: `1px solid ${focused() ? 'var(--panel-focus-ring)' : maximized() ? color() + '40' : 'var(--border-default)'}`,
+      border: `1px solid ${isPrivate() ? 'var(--private-border)' : focused() ? 'var(--panel-focus-ring)' : maximized() ? color() + '40' : 'var(--border-default)'}`,
       "border-radius": maximized() ? '0' : '10px',
-      overflow: 'hidden', display: isDetached(props.panel.id) ? 'none' : 'flex', "flex-direction": 'column',
+      overflow: 'hidden', display: detached() ? 'none' : 'flex', "flex-direction": 'column',
       // The ring is border-colour plus a box-shadow glow: width never changes,
       // so the native webview bounds do not move.
       "box-shadow": maximized()
@@ -899,45 +1001,16 @@ const FloatingPanel: Component<Props> = (props) => {
       }}
       onFocusIn={() => focusPanel(props.panel.id)}
       onMouseDown={() => dataStore.bringToFront(props.panel.id)}
-      onMouseEnter={() => {
-        // Show drop-to-merge affordance when another panel is being dragged over this one
-        if (draggingPanelId() && draggingPanelId() !== props.panel.id) {
-          setIsDropTarget(true);
-        }
-      }}
-      onMouseLeave={() => setIsDropTarget(false)}
-      onMouseUp={() => {
-        // If a foreign panel was dropped onto this one, trigger a merge.
-        //
-        // Not while a snap is armed. Panels sit 10px from the canvas edge, so a
-        // drag into the left edge zone passes over whatever is already parked
-        // there — and "merge these two services into one synthesis" and "put
-        // this panel in the left half" are about as far apart as two outcomes of
-        // one gesture can be. The snap wins because it is the one with a
-        // preview: the user can see what is about to happen and has chosen it.
-        const srcId = draggingPanelId();
-        if (srcId && srcId !== props.panel.id && isDropTarget() && !snapArmed()) {
-          setIsDropTarget(false);
-          const srcPanel = dataStore.panels.find(p => p.id === srcId);
-          const dstPanel = dataStore.panels.find(p => p.id === props.panel.id);
-          if (srcPanel && dstPanel) {
-            const sources = [...srcPanel.items, ...dstPanel.items].slice(0, 20);
-            if (sources.length >= 2) {
-              runAgentAction('join', sources).catch(() => {});
-            }
-          }
-        }
-      }}
     >
       {/* Drop-to-merge overlay — suppressed while a snap is armed, for the reason
           given on the mouseup handler above. */}
       <Show when={isDropTarget() && !snapArmed()}>
-        <div style={{
+        <div data-drop-overlay={dropKind()} style={{
           position: 'absolute',
           inset: '0',
           'border-radius': 'inherit',
-          border: '2px solid #FF7A3D',
-          'box-shadow': '0 0 0 4px rgba(255,122,61,0.18), inset 0 0 32px rgba(255,122,61,0.10)',
+          border: `2px solid ${dropKind() === 'refused' ? 'var(--text-muted)' : '#FF7A3D'}`,
+          'box-shadow': dropKind() === 'refused' ? 'none' : '0 0 0 4px rgba(255,122,61,0.18), inset 0 0 32px rgba(255,122,61,0.10)',
           'z-index': '200',
           display: 'flex',
           'align-items': 'center',
@@ -955,25 +1028,92 @@ const FloatingPanel: Component<Props> = (props) => {
             'border-radius': '10px',
             'backdrop-filter': 'blur(10px)',
           }}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#FF7A3D" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M6 3v12a4 4 0 004 4h8M18 3v6" />
-              <path d="m14 7 4-4 4 4" />
-            </svg>
-            <span style={{ 'font-size': '12px', 'font-weight': '600', color: '#FF7A3D' }}>{t('panel.drop_to_merge')}</span>
+            <Show
+              when={dropKind() === 'join'}
+              fallback={
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={dropKind() === 'refused' ? 'currentColor' : '#FF7A3D'} stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style={{ color: 'var(--text-muted)' }}>
+                  {dropKind() === 'refused' ? <><circle cx="12" cy="12" r="9" /><path d="m5.6 5.6 12.8 12.8" /></> : <><rect x="3" y="7" width="18" height="13" rx="2" /><path d="M3 7l2-3h6l2 3" /></>}
+                </svg>
+              }
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#FF7A3D" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M6 3v12a4 4 0 004 4h8M18 3v6" />
+                <path d="m14 7 4-4 4 4" />
+              </svg>
+            </Show>
+            <span style={{ 'font-size': '12px', 'font-weight': '600', color: dropKind() === 'refused' ? 'var(--text-secondary)' : '#FF7A3D' }}>
+              {t(dropKind() === 'group' ? 'panel.drop_to_group' : dropKind() === 'refused' ? 'panel.drop_refused_profile' : 'panel.drop_to_merge')}
+            </span>
           </div>
         </div>
+      </Show>
+      <Show when={groupAsk() && headerRef && groupAskTarget()}>
+        <AnchoredPopover
+          anchor={headerRef!}
+          role="alertdialog"
+          label={t('panel.group_ask_title')}
+          width={300}
+          trapFocus
+          onClose={() => answerGroupAsk(false)}
+          attrs={{ 'data-group-ask': '' }}
+        >
+          <div style={{ padding: '12px', display: 'flex', 'flex-direction': 'column', gap: '10px' }}>
+            <div style={{ 'font-size': 'var(--font-ui)', 'font-weight': '600', color: 'var(--text-primary)' }}>{t('panel.group_ask_title')}</div>
+            <div style={{ 'font-size': 'var(--font-small)', color: 'var(--text-secondary)', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>
+              {t('panel.group_ask_body', { target: panelDisplayTitle(groupAskTarget()!) })}
+            </div>
+            <div style={{ display: 'flex', gap: '6px', 'justify-content': 'flex-end' }}>
+              <button type="button" data-group-ask-move onClick={() => answerGroupAsk(false)} style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', 'border-radius': 'var(--radius-md)', color: 'var(--text-primary)', cursor: 'pointer', 'font-family': 'inherit', 'font-size': 'var(--font-small)', padding: '4px 10px' }}>
+                {t('panel.group_ask_move')}
+              </button>
+              <button type="button" data-group-ask-join onClick={() => answerGroupAsk(true)} style={{ background: 'var(--accent)', border: '1px solid var(--accent)', 'border-radius': 'var(--radius-md)', color: 'var(--accent-contrast, #fff)', cursor: 'pointer', 'font-family': 'inherit', 'font-size': 'var(--font-small)', 'font-weight': '600', padding: '4px 10px' }}>
+                {t('panel.group_ask_join')}
+              </button>
+            </div>
+          </div>
+        </AnchoredPopover>
+      </Show>
+      <Show when={aiAsk() && headerRef && aiAskTarget()}>
+        <AnchoredPopover
+          anchor={headerRef!}
+          role="alertdialog"
+          label={t('panel.ai_ask_title')}
+          width={300}
+          trapFocus
+          onClose={() => answerAiAsk(false)}
+          attrs={{ 'data-ai-ask': '' }}
+        >
+          <div style={{ padding: '12px', display: 'flex', 'flex-direction': 'column', gap: '10px' }}>
+            <div style={{ 'font-size': 'var(--font-ui)', 'font-weight': '600', color: 'var(--text-primary)' }}>{t('panel.ai_ask_title')}</div>
+            <div style={{ 'font-size': 'var(--font-small)', color: 'var(--text-secondary)', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>
+              {t('panel.ai_ask_body', { target: panelDisplayTitle(aiAskTarget()!) })}
+            </div>
+            <div style={{ display: 'flex', gap: '6px', 'justify-content': 'flex-end' }}>
+              <button type="button" data-ai-ask-move onClick={() => answerAiAsk(false)} style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', 'border-radius': 'var(--radius-md)', color: 'var(--text-primary)', cursor: 'pointer', 'font-family': 'inherit', 'font-size': 'var(--font-small)', padding: '4px 10px' }}>
+                {t('panel.group_ask_move')}
+              </button>
+              <button type="button" data-ai-ask-combine onClick={() => answerAiAsk(true)} style={{ background: 'var(--accent)', border: '1px solid var(--accent)', 'border-radius': 'var(--radius-md)', color: 'var(--accent-contrast, #fff)', cursor: 'pointer', 'font-family': 'inherit', 'font-size': 'var(--font-small)', 'font-weight': '600', padding: '4px 10px' }}>
+                {t('panel.ai_ask_combine')}
+              </button>
+            </div>
+          </div>
+        </AnchoredPopover>
       </Show>
 
       {/* Header */}
       <div ref={headerRef} data-tour="panel-header" data-header-width={headerWidth()} data-tip-side={props.panel.kind === 'browser' || props.panel.kind === 'streaming' ? 'above' : undefined} onMouseDown={onDragStart} style={{
         height: '36px', "flex-shrink": '0', display: 'flex', "align-items": 'center', "justify-content": 'space-between',
-        padding: '0 10px', background: 'var(--surface-1)',
-        "border-bottom": props.panel.minimized ? 'none' : '1px solid var(--border-subtle)',
+        padding: '0 10px', background: isPrivate() ? 'var(--private-bg)' : 'var(--surface-1)',
+        "border-bottom": props.panel.minimized ? 'none' : `1px solid ${isPrivate() ? 'var(--private-border)' : 'var(--border-subtle)'}`,
         cursor: maximized() ? 'default' : 'grab', "user-select": 'none',
       }}>
         <div style={{ display: 'flex', "align-items": 'center', gap: '8px', "min-width": '0', flex: '1' }}>
-          <div style={{ width: '8px', height: '8px', "border-radius": '50%', background: color(), "flex-shrink": '0' }} />
-          <span style={{ "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-medium)', color: 'var(--text-secondary)', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>{props.panel.title}</span>
+          <Favicon
+            src={panelMeta(props.panel)?.favicon}
+            size={14}
+            fallback={<div style={{ width: '8px', height: '8px', "border-radius": '50%', background: color(), "flex-shrink": '0' }} />}
+          />
+          <span style={{ "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-medium)', color: 'var(--text-secondary)', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }} data-panel-title title={props.panel.kind === 'browser' ? panelTooltip(props.panel) : headerTitle()}>{headerTitle()}</span>
           <DevAgentDot tabId={devTabId()} />
           <Show when={props.panel.kind === 'browser' && !movedItem('profile')}>
             <ProfileBadge profile={props.panel.browserProfile} compact={compactItem('profile')} />
@@ -1014,7 +1154,7 @@ const FloatingPanel: Component<Props> = (props) => {
               open this page in a profile and clear site data live here. Any
               panel gets it when badges did not fit (see the header budget). */}
           <Show when={menuAlways() || overflowEntries().length > 0}>
-            <BrowserDevMenu panelId={props.panel.id} accent={color()} siteActions={isBrowser()} extra={overflowEntries()} />
+            <BrowserDevMenu panelId={isBrowser() ? activeTabOf(props.panel) : props.panel.id} accent={color()} siteActions={isBrowser()} extra={overflowEntries()} />
           </Show>
           <Show when={inboxOpen() && devTabId()}>
             <Suspense>
@@ -1333,13 +1473,31 @@ const FloatingPanel: Component<Props> = (props) => {
           Always mounted (never conditionally removed) so the webview persists
           across minimize/restore cycles. The component handles hide/show internally. */}
       <Show when={props.panel.kind === 'browser'}>
-        <BrowserPanelBody
-          panelId={props.panel.id}
-          initialUrl={props.panel.browserUrl ?? searchHome()}
-          minimized={props.panel.minimized ?? false}
-          onResizeStart={onResizeStart}
-          profile={props.panel.browserProfile}
-        />
+        {/* Tabs (#214): one body per tab, each its own webview. Only the shown
+            tab's body is drawn; the others keep their webview alive, parked.
+            Keyed by tab id, so a reorder never remounts (or reloads) a tab. */}
+        <Show when={!props.panel.minimized && panelTabs(props.panel).length > 1}>
+          <BrowserTabStrip
+            panelId={props.panel.id}
+            tabs={panelTabs(props.panel)}
+            activeId={activeTabOf(props.panel)}
+            private={isPrivate()}
+          />
+        </Show>
+        <For each={panelTabs(props.panel).map((tab) => tab.id)}>
+          {(tabId) => (
+            <BrowserPanelBody
+              panelId={tabId}
+              hostId={props.panel.id}
+              inactive={activeTabOf(props.panel) !== tabId}
+              initialUrl={panelTabs(props.panel).find((tab) => tab.id === tabId)?.url || searchHome()}
+              minimized={props.panel.minimized ?? false}
+              onResizeStart={onResizeStart}
+              onNewTab={panelTabs(props.panel).length === 1 ? () => newTab(props.panel.id) : undefined}
+              profile={props.panel.browserProfile}
+            />
+          )}
+        </For>
       </Show>
 
       {/* A streaming service mounted inside Astral. Same always-mounted rule as

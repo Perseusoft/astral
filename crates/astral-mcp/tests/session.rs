@@ -285,7 +285,7 @@ async fn a_scripted_session_end_to_end() {
     let (bad, _) = c.request("resources/subscribe", json!({"uri": "astral://tabs/panel-2/errors"})).await;
     assert!(bad.get("error").is_some(), "{bad}");
     let groups = host.hub.errors.list("panel-1", 0).groups;
-    server.notify_errors("panel-1", TabFacts { kind: TabKind::Browser, shared: true }, &groups);
+    server.notify_errors("panel-1", TabFacts { kind: TabKind::Browser, shared: true, private: false }, &groups);
     let note = c.recv().await;
     assert_eq!(note["method"], "notifications/resources/updated", "{note}");
     assert_eq!(note["params"]["uri"], "astral://tabs/panel-1/errors");
@@ -599,7 +599,7 @@ async fn the_instructions_carry_whats_new_and_the_outdated_hint_only_when_it_app
     let (mut c, _t) = start_bridge(paths.clone());
     let (init, _) = c.request("initialize", hello("claude-code")).await;
     let instructions = init["result"]["instructions"].as_str().unwrap().to_owned();
-    assert!(instructions.contains(&format!("New in {}", astral_mcp::whatsnew::version())) && instructions.contains("services_list") && instructions.contains("astral://whats-new"), "{instructions}");
+    assert!(instructions.contains(&format!("New in {}", astral_mcp::whatsnew::version())) && instructions.contains("request_scenario") && instructions.contains("astral://whats-new"), "{instructions}");
     assert!(!instructions.contains("out of date"), "no hint while the files are current: {instructions}");
     assert_eq!(instructions, astral_mcp::server::instructions(false));
 
@@ -648,7 +648,7 @@ async fn notify_methods_do_not_panic_off_the_runtime() {
     let joined = std::thread::spawn(move || {
         s.notify_resources_changed();
         s.notify_tools_changed();
-        s.notify_errors("panel-1", TabFacts { kind: TabKind::Browser, shared: true }, &[]);
+        s.notify_errors("panel-1", TabFacts { kind: TabKind::Browser, shared: true, private: false }, &[]);
     })
     .join();
     assert!(joined.is_ok(), "a notify method panicked off the runtime");

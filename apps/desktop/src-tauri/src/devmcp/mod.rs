@@ -496,7 +496,7 @@ impl DevMcp {
         label_of_tab(tab_id)
             .as_deref()
             .and_then(tab_of_label)
-            .is_some_and(|(_, kind)| tab_reachable(&settings, kind, self.is_shared(tab_id)))
+            .is_some_and(|(_, kind)| tab_reachable(&settings, kind, self.is_shared(tab_id), is_user_private_id(tab_id)))
     }
 
     /// Every tab webview that exists, with its kind.
@@ -656,7 +656,8 @@ impl DevMcp {
     /// Astral's chat opened (those belong to that chat).
     fn auto_share_new_tab(&self, tab_id: &str, opened_with: Option<&Url>) {
         let Some((_, TabKind::Browser)) = label_of_tab(tab_id).as_deref().and_then(tab_of_label) else { return };
-        if tab_id.starts_with("panel-chat-") || self.is_shared(tab_id) || !self.settings.read().is_ok_and(|s| s.enabled) {
+        // A user's private tab (#213) is never shared by a rule: only by the person, by hand.
+        if !auto_share_allowed(tab_id) || self.is_shared(tab_id) || !self.settings.read().is_ok_and(|s| s.enabled) {
             return;
         }
         let Ok(wv) = self.webview(tab_id) else { return };
@@ -779,7 +780,7 @@ impl DevMcp {
         // The drawer works with Developer mode off too: a local-only capture
         // (the MCP socket is closed then, and no agent log is kept).
         let watched = kind == TabKind::Browser && self.is_watched(id);
-        if tab_reachable(settings, kind, self.is_shared(id)) {
+        if tab_reachable(settings, kind, self.is_shared(id), is_user_private_id(id)) {
             Some(CaptureConfig { bodies: settings.groups.network || watched, full: true, slow_api_ms })
         } else if watched {
             Some(CaptureConfig { bodies: true, full: true, slow_api_ms })
@@ -1446,7 +1447,7 @@ impl Host for DevMcp {
         if let Some((_, kind)) = label_of_tab(tab_id).as_deref().and_then(tab_of_label) {
             if let Ok(guard) = self.server.try_lock() {
                 if let Some(s) = guard.as_ref() {
-                    s.notify_errors(tab_id, TabFacts { kind, shared: self.is_shared(tab_id) }, changed);
+                    s.notify_errors(tab_id, TabFacts { kind, shared: self.is_shared(tab_id), private: is_user_private_id(tab_id) }, changed);
                 }
             }
         }
@@ -1729,6 +1730,31 @@ pub fn popup_opened(tab_id: &str, url: &str) {
     if st.agent_reachable(tab_id) {
         st.hub.note_popup(tab_id, url);
     }
+}
+
+/// A private tab of the user (ephemeral profile; not an agent's or the chat's,
+/// whose test data is theirs to keep) closed: its page addresses leave the
+/// in-memory perf histories too (#213). Call before the profile is forgotten.
+pub fn private_tab_closing(tab_id: &str) {
+    if !is_user_private(tab_id, crate::commands::browser_profile::known_profile_of(tab_id).as_ref()) {
+        return;
+    }
+    if let Ok(st) = state() {
+        st.hub.forget_private(tab_id);
+    }
+}
+
+fn is_user_private(tab_id: &str, profile: Option<&TabProfile>) -> bool {
+    astral_mcp::policy::is_user_private_tab(tab_id, profile == Some(&TabProfile::Ephemeral))
+}
+
+/// May an origin rule share this tab? Not Astral's chat tabs, and never a user's private tab (#213).
+fn auto_share_allowed(tab_id: &str) -> bool {
+    !tab_id.starts_with("panel-chat-") && !is_user_private_id(tab_id)
+}
+
+fn is_user_private_id(tab_id: &str) -> bool {
+    is_user_private(tab_id, crate::commands::browser_profile::known_profile_of(tab_id).as_ref())
 }
 
 /// A tab is gone: drop its buffers, its share flag and its install record.
@@ -2626,6 +2652,36 @@ mod tests {
         assert_eq!(hist[0]["tabId"], "panel-1");
         for k in ["navId", "seq", "url", "ts", "phase", "navType", "vitals", "loadMs", "transferBytes", "resourceCount"] {
             assert!(hist[0].get(k).is_some(), "{k} missing: {hist}");
+        }
+    }
+
+    #[test]
+    fn only_a_users_private_tab_is_scrubbed_from_the_perf_history() {
+        assert!(is_user_private("panel-1", Some(&TabProfile::Ephemeral)));
+        assert!(!is_user_private("panel-1", Some(&TabProfile::Default)));
+        assert!(!is_user_private("panel-1", None));
+        assert!(!is_user_private("panel-mcp-ab", Some(&TabProfile::Ephemeral)), "an agent's test tab");
+        assert!(!is_user_private("panel-chat-ab", Some(&TabProfile::Ephemeral)), "the chat's tab");
+    }
+
+    #[test]
+    fn an_origin_rule_never_shares_a_users_private_tab() {
+        use crate::commands::browser_profile::{forget, remember};
+        remember("panel-autoshare-priv", TabProfile::Ephemeral);
+        remember("panel-autoshare-def", TabProfile::Default);
+        remember("panel-mcp-autoshare", TabProfile::Ephemeral);
+        assert!(!auto_share_allowed("panel-autoshare-priv"), "a user's private tab");
+        assert!(auto_share_allowed("panel-autoshare-def"));
+        assert!(auto_share_allowed("panel-mcp-autoshare"), "an agent's own test tab");
+        assert!(!auto_share_allowed("panel-chat-1"));
+        assert!(auto_share_allowed("panel-autoshare-unknown"));
+        // The scope check agrees: a private tab is unreachable until the person shares it.
+        let settings = Settings { enabled: true, scope: astral_mcp::policy::Scope::Browser, ..Settings::default() };
+        assert!(!tab_reachable(&settings, TabKind::Browser, false, is_user_private_id("panel-autoshare-priv")));
+        assert!(tab_reachable(&settings, TabKind::Browser, true, is_user_private_id("panel-autoshare-priv")));
+        assert!(tab_reachable(&settings, TabKind::Browser, false, is_user_private_id("panel-autoshare-def")));
+        for id in ["panel-autoshare-priv", "panel-autoshare-def", "panel-mcp-autoshare"] {
+            forget(id);
         }
     }
 

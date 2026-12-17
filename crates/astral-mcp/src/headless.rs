@@ -217,8 +217,8 @@ mod tests {
     #[test]
     fn headless_settings_reach_every_browser_tab_and_allow_tests() {
         let s = headless_settings();
-        assert!(tab_reachable(&s, TabKind::Browser, false));
-        assert!(!tab_reachable(&s, TabKind::Streaming, true));
+        assert!(tab_reachable(&s, TabKind::Browser, false, false));
+        assert!(!tab_reachable(&s, TabKind::Streaming, true, false));
         for g in [ToolGroup::Tests, ToolGroup::Network, ToolGroup::Console, ToolGroup::Errors] {
             assert!(s.groups.allows(g), "{g:?}");
         }
