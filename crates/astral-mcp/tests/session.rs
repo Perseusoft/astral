@@ -599,7 +599,7 @@ async fn the_instructions_carry_whats_new_and_the_outdated_hint_only_when_it_app
     let (mut c, _t) = start_bridge(paths.clone());
     let (init, _) = c.request("initialize", hello("claude-code")).await;
     let instructions = init["result"]["instructions"].as_str().unwrap().to_owned();
-    assert!(instructions.contains(&format!("New in {}", astral_mcp::whatsnew::version())) && instructions.contains("services_list") && instructions.contains("astral://whats-new"), "{instructions}");
+    assert!(instructions.contains(&format!("New in {}", astral_mcp::whatsnew::version())) && instructions.contains("request_scenario") && instructions.contains("astral://whats-new"), "{instructions}");
     assert!(!instructions.contains("out of date"), "no hint while the files are current: {instructions}");
     assert_eq!(instructions, astral_mcp::server::instructions(false));
 
