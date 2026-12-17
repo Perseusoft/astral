@@ -23,3 +23,8 @@ cae626a6f56c0bae67313f594f06c7c72822b8e0:crates/astral-mcp/src/requests/expect.r
 cae626a6f56c0bae67313f594f06c7c72822b8e0:crates/astral-mcp/src/requests/import.rs:curl-auth-user:784
 cae626a6f56c0bae67313f594f06c7c72822b8e0:crates/astral-mcp/src/requests/import.rs:curl-auth-user:788
 cae626a6f56c0bae67313f594f06c7c72822b8e0:crates/astral-mcp/src/requests/import.rs:curl-auth-header:736
+# 0.2.14 fixture (#212), owner-approved 17 Dec 2026: a made-up Stripe-shaped key
+# ("sk_live_51H8abcDEF…", an alphabet run) in tests of requests/openapi.rs checking that
+# OpenAPI examples never copy a credential literal. The tests now build it at run time.
+31515fa370aba5c7c3fb9c794810e3e6b64edfb9:crates/astral-mcp/src/requests/openapi.rs:stripe-access-token:1188
+500d811e2c1f04244624127197a67689e5a6aa81:crates/astral-mcp/src/requests/openapi.rs:stripe-access-token:1021
