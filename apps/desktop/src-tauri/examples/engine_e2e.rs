@@ -339,6 +339,37 @@ async fn scenario(app: tauri::AppHandle, home: PathBuf) {
     check("drawer: an unknown request is refused", bad["isError"] == true, &text(&bad));
     let after = mcp.call("screenshot", json!({"tabId": tab})).await["content"][0]["data"].as_str().unwrap_or_default().to_owned();
     check("the drawer is gone afterwards", after == plain_before, "the overlay stayed on the page");
+
+    // ── Annotations (#216): shapes drawn over the page for the one shot ──
+    let red = |p: &[u8]| -> usize {
+        let Ok(mut reader) = png::Decoder::new(std::io::Cursor::new(p)).read_info() else { return 0 };
+        let mut buf = vec![0; reader.output_buffer_size().unwrap_or(0)];
+        let Ok(info) = reader.next_frame(&mut buf) else { return 0 };
+        let n = info.color_type.samples();
+        buf[..info.buffer_size()].chunks(n).filter(|c| c[0] > 200 && c[1] < 90 && c[2] < 90).count()
+    };
+    let plain_red = red(&shot_png(&page));
+    let annotated = shot_png(&mcp.call("screenshot", json!({"tabId": tab, "annotate": [
+        {"shape": "arrow", "to": {"css": "#login-email"}, "text": "Type your email here"},
+        {"shape": "rect", "target": {"css": "#login-password"}},
+        {"shape": "step", "target": {"css": "#login-email"}, "n": 1},
+        {"shape": "circle", "target": {"css": "#login-password"}, "color": "blue"},
+        {"shape": "text", "at": {"x": 24, "y": 24}, "text": "Sign-in page"}
+    ]})).await);
+    let added = red(&annotated);
+    check("annotate: the shapes are in the picture (red pixels added)", annotated.starts_with(b"\x89PNG") && added > plain_red + 500, &format!("red px {plain_red} -> {added}"));
+    let hl = shot_png(&mcp.call("screenshot", json!({"tabId": tab, "annotate": [{"shape": "highlight", "target": {"css": "#login-email"}}]})).await);
+    check("annotate: highlight dims the rest of the page", dark(&hl) > dark(&shot_png(&page)) || hl != shot_png(&page), &format!("dark {} vs {}", dark(&hl), dark(&shot_png(&page))));
+    let gone = mcp.call("screenshot", json!({"tabId": tab})).await["content"][0]["data"].as_str().unwrap_or_default().to_owned();
+    check("annotate: the shapes are gone afterwards", gone == plain_before, "the annotations stayed on the page");
+    let missing = mcp.call("screenshot", json!({"tabId": tab, "annotate": [{"shape": "rect", "target": {"css": "#no-such-element"}}]})).await;
+    check("annotate: a missing target is refused and names the annotation", missing["isError"] == true && text(&missing).contains("annotate[0]"), &text(&missing));
+    let in_script = text(&mcp.call("run_script", json!({"tabId": tab, "code": "const s = await astral.screenshot({annotate: [{shape: 'rect', target: {css: '#login-email'}}]}); return s.taken && s.bytes > 100;"})).await);
+    check("astral.screenshot({annotate}) in a script", in_script.contains("\"result\":true"), &in_script);
+    if let Some(dir) = &out {
+        let _ = std::fs::write(dir.join("engine_e2e-annotated.png"), &annotated);
+        let _ = std::fs::write(dir.join("engine_e2e-highlight.png"), &hl);
+    }
     let shown = text(&mcp.call("devtools_show", json!({"tabId": tab, "requestId": seq, "detail": "response"})).await);
     check("devtools_show opens the Response tab", shown.contains("\"detailTab\":\"response\""), &shown);
     let _ = mcp.call("devtools_show", json!({"tabId": tab, "close": true})).await;
