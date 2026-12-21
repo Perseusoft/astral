@@ -238,7 +238,7 @@ mod tests {
         s.evidence = Evidence {
             url: Some("http://127.0.0.1:4555/login".into()),
             title: Some("Sign in".into()),
-            screenshots: vec![Shot { file: "03-step2-failure.png".into(), name: "failure".into(), auto: true, bytes: 1, ts: 0 }],
+            screenshots: vec![Shot { file: "03-step2-failure.png".into(), name: "failure".into(), auto: true, bytes: 1, ts: 0, annotated: false }],
             network: Some(NetEvidence { total: 2, failed: 1, lines: vec![], failing: vec![json!({ "method": "POST", "url": "http://127.0.0.1:4555/api/auth/login", "status": 401 })], truncated: false }),
             console: vec![ConsoleLine { level: "error".into(), kind: None, text: "Login failed".into(), source: None }],
             ..Evidence::default()
@@ -262,7 +262,7 @@ mod tests {
         let mut s = step(1, Status::Failed);
         s.error = Some("no element matches role=button name=\"Pay\"".into());
         s.actions = vec![action("textbox \"Email\"", true), action("button \"Pay\"", false)];
-        s.evidence.screenshots = vec![Shot { file: "02-step1-failure.dom.txt".into(), name: "failure".into(), auto: true, bytes: 1, ts: 0 }];
+        s.evidence.screenshots = vec![Shot { file: "02-step1-failure.dom.txt".into(), name: "failure".into(), auto: true, bytes: 1, ts: 0, annotated: false }];
         r.steps = vec![s];
         let f = of_report(&r, Path::new("/o")).unwrap();
         assert_eq!(f.kind, FailureKind::Action);

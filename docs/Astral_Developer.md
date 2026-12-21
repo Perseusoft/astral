@@ -505,7 +505,8 @@ await astral.screenshot({ name: 'sign-up', annotate: [
 - **Errores claros:** forma desconocida, falta `target`, `text` o `n`, o un objetivo que no se encuentra fallan la captura nombrando el índice (`annotate[1] (rect): the target: no visible element matches …`). Nada se fotografía a medias.
 - **Composición:** funciona con `fullPage`, `selector`, `clip`, `scale`, `mask` y `drawer`. Sin región ni `fullPage`, el primer elemento fuera de la vista se desplaza a la vista (y se restaura al terminar); con una región, un objetivo fuera de ella simplemente no sale.
 - **Alcance:** iframes y `canvas` sólo por coordenadas. No marca imágenes ya guardadas ni hay edición a mano. En un motor que no pinta páginas (el runner sin navegador) la captura es un snapshot de texto y `annotate` no tiene efecto.
-- Verificado con tests unitarios (validación en Rust y dibujo en jsdom); los píxeles reales en un motor no se han comprobado.
+- Verificado con tests unitarios (validación en Rust y dibujo en jsdom) y de extremo a extremo en macOS (WKWebView) con `engine_e2e`, que mira píxeles reales; Windows (WebView2) y Linux (WebKitGTK) no verificados.
+- Una captura anotada lo dice: el resultado de la herramienta trae `annotated` (marcas dibujadas) y, si alguna cae fuera de la imagen, `outsideTheImage`; en un test run el informe marca la captura como «annotated». Si un elemento anotado se mueve mientras se hace la foto (una animación), la captura se descarta con un error. Un objetivo recortado por un contenedor con scroll se lleva a la vista; uno recortado sólo en parte se deja donde está.
 
 ## 3b. Señales de acción (#112)
 

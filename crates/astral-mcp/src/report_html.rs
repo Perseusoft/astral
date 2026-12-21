@@ -447,6 +447,7 @@ fn evidence(h: &mut String, e: &Evidence) {
         h.push_str("<h3>Screenshots</h3><div class=\"shots\">");
         for s in &e.screenshots {
             let label = if s.auto { format!("{} (automatic)", s.name) } else { s.name.clone() };
+            let label = if s.annotated { format!("{label} (annotated)") } else { label };
             match (file_href(&s.file), dom_href(&s.file)) {
                 (_, Some(f)) => {
                     let _ = write!(h, "<a href=\"{f}\" target=\"_blank\"><span>{} (DOM snapshot)</span></a>", esc(&label));
@@ -638,10 +639,10 @@ mod tests {
                 url: Some("http://127.0.0.1:4555/".into()),
                 title: Some("DevLab".into()),
                 screenshots: vec![
-                    Shot { file: "01-pay.png".into(), name: "failure".into(), auto: true, bytes: 1, ts: 0 },
-                    Shot { file: "../../evil.png".into(), name: "x".into(), auto: false, bytes: 1, ts: 0 },
-                    Shot { file: "03-step1-failure.dom.txt".into(), name: "failure".into(), auto: true, bytes: 1, ts: 0 },
-                    Shot { file: "../x.dom.txt".into(), name: "y".into(), auto: true, bytes: 1, ts: 0 },
+                    Shot { file: "01-pay.png".into(), name: "failure".into(), auto: true, bytes: 1, ts: 0, annotated: false },
+                    Shot { file: "../../evil.png".into(), name: "x".into(), auto: false, bytes: 1, ts: 0, annotated: false },
+                    Shot { file: "03-step1-failure.dom.txt".into(), name: "failure".into(), auto: true, bytes: 1, ts: 0, annotated: false },
+                    Shot { file: "../x.dom.txt".into(), name: "y".into(), auto: true, bytes: 1, ts: 0, annotated: false },
                 ],
                 network: Some(NetEvidence { total: 3, failed: 1, lines: vec!["4 POST /api/pay 500 90ms".into()], failing: vec![json!({"method": "POST", "url": "/api/pay", "status": 500, "durationMs": 90, "responseBody": "{\"error\":\"card declined\"}"})], truncated: false }),
                 ..Evidence::default()

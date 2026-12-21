@@ -30,14 +30,20 @@ function page() {
     return { left: b[0], top: b[1], width: b[2], height: b[3], right: b[0] + b[2], bottom: b[1] + b[3], x: b[0], y: b[1] };
   };
   Object.defineProperty(w.HTMLElement.prototype, 'offsetParent', { get() { return this.parentNode; } });
-  w.scrollTo = () => {};
+  // A scroll position the tests can watch: scrollTo moves it, calls are recorded.
+  const scrollCalls = [];
+  let sy = 0;
+  Object.defineProperty(w, 'scrollY', { get: () => sy, configurable: true });
+  Object.defineProperty(w, 'pageYOffset', { get: () => sy, configurable: true });
+  w.scrollTo = (o) => { scrollCalls.push(o); sy = o.top ?? 0; };
+  const scrollTo = (v) => { sy = v; };
   w.eval(src);
   const call = async (op, args) => JSON.parse(await w.__astralDev.call(op, JSON.stringify(args || {})));
   // The cover's shadow root is closed: capture it as it is attached.
   const roots = [];
   const attach = w.Element.prototype.attachShadow;
   w.Element.prototype.attachShadow = function patched(init) { const r = attach.call(this, init); roots.push(r); return r; };
-  return { w, d: w.document, call, roots, boxes };
+  return { w, d: w.document, call, roots, boxes, scrollCalls, scrollTo };
 }
 const kinds = (root) => [...root.querySelector('svg').children].map((n) => n.localName);
 const all = (root, sel) => [...root.querySelectorAll(sel)];
@@ -58,12 +64,16 @@ test('every shape draws SVG from locators, refs, css and points; the svg sits un
   ] });
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(r.value.annotated, 6);
+  assert.deepEqual(r.value.skipped, []);
   assert.equal(r.value.changed, true);
   const root = p.roots[0];
   const svg = root.querySelector('svg');
   assert.equal(svg.namespaceURI, 'http://www.w3.org/2000/svg');
   const k = kinds(root);
-  assert.equal(k[0], 'mask', 'the highlight layer is first');
+  assert.equal(k[0], 'path', 'the highlight layer is first: one even-odd path, no mask');
+  assert.equal(root.querySelector('path').getAttribute('fill-rule'), 'evenodd');
+  assert.equal(all(root, 'mask').length, 0);
+  assert.match(svg.getAttribute('style') || '', /^all:\s*initial;/, 'the page cannot inherit into the marks');
   for (const t of ['circle', 'line', 'polygon']) assert.ok(k.includes(t), t);
   assert.ok(all(root, 'rect').length >= 3);
   // Text is text: markup stays a string, nothing is built from it.
@@ -137,4 +147,101 @@ test('an element target off screen is scrolled into view only without a region o
   assert.equal(b.ok, true, JSON.stringify(b));
   assert.deepEqual(scrolled, [], 'a full-page shot needs no scroll');
   await p.call('shotEnd', {});
+});
+
+test('a failure after a target was scrolled into view puts the scroll back (invalid mask, too many masks)', opts, async () => {
+  for (const masks of [['!!!'], ['div']]) {
+    const p = page();
+    p.boxes.go = [100, 5000, 120, 40];
+    p.w.HTMLElement.prototype.scrollIntoView = function s() { p.scrollTo(5000); };
+    if (masks[0] === 'div') {
+      const q = p.w.document.querySelectorAll.bind(p.w.document);
+      p.w.document.querySelectorAll = (sel) => (sel === 'div' ? Array.from({ length: 600 }, () => p.d.createElement('div')) : q(sel));
+    }
+    const r = await p.call('shotBegin', { masks, annotate: [{ shape: 'rect', target: { locator: { css: '#go' } } }] });
+    assert.equal(r.ok, false, JSON.stringify(r));
+    assert.equal(p.w.scrollY, 0, 'scroll restored for masks ' + masks);
+    const last = p.scrollCalls.at(-1);
+    assert.deepEqual([last.left, last.top, last.behavior], [0, 0, 'instant']);
+    assert.equal(p.d.querySelector('astral-shot-cover'), null);
+  }
+});
+
+test('a scrollable ancestor that scrollIntoView moved is put back by shotEnd', opts, async () => {
+  const p = page();
+  const box = p.d.createElement('div');
+  box.id = 'box';
+  p.d.body.insertBefore(box, p.d.body.firstChild);
+  const go = p.d.getElementById('go');
+  box.appendChild(go);
+  Object.defineProperty(box, 'scrollHeight', { value: 2000, configurable: true });
+  Object.defineProperty(box, 'clientHeight', { value: 100, configurable: true });
+  box.scrollTop = 0;
+  p.boxes.go = [100, 5000, 120, 40];
+  p.w.HTMLElement.prototype.scrollIntoView = function s() { box.scrollTop = 700; };
+  const r = await p.call('shotBegin', { annotate: [{ shape: 'rect', target: { locator: { css: '#go' } } }] });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(box.scrollTop, 700);
+  await p.call('shotEnd', { token: r.value.token });
+  assert.equal(box.scrollTop, 0);
+});
+
+test('a target clipped away by a scroll container is scrolled into view', opts, async () => {
+  const p = page();
+  const box = p.d.createElement('div');
+  box.id = 'box';
+  p.d.body.appendChild(box);
+  box.appendChild(p.d.getElementById('go'));
+  box.style.overflow = 'auto';
+  p.boxes.box = [0, 300, 300, 100];
+  p.boxes.go = [100, 600, 120, 40];
+  const scrolled = [];
+  p.w.HTMLElement.prototype.scrollIntoView = function s() { scrolled.push(this.id); };
+  const r = await p.call('shotBegin', { annotate: [{ shape: 'rect', target: { locator: { css: '#go' } } }] });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(scrolled, ['go']);
+});
+
+test('markup in a label is drawn as literal text; unknown or inherited color names fall back to red', opts, async () => {
+  const p = page();
+  const evil = '<img src=x onerror=alert(1)>';
+  const r = await p.call('shotBegin', { annotate: [
+    { shape: 'text', target: { x: 10, y: 10 }, text: evil, color: 'toString' },
+    { shape: 'text', target: { x: 10, y: 60 }, text: 'x', color: '__proto__' },
+  ] });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const root = p.roots[0];
+  assert.ok(all(root, 'text').some((t) => t.textContent === evil));
+  assert.equal(all(root, 'img').length, 0);
+  for (const rect of all(root, 'rect')) assert.equal(rect.getAttribute('fill'), '#e5322d');
+  for (const t of all(root, 'text')) assert.match(t.getAttribute('style'), /-webkit-text-security:none/);
+});
+
+test('shotEnd says when an annotated element moved; an annotation outside the image is listed', opts, async () => {
+  const p = page();
+  const r = await p.call('shotBegin', { annotate: [
+    { shape: 'rect', target: { locator: { css: '#email' } } },
+    { shape: 'circle', target: { x: 5000, y: 5000 } },
+  ] });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(r.value.outside, [1]);
+  assert.equal(r.value.annotated, 2);
+  p.boxes.email = [100, 140, 200, 30];
+  const end = await p.call('shotEnd', { token: r.value.token });
+  assert.equal(end.value.annotationsMoved, true);
+  const r2 = await p.call('shotBegin', { annotate: [{ shape: 'rect', target: { locator: { css: '#email' } } }] });
+  assert.equal((await p.call('shotEnd', { token: r2.value.token })).value.annotationsMoved, false);
+});
+
+test('overlapping highlights merge into one hole', opts, async () => {
+  const p = page();
+  p.boxes.pw = [100, 120, 200, 30];
+  const r = await p.call('shotBegin', { annotate: [
+    { shape: 'highlight', target: { locator: { css: '#email' } } },
+    { shape: 'highlight', target: { locator: { css: '#pw' } } },
+    { shape: 'highlight', target: { x: 900, y: 700 } },
+  ] });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const d = p.roots[0].querySelector('path').getAttribute('d');
+  assert.equal((d.match(/M/g) || []).length, 3, 'the page plus two holes (the overlapping pair merged): ' + d);
 });

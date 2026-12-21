@@ -564,6 +564,16 @@ pub(crate) async fn clear_cover<H: Host>(host: &H, tab: &str) {
     let _ = host.call_isolated(tab, "shotEnd", json!({}).to_string(), PAGE_CALL_TIMEOUT).await;
 }
 
+/// A finished screenshot and what was drawn on it.
+#[derive(Debug)]
+pub(crate) struct ShotDone {
+    pub png: Vec<u8>,
+    /// Marks actually drawn (a target with no box is not counted).
+    pub annotated: usize,
+    /// Indexes of annotations whose target lies outside the captured area.
+    pub outside: Vec<u64>,
+}
+
 impl<H: Host> Handler<H> {
     /// `screenshot`: validate, prepare the page (region, masks, drawer),
     /// capture, always restore the page, then cap the result.
@@ -572,7 +582,16 @@ impl<H: Host> Handler<H> {
         if opts.live_drawer {
             return self.screenshot_live_drawer(id, settings, &opts).await;
         }
-        self.screenshot_with(id, settings, &opts).await.map(Out::Image)
+        let done = self.screenshot_with(id, settings, &opts).await?;
+        if opts.annotate.is_empty() {
+            return Ok(Out::Image(done.png));
+        }
+        // An annotated shot says how many marks were drawn and which fell outside the image.
+        let mut value = json!({ "tabId": id, "taken": true, "bytes": done.png.len(), "annotated": done.annotated });
+        if !done.outside.is_empty() {
+            value["outsideTheImage"] = json!(done.outside);
+        }
+        Ok(Out::Images { value, pngs: vec![done.png] })
     }
 
     /// `screenshot` with `devtools: true`: the page, through the same masked,
@@ -591,7 +610,7 @@ impl<H: Host> Handler<H> {
         refresh_capture(host, id).await;
         drawer_gate(host, id, settings)?;
         let page_opts = ShotOpts { live_drawer: false, ..opts.clone() };
-        let page = self.screenshot_with(id, settings, &page_opts).await?;
+        let page = self.screenshot_with(id, settings, &page_opts).await?.png;
         let picture = host.screenshot_devtools_drawer(id).await?;
         refresh_capture(host, id).await;
         drawer_gate(host, id, settings)?;
@@ -607,7 +626,7 @@ impl<H: Host> Handler<H> {
 
     /// The pipeline behind the `screenshot` tool and `astral.screenshot` in
     /// a test run.
-    pub(crate) async fn screenshot_with(&self, id: &str, settings: &Settings, opts: &ShotOpts) -> Result<Vec<u8>, String> {
+    pub(crate) async fn screenshot_with(&self, id: &str, settings: &Settings, opts: &ShotOpts) -> Result<ShotDone, String> {
         if opts.live_drawer {
             return Err("devtools: true is available in the screenshot tool only, not inside a script or a test run".into());
         }
@@ -650,11 +669,14 @@ impl<H: Host> Handler<H> {
         let end = self.page(id, "shotEnd", json!({ "scroll": prepared.get("scroll"), "token": prepared.get("token") }), PAGE_CALL_TIMEOUT).await;
         let png = taken?;
         cover_intact(&end)?;
+        annotations_stable(&end)?;
         let special = opts.selector.is_some() || opts.clip.is_some() || opts.scale.is_some() || opts.drawer.is_some() || !opts.mask.is_empty() || !opts.annotate.is_empty();
         if special && png.len() > MAX_IMAGE_BYTES {
             return Err(format!("the image is {} bytes, over the {} byte limit: use a smaller region or a lower scale", png.len(), MAX_IMAGE_BYTES));
         }
-        Ok(png)
+        let annotated = prepared.get("annotated").and_then(Value::as_u64).map_or(0, |n| usize::try_from(n).unwrap_or(0));
+        let outside = prepared.get("outside").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_u64).collect()).unwrap_or_default();
+        Ok(ShotDone { png, annotated, outside })
     }
 
     async fn capture_prepared(&self, id: &str, opts: &ShotOpts, prepared: &Value) -> Result<Vec<u8>, String> {
@@ -748,6 +770,22 @@ pub(crate) fn cover_intact(end: &Result<Value, String>) -> Result<(), String> {
         Ok(v) if v.get("intact").and_then(Value::as_bool) == Some(true) => Ok(()),
         Ok(_) => Err("the screenshot was discarded: the page removed or hid Astral's mask overlay (or changed document) while it was taken".into()),
         Err(e) => Err(format!("the screenshot was discarded: the mask overlay could not be verified ({})", clean_text(e, 200, false))),
+    }
+}
+
+/// Did an annotated element move or resize between drawing the marks and the
+/// picture? Then a mark points at the wrong place and the picture is discarded.
+/// `shotEnd` says so with `annotationsMoved: true`.
+///
+/// # Errors
+///
+/// The picture must be discarded.
+pub(crate) fn annotations_stable(end: &Result<Value, String>) -> Result<(), String> {
+    match end {
+        Ok(v) if v.get("annotationsMoved").and_then(Value::as_bool) == Some(true) => {
+            Err("the screenshot was discarded: the page moved an annotated element while it was taken (an animation or a layout change); try again once the page is still".into())
+        }
+        _ => Ok(()),
     }
 }
 
@@ -887,6 +925,13 @@ mod tests {
         assert_eq!(o.annotate.len(), 1);
         assert!(ShotOpts::viewport(false).annotate.is_empty());
         assert!(ShotOpts::parse(&args(json!({ "annotate": [{ "shape": "nope" }] }))).unwrap_err().contains("annotate[0]"));
+    }
+
+    #[test]
+    fn a_moved_annotation_discards_the_picture() {
+        assert!(annotations_stable(&Ok(json!({ "intact": true, "annotationsMoved": false }))).is_ok());
+        assert!(annotations_stable(&Ok(json!({ "intact": true }))).is_ok());
+        assert!(annotations_stable(&Ok(json!({ "annotationsMoved": true }))).unwrap_err().contains("moved an annotated element"));
     }
 
     use crate::feed::RequestKind;

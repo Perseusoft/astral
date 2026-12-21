@@ -899,6 +899,7 @@ mod tests {
                     auto: true,
                     bytes: 1,
                     ts: 0,
+                    annotated: false,
                 }],
                 ..Evidence::default()
             },
