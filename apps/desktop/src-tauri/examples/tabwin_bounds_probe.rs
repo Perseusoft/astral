@@ -14,6 +14,7 @@
 
 #[cfg(not(target_os = "macos"))]
 fn main() {
+    astral_desktop::gateway_auth::keep_examples_offline();
     println!("SKIP tabwin_bounds_probe is macOS only");
 }
 
