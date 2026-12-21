@@ -64,19 +64,26 @@ test('every shape draws SVG from locators, refs, css and points; the svg sits un
   assert.equal(svg.namespaceURI, 'http://www.w3.org/2000/svg');
   const k = kinds(root);
   assert.equal(k[0], 'mask', 'the highlight layer is first');
-  for (const t of ['ellipse', 'circle', 'line', 'polygon']) assert.ok(k.includes(t), t);
+  for (const t of ['circle', 'line', 'polygon']) assert.ok(k.includes(t), t);
   assert.ok(all(root, 'rect').length >= 3);
   // Text is text: markup stays a string, nothing is built from it.
   assert.ok(all(root, 'text').some((t) => t.textContent === '<b>x</b>'));
   assert.equal(all(root, 'b').length, 0);
   assert.ok(all(root, 'text').some((t) => t.textContent === '1'));
   assert.ok(all(root, 'text').some((t) => t.textContent === 'Step 2: your details'));
-  // The arrow starts up and to the left of the button (a box 100..220 x 200..240)
-  // and ends at its edge, not at its middle.
+  // A default tail sits above the button's right part (box 100..220 x 200..240),
+  // clear of the target; the head stops just outside its edge, not at its middle.
   const line = root.querySelector('line');
-  assert.deepEqual([line.getAttribute('x1'), line.getAttribute('y1')], ['30', '150']);
+  assert.deepEqual([line.getAttribute('x1'), line.getAttribute('y1')], ['190', '140']);
   const [x2, y2] = [Number(line.getAttribute('x2')), Number(line.getAttribute('y2'))];
-  assert.ok(x2 > 30 && x2 < 160 && y2 > 150 && y2 < 220, x2 + ',' + y2);
+  assert.ok(y2 < 200 && y2 > 140 && x2 > 100 && x2 < 220, x2 + ',' + y2);
+  // The step badge is left of the email field (x 100), centered on it, not over it.
+  const badge = root.querySelector('circle');
+  assert.deepEqual([badge.getAttribute('cx'), badge.getAttribute('cy')], ['78', '115']);
+  // A wide field gets a hugging pill, not an ellipse; a highlight gets a ring.
+  assert.ok(all(root, 'rect').some((r) => r.getAttribute('x') === '84' && r.getAttribute('width') === '232'), 'pill round the 200x30 field');
+  assert.equal(all(root, 'ellipse').length, 0);
+  assert.ok(all(root, 'rect').some((r) => r.getAttribute('stroke') === '#ffffff' && r.getAttribute('stroke-width') === '2.5'), 'highlight ring');
   // The password cover is a later sibling, so it is drawn over the marks.
   const kids = [...root.children];
   assert.equal(kids[0].localName, 'svg');

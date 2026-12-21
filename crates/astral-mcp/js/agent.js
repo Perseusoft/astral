@@ -2742,11 +2742,26 @@ if (!globalThis.__astralDev) {
           marks.push(mk('rect', Object.assign({ x: num(b.x - 4), y: num(b.y - 4), width: num(b.w + 8), height: num(b.h + 8), rx: 4 }, stroke)));
           if (label) marks.push(labelAbove(b, label, color));
         } else if (a.shape === 'circle') {
-          marks.push(mk('ellipse', Object.assign({ cx: num(cx), cy: num(cy), rx: num(b.w / 2 * 1.15 + 8), ry: num(b.h / 2 * 1.15 + 8) }, stroke)));
+          if (b.w > b.h * 3) {
+            // A wide element (an input): a pill that hugs it, not a huge flat ellipse.
+            const px = Math.min(16, b.w * 0.08);
+            const py = Math.min(8, b.h * 0.4);
+            marks.push(mk('rect', Object.assign({ x: num(b.x - px), y: num(b.y - py), width: num(b.w + 2 * px), height: num(b.h + 2 * py), rx: num((b.h + 2 * py) / 2) }, stroke)));
+          } else {
+            // Square-ish: an ellipse through the corners, with the extra capped.
+            const rx = b.w / 2 + Math.min(b.w / 2 * 0.25 + 6, 40);
+            const ry = b.h / 2 + Math.min(b.h / 2 * 0.25 + 6, 40);
+            marks.push(mk('ellipse', Object.assign({ cx: num(cx), cy: num(cy), rx: num(rx), ry: num(ry) }, stroke)));
+          }
           if (label) marks.push(labelAbove(b, label, color));
         } else if (a.shape === 'step') {
-          const sx = b.pt ? cx : b.x;
-          const sy = b.pt ? cy : b.y;
+          // Outside the target, never over its label: to its left, centered
+          // vertically; with no room there, above its top-left corner.
+          let sx = cx;
+          let sy = cy;
+          if (!b.pt) {
+            if (b.x - 22 >= 16) { sx = b.x - 22; sy = cy; } else if (b.y - 22 >= 16) { sx = Math.max(16, b.x + 14); sy = b.y - 22; } else { sx = 16; sy = cy; }
+          }
           marks.push(mk('circle', { cx: num(sx), cy: num(sy), r: 14, fill: SHOT_COLORS[color], stroke: '#ffffff', 'stroke-width': 2 }));
           marks.push(mk('text', { x: num(sx), y: num(sy + 5), 'text-anchor': 'middle', fill: SHOT_INK[color] || '#ffffff', style: 'font:' + SHOT_FONT }, String(a.n)));
         } else if (a.shape === 'text') {
@@ -2761,15 +2776,23 @@ if (!globalThis.__astralDev) {
             if (fb) { fx = fb.x + fb.w / 2; fy = fb.y + fb.h / 2; }
           }
           if (fx === undefined) {
-            fx = Math.max(6, (b.pt ? cx : b.x) - (b.pt ? 80 : 70));
-            fy = Math.max(6, (b.pt ? cy : b.y) - (b.pt ? 60 : 50));
+            // Outside the target and clear of its step badge (on the left): the
+            // tail is above its right part (below it when there is no room), the
+            // label sits above the tail.
+            if (b.pt) {
+              fx = Math.max(6, cx - 80);
+              fy = Math.max(36, cy - 60);
+            } else {
+              fx = b.x + b.w * 0.75;
+              fy = b.y >= 100 ? b.y - 60 : b.y + b.h + 60;
+            }
           }
           if (!b.pt) {
             // Stop at the edge of the box (a little outside it), not at its middle.
             const dx = cx - fx;
             const dy = cy - fy;
-            const hx = b.w / 2 + 4;
-            const hy = b.h / 2 + 4;
+            const hx = b.w / 2 + 6;
+            const hy = b.h / 2 + 6;
             // Where the segment from the tail to the middle enters the box.
             const entry = (d, half) => (d === 0 ? -Infinity : 1 - half / Math.abs(d));
             const t = Math.max(entry(dx, hx), entry(dy, hy));
@@ -2793,7 +2816,13 @@ if (!globalThis.__astralDev) {
         m.appendChild(mk('rect', { x: 0, y: 0, width: docW, height: docH, fill: '#ffffff' }));
         for (const h of highlights) m.appendChild(mk('rect', { x: num(h.x), y: num(h.y), width: num(h.w), height: num(h.h), rx: 4, fill: '#000000' }));
         svg.appendChild(m);
-        svg.appendChild(mk('rect', { x: 0, y: 0, width: docW, height: docH, fill: '#000000', 'fill-opacity': 0.55, mask: 'url(#astral-shot-hl)' }));
+        svg.appendChild(mk('rect', { x: 0, y: 0, width: docW, height: docH, fill: '#000000', 'fill-opacity': 0.6, mask: 'url(#astral-shot-hl)' }));
+        // A ring round each target so it reads on dark pages too: white inside a dark edge.
+        for (const h of highlights) {
+          const ring = { x: num(h.x), y: num(h.y), width: num(h.w), height: num(h.h), rx: 4, fill: 'none' };
+          svg.appendChild(mk('rect', Object.assign({}, ring, { stroke: '#000000', 'stroke-opacity': 0.7, 'stroke-width': 6 })));
+          svg.appendChild(mk('rect', Object.assign({}, ring, { stroke: '#ffffff', 'stroke-width': 2.5 })));
+        }
       }
       for (const m of marks) svg.appendChild(m);
       root.appendChild(svg);

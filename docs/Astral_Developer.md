@@ -493,12 +493,12 @@ await astral.screenshot({ name: 'sign-up', annotate: [
 
 | Forma | Qué pinta | Campos |
 |---|---|---|
-| `arrow` | Flecha hacia el objetivo, que se detiene en el borde del elemento | `to` (o `target`), `from` opcional (por defecto fuera del objetivo, arriba a la izquierda), `text` opcional junto a la cola |
-| `circle` | Elipse alrededor del elemento | `target`, `text` opcional encima |
+| `arrow` | Flecha hacia el objetivo, que se detiene en el borde del elemento | `to` (o `target`), `from` opcional (por defecto encima de la parte derecha del objetivo, o debajo si no hay sitio), `text` opcional junto a la cola |
+| `circle` | Elipse alrededor del elemento (una píldora ajustada si es muy ancho) | `target`, `text` opcional encima |
 | `rect` | Recuadro alrededor del elemento | `target`, `text` opcional encima |
 | `text` | Etiqueta | `at: {x, y}` o `target`, `text` obligatorio |
-| `step` | Número en un círculo relleno, en la esquina superior izquierda del elemento | `target`, `n` (1 a 99) |
-| `highlight` | Oscurece todo menos el objetivo | `target` |
+| `step` | Número en un círculo relleno, a la izquierda del elemento y centrado (encima de su esquina superior izquierda si no hay sitio), sin taparlo | `target`, `n` (1 a 99) |
+| `highlight` | Oscurece todo menos el objetivo, que lleva un anillo blanco con borde oscuro para que se vea también en páginas oscuras | `target` |
 
 - **Objetivo:** el mismo localizador que las acciones (`{role, name}`, `{text}`, `{css}`, con `nth`/`exact`), un `{ref}` de un snapshot, o un punto `{x, y}` en píxeles CSS de **documento**. Se resuelve al hacer la captura.
 - **Fijo, sin CSS libre:** `color` es uno de `red` (por defecto), `blue`, `green`, `orange`, `yellow`, `purple`, `black`, `white`; el grosor y la tipografía son fijos. El texto entra sólo como `textContent`, máximo 120 caracteres y con la misma limpieza de caracteres de control y bidi que los textos de la guía. Máximo 20 formas por captura.
