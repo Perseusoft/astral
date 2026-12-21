@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Agents can mark screenshots (#216): `annotate` on the `screenshot` tool and `astral.screenshot` draws arrows, circles, boxes, text, numbered step badges and a highlight on the page right before the picture, aimed with the same locators as actions or with coordinates. Marks use a fixed palette and are removed afterwards; password fields stay covered. Useful for guides, docs and test evidence.
+
 ## [0.2.14] - 2026-12-17
 
 ### Added

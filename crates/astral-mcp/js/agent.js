@@ -2657,6 +2657,148 @@ if (!globalThis.__astralDev) {
       }
       return Object.assign({ cleared: true }, state);
     }
+
+    // ── Screenshot annotations (#216) ──────────────────────────────────────
+    // `annotate` arrives validated by the host (shots.rs): a fixed shape list,
+    // a fixed palette, plain-text labels. Targets are resolved here, with the
+    // same ref/locator code the actions use, before the cover exists (so the
+    // cover can never be matched). The marks are inline SVG built with
+    // createElementNS and textContent only; no HTML, no free CSS.
+    const SHOT_COLORS = { red: '#e5322d', blue: '#1f6feb', green: '#1a7f37', orange: '#e8710a', yellow: '#f5c400', purple: '#8250df', black: '#111111', white: '#ffffff' };
+    const SHOT_INK = { yellow: '#111111', white: '#111111' };
+    const SHOT_STROKE = 3;
+    const SHOT_FONT = '700 14px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif';
+    const SHOT_MAX_ANNOTATIONS = 20;
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+    // Find the elements the shapes point at. A target that is not found is an
+    // error naming the annotation. With no region and no fullPage, the first
+    // element that is off screen is scrolled into view (shotEnd scrolls back).
+    function shotResolve(list, autoScroll) {
+      if (!Array.isArray(list)) throw new Error('annotate must be a list');
+      if (list.length > SHOT_MAX_ANNOTATIONS) throw new Error('annotate takes at most ' + SHOT_MAX_ANNOTATIONS + ' shapes');
+      let scrolled = false;
+      return list.map((a, i) => {
+        const where = 'annotate[' + i + '] (' + String(a && a.shape).slice(0, 20) + ')';
+        const spot = (s, what) => {
+          if (!s || typeof s !== 'object') throw new Error(where + ': ' + what + ' is missing');
+          if (typeof s.x === 'number' && typeof s.y === 'number') return { x: s.x, y: s.y };
+          let el;
+          try { el = s.ref ? resolve(s.ref) : locate(s.locator); } catch (e) { throw new Error(where + ': ' + what + ': ' + (e && e.message ? e.message : String(e))); }
+          let r = el.getBoundingClientRect();
+          if (!(r.width > 0 && r.height > 0)) throw new Error(where + ': ' + what + ' has no box on screen (not rendered)');
+          if (autoScroll && !scrolled && (r.bottom < 0 || r.top > window.innerHeight || r.right < 0 || r.left > window.innerWidth)) {
+            el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+            scrolled = true;
+          }
+          return { el };
+        };
+        return { a, t: spot(a.target, 'the target'), f: a.from ? spot(a.from, 'from') : null, where };
+      });
+    }
+    // Draw the resolved marks as one SVG over the whole document, below the
+    // mask boxes (appended before them) so a password cover stays on top.
+    function shotDrawAnnotations(root, o, items, docW, docH) {
+      const mk = (tag, attrs, text) => {
+        const n = document.createElementNS(SVG_NS, tag);
+        for (const k of Object.keys(attrs || {})) n.setAttribute(k, String(attrs[k]));
+        if (text != null) n.textContent = text;
+        return n;
+      };
+      const svg = mk('svg', { width: docW, height: docH, viewBox: '0 0 ' + docW + ' ' + docH });
+      svg.style.cssText = 'position:absolute;left:0;top:0;overflow:visible;pointer-events:none;';
+      const boxOf = (s) => {
+        if (s.el) {
+          const r = s.el.getBoundingClientRect();
+          if (!(r.width > 0 && r.height > 0)) return null;
+          return { x: r.left - o.left, y: r.top - o.top, w: r.width, h: r.height, pt: false };
+        }
+        return { x: s.x - 20, y: s.y - 20, w: 40, h: 40, pt: true };
+      };
+      const num = (v) => Math.round(v * 10) / 10;
+      const pill = (x, y, text, color) => {
+        const w = Math.min(text.length * 8.2 + 16, 520);
+        const px = Math.max(4, Math.min(x, docW - w - 4));
+        const g = mk('g');
+        g.appendChild(mk('rect', { x: num(px), y: num(y), width: num(w), height: 24, rx: 6, fill: SHOT_COLORS[color], stroke: '#ffffff', 'stroke-width': 1.5 }));
+        const t = mk('text', { x: num(px + 8), y: num(y + 17), fill: SHOT_INK[color] || '#ffffff', style: 'font:' + SHOT_FONT }, text);
+        g.appendChild(t);
+        return g;
+      };
+      const labelAbove = (b, text, color) => pill(b.x, b.y - 32 >= 4 ? b.y - 32 : b.y + b.h + 8, text, color);
+      const highlights = [];
+      const marks = [];
+      for (const it of items) {
+        const a = it.a;
+        const b = boxOf(it.t);
+        if (!b) continue;
+        const color = SHOT_COLORS[a.color] ? a.color : 'red';
+        const stroke = { fill: 'none', stroke: SHOT_COLORS[color], 'stroke-width': SHOT_STROKE, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' };
+        const cx = b.x + b.w / 2;
+        const cy = b.y + b.h / 2;
+        const label = a.text != null ? String(a.text) : null;
+        if (a.shape === 'highlight') {
+          highlights.push({ x: b.x - 4, y: b.y - 4, w: b.w + 8, h: b.h + 8 });
+        } else if (a.shape === 'rect') {
+          marks.push(mk('rect', Object.assign({ x: num(b.x - 4), y: num(b.y - 4), width: num(b.w + 8), height: num(b.h + 8), rx: 4 }, stroke)));
+          if (label) marks.push(labelAbove(b, label, color));
+        } else if (a.shape === 'circle') {
+          marks.push(mk('ellipse', Object.assign({ cx: num(cx), cy: num(cy), rx: num(b.w / 2 * 1.15 + 8), ry: num(b.h / 2 * 1.15 + 8) }, stroke)));
+          if (label) marks.push(labelAbove(b, label, color));
+        } else if (a.shape === 'step') {
+          const sx = b.pt ? cx : b.x;
+          const sy = b.pt ? cy : b.y;
+          marks.push(mk('circle', { cx: num(sx), cy: num(sy), r: 14, fill: SHOT_COLORS[color], stroke: '#ffffff', 'stroke-width': 2 }));
+          marks.push(mk('text', { x: num(sx), y: num(sy + 5), 'text-anchor': 'middle', fill: SHOT_INK[color] || '#ffffff', style: 'font:' + SHOT_FONT }, String(a.n)));
+        } else if (a.shape === 'text') {
+          marks.push(b.pt ? pill(cx, cy, label || '', color) : labelAbove(b, label || '', color));
+        } else if (a.shape === 'arrow') {
+          let tx = cx;
+          let ty = cy;
+          let fx;
+          let fy;
+          if (it.f) {
+            const fb = boxOf(it.f);
+            if (fb) { fx = fb.x + fb.w / 2; fy = fb.y + fb.h / 2; }
+          }
+          if (fx === undefined) {
+            fx = Math.max(6, (b.pt ? cx : b.x) - (b.pt ? 80 : 70));
+            fy = Math.max(6, (b.pt ? cy : b.y) - (b.pt ? 60 : 50));
+          }
+          if (!b.pt) {
+            // Stop at the edge of the box (a little outside it), not at its middle.
+            const dx = cx - fx;
+            const dy = cy - fy;
+            const hx = b.w / 2 + 4;
+            const hy = b.h / 2 + 4;
+            // Where the segment from the tail to the middle enters the box.
+            const entry = (d, half) => (d === 0 ? -Infinity : 1 - half / Math.abs(d));
+            const t = Math.max(entry(dx, hx), entry(dy, hy));
+            if (t > 0 && t < 1) { tx = fx + dx * t; ty = fy + dy * t; }
+          }
+          const ang = Math.atan2(ty - fy, tx - fx);
+          const head = 14;
+          const bx = tx - Math.cos(ang) * head * 0.8;
+          const by = ty - Math.sin(ang) * head * 0.8;
+          marks.push(mk('line', Object.assign({ x1: num(fx), y1: num(fy), x2: num(bx), y2: num(by) }, stroke)));
+          const p = (k) => num(tx - Math.cos(ang + k) * head) + ',' + num(ty - Math.sin(ang + k) * head);
+          marks.push(mk('polygon', { points: num(tx) + ',' + num(ty) + ' ' + p(0.45) + ' ' + p(-0.45), fill: SHOT_COLORS[color], stroke: SHOT_COLORS[color], 'stroke-width': 1, 'stroke-linejoin': 'round' }));
+          if (label) {
+            const w = Math.min(label.length * 8.2 + 16, 520);
+            marks.push(pill(fx - w / 2, fy - 30 >= 4 ? fy - 30 : fy + 6, label, color));
+          }
+        }
+      }
+      if (highlights.length) {
+        const m = mk('mask', { id: 'astral-shot-hl' });
+        m.appendChild(mk('rect', { x: 0, y: 0, width: docW, height: docH, fill: '#ffffff' }));
+        for (const h of highlights) m.appendChild(mk('rect', { x: num(h.x), y: num(h.y), width: num(h.w), height: num(h.h), rx: 4, fill: '#000000' }));
+        svg.appendChild(m);
+        svg.appendChild(mk('rect', { x: 0, y: 0, width: docW, height: docH, fill: '#000000', 'fill-opacity': 0.55, mask: 'url(#astral-shot-hl)' }));
+      }
+      for (const m of marks) svg.appendChild(m);
+      root.appendChild(svg);
+      return items.length;
+    }
     function shotBegin(args) {
       shotEnd({});
       const scroll = { x: window.scrollX, y: window.scrollY };
@@ -2679,6 +2821,15 @@ if (!globalThis.__astralDev) {
       } else if (args.viewport) {
         region = { x: 0, y: 0, w: window.innerWidth, h: window.innerHeight };
       }
+      let annotations = [];
+      if (args.annotate && args.annotate.length) {
+        try {
+          annotations = shotResolve(args.annotate, !args.selector && !args.clip && !args.fullPage);
+        } catch (e) {
+          if (scroll.x !== window.scrollX || scroll.y !== window.scrollY) window.scrollTo({ left: scroll.x, top: scroll.y, behavior: 'instant' });
+          throw e;
+        }
+      }
       // Sensitive fields first; then the caller's selectors. Over the cap is an
       // error, never a slice: a field that fell off the end would be photographed.
       const wantSet = new Set(shotDeep('input', true));
@@ -2697,6 +2848,14 @@ if (!globalThis.__astralDev) {
       shotToken = token;
       const o = host.getBoundingClientRect();
       const box = (css, text) => { const d = document.createElement('div'); d.style.cssText = css; if (text != null) d.textContent = text; root.appendChild(d); return d; };
+      // Under the mask boxes: a password cover is always drawn on top.
+      let annotated = 0;
+      if (annotations.length) {
+        const de = document.documentElement;
+        const docW = Math.max(de.scrollWidth, document.body ? document.body.scrollWidth : 0, window.innerWidth);
+        const docH = Math.max(de.scrollHeight, document.body ? document.body.scrollHeight : 0, window.innerHeight);
+        annotated = shotDrawAnnotations(root, o, annotations, docW, docH);
+      }
       let masked = 0;
       for (const el of wants) {
         const r = el.getBoundingClientRect();
@@ -2748,7 +2907,7 @@ if (!globalThis.__astralDev) {
         }
       }
       shotExpected = root.childElementCount;
-      return { token, region, masked, drawn, scroll, changed: masked > 0 || drawn || scroll.x !== window.scrollX || scroll.y !== window.scrollY };
+      return { token, region, masked, drawn, annotated, scroll, changed: masked > 0 || drawn || annotated > 0 || scroll.x !== window.scrollX || scroll.y !== window.scrollY };
     }
 
     // close_tab: how many fields hold something the user typed and nothing has
