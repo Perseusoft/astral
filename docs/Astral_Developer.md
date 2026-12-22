@@ -431,6 +431,7 @@ Código: `apps/desktop/src/components/dev/DevtoolsDrawer.tsx`.
 | `clip: {x, y, w, h}` | Región en píxeles CSS de documento; la página se desplaza a ella y se restaura al terminar. |
 | `scale` (1 a 3) | Píxeles de salida por píxel CSS en una región o en el viewport. Sin `scale`, una captura normal sale a la densidad de la pantalla y una región a 1. |
 | `mask: [selectores]` | Pinta cajas opacas sobre esos elementos **antes** de que el motor haga la imagen. |
+| `annotate: [formas]` | Marca la captura con flechas, círculos, recuadros, texto, números de paso y un resaltado (ver abajo). |
 | `drawer: true` | Dibuja el panel Network encima del viewport; con `requestId` (id o `seq`) y `detail: 'response'\|'preview'\|'timing'` abre esa petición. |
 | `devtools: true` | Lo que ve el usuario: devuelve **dos imágenes**, la página (con los mismos `mask` y tapado) y el cajón DevTools **real** de esa pestaña, en la vista en que esté (issues, network, console, performance). Ábrelo antes con `devtools_show`. |
 
@@ -474,6 +475,38 @@ argumentos; fuera, es la herramienta. Motores: macOS (WKWebView) y Windows
 región debe estar dentro del área visible y `scale` amplía los píxeles del
 motor (no añade detalle). Verificado de extremo a extremo sólo en macOS
 (`engine_e2e`); Linux y Windows no verificados.
+
+### Anotaciones en capturas
+
+`annotate` (en la herramienta `screenshot` y en `astral.screenshot({ name, annotate })` dentro de un test o `run_script`) dibuja marcas sobre la página justo antes de la foto y las quita después: van en los píxeles, así que salen igual en `report.html`, `guide.md`, `guide.html`, el Word y la grabación. Se dibujan como SVG en la misma capa oculta (shadow root cerrado, mundo aislado) que `mask` y el panel Network, por debajo de las cajas que tapan contraseñas: una contraseña sigue tapada aunque una marca caiga encima.
+
+```js
+await astral.screenshot({ name: 'sign-up', annotate: [
+  { shape: 'arrow', to: { role: 'button', name: 'Create account' }, text: 'Click here' },
+  { shape: 'circle', target: { css: '#avatar' } },
+  { shape: 'rect', target: { ref: 'e12' }, color: 'blue' },
+  { shape: 'text', at: { x: 40, y: 80 }, text: 'Step 2: your details' },
+  { shape: 'step', target: { role: 'textbox', name: 'Email' }, n: 1 },
+  { shape: 'highlight', target: { css: 'form' } },
+]});
+```
+
+| Forma | Qué pinta | Campos |
+|---|---|---|
+| `arrow` | Flecha hacia el objetivo, que se detiene en el borde del elemento | `to` (o `target`), `from` opcional (por defecto encima de la parte derecha del objetivo, o debajo si no hay sitio), `text` opcional junto a la cola |
+| `circle` | Elipse alrededor del elemento (una píldora ajustada si es muy ancho) | `target`, `text` opcional encima |
+| `rect` | Recuadro alrededor del elemento | `target`, `text` opcional encima |
+| `text` | Etiqueta | `at: {x, y}` o `target`, `text` obligatorio |
+| `step` | Número en un círculo relleno, a la izquierda del elemento y centrado (encima de su esquina superior izquierda si no hay sitio), sin taparlo | `target`, `n` (1 a 99) |
+| `highlight` | Oscurece todo menos el objetivo, que lleva un anillo blanco con borde oscuro para que se vea también en páginas oscuras | `target` |
+
+- **Objetivo:** el mismo localizador que las acciones (`{role, name}`, `{text}`, `{css}`, con `nth`/`exact`), un `{ref}` de un snapshot, o un punto `{x, y}` en píxeles CSS de **documento**. Se resuelve al hacer la captura.
+- **Fijo, sin CSS libre:** `color` es uno de `red` (por defecto), `blue`, `green`, `orange`, `yellow`, `purple`, `black`, `white`; el grosor y la tipografía son fijos. El texto entra sólo como `textContent`, máximo 120 caracteres y con la misma limpieza de caracteres de control y bidi que los textos de la guía. Máximo 20 formas por captura.
+- **Errores claros:** forma desconocida, falta `target`, `text` o `n`, o un objetivo que no se encuentra fallan la captura nombrando el índice (`annotate[1] (rect): the target: no visible element matches …`). Nada se fotografía a medias.
+- **Composición:** funciona con `fullPage`, `selector`, `clip`, `scale`, `mask` y `drawer`. Sin región ni `fullPage`, el primer elemento fuera de la vista se desplaza a la vista (y se restaura al terminar); con una región, un objetivo fuera de ella simplemente no sale.
+- **Alcance:** iframes y `canvas` sólo por coordenadas. No marca imágenes ya guardadas ni hay edición a mano. En un motor que no pinta páginas (el runner sin navegador) la captura es un snapshot de texto y `annotate` no tiene efecto.
+- Verificado con tests unitarios (validación en Rust y dibujo en jsdom) y de extremo a extremo en macOS (WKWebView) con `engine_e2e`, que mira píxeles reales; Windows (WebView2) y Linux (WebKitGTK) no verificados.
+- Una captura anotada lo dice: el resultado de la herramienta trae `annotated` (marcas dibujadas) y, si alguna cae fuera de la imagen, `outsideTheImage`; en un test run el informe marca la captura como «annotated». Si un elemento anotado se mueve mientras se hace la foto (una animación), la captura se descarta con un error. Un objetivo recortado por un contenedor con scroll se lleva a la vista; uno recortado sólo en parte se deja donde está.
 
 ## 3b. Señales de acción (#112)
 

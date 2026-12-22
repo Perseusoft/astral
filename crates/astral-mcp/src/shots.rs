@@ -16,6 +16,11 @@
 //!   Headers tab, and nothing but the fields written in [`drawer_payload`]
 //!   goes in. It is a synthetic overlay, not a picture of the user's own
 //!   drawer, which lives in another webview with other panels around it.
+//! * **Annotations.** `annotate: [...]` draws arrows, circles, boxes, text,
+//!   numbered steps and a highlight as inline SVG in the same cover, under the
+//!   masks (a password cover stays on top). The input is validated here
+//!   ([`Annotation::parse_list`]): a fixed palette, a fixed stroke and font,
+//!   text only as cleaned plain text, at most [`MAX_ANNOTATIONS`] shapes.
 //! * **Caps.** `scale` is 1 to 3; the output is at most [`MAX_OUTPUT_SIDE_PX`]
 //!   pixels a side and [`MAX_IMAGE_BYTES`] bytes. Out-of-range values are an
 //!   error, not a silent clamp.
@@ -96,6 +101,223 @@ pub struct DrawerOpts {
     pub detail: DrawerDetail,
 }
 
+/// Most shapes one screenshot may carry, and the longest text of one.
+pub const MAX_ANNOTATIONS: usize = 20;
+pub const MAX_ANNOTATION_TEXT: usize = 120;
+/// The colors an annotation may use (the page draws them from this list only).
+pub const ANNOTATION_COLORS: [&str; 8] = ["red", "blue", "green", "orange", "yellow", "purple", "black", "white"];
+const LOCATOR_KEYS: [&str; 6] = ["role", "name", "text", "css", "nth", "exact"];
+
+/// The shapes of `annotate`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shape {
+    Arrow,
+    Circle,
+    Rect,
+    Text,
+    Step,
+    Highlight,
+}
+
+impl Shape {
+    fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "arrow" => Self::Arrow,
+            "circle" => Self::Circle,
+            "rect" => Self::Rect,
+            "text" => Self::Text,
+            "step" => Self::Step,
+            "highlight" => Self::Highlight,
+            _ => return None,
+        })
+    }
+    fn name(self) -> &'static str {
+        match self {
+            Self::Arrow => "arrow",
+            Self::Circle => "circle",
+            Self::Rect => "rect",
+            Self::Text => "text",
+            Self::Step => "step",
+            Self::Highlight => "highlight",
+        }
+    }
+}
+
+/// Where a shape points: an element (a snapshot ref or a locator, resolved in
+/// the page at capture time) or a point in document CSS px.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Spot {
+    Ref(String),
+    Locator(Map<String, Value>),
+    Point { x: f64, y: f64 },
+}
+
+impl Spot {
+    fn parse(v: &Value) -> Result<Self, String> {
+        let Value::Object(o) = v else { return Err("must be an object: {ref}, {role, name}, {css} or {x, y}".into()) };
+        if let Some(r) = o.get("ref") {
+            let ok = r.as_str().is_some_and(|r| r.len() <= 8 && r.strip_prefix('e').is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit())));
+            if !ok || o.len() != 1 {
+                return Err("ref must be a snapshot ref such as \"e12\", alone".into());
+            }
+            return Ok(Self::Ref(r.as_str().unwrap_or_default().to_owned()));
+        }
+        if o.contains_key("x") || o.contains_key("y") {
+            let num = |k: &str| o.get(k).and_then(Value::as_f64).filter(|n| n.is_finite() && (0.0..=100_000.0).contains(n));
+            return match (num("x"), num("y")) {
+                (Some(x), Some(y)) if o.len() == 2 => Ok(Self::Point { x, y }),
+                _ => Err("a point is {x, y}, two numbers from 0 to 100000 (document CSS px)".into()),
+            };
+        }
+        let mut loc = Map::new();
+        for (k, val) in o {
+            if !LOCATOR_KEYS.contains(&k.as_str()) {
+                return Err(format!("unknown key \"{}\" (a locator takes {})", clean_text(k, 30, false), LOCATOR_KEYS.join(", ")));
+            }
+            let max = if k == "css" { MAX_SELECTOR_LEN } else { 200 };
+            let ok = match (k.as_str(), val) {
+                ("nth", Value::Number(n)) => n.as_u64().is_some_and(|n| n < 10_000),
+                ("exact", Value::Bool(_)) => true,
+                ("nth" | "exact", _) => false,
+                (_, Value::String(t)) => !t.trim().is_empty() && t.chars().count() <= max,
+                _ => false,
+            };
+            if !ok {
+                return Err(format!("locator {k} is not valid"));
+            }
+            loc.insert(k.clone(), val.clone());
+        }
+        if !["role", "name", "text", "css"].iter().any(|k| loc.contains_key(*k)) {
+            return Err("a locator needs role, name, text or css".into());
+        }
+        Ok(Self::Locator(loc))
+    }
+
+    fn to_json(&self) -> Value {
+        match self {
+            Self::Ref(r) => json!({ "ref": r }),
+            Self::Locator(l) => json!({ "locator": l }),
+            Self::Point { x, y } => json!({ "x": x, "y": y }),
+        }
+    }
+}
+
+/// One mark on a screenshot, validated (see [`Annotation::parse_list`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Annotation {
+    pub shape: Shape,
+    /// What the shape is about; an arrow's head.
+    pub target: Option<Spot>,
+    /// An arrow's tail (default: outside the target, up and to the left).
+    pub from: Option<Spot>,
+    pub text: Option<String>,
+    pub color: &'static str,
+    /// The number in a `step` badge.
+    pub n: Option<u32>,
+}
+
+impl Annotation {
+    /// Validate `annotate`. Every error names the index of the annotation.
+    ///
+    /// # Errors
+    ///
+    /// Not a list, over [`MAX_ANNOTATIONS`], an unknown shape, key or color, a
+    /// missing target or text or number, text that is empty or over
+    /// [`MAX_ANNOTATION_TEXT`] characters, or a target that is not an element or point.
+    pub fn parse_list(v: &Value) -> Result<Vec<Self>, String> {
+        let Value::Array(a) = v else { return Err("annotate must be a list of shapes".into()) };
+        if a.len() > MAX_ANNOTATIONS {
+            return Err(format!("annotate takes at most {MAX_ANNOTATIONS} shapes"));
+        }
+        a.iter().enumerate().map(|(i, item)| Self::parse(item).map_err(|e| format!("annotate[{i}]: {e}"))).collect()
+    }
+
+    fn parse(v: &Value) -> Result<Self, String> {
+        let Value::Object(o) = v else { return Err("must be an object {shape, ...}".into()) };
+        for k in o.keys() {
+            if !["shape", "target", "at", "from", "to", "text", "color", "n"].contains(&k.as_str()) {
+                return Err(format!("unknown key \"{}\"", clean_text(k, 30, false)));
+            }
+        }
+        let shape = o.get("shape").and_then(Value::as_str).ok_or("shape is required: arrow, circle, rect, text, step or highlight")?;
+        let shape = Shape::parse(shape).ok_or_else(|| format!("unknown shape \"{}\": use arrow, circle, rect, text, step or highlight", clean_text(shape, 30, false)))?;
+        let spot = |key: &str| -> Result<Option<Spot>, String> {
+            match o.get(key) {
+                None | Some(Value::Null) => Ok(None),
+                Some(v) => Spot::parse(v).map(Some).map_err(|e| format!("{key}: {e}")),
+            }
+        };
+        let (target, at, to, from) = (spot("target")?, spot("at")?, spot("to")?, spot("from")?);
+        if at.as_ref().is_some_and(|a| !matches!(a, Spot::Point { .. })) {
+            return Err("at is a point {x, y}; use target for an element".into());
+        }
+        if from.is_some() && shape != Shape::Arrow {
+            return Err("from is only for arrow".into());
+        }
+        if to.is_some() && shape != Shape::Arrow {
+            return Err("to is only for arrow; use target".into());
+        }
+        let mut given = [target, at, to].into_iter().flatten();
+        let spot = given.next();
+        if given.next().is_some() {
+            return Err("give one of target, at or to, not several".into());
+        }
+        let Some(target) = spot else {
+            return Err(format!("{} needs a target ({{role, name}}, {{ref}}, {{css}} or a point {{x, y}})", shape.name()));
+        };
+        let text = match o.get("text") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(t)) => {
+                let t = clean_text(t, MAX_ANNOTATION_TEXT, false);
+                let t = t.trim().to_owned();
+                if t.is_empty() {
+                    return Err("text is empty".into());
+                }
+                Some(t)
+            }
+            Some(_) => return Err("text must be a string".into()),
+        };
+        if shape == Shape::Text && text.is_none() {
+            return Err("text needs text".into());
+        }
+        if matches!(shape, Shape::Step | Shape::Highlight) && text.is_some() {
+            return Err(format!("{} takes no text", shape.name()));
+        }
+        let n = match o.get("n") {
+            None | Some(Value::Null) => None,
+            Some(v) => Some(v.as_u64().filter(|n| (1..=99).contains(n)).and_then(|n| u32::try_from(n).ok()).ok_or("n must be a whole number from 1 to 99")?),
+        };
+        if shape == Shape::Step && n.is_none() {
+            return Err("step needs n (1 to 99)".into());
+        }
+        if shape != Shape::Step && n.is_some() {
+            return Err("n is only for step".into());
+        }
+        let color = match o.get("color") {
+            None | Some(Value::Null) => "red",
+            Some(Value::String(c)) => ANNOTATION_COLORS.iter().copied().find(|k| k == c).ok_or_else(|| format!("unknown color \"{}\": use {}", clean_text(c, 30, false), ANNOTATION_COLORS.join(", ")))?,
+            Some(_) => return Err("color must be a name".into()),
+        };
+        if shape == Shape::Highlight && o.contains_key("color") {
+            return Err("highlight takes no color".into());
+        }
+        Ok(Self { shape, target: Some(target), from, text, color, n })
+    }
+
+    /// What `shotBegin` receives.
+    #[must_use]
+    pub fn to_json(&self) -> Value {
+        json!({
+            "shape": self.shape.name(),
+            "target": self.target.as_ref().map(Spot::to_json),
+            "from": self.from.as_ref().map(Spot::to_json),
+            "text": self.text,
+            "color": self.color,
+            "n": self.n,
+        })
+    }
+}
+
 /// The validated arguments of `screenshot`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ShotOpts {
@@ -110,13 +332,15 @@ pub struct ShotOpts {
     pub drawer: Option<DrawerOpts>,
     /// `devtools: true`: also photograph the user's own `DevTools` drawer.
     pub live_drawer: bool,
+    /// Shapes drawn on the page before the picture (`annotate`).
+    pub annotate: Vec<Annotation>,
 }
 
 impl ShotOpts {
     /// The plain viewport or full-page screenshot (passwords still masked).
     #[must_use]
     pub fn viewport(full_page: bool) -> Self {
-        Self { full_page, selector: None, clip: None, scale: None, mask: Vec::new(), drawer: None, live_drawer: false }
+        Self { full_page, selector: None, clip: None, scale: None, mask: Vec::new(), drawer: None, live_drawer: false, annotate: Vec::new() }
     }
 
     /// Validate `screenshot`'s arguments (the tab is checked by the policy).
@@ -172,6 +396,10 @@ impl ShotOpts {
             }
             Some(_) => return Err("mask must be a list of CSS selectors".into()),
         };
+        let annotate = match args.get("annotate") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(v) => Annotation::parse_list(v)?,
+        };
         let live_drawer = match args.get("devtools") {
             None | Some(Value::Null) => false,
             Some(Value::Bool(b)) => *b,
@@ -219,7 +447,7 @@ impl ShotOpts {
             check_output(c.w, c.h, scale.unwrap_or(1.0))?;
         }
         let drawer = drawer_on.then(|| DrawerOpts { request, detail: detail.unwrap_or(DrawerDetail::Response) });
-        Ok(Self { full_page, selector, clip, scale, mask, drawer, live_drawer })
+        Ok(Self { full_page, selector, clip, scale, mask, drawer, live_drawer, annotate })
     }
 }
 
@@ -336,6 +564,16 @@ pub(crate) async fn clear_cover<H: Host>(host: &H, tab: &str) {
     let _ = host.call_isolated(tab, "shotEnd", json!({}).to_string(), PAGE_CALL_TIMEOUT).await;
 }
 
+/// A finished screenshot and what was drawn on it.
+#[derive(Debug)]
+pub(crate) struct ShotDone {
+    pub png: Vec<u8>,
+    /// Marks actually drawn (a target with no box is not counted).
+    pub annotated: usize,
+    /// Indexes of annotations whose target lies outside the captured area.
+    pub outside: Vec<u64>,
+}
+
 impl<H: Host> Handler<H> {
     /// `screenshot`: validate, prepare the page (region, masks, drawer),
     /// capture, always restore the page, then cap the result.
@@ -344,7 +582,16 @@ impl<H: Host> Handler<H> {
         if opts.live_drawer {
             return self.screenshot_live_drawer(id, settings, &opts).await;
         }
-        self.screenshot_with(id, settings, &opts).await.map(Out::Image)
+        let done = self.screenshot_with(id, settings, &opts).await?;
+        if opts.annotate.is_empty() {
+            return Ok(Out::Image(done.png));
+        }
+        // An annotated shot says how many marks were drawn and which fell outside the image.
+        let mut value = json!({ "tabId": id, "taken": true, "bytes": done.png.len(), "annotated": done.annotated });
+        if !done.outside.is_empty() {
+            value["outsideTheImage"] = json!(done.outside);
+        }
+        Ok(Out::Images { value, pngs: vec![done.png] })
     }
 
     /// `screenshot` with `devtools: true`: the page, through the same masked,
@@ -363,7 +610,7 @@ impl<H: Host> Handler<H> {
         refresh_capture(host, id).await;
         drawer_gate(host, id, settings)?;
         let page_opts = ShotOpts { live_drawer: false, ..opts.clone() };
-        let page = self.screenshot_with(id, settings, &page_opts).await?;
+        let page = self.screenshot_with(id, settings, &page_opts).await?.png;
         let picture = host.screenshot_devtools_drawer(id).await?;
         refresh_capture(host, id).await;
         drawer_gate(host, id, settings)?;
@@ -379,7 +626,7 @@ impl<H: Host> Handler<H> {
 
     /// The pipeline behind the `screenshot` tool and `astral.screenshot` in
     /// a test run.
-    pub(crate) async fn screenshot_with(&self, id: &str, settings: &Settings, opts: &ShotOpts) -> Result<Vec<u8>, String> {
+    pub(crate) async fn screenshot_with(&self, id: &str, settings: &Settings, opts: &ShotOpts) -> Result<ShotDone, String> {
         if opts.live_drawer {
             return Err("devtools: true is available in the screenshot tool only, not inside a script or a test run".into());
         }
@@ -405,6 +652,8 @@ impl<H: Host> Handler<H> {
             "viewport": opts.scale.is_some(),
             "masks": opts.mask,
             "drawer": drawer,
+            "fullPage": opts.full_page,
+            "annotate": opts.annotate.iter().map(Annotation::to_json).collect::<Vec<_>>(),
         });
         // Fail closed: a page that cannot be masked is not photographed.
         let prepared = match self.page(id, "shotBegin", begin, PAGE_CALL_TIMEOUT).await {
@@ -420,11 +669,14 @@ impl<H: Host> Handler<H> {
         let end = self.page(id, "shotEnd", json!({ "scroll": prepared.get("scroll"), "token": prepared.get("token") }), PAGE_CALL_TIMEOUT).await;
         let png = taken?;
         cover_intact(&end)?;
-        let special = opts.selector.is_some() || opts.clip.is_some() || opts.scale.is_some() || opts.drawer.is_some() || !opts.mask.is_empty();
+        annotations_stable(&end)?;
+        let special = opts.selector.is_some() || opts.clip.is_some() || opts.scale.is_some() || opts.drawer.is_some() || !opts.mask.is_empty() || !opts.annotate.is_empty();
         if special && png.len() > MAX_IMAGE_BYTES {
             return Err(format!("the image is {} bytes, over the {} byte limit: use a smaller region or a lower scale", png.len(), MAX_IMAGE_BYTES));
         }
-        Ok(png)
+        let annotated = prepared.get("annotated").and_then(Value::as_u64).map_or(0, |n| usize::try_from(n).unwrap_or(0));
+        let outside = prepared.get("outside").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_u64).collect()).unwrap_or_default();
+        Ok(ShotDone { png, annotated, outside })
     }
 
     async fn capture_prepared(&self, id: &str, opts: &ShotOpts, prepared: &Value) -> Result<Vec<u8>, String> {
@@ -521,6 +773,22 @@ pub(crate) fn cover_intact(end: &Result<Value, String>) -> Result<(), String> {
     }
 }
 
+/// Did an annotated element move or resize between drawing the marks and the
+/// picture? Then a mark points at the wrong place and the picture is discarded.
+/// `shotEnd` says so with `annotationsMoved: true`.
+///
+/// # Errors
+///
+/// The picture must be discarded.
+pub(crate) fn annotations_stable(end: &Result<Value, String>) -> Result<(), String> {
+    match end {
+        Ok(v) if v.get("annotationsMoved").and_then(Value::as_bool) == Some(true) => {
+            Err("the screenshot was discarded: the page moved an annotated element while it was taken (an animation or a layout change); try again once the page is still".into())
+        }
+        _ => Ok(()),
+    }
+}
+
 /// A screenshot of `tab` with every password and sensitive field covered
 /// (nothing else asked for), for the callers that have no [`Handler`]: the
 /// recorded frames of a test run and the layout check's picture. Fails closed:
@@ -583,6 +851,89 @@ mod tests {
         drop(first);
         assert!(tokio::time::timeout(Duration::from_millis(500), shot_turn("tab-lock-test")).await.is_ok());
     }
+    fn ann(v: Value) -> Result<Vec<Annotation>, String> {
+        Annotation::parse_list(&v)
+    }
+
+    #[test]
+    fn annotate_parses_every_shape_and_defaults_to_red() {
+        let list = ann(json!([
+            { "shape": "arrow", "to": { "role": "button", "name": "Create account" }, "text": "Click here" },
+            { "shape": "circle", "target": { "css": "#avatar" } },
+            { "shape": "rect", "target": { "ref": "e12" }, "color": "blue" },
+            { "shape": "text", "at": { "x": 40, "y": 80 }, "text": "Step 2" },
+            { "shape": "step", "target": { "role": "textbox", "name": "Email", "nth": 1 }, "n": 1 },
+            { "shape": "highlight", "target": { "css": "form" } },
+            { "shape": "arrow", "from": { "x": 1, "y": 2 }, "to": { "x": 30, "y": 40 } }
+        ]))
+        .unwrap();
+        assert_eq!(list.len(), 7);
+        assert_eq!(list[0].color, "red");
+        assert_eq!(list[2].color, "blue");
+        assert_eq!(list[2].target, Some(Spot::Ref("e12".into())));
+        assert_eq!(list[3].target, Some(Spot::Point { x: 40.0, y: 80.0 }));
+        assert_eq!(list[4].n, Some(1));
+        assert_eq!(list[6].from, Some(Spot::Point { x: 1.0, y: 2.0 }));
+        let j = list[0].to_json();
+        assert_eq!(j["shape"], "arrow");
+        assert_eq!(j["target"]["locator"]["name"], "Create account");
+    }
+
+    #[test]
+    fn annotate_errors_name_the_index() {
+        let e = ann(json!([{ "shape": "circle", "target": { "css": "a" } }, { "shape": "star", "target": { "css": "a" } }])).unwrap_err();
+        assert!(e.starts_with("annotate[1]:") && e.contains("unknown shape"), "{e}");
+        let e = ann(json!([{ "shape": "rect" }])).unwrap_err();
+        assert!(e.contains("annotate[0]") && e.contains("needs a target"), "{e}");
+        assert!(ann(json!([{ "shape": "step", "target": { "css": "a" } }])).unwrap_err().contains("needs n"));
+        assert!(ann(json!([{ "shape": "text", "at": { "x": 1, "y": 1 } }])).unwrap_err().contains("needs text"));
+        assert!(ann(json!([{ "shape": "rect", "target": { "css": "a" }, "color": "#f00" }])).unwrap_err().contains("unknown color"));
+        assert!(ann(json!([{ "shape": "rect", "target": { "css": "a" }, "style": "x" }])).unwrap_err().contains("unknown key"));
+        assert!(ann(json!([{ "shape": "rect", "target": { "css": "a" }, "n": 2 }])).unwrap_err().contains("only for step"));
+        assert!(ann(json!([{ "shape": "rect", "target": { "css": "a" }, "from": { "x": 1, "y": 1 } }])).unwrap_err().contains("only for arrow"));
+        assert!(ann(json!([{ "shape": "rect", "target": { "css": "a" }, "at": { "x": 1, "y": 1 } }])).unwrap_err().contains("not several"));
+        assert!(ann(json!([{ "shape": "step", "target": { "css": "a" }, "n": 100 }])).unwrap_err().contains("1 to 99"));
+        assert!(ann(json!({})).unwrap_err().contains("list"));
+    }
+
+    #[test]
+    fn annotate_targets_are_checked() {
+        for bad in [json!({ "ref": "12" }), json!({ "ref": "e1", "css": "a" }), json!({ "x": 1 }), json!({ "x": -1, "y": 2 }), json!({ "x": 1, "y": 2, "css": "a" }), json!({ "nth": 1 }), json!({ "css": "a", "html": "<b>" }), json!({ "css": "" }), json!({ "css": "a", "nth": -1 }), json!("a")] {
+            assert!(ann(json!([{ "shape": "circle", "target": bad.clone() }])).is_err(), "{bad}");
+        }
+        assert!(ann(json!([{ "shape": "circle", "at": { "css": "a" } }])).unwrap_err().contains("at is a point"));
+    }
+
+    #[test]
+    fn annotate_text_is_cleaned_and_capped_and_the_count_is_capped() {
+        let long = "x".repeat(300);
+        let list = ann(json!([{ "shape": "text", "at": { "x": 1, "y": 1 }, "text": format!("a\u{202e}b\u{7}{long}") }])).unwrap();
+        let t = list[0].text.clone().unwrap();
+        assert!(t.starts_with("abx") && !t.contains('\u{202e}') && !t.contains('\u{7}'));
+        assert_eq!(t.chars().count(), MAX_ANNOTATION_TEXT + 1, "capped, plus the ellipsis");
+        assert!(ann(json!([{ "shape": "text", "at": { "x": 1, "y": 1 }, "text": " \u{202e} " }])).unwrap_err().contains("text is empty"));
+        let many: Vec<Value> = (0..=MAX_ANNOTATIONS).map(|_| json!({ "shape": "circle", "target": { "css": "a" } })).collect();
+        assert!(ann(Value::Array(many.clone())).unwrap_err().contains("at most 20"));
+        assert_eq!(ann(Value::Array(many[..MAX_ANNOTATIONS].to_vec())).unwrap().len(), 20);
+    }
+
+    #[test]
+    fn annotate_goes_through_shot_opts_and_composes_with_regions() {
+        let o = ShotOpts::parse(&args(json!({ "fullPage": true, "annotate": [{ "shape": "circle", "target": { "css": "a" } }] }))).unwrap();
+        assert_eq!(o.annotate.len(), 1);
+        let o = ShotOpts::parse(&args(json!({ "selector": "#card", "scale": 2, "mask": ["#x"], "annotate": [{ "shape": "highlight", "target": { "css": "a" } }] }))).unwrap();
+        assert_eq!(o.annotate.len(), 1);
+        assert!(ShotOpts::viewport(false).annotate.is_empty());
+        assert!(ShotOpts::parse(&args(json!({ "annotate": [{ "shape": "nope" }] }))).unwrap_err().contains("annotate[0]"));
+    }
+
+    #[test]
+    fn a_moved_annotation_discards_the_picture() {
+        assert!(annotations_stable(&Ok(json!({ "intact": true, "annotationsMoved": false }))).is_ok());
+        assert!(annotations_stable(&Ok(json!({ "intact": true }))).is_ok());
+        assert!(annotations_stable(&Ok(json!({ "annotationsMoved": true }))).unwrap_err().contains("moved an annotated element"));
+    }
+
     use crate::feed::RequestKind;
 
     fn args(v: Value) -> Map<String, Value> {

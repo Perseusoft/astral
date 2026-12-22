@@ -468,6 +468,14 @@ async fn build_window(app: &AppHandle, spec: Spec) -> Result<(), String> {
             .focused(spec.focused)
             // The page, not this window, takes a dropped file (as in the main window).
             .disable_drag_drop_handler();
+        // macOS: Tauri's default title bar style makes the content view full-size, so the
+        // window's inner size and the webviews' y origin include the native title bar and
+        // the top of the chrome bar hides under it while the page sits one title bar too
+        // high. `Transparent` keeps the native title bar and starts the content below it.
+        #[cfg(target_os = "macos")]
+        {
+            b = b.title_bar_style(tauri::TitleBarStyle::Transparent);
+        }
         b = match spec.pos {
             Some((x, y)) => b.position(x, y),
             None => b.center(),

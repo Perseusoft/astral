@@ -382,7 +382,10 @@ impl<H: Host> Handler<H> {
                 let label = r.step.as_ref().map_or(0, |o| o.step.index);
                 let opts = crate::shots::ShotOpts::parse(args.as_object().unwrap_or(&Map::new()))?;
                 let shot = self.save_shot(r, label, &name, false, &opts, run).await?;
-                let out = json!({ "taken": true, "file": shot.file, "bytes": shot.bytes });
+                let mut out = json!({ "taken": true, "file": shot.file, "bytes": shot.bytes });
+                if shot.annotated {
+                    out["annotated"] = json!(true);
+                }
                 match r.step.as_mut() {
                     Some(o) => o.step.evidence.screenshots.push(shot),
                     None => r.report.evidence.get_or_insert_with(Evidence::default).screenshots.push(shot),
@@ -950,7 +953,9 @@ impl<H: Host> Handler<H> {
             crate::shots::clear_cover(&*self.shared.host, &tab).await;
             return Err("the screenshot timed out".to_owned());
         };
-        let png = taken?;
+        let done = taken?;
+        let annotated = done.annotated > 0;
+        let png = done.png;
         r.shots += 1;
         // File names never carry page or typed text: the step number and a
         // slug of the shot's name (masked first).
@@ -959,7 +964,7 @@ impl<H: Host> Handler<H> {
         let bytes = png.len();
         tokio::task::spawn_blocking(move || testrun::write_private(&path, &png)).await.map_err(|e| e.to_string())?.map_err(|e| format!("could not save the screenshot: {e}"))?;
         self.record_via("run_script:screenshot", Some(tab), None, Some(&format!("run_script:{run}")));
-        Ok(Shot { file, name: name.to_owned(), auto, bytes, ts: now_ms() })
+        Ok(Shot { file, name: name.to_owned(), auto, bytes, ts: now_ms(), annotated })
     }
 
     /// On an engine that does not render: the page's accessibility tree,
@@ -980,7 +985,7 @@ impl<H: Host> Handler<H> {
             .map_err(|e| e.to_string())?
             .map_err(|e| format!("could not save the DOM snapshot: {e}"))?;
         self.record_via("run_script:dom_snapshot", Some(tab.to_owned()), None, Some(&format!("run_script:{run}")));
-        Ok(Shot { file, name: name.to_owned(), auto, bytes, ts: now_ms() })
+        Ok(Shot { file, name: name.to_owned(), auto, bytes, ts: now_ms(), annotated: false })
     }
 
     // ── Tool calls inside a run ──────────────────────────────────────────────

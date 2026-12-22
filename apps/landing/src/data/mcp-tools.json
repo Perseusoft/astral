@@ -1535,11 +1535,88 @@
       "name": "console_messages"
     },
     {
-      "description": "PNG of a tab (viewport, or fullPage up to 16384 px tall). Prefer snapshot: it is smaller and gives refs. Evidence options: selector (CSS) or clip {x,y,w,h} (document CSS px) for one region, scale 1-3 for more pixels (output at most 4096 px a side and 8 MiB; out-of-range values are an error); mask [selectors] paints opaque boxes over them before the image is taken, and password fields are always masked (best effort: this document and open shadow roots, not iframes or canvas; not a guarantee); drawer: true draws a read-only DevTools Network panel over the viewport from the redacted capture network_requests returns (never headers), with requestId (id or seq) and detail response|preview|timing opening that request. The drawer needs the network group. devtools: true returns what the user sees, as two images (the page with the same masks, then the user's real DevTools drawer for this tab, any view, open it with devtools_show first): it needs the read, network and console groups and is refused when the drawer holds history from before the tab was shared with AI, or bodies you may not read; it cannot combine with fullPage, selector, clip, scale or drawer. Cues are never in the image.",
+      "description": "PNG of a tab (viewport, or fullPage up to 16384 px tall). Prefer snapshot: it is smaller and gives refs. Evidence options: selector (CSS) or clip {x,y,w,h} (document CSS px) for one region, scale 1-3 for more pixels (output at most 4096 px a side and 8 MiB; out-of-range values are an error); mask [selectors] paints opaque boxes over them before the image is taken, and password fields are always masked (best effort: this document and open shadow roots, not iframes or canvas; not a guarantee); drawer: true draws a read-only DevTools Network panel over the viewport from the redacted capture network_requests returns (never headers), with requestId (id or seq) and detail response|preview|timing opening that request. The drawer needs the network group. devtools: true returns what the user sees, as two images (the page with the same masks, then the user's real DevTools drawer for this tab, any view, open it with devtools_show first): it needs the read, network and console groups and is refused when the drawer holds history from before the tab was shared with AI, or bodies you may not read; it cannot combine with fullPage, selector, clip, scale or drawer. annotate [shapes] marks the image for docs, guides and evidence (at most 20): {shape: arrow|circle|rect|text|step|highlight, target: {role,name} | {ref} | {css} | {x,y} in document px (arrow: to, and optional from; text: at {x,y}), text (max 120 chars; arrow, circle, rect, text), n (step badge, 1-99), color: red (default)|blue|green|orange|yellow|purple|black|white}; highlight dims everything but the target. Marks are drawn on the page before the capture and removed after; password covers stay on top. Use them sparingly. Cues are never in the image.",
       "group": "screenshot",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "annotate": {
+            "description": "Marks drawn on the page before the capture: arrow, circle, rect, text, step (numbered badge), highlight (dims all but the target)",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "at": {
+                  "description": "A point in document CSS px (for text)",
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    }
+                  },
+                  "type": "object"
+                },
+                "color": {
+                  "description": "Default red",
+                  "enum": [
+                    "red",
+                    "blue",
+                    "green",
+                    "orange",
+                    "yellow",
+                    "purple",
+                    "black",
+                    "white"
+                  ],
+                  "type": "string"
+                },
+                "from": {
+                  "additionalProperties": true,
+                  "description": "arrow only: where the tail starts (default: outside the target, up and to the left)",
+                  "type": "object"
+                },
+                "n": {
+                  "description": "step only: the number in the badge",
+                  "maximum": 99,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "shape": {
+                  "enum": [
+                    "arrow",
+                    "circle",
+                    "rect",
+                    "text",
+                    "step",
+                    "highlight"
+                  ],
+                  "type": "string"
+                },
+                "target": {
+                  "additionalProperties": true,
+                  "description": "The element ({role,name,text,css,nth,exact} or {ref}) or a point {x,y} in document CSS px",
+                  "type": "object"
+                },
+                "text": {
+                  "description": "A label (arrow, circle, rect) or the content of a text shape",
+                  "maxLength": 120,
+                  "type": "string"
+                },
+                "to": {
+                  "additionalProperties": true,
+                  "description": "arrow only: where the head points (same forms as target)",
+                  "type": "object"
+                }
+              },
+              "required": [
+                "shape"
+              ],
+              "type": "object"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
           "clip": {
             "additionalProperties": false,
             "description": "Region in document CSS px",

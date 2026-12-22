@@ -236,6 +236,9 @@ pub struct Shot {
     pub auto: bool,
     pub bytes: usize,
     pub ts: i64,
+    /// Marks were drawn on it (`annotate`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub annotated: bool,
 }
 
 /// What the network did during a step.
@@ -1180,7 +1183,7 @@ mod tests {
             }),
             assertions: vec![],
             actions: vec![Action { tool: "type".into(), target: Some("textbox \"Contraseña\"".into()), detail: Some("hunter22".into()), ok: true, error: None, ms: 30, ts: 0, caption: None, point: None, shot: None, navigated: false, guide_shot: None, guide_caption: None }],
-            evidence: Evidence { screenshots: vec![Shot { file: "02-step2-failure.png".into(), name: "failure".into(), auto: true, bytes: 10, ts: 0 }], ..Evidence::default() },
+            evidence: Evidence { screenshots: vec![Shot { file: "02-step2-failure.png".into(), name: "failure".into(), auto: true, bytes: 10, ts: 0, annotated: false }], ..Evidence::default() },
         });
         r
     }
@@ -1197,7 +1200,7 @@ mod tests {
         assert!(!sealed.contains("hunter22"), "{sealed}");
         // The cap: the failed step's shots come first, then "and N more".
         let mut many = sample();
-        many.steps[0].evidence.screenshots = (0..14).map(|i| Shot { file: format!("a{i}.png"), name: "n".into(), auto: false, bytes: 1, ts: 0 }).collect();
+        many.steps[0].evidence.screenshots = (0..14).map(|i| Shot { file: format!("a{i}.png"), name: "n".into(), auto: false, bytes: 1, ts: 0, annotated: false }).collect();
         many.finish(1_793_806_214_000);
         let md = many.markdown(dir);
         assert!(md.contains("`02-step2-failure.png`") && md.contains("and 5 more") && !md.contains("`a9.png`"), "{md}");

@@ -258,7 +258,8 @@ async fn scenario(app: tauri::AppHandle, home: PathBuf) {
     let c = mcp.call("click", json!({"tabId": tab, "ref": submit_ref})).await;
     check("click Sign in (wrong password)", c["isError"] != true, &text(&c));
     tokio::time::sleep(Duration::from_millis(1200)).await;
-    let shot_png = |r: &Value| r["content"][0]["data"].as_str().and_then(|d| base64::engine::general_purpose::STANDARD.decode(d).ok()).unwrap_or_default();
+    // The first image block (an annotated shot has a text block with its counts before it).
+    let shot_png = |r: &Value| r["content"].as_array().and_then(|c| c.iter().find_map(|b| b["data"].as_str())).and_then(|d| base64::engine::general_purpose::STANDARD.decode(d).ok()).unwrap_or_default();
     let dims = |p: &[u8]| png::Decoder::new(std::io::Cursor::new(p)).read_info().map(|r| (r.info().width, r.info().height)).unwrap_or((0, 0));
     // Share of pixels that are near-black (the mask boxes are #000).
     let dark = |p: &[u8]| -> f64 {
@@ -339,6 +340,66 @@ async fn scenario(app: tauri::AppHandle, home: PathBuf) {
     check("drawer: an unknown request is refused", bad["isError"] == true, &text(&bad));
     let after = mcp.call("screenshot", json!({"tabId": tab})).await["content"][0]["data"].as_str().unwrap_or_default().to_owned();
     check("the drawer is gone afterwards", after == plain_before, "the overlay stayed on the page");
+
+    // ── Annotations (#216): shapes drawn over the page for the one shot ──
+    let red = |p: &[u8]| -> usize {
+        let Ok(mut reader) = png::Decoder::new(std::io::Cursor::new(p)).read_info() else { return 0 };
+        let mut buf = vec![0; reader.output_buffer_size().unwrap_or(0)];
+        let Ok(info) = reader.next_frame(&mut buf) else { return 0 };
+        let n = info.color_type.samples();
+        buf[..info.buffer_size()].chunks(n).filter(|c| c[0] > 200 && c[1] < 90 && c[2] < 90).count()
+    };
+    // One pixel's [r, g, b], where (x, y) are fractions of the image.
+    let pixel = |p: &[u8], fx: f64, fy: f64| -> [i32; 3] {
+        let Ok(mut reader) = png::Decoder::new(std::io::Cursor::new(p)).read_info() else { return [-1; 3] };
+        let mut buf = vec![0; reader.output_buffer_size().unwrap_or(0)];
+        let Ok(info) = reader.next_frame(&mut buf) else { return [-1; 3] };
+        let n = info.color_type.samples();
+        let (x, y) = (((f64::from(info.width) * fx) as usize).min(info.width as usize - 1), ((f64::from(info.height) * fy) as usize).min(info.height as usize - 1));
+        let i = (y * info.width as usize + x) * n;
+        [i32::from(buf[i]), i32::from(buf[i + 1]), i32::from(buf[i + 2])]
+    };
+    // Where the fields are, as fractions of the viewport (the screenshot is the viewport).
+    let geo: Vec<f64> = mcp.eval(&tab, "(() => { const r = (s) => document.querySelector(s).getBoundingClientRect(); const e = r('#login-email'); const p = r('#login-password'); return JSON.stringify([(e.left + e.width * 0.8) / innerWidth, (e.top + e.height / 2) / innerHeight, (p.left + p.width / 2) / innerWidth, (p.top + p.height / 2) / innerHeight]); })()").await
+        .trim_matches('"').replace("\\\"", "\"").trim_matches(|c| c == '[' || c == ']').split(',').filter_map(|v| v.trim().parse().ok()).collect();
+    let plain_red = red(&shot_png(&page));
+    let annotated = shot_png(&mcp.call("screenshot", json!({"tabId": tab, "annotate": [
+        {"shape": "arrow", "to": {"css": "#login-email"}, "text": "Type your email here"},
+        {"shape": "rect", "target": {"css": "#login-password"}},
+        {"shape": "step", "target": {"css": "#login-email"}, "n": 1},
+        {"shape": "circle", "target": {"css": "#login-password"}, "color": "blue"},
+        {"shape": "text", "at": {"x": 24, "y": 24}, "text": "Sign-in page"}
+    ]})).await);
+    let added = red(&annotated);
+    if let [_, _, px, py] = geo[..] {
+        check("annotate: the password field stays black under the marks", pixel(&annotated, px, py).iter().all(|c| *c < 12), &format!("{:?}", pixel(&annotated, px, py)));
+    } else {
+        check("annotate: locate the fields for the pixel checks", false, &format!("{geo:?}"));
+    }
+    check("annotate: the shapes are in the picture (red pixels added)", annotated.starts_with(b"\x89PNG") && added > plain_red + 500, &format!("red px {plain_red} -> {added}"));
+    let hl = shot_png(&mcp.call("screenshot", json!({"tabId": tab, "annotate": [{"shape": "highlight", "target": {"css": "#login-email"}}]})).await);
+    let plain = shot_png(&page);
+    if let [ex, ey, ..] = geo[..] {
+        // Inside the target (right of the typed text) the pixels are as they were; far away they got darker.
+        let (inside_before, inside_after) = (pixel(&plain, ex, ey), pixel(&hl, ex, ey));
+        let (far_before, far_after) = (pixel(&plain, 0.05, 0.85), pixel(&hl, 0.05, 0.85));
+        let lum = |p: [i32; 3]| p[0] + p[1] + p[2];
+        let same = inside_before.iter().zip(inside_after).all(|(a, b)| (a - b).abs() <= 6);
+        check("annotate: highlight leaves the target as it was", same, &format!("{inside_before:?} -> {inside_after:?}"));
+        check("annotate: highlight dims the rest of the page", lum(far_after) < lum(far_before) && lum(far_before) > 0, &format!("{far_before:?} -> {far_after:?}"));
+    } else {
+        check("annotate: locate the fields for the highlight check", false, &format!("{geo:?}"));
+    }
+    let gone = mcp.call("screenshot", json!({"tabId": tab})).await["content"][0]["data"].as_str().unwrap_or_default().to_owned();
+    check("annotate: the shapes are gone afterwards", gone == plain_before, "the annotations stayed on the page");
+    let missing = mcp.call("screenshot", json!({"tabId": tab, "annotate": [{"shape": "rect", "target": {"css": "#no-such-element"}}]})).await;
+    check("annotate: a missing target is refused and names the annotation", missing["isError"] == true && text(&missing).contains("annotate[0]"), &text(&missing));
+    let in_script = text(&mcp.call("run_script", json!({"tabId": tab, "code": "const s = await astral.screenshot({annotate: [{shape: 'rect', target: {css: '#login-email'}}]}); return s.taken && s.bytes > 100;"})).await);
+    check("astral.screenshot({annotate}) in a script", in_script.contains("\"result\":true"), &in_script);
+    if let Some(dir) = &out {
+        let _ = std::fs::write(dir.join("engine_e2e-annotated.png"), &annotated);
+        let _ = std::fs::write(dir.join("engine_e2e-highlight.png"), &hl);
+    }
     let shown = text(&mcp.call("devtools_show", json!({"tabId": tab, "requestId": seq, "detail": "response"})).await);
     check("devtools_show opens the Response tab", shown.contains("\"detailTab\":\"response\""), &shown);
     let _ = mcp.call("devtools_show", json!({"tabId": tab, "close": true})).await;
